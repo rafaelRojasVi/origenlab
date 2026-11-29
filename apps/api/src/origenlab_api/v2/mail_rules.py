@@ -761,6 +761,17 @@ def _sender(e: MailEvidence) -> str | None:
     return found[0] if found else None
 
 
+def _is_web_form(e: MailEvidence) -> bool:
+    """The site's quote form: contacto@ mails itself, the visitor in Reply-To (triage's predicate)."""
+    return (domain_of(_sender(e) or "") in OWN_DOMAINS and e.reply_to is not None
+            and e.extra_headers.get("x-origenlab-origin") == WEB_QUOTE_ORIGIN)
+
+
+def _as_enquirer(e: MailEvidence) -> MailEvidence:
+    """A web-form submission read as the visitor's inbound email; any other email unchanged."""
+    return replace(e, direction="inbound", sender=e.reply_to) if _is_web_form(e) else e
+
+
 def _live_revisions(q: CaseQuote) -> list[QuoteRevision]:
     return [r for r in q.revisions if r.status == "sent" and not r.superseded]
 
@@ -1041,6 +1052,10 @@ def _plan_one(e: MailEvidence, ix: _Index) -> PlannedAction | None:
     supplier_domains = [d for d in domains if ix.is_supplier_domain(d)]
     thread_cases = [c for c in ix.by_thread.get(e.thread_id or "", []) if c.id not in e.linked_case_ids] \
         if e.thread_id else []
+    if any(not c.closed for c in thread_cases):
+        # An abandoned case (a duplicate, a request closed for the case that quoted it) yields its
+        # thread to the open one (production 2026-11-26: a purchase order became a «2 casos» proposal).
+        thread_cases = [c for c in thread_cases if c.stage != "abandoned"]
     if e.linked_case_ids:
         # A person (or an earlier run) already put this email on a case. Only a won/lost signal
         # on that same, single case may still act; nothing else is ours to decide.
@@ -1125,13 +1140,9 @@ def _plan_one(e: MailEvidence, ix: _Index) -> PlannedAction | None:
     # submission. The sender domain is own, the x-origenlab-origin header identifies the source,
     # and the Reply-To carries the real enquirer. Route as an inbound request from that address.
     # Same predicate as the triage worker (triage_rules.py → WEB_QUOTE_ORIGIN).
-    sender_addr = _sender(e) or ""
-    if (domain_of(sender_addr) in OWN_DOMAINS
-            and e.extra_headers.get("x-origenlab-origin") == WEB_QUOTE_ORIGIN
-            and e.reply_to is not None):
+    if _is_web_form(e):
         rt_domain = domain_of(e.reply_to)
-        e_as_inbound = replace(e, direction="inbound", sender=e.reply_to,
-                               model_intent="quote_request", requester_checked=True)
+        e_as_inbound = replace(_as_enquirer(e), model_intent="quote_request", requester_checked=True)
         # A visitor who already has an open case — a quote made for them, an earlier form — adds to
         # it, as a forward does (R11): one form per product must not open one case each (owner,
         # 2026-11-03: two forms + a supplier's referral made three cases for one request).
@@ -1839,7 +1850,8 @@ def _client_reply_rule(e: MailEvidence, ix: _Index) -> PlannedAction | None:
     cases are all that client's (one institution, or the sender is one of the people of each), moves
     every one of them in «Enviada», however old (owner 2026-11-25: R1 cannot say which quote it
     answers). One pass moves a case once, whichever reply it reads first.
-    «Quitar» moves them back to «Enviada»."""
+    «Quitar» moves them back to «Enviada». A web form the visitor sends again counts as their reply."""
+    e = _as_enquirer(e)
     if e.direction != "inbound":
         return None
     if not e.linked_case_ids:

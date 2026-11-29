@@ -1383,3 +1383,25 @@ def test_a_web_form_without_a_product_plans_exactly_what_it_did_before_and_a_pro
     several = [org(id="o-1", domains=("lab-ficticio.example.test",)), org(id="o-2", domains=("lab-ficticio.example.test",))]
     proposal = only(Snapshot(evidence=(web_form(web_form_product="UP400St"),), cases=(), organizations=tuple(several)))
     assert proposal.mode == "proposal" and not proposal.commands
+
+
+def test_r5_wins_the_open_case_when_its_thread_also_holds_an_abandoned_duplicate() -> None:
+    # Production 2026-11-26: a web-form request closed as «Duplicado» shared the thread with the
+    # quoting case, and the client's purchase order became a «2 casos» proposal instead of a win.
+    action = only(Snapshot(
+        evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización",
+                       documents=(MailDocument(filename="OC 4500123.pdf", sha256=OTHER_SHA, cn_tokens=()),)),),
+        cases=(case(thread_ids=("t-1",), quotes=(quote("01200-26"),)),
+               case(id="c-dup", stage="abandoned", closed=True, thread_ids=("t-1",))),
+        organizations=(org(),),
+    ))
+    assert (action.rule_id, action.mode, action.case_id) == ("R5", "auto", "c-1")
+
+
+def test_a_thread_with_an_open_and_a_won_case_still_asks_a_human() -> None:
+    action = only(Snapshot(
+        evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización", documents=()),),
+        cases=(case(thread_ids=("t-1",)), case(id="c-won", stage="won", closed=True, thread_ids=("t-1",))),
+        organizations=(org(),),
+    ))
+    assert (action.rule_id, action.mode) == ("R1", "proposal")

@@ -165,3 +165,18 @@ def test_waits_while_another_rule_acts_on_the_email() -> None:
     # A new reply on the case's thread: R1 links it on this pass; R17 moves the case on the next.
     snap = Snapshot(evidence=(reply(linked_case_ids=()),), cases=(case(),), organizations=(CLIENT,), reply_since=SINCE)
     assert [a.rule_id for a in plan(snap)] == ["R1"]
+
+
+def test_a_web_form_the_client_sends_after_the_quote_moves_the_case_too() -> None:
+    # Production 2026-11-27: the visitor filled the site form again after receiving the quote; the
+    # form mails contacto@ from contacto@, so R17 read it as our own mail and the case sat «Atascado».
+    from origenlab_api.v2.mail_rules import WEB_QUOTE_ORIGIN
+    form = reply(direction="outbound", sender="contacto@origenlab.cl", recipients=("contacto@origenlab.cl",),
+                 subject="Solicitud de cotización — sitio web — Cliente", reply_to="persona@cliente.test",
+                 extra_headers={"x-origenlab-origin": WEB_QUOTE_ORIGIN})
+    [a] = r17(form)
+    assert (a.mode, a.case_id) == ("auto", "c-1")
+
+
+def test_our_own_mail_without_the_web_form_marker_still_never_moves_the_case() -> None:
+    assert r17(reply(direction="outbound", sender="contacto@origenlab.cl", reply_to="persona@cliente.test")) == []
