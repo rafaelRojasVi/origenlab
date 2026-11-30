@@ -1405,3 +1405,24 @@ def test_a_thread_with_an_open_and_a_won_case_still_asks_a_human() -> None:
         organizations=(org(),),
     ))
     assert (action.rule_id, action.mode) == ("R1", "proposal")
+
+
+def _po_in_a_new_thread(**over) -> MailEvidence:
+    """A purchase order sent in a new email: its own thread, the quote named only inside the OC."""
+    return mail(direction="inbound", sender="compras@cliente.test", thread_id="t-new", subject="OC 4500999",
+                documents=(MailDocument(filename="OC 4500999.pdf", sha256=OTHER_SHA, cn_tokens=()),),
+                body_quote_tokens=("01200-26",), **over)
+
+
+def test_r5_wins_the_case_a_purchase_order_in_a_new_thread_names() -> None:
+    action = only(Snapshot(evidence=(_po_in_a_new_thread(),),
+                           cases=(case(thread_ids=("t-1",), quotes=(quote("01200-26"),)),), organizations=(org(),)))
+    assert (action.rule_id, action.mode, action.case_id) == ("R5", "auto", "c-1")
+    assert [c["command"] for c in action.commands] == ["link_case_evidence", "advance_case_stage", "record_case_won"]
+    assert "nombra la cotización 01200-26" in action.reasons[0]
+
+
+def test_a_purchase_order_in_a_new_thread_naming_a_won_case_only_links() -> None:
+    won = case(thread_ids=("t-1",), stage="won", closed=True, quotes=(quote("01200-26"),))
+    action = only(Snapshot(evidence=(_po_in_a_new_thread(),), cases=(won,), organizations=(org(),)))
+    assert (action.rule_id, action.mode) == ("R2", "auto")
