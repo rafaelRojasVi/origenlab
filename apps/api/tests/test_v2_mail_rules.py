@@ -1442,3 +1442,9 @@ def test_a_purchase_order_naming_a_quote_that_is_not_the_live_one_is_a_proposal(
                            cases=(case(thread_ids=("t-1",), quotes=(old, live)),), organizations=(org(),)))
     assert (action.rule_id, action.mode, action.commands) == ("R5", "proposal", ())
     assert "01201-26, no 01200-26" in action.reasons[1]
+
+
+def test_a_purchase_order_in_a_new_thread_matches_a_cn_prefixed_crm_number() -> None:
+    action = only(Snapshot(evidence=(_po_in_a_new_thread(),),
+                           cases=(case(thread_ids=("t-1",), quotes=(quote("CN01200-26"),)),), organizations=(org(),)))
+    assert (action.rule_id, action.mode) == ("R5", "auto")

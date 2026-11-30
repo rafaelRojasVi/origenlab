@@ -1134,7 +1134,7 @@ def _plan_one(e: MailEvidence, ix: _Index) -> PlannedAction | None:
                 doubt = ("remitente de correo gratuito fuera del hilo de la cotización"
                          if domain_of(_sender(e) or "") in FREE_MAIL_DOMAINS
                          else f"la cotización vigente del caso es {signal.quote_number}, no {number}"
-                         if signal.quote_number != number else None)
+                         if quote_key(signal.quote_number, matched_key[0]) != matched_key else None)
                 if doubt is not None:
                     signal = replace(signal, mode=PROPOSAL, commands=(), context={},
                                      reasons=(signal.reasons[0], doubt, "un humano decide"))
