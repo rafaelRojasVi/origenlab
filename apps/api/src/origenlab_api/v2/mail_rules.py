@@ -1123,6 +1123,23 @@ def _plan_one(e: MailEvidence, ix: _Index) -> PlannedAction | None:
         return _link_rule(e, "R1", thread_cases, "mismo hilo de Gmail que un correo ya vinculado", None)
     if exact and matched_key is not None:
         number = canonical_quote_number(matched_key)
+        if len(exact) == 1 and not next(iter(exact.values())).closed and (_po_attachment(e) or _po_subject(e)):
+            # A purchase order sent in a new email names the quote it buys: R5 reads it there as on the
+            # quote's thread (production 2026-11-24: R2 only linked one, the case sat unwon for days).
+            signal = _signal_rules(e, list(exact.values()), ix, already_linked=False,
+                                   where=f"que nombra la cotización {number}")
+            if signal is not None and signal.mode == AUTO:
+                # Off the quote's thread a free-mail sender is not vouched for, and the case's live
+                # quote must be the one the order names: otherwise a person decides.
+                doubt = ("remitente de correo gratuito fuera del hilo de la cotización"
+                         if domain_of(_sender(e) or "") in FREE_MAIL_DOMAINS
+                         else f"la cotización vigente del caso es {signal.quote_number}, no {number}"
+                         if quote_key(signal.quote_number, matched_key[0]) != matched_key else None)
+                if doubt is not None:
+                    signal = replace(signal, mode=PROPOSAL, commands=(), context={},
+                                     reasons=(signal.reasons[0], doubt, "un humano decide"))
+            if signal is not None:
+                return signal
         where = " (nombrado en el texto del correo)" if from_body else ""
         return _link_rule(e, "R2", list(exact.values()), f"el número {number}{where} ya es una cotización del caso",
                           number, keep_won=True)
@@ -1235,7 +1252,7 @@ def _link_rule(e: MailEvidence, rule_id: str, cases: list[CaseState], why: str,
 
 
 def _signal_rules(e: MailEvidence, cases: list[CaseState], ix: _Index, *,
-                  already_linked: bool) -> PlannedAction | None:
+                  already_linked: bool, where: str = "en el hilo del caso") -> PlannedAction | None:
     """R5 and R6: a won or lost signal on a thread that belongs to exactly one case.
 
     R5 needs all three: an attachment named `OC*` or «orden de compra», a sender who may speak
@@ -1265,7 +1282,7 @@ def _signal_rules(e: MailEvidence, cases: list[CaseState], ix: _Index, *,
                              case_id=c.id, case_title=c.title, organization_id=c.organization_id)
 
     if rule_id == "R5":
-        reasons = [f"orden de compra ({po_file or 'en el asunto'}) en el hilo del caso"]
+        reasons = [f"orden de compra ({po_file or 'en el asunto'}) {where}"]
         if po_file is None:
             return proposal([*reasons, "sin adjunto «OC…» u «orden de compra»"])
         if sender_problem is not None:
