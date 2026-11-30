@@ -1128,6 +1128,16 @@ def _plan_one(e: MailEvidence, ix: _Index) -> PlannedAction | None:
             # quote's thread (production 2026-11-24: R2 only linked one, the case sat unwon for days).
             signal = _signal_rules(e, list(exact.values()), ix, already_linked=False,
                                    where=f"que nombra la cotización {number}")
+            if signal is not None and signal.mode == AUTO:
+                # Off the quote's thread a free-mail sender is not vouched for, and the case's live
+                # quote must be the one the order names: otherwise a person decides.
+                doubt = ("remitente de correo gratuito fuera del hilo de la cotización"
+                         if domain_of(_sender(e) or "") in FREE_MAIL_DOMAINS
+                         else f"la cotización vigente del caso es {signal.quote_number}, no {number}"
+                         if signal.quote_number != number else None)
+                if doubt is not None:
+                    signal = replace(signal, mode=PROPOSAL, commands=(), context={},
+                                     reasons=(signal.reasons[0], doubt, "un humano decide"))
             if signal is not None:
                 return signal
         where = " (nombrado en el texto del correo)" if from_body else ""

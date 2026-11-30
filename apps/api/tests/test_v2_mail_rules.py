@@ -1409,9 +1409,9 @@ def test_a_thread_with_an_open_and_a_won_case_still_asks_a_human() -> None:
 
 def _po_in_a_new_thread(**over) -> MailEvidence:
     """A purchase order sent in a new email: its own thread, the quote named only inside the OC."""
-    return mail(direction="inbound", sender="compras@cliente.test", thread_id="t-new", subject="OC 4500999",
-                documents=(MailDocument(filename="OC 4500999.pdf", sha256=OTHER_SHA, cn_tokens=()),),
-                body_quote_tokens=("01200-26",), **over)
+    return mail(**{"direction": "inbound", "sender": "compras@cliente.test", "thread_id": "t-new",
+                   "subject": "OC 4500999", "body_quote_tokens": ("01200-26",),
+                   "documents": (MailDocument(filename="OC 4500999.pdf", sha256=OTHER_SHA, cn_tokens=()),), **over})
 
 
 def test_r5_wins_the_case_a_purchase_order_in_a_new_thread_names() -> None:
@@ -1426,3 +1426,19 @@ def test_a_purchase_order_in_a_new_thread_naming_a_won_case_only_links() -> None
     won = case(thread_ids=("t-1",), stage="won", closed=True, quotes=(quote("01200-26"),))
     action = only(Snapshot(evidence=(_po_in_a_new_thread(),), cases=(won,), organizations=(org(),)))
     assert (action.rule_id, action.mode) == ("R2", "auto")
+
+
+def test_a_purchase_order_in_a_new_thread_from_free_mail_is_a_proposal() -> None:
+    action = only(Snapshot(evidence=(_po_in_a_new_thread(sender="persona@gmail.com"),),
+                           cases=(case(thread_ids=("t-1",), quotes=(quote("01200-26"),)),), organizations=(org(),)))
+    assert (action.rule_id, action.mode, action.commands) == ("R5", "proposal", ())
+
+
+def test_a_purchase_order_naming_a_quote_that_is_not_the_live_one_is_a_proposal() -> None:
+    old = quote("01200-26", QuoteRevision(id="r-0", revision_no=1, status="sent", version=1, superseded=True))
+    live = CaseQuote(id="q-live", quote_number="01201-26",
+                     revisions=(QuoteRevision(id="r-9", revision_no=1, status="sent", version=1, superseded=False),))
+    action = only(Snapshot(evidence=(_po_in_a_new_thread(),),
+                           cases=(case(thread_ids=("t-1",), quotes=(old, live)),), organizations=(org(),)))
+    assert (action.rule_id, action.mode, action.commands) == ("R5", "proposal", ())
+    assert "01201-26, no 01200-26" in action.reasons[1]
