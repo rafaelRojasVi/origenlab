@@ -42,12 +42,12 @@ def _code() -> str:
     return f"{9876500 + next(_SERIALS)}-{uuid.uuid4().hex[:2].upper()}-LE26"
 
 
-def _summary(code: str, title: str, closes: str = "30/11/2026 15:00:00") -> dict:
+def _summary(code: str, title: str, closes: str = "30/11/2099 15:00:00") -> dict:
     return {"CodigoExterno": code, "Nombre": title, "CodigoEstado": 5, "FechaCierre": closes}
 
 
 def _detail(code: str, title: str) -> dict:
-    return {"CodigoExterno": code, "Nombre": title, "Estado": "Publicada", "FechaCierre": "2026-11-30T15:00:00",
+    return {"CodigoExterno": code, "Nombre": title, "Estado": "Publicada", "FechaCierre": "2099-11-30T15:00:00",
             "Comprador": {"NombreOrganismo": "Hospital Ejemplo Norte", "CodigoOrganismo": "70001",
                           "RegionUnidad": "Región Ejemplo"},
             "Fechas": {"FechaPublicacion": "2026-10-20T09:00:00"},
@@ -94,20 +94,20 @@ def test_every_new_tender_is_kept_and_read_matching_titles_first_with_its_match_
     assert kept["head"]["Comprador"]["NombreOrganismo"] == "Hospital Ejemplo Norte"
     assert kept["history"] == 1  # the list's row
     # Chilean time: 15:00 in Santiago (UTC-3 in November) is 18:00 UTC.
-    assert kept["closes_at"] == datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
+    assert kept["closes_at"] == datetime(2099, 11, 30, 18, 0, tzinfo=UTC)
     assert kept["published_at"] is not None
 
 
 def test_a_known_notice_keeps_its_detail_and_is_not_read_again(dsn) -> None:
     code = _code()
     _run(dsn, [_summary(code, "Centrífuga de mesa")], {code: _detail(code, "Centrífuga de mesa")}, min_list_rows=10)
-    again = _run(dsn, [_summary(code, "Centrífuga de mesa refrigerada", closes="05/12/2026 12:00:00")],
+    again = _run(dsn, [_summary(code, "Centrífuga de mesa refrigerada", closes="05/12/2099 12:00:00")],
                  min_list_rows=10)
 
     assert code not in again["asked"]
     row = _notice(dsn, code)
     assert row["title"] == "Centrífuga de mesa refrigerada"
-    assert row["closes_at"] == datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    assert row["closes_at"] == datetime(2099, 12, 5, 15, 0, tzinfo=UTC)
     assert "Comprador" in row["head"] and row["history"] == 1
 
 
