@@ -103,6 +103,13 @@ def classify(supplier_name: str) -> str | None:
 
 
 def parse_purchase_register(data: bytes) -> PurchaseFile:
+    try:
+        return _parse(data)
+    except csv.Error as exc:  # a malformed row is the file's fault, not a server error
+        raise _refuse(f"el archivo no se puede leer como CSV: {exc}") from None
+
+
+def _parse(data: bytes) -> PurchaseFile:
     reader = csv.reader(io.StringIO(_decode(data)), delimiter=";")
     header = [h.strip().lower() for h in next(reader, [])]
     if "rut cliente" in header:

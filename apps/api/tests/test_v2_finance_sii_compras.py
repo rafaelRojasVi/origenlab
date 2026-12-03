@@ -64,3 +64,10 @@ def test_refuses_the_sales_register_and_other_files() -> None:
         parse_purchase_register(b"Nro;Tipo Doc;Rut cliente;Folio\n")
     with pytest.raises(CommandRefused, match="Faltan columnas"):
         parse_purchase_register(b"Nro;Algo\n1;2\n")
+
+
+def test_a_malformed_csv_row_is_refused_as_an_invalid_file() -> None:
+    bad = ("Nro;Tipo Doc;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
+           '1;33;76543210-K;Ficticia\rSpA;5;05/10/2026;100\n').encode()
+    with pytest.raises(CommandRefused, match="CSV"):
+        parse_purchase_register(bad)
