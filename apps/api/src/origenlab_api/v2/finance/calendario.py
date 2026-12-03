@@ -28,7 +28,8 @@ DEFAULT_DELIVERY_GAP_DAYS = 30
 _INVOICES_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
 select i.id::text as invoice_id, i.folio, i.issued_on, i.client_name, b.balance, b.paid,
-       o.id::text as case_id, o.payment_terms
+       o.id::text as case_id, o.payment_terms, o.expected_delivery_on,
+       (o.closed_at at time zone 'America/Santiago')::date as won_on
   from crm.invoice i
   join invoice_balance b on b.invoice_id = i.id
   left join crm.opportunity o on o.id = i.opportunity_id
@@ -70,11 +71,16 @@ def expected_movements(
     for inv in invoices:
         balance = int(inv["balance"])
         label = f"{inv['client_name'] or 'Cliente'} · factura {inv['folio']}"
+        terms = inv.get("payment_terms") or ""
         due = inv["issued_on"] + timedelta(days=PAYMENT_GAP_DAYS)
-        advance = (inv["payment_terms"] or "").startswith("anticipo_50") and int(inv["paid"]) == 0
+        if terms == "anticipo_50_entrega" and inv.get("expected_delivery_on"):
+            due = inv["expected_delivery_on"]  # «contra entrega»: the rest is paid on delivery
+        advance = terms.startswith("anticipo_50") and int(inv["paid"]) == 0
         if advance:
             half = balance // 2
-            out.append(_move(inv["issued_on"], half, "entra", "anticipo", label, inv["case_id"], False, today))
+            # The advance is owed from the day the OC arrived (the win), not from the factura.
+            out.append(_move(inv.get("won_on") or inv["issued_on"], half, "entra", "anticipo", label,
+                             inv["case_id"], False, today))
             balance -= half
         out.append(_move(due, balance, "entra", "saldo" if advance else "factura", label, inv["case_id"], False, today))
     for w in won:

@@ -13,9 +13,9 @@ from origenlab_api.v2.finance.calendario import expected_movements
 TODAY = date(2026, 12, 4)
 
 
-def _inv(issued_on, balance, paid=0, terms=None):
+def _inv(issued_on, balance, paid=0, terms=None, delivery=None, won_on=None):
     return {"issued_on": issued_on, "balance": balance, "paid": paid, "payment_terms": terms, "folio": 101,
-            "client_name": "Cliente Ficticio", "case_id": "c1"}
+            "client_name": "Cliente Ficticio", "case_id": "c1", "expected_delivery_on": delivery, "won_on": won_on}
 
 
 def _won(terms=None, delivery=None, won_on=date(2026, 12, 1), amount=1_190_000):
@@ -104,3 +104,9 @@ def test_the_three_statements_run_and_feed_the_rule(db) -> None:
     assert [(m["date"], m["kind"], m["case_id"] == str(case_id)) for m in mine if m["direction"] == "entra"] == [
         ("2026-12-01", "anticipo", True), ("2026-12-31", "saldo", True)]
     assert any(m["direction"] == "sale" and m["amount_clp"] == 400000 for m in mine)
+
+
+def test_an_invoiced_advance_stays_on_the_win_day_and_the_rest_is_due_on_delivery() -> None:
+    moves = expected_movements(TODAY, [_inv(date(2026, 12, 4), 100, terms="anticipo_50_entrega",
+                                            delivery=date(2026, 12, 10), won_on=date(2026, 12, 1))], [], [])
+    assert _dates(moves) == [("2026-12-01", 50, "anticipo", False, True), ("2026-12-10", 50, "saldo", False, False)]
