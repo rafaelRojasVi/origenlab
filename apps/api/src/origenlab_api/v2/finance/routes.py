@@ -130,6 +130,12 @@ def finance_settings(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     return repo.settings()
 
 
+@finance_read_router.get("/calendario")
+def finance_calendario(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """Dated expected movements (entra / sale) for the next 120 days plus anything overdue."""
+    return repo.calendario()
+
+
 # ── commands ──────────────────────────────────────────────────────────────────
 
 @finance_command_router.post("/upsert-expense")

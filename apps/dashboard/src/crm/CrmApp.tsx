@@ -29,6 +29,7 @@ const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then(
 // Finanzas v3
 const FinanzasResumenPage = lazyPage(() => import("./finanzas/FinanzasResumenPage").then((m) => m.FinanzasResumenPage));
 const FinanzasCobrarPage = lazyPage(() => import("./finanzas/FinanzasCobrarPage").then((m) => m.FinanzasCobrarPage));
+const FinanzasCalendarioPage = lazyPage(() => import("./finanzas/FinanzasCalendarioPage").then((m) => m.FinanzasCalendarioPage));
 const FinanzasPagarPage = lazyPage(() => import("./finanzas/FinanzasPagarPage").then((m) => m.FinanzasPagarPage));
 const MarketingPage = lazyPage(() => import("./pages/MarketingPage").then((m) => m.MarketingPage));
 const HistoryPage = lazyPage(() => import("./pages/HistoryPage").then((m) => m.HistoryPage));
@@ -167,6 +168,8 @@ function Section({
       return <FinanzasCobrarPage navigate={navigate} />;
     case "fin-pagar":
       return <FinanzasPagarPage navigate={navigate} />;
+    case "fin-calendario":
+      return <FinanzasCalendarioPage navigate={navigate} />;
     case "marketing":
       return <MarketingPage />;
     case "historial":

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { NoteList } from "../authoring/NoteList";
 import { OriginSelect } from "../authoring/OriginSelect";
+import { PaymentTermsSelect } from "../authoring/PaymentTermsSelect";
 import { useIsAdmin, useMayAuthorCrm } from "../authoring/authoring";
 import { isReopenable, mayCarryAQuote, useMayRunCaseCommands, winnableRevisions } from "../caseCommands";
 import { quoteProduct, systemNotes } from "../caseDisplay";
@@ -350,6 +351,7 @@ function CaseDrawerBody({
         {/* What the conversation says so far, first: the case memory (owner, 2026-10-15). */}
         <CaseMemory opportunityId={card.opportunity_id} />
         <OriginSelect card={card} onChanged={onChanged} />
+        {card.stage === "won" || card.stage === "negotiating" ? <PaymentTermsSelect card={card} onChanged={onChanged} /> : null}
         <CompleteFromMail card={card} onChanged={onChanged} />
         <CaseDocumentsBlock card={card} onChanged={onChanged} />
         <CaseTimeline key={`${card.opportunity_id}:${card.version ?? ""}`} opportunityId={card.opportunity_id} />

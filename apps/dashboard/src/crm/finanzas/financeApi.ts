@@ -178,6 +178,27 @@ export interface ResumenData {
   pedidos_estimados: PedidoEstimado[];
 }
 
+/** One dated expected movement of `GET /v2/workspace/finance/calendario` (CLP with IVA). */
+export interface CalendarMovement {
+  date: string;
+  amount_clp: number;
+  direction: "entra" | "sale";
+  kind: "factura" | "anticipo" | "saldo" | "pedido_proveedor";
+  label: string;
+  case_id: string | null;
+  estimated: boolean;
+  overdue: boolean;
+}
+
+export interface CalendarioData {
+  today: string;
+  horizon_days: number;
+  movements: CalendarMovement[];
+}
+
+export const fetchFinanceCalendario = () =>
+  fetchJsonGet<CalendarioData>(operatorApiUrl("/v2/workspace/finance/calendario"));
+
 export const fetchFinanceResumen = () =>
   fetchJsonGet<ResumenData>(operatorApiUrl("/v2/workspace/finance/resumen"));
 

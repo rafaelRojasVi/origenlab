@@ -1520,3 +1520,5 @@ case; the task stays open until the first `set-case-pause` on that case retires 
 `20261113100000_slice8_opportunity_pause.sql` and `20261113110000_slice8_opportunity_pause_event.sql`;
 pgTAP `113_opportunity_pause.sql`.
 
+**Payment terms (2026-12-04).** `crm.opportunity.payment_terms` (`factura_30`, `anticipo_50_factura_30` or `anticipo_50_entrega`; null = `factura_30`) and `expected_delivery_on` say when the client pays (50 % at the OC, the rest 30 days after the factura or on delivery); written only by `set-case-payment-terms` (`opportunity.payment_terms_set`) and read by Finanzas › Calendario (`GET /v2/workspace/finance/calendario`), migration `20261204100000_slice9_case_payment_terms.sql`.
+

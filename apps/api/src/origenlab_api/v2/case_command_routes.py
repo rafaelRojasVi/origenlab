@@ -12,6 +12,7 @@
 | `POST /v2/commands/resolve-current-revision` | of this quote's current revisions, this one is the current one |
 | `POST /v2/commands/record-case-quotation` | this quote was already sent on this case, by this Gmail message |
 | `POST /v2/commands/set-case-follow-up` | The case's encargado (an operator or none) and next channel (`llamada`, `correo`, `whatsapp` or none) |
+| `POST /v2/commands/set-case-payment-terms` | the case's payment terms and estimated delivery day (finance calendar) |
 | `POST /v2/commands/set-case-pause` | «En pausa hasta…» (a day and a reason) or its end (both null); cancels the case's legacy «Retomar» task |
 | `POST /v2/commands/set-case-origin` | the channel this case came from, set or corrected (null clears it) |
 
@@ -63,6 +64,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_ORGANIZATION_ROLE,
     SET_CASE_ORIGIN,
     SET_CASE_FOLLOW_UP,
+    SET_CASE_PAYMENT_TERMS,
     SET_CASE_PAUSE,
     UNDO_CASE_WIN,
     AddCaseOrganizationBody,
@@ -79,6 +81,7 @@ from origenlab_api.v2.case_commands import (
     SetCaseOrganizationRoleBody,
     SetCaseOriginBody,
     SetCaseFollowUpBody,
+    SetCasePaymentTermsBody,
     SetCasePauseBody,
     UndoCaseWinBody,
     validated_case,
@@ -420,6 +423,27 @@ def set_case_pause(
     """
     return _run(
         command_name=SET_CASE_PAUSE,
+        body=body,
+        repo=repo,
+        operator=operator,
+        idempotency_key=idempotency_key,
+    )
+
+
+@case_command_router.post("/set-case-payment-terms")
+def set_case_payment_terms(
+    body: SetCasePaymentTermsBody,
+    operator: Deciding,
+    repo: V2CaseCommandRepository = Depends(get_case_command_repository),
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Set the case's `payment_terms` and `expected_delivery_on` together. The case version shown must be
+    current (409 `case_version_conflict`); the case must exist (404) and be open or won (409
+    `case_is_closed`); the values must change (409 `case_payment_terms_unchanged`). Writes one
+    `opportunity.payment_terms_set` event.
+    """
+    return _run(
+        command_name=SET_CASE_PAYMENT_TERMS,
         body=body,
         repo=repo,
         operator=operator,

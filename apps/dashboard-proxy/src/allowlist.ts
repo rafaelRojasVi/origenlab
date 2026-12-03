@@ -107,6 +107,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/expenses$/,
   /^\/v2\/workspace\/finance\/supplier-orders$/,
   /^\/v2\/workspace\/finance\/settings$/,
+  // «Calendario»: dated expected cobros and pagos (2026-12-04), read-only.
+  /^\/v2\/workspace\/finance\/calendario$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).
   // Three exact paths: person detail, organization authoring detail, and merge preview (with
   // query string). Named individually — not `/v2/workspace/.+` — so nothing else becomes
@@ -420,6 +422,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/set-case-follow-up$/,
   // «Deshacer ganada» (2026-12-03): an admin takes a person's win back; the role is checked upstream.
   /^\/v2\/commands\/undo-case-win$/,
+  // «Condición de pago» of a case and its estimated delivery day (2026-12-04): the finance calendar's inputs.
+  /^\/v2\/commands\/set-case-payment-terms$/,
   // «Finanzas» commands (`apps/api` v2/finance/routes.py): expenses, supplier orders, monthly target,
   // and partner rule. `upsert-expense` and `upsert-supplier-order` insert or update; `set-monthly-target`
   // upserts one row per calendar month; `set-partner-rule` appends a new rule (admin-only upstream).

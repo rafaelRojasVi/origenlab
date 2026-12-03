@@ -17,6 +17,7 @@ export type CrmSection =
   | "fin-resumen"
   | "fin-cobrar"
   | "fin-pagar"
+  | "fin-calendario"
   // ── Finanzas legacy (kept for hash compat; CrmApp redirects to v3) ───────
   | "pagos"
   | "fin-mes"
@@ -56,6 +57,7 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "fin-resumen", label: "Resumen" },
   { id: "fin-cobrar", label: "Cobrar" },
   { id: "fin-pagar", label: "Pagar" },
+  { id: "fin-calendario", label: "Calendario" },
   // Legacy finanzas (hidden from nav, kept for hash compat)
   { id: "fin-mes", label: "Mes" },
   { id: "pagos", label: "Por cobrar" },
@@ -95,6 +97,7 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   "fin-resumen": "finanzas/resumen",
   "fin-cobrar": "finanzas/cobrar",
   "fin-pagar": "finanzas/pagar",
+  "fin-calendario": "finanzas/calendario",
   // Finanzas legacy (old hashes still parseable)
   "fin-mes": "finanzas/mes",
   pagos: "finanzas/por-cobrar",

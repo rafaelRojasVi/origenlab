@@ -19,6 +19,7 @@ describe("section paths", () => {
       "fin-resumen": "finanzas/resumen",
       "fin-cobrar": "finanzas/cobrar",
       "fin-pagar": "finanzas/pagar",
+      "fin-calendario": "finanzas/calendario",
       "fin-mes": "finanzas/mes",
       pagos: "finanzas/por-cobrar",
       "fin-por-pagar": "finanzas/por-pagar",

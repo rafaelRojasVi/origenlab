@@ -270,6 +270,7 @@ _OVERVIEW_COUNTS_SQL: str = "select " + ",\n       ".join(
 _SQL_PIPELINE_OPPS = f"""
     select op.id::text as opportunity_id, op.title, op.stage, op.version, op.origin,
            op.paused_until::text as paused_until, op.pause_reason,
+           op.payment_terms, op.expected_delivery_on::text as expected_delivery_on,
            op.organization_id::text as organization_id, o.name as organization_name,
            o.confirmation as organization_confirmation, o.version as organization_version,
            op.created_at::text, op.updated_at::text, op.closed_at::text, op.close_reason,
@@ -1500,6 +1501,9 @@ def compose_pipeline(
                 # or neither. The Tablero's «En pausa», Hoy's «Vuelve de pausa» and «Mover a…» read them.
                 "paused_until": opp.get("paused_until"),
                 "pause_reason": opp.get("pause_reason"),
+                # «Condición de pago» and the estimated delivery day (2026-12-04): the finance calendar's inputs.
+                "payment_terms": opp.get("payment_terms"),
+                "expected_delivery_on": opp.get("expected_delivery_on"),
                 "organization": organization,
                 # Confirmation of this institution's ROLE on this case, not its
                 # general CRM organization-record confirmation.

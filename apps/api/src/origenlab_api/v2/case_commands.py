@@ -90,11 +90,14 @@ SET_CASE_PAUSE = "set_case_pause"
 UNDO_CASE_WIN = "undo_case_win"
 #: «Ventas › Seguimiento»: who follows a case with a delivered quote up, and by which channel (`case_follow_up.py`).
 SET_CASE_FOLLOW_UP = "set_case_follow_up"
+#: «Condición de pago» + «Entrega estimada» of a case, the finance calendar's inputs (`case_payment_terms.py`).
+SET_CASE_PAYMENT_TERMS = "set_case_payment_terms"
 
 CASE_COMMAND_NAMES: tuple[str, ...] = (
     OPEN_COMMERCIAL_CASE,
     SET_CASE_PAUSE,
     SET_CASE_FOLLOW_UP,
+    SET_CASE_PAYMENT_TERMS,
     LINK_CASE_EVIDENCE,
     ADD_CASE_ORGANIZATION,
     SET_CASE_ORGANIZATION_ROLE,
@@ -609,6 +612,24 @@ class SetCasePauseBody(_CaseBody):
 
 FollowUpChannel = Literal["llamada", "correo", "whatsapp"]
 
+#: `crm.opportunity.payment_terms`, as `opportunity_payment_terms_check` spells it; null = `factura_30`.
+PaymentTerms = Literal["factura_30", "anticipo_50_factura_30", "anticipo_50_entrega"]
+
+
+class SetCasePaymentTermsBody(_CaseBody):
+    """Set a case's payment terms and estimated delivery day — `crm.opportunity.payment_terms` and
+    `expected_delivery_on`, the inputs of the finance calendar.
+
+    The client sends both, and both are set; `expected_delivery_on` null is «unknown». Neither has a
+    default, so a request that leaves one out is a 422. Allowed on an open case and on a won one
+    (that is where the cobros are asked); a lost or abandoned case has none. Setting what the case
+    already has is refused (`case_payment_terms_unchanged`).
+    """
+
+    note: Annotated[str, Field(min_length=1, max_length=2000)] = "Condición de pago del caso"
+    payment_terms: PaymentTerms
+    expected_delivery_on: date | None
+
 
 class UndoCaseWinBody(_CaseBody):
     """Take a won case back to the stage its win came from. Admin only; `note` is the reason.
@@ -650,6 +671,7 @@ CASE_BODY_BY_COMMAND: dict[str, type[DecisionBody]] = {
     SET_CASE_ORIGIN: SetCaseOriginBody,
     SET_CASE_PAUSE: SetCasePauseBody,
     SET_CASE_FOLLOW_UP: SetCaseFollowUpBody,
+    SET_CASE_PAYMENT_TERMS: SetCasePaymentTermsBody,
     UNDO_CASE_WIN: UndoCaseWinBody,
 }
 
@@ -773,6 +795,9 @@ def validated_case(command_name: str, body: DecisionBody) -> dict[str, Any]:
         fields["operator_id"] = (
             as_uuid(body.follow_up_operator_id, "follow_up_operator_id") if body.follow_up_operator_id else None)
         fields["channel"] = body.channel
+    elif isinstance(body, SetCasePaymentTermsBody):
+        fields["payment_terms"] = body.payment_terms
+        fields["expected_delivery_on"] = body.expected_delivery_on
     elif isinstance(body, SetCasePauseBody):
         fields["paused_until"] = body.paused_until
         fields["pause_reason"] = body.reason.strip() if body.reason else None

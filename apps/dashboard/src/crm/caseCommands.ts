@@ -43,6 +43,7 @@ export const CASE_COMMAND_PATHS = {
   setCasePause: "/v2/commands/set-case-pause",
   setCaseFollowUp: "/v2/commands/set-case-follow-up",
   undoCaseWin: "/v2/commands/undo-case-win",
+  setCasePaymentTerms: "/v2/commands/set-case-payment-terms",
 } as const;
 
 /** `case_commands.py` STAGE_TRANSITIONS (WORKFLOWS.md §1.1). The API refuses any other move. */
@@ -183,6 +184,7 @@ export function applyCaseReceipt(
     const closing = TERMINAL_RECEIPT_STAGES.has(stage) && !TERMINAL_RECEIPT_STAGES.has(card.stage);
     // A corrected origin shows at once; `null` is a cleared one, so presence decides, not truthiness.
     const originSet = receipt.command === "set_case_origin" && "origin" in receipt;
+    const termsSet = receipt.command === "set_case_payment_terms" && "payment_terms" in receipt;
     const followUpSet = receipt.command === "set_case_follow_up" && "operator_id" in receipt;
     return {
       ...card,
@@ -191,6 +193,12 @@ export function applyCaseReceipt(
       updated_at: now.toISOString(),
       closed_at: closing ? now.toISOString() : card.closed_at,
       ...(originSet ? { origin: (receipt.origin as string | null) ?? null } : {}),
+      ...(termsSet
+        ? {
+            payment_terms: (receipt.payment_terms as string | null) ?? null,
+            expected_delivery_on: (receipt.expected_delivery_on as string | null) ?? null,
+          }
+        : {}),
       ...(followUpSet
         ? {
             follow_up: {
@@ -317,6 +325,17 @@ export interface SetCaseOriginBody {
 
 export const setCaseOrigin = (body: SetCaseOriginBody, idempotencyKey: string = newCaseCommandKey()) =>
   postCaseCommand(CASE_COMMAND_PATHS.setCaseOrigin, body, idempotencyKey);
+
+/** «Condición de pago» + «Entrega estimada»: both are sent; `expected_delivery_on: null` is «sin fecha». */
+export interface SetCasePaymentTermsBody {
+  opportunity_id: string;
+  opportunity_version: number;
+  payment_terms: string;
+  expected_delivery_on: string | null;
+}
+
+export const setCasePaymentTerms = (body: SetCasePaymentTermsBody, idempotencyKey: string = newCaseCommandKey()) =>
+  postCaseCommand(CASE_COMMAND_PATHS.setCasePaymentTerms, body, idempotencyKey);
 
 export interface RecordCaseWonBody {
   opportunity_id: string;

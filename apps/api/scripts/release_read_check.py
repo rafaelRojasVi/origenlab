@@ -75,6 +75,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/expenses$",
         r"^\/v2\/workspace\/finance\/supplier-orders$",
         r"^\/v2\/workspace\/finance\/settings$",
+        r"^\/v2\/workspace\/finance\/calendario$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
         r"^\/v2\/workspace\/pipeline\/drafts$",
         # «Pendientes» and «Pagos»
@@ -289,6 +290,10 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     (
         "GET /v2/workspace/finance/resumen",
         lambda c, d: FinanceReadRepository(c, d).resumen(),
+    ),
+    (
+        "GET /v2/workspace/finance/calendario",
+        lambda c, d: FinanceReadRepository(c, d).calendario(),
     ),
     (
         "GET /v2/workspace/finance/mes",
