@@ -44,7 +44,7 @@ change · durable evidence · failure behaviour**. Three rules apply everywhere:
 | `quoting` | `negotiating`, `qualified`, `abandoned`, `lost` |
 | `negotiating` | `won`, `lost`, `quoting`, `abandoned` |
 | `lost`, `abandoned` | `lead`, `qualifying`, `qualified`, `quoting`, `negotiating` — reopening |
-| `won` | nothing — terminal |
+| `won` | nothing — terminal (an admin may undo a person's win, below) |
 
 `won ⇔ (won_quote_id, won_revision_no)` set. `won`/`lost`/`abandoned` ⇔
 `closed_at` set. Only the API role may update `stage`.
@@ -61,6 +61,12 @@ never reopened: its email opens a new one. Until this date reopening meant a
 new case referencing the old one (`crm.opportunity.reopened_from_opportunity_id`,
 kept, no longer written); in practice it lost the quotes and made a wrong close
 expensive to undo, so the rule was simplified.
+
+**Undoing a win (2026-12-03).** An admin may take a `won` case back to the stage its win came from
+(`undo_case_win`, «Deshacer ganada»), with a reason, whoever recorded the win, unless a factura exists
+(`crm.invoice` row on the case, 409 `case_has_invoice`). One declared exception in the stage guard
+(`origenlab.case_win_undo`, `20261203100000_slice9_undo_case_win.sql`); recorded as
+`opportunity.stage_corrected` with `undo_win`; the won pair and the close facts are cleared.
 
 **This table is a trigger as of 2026-09-22**
 (`crm.opportunity_stage_guard`, `20260922200000_slice3_commercial_case_commands.sql`),
@@ -383,6 +389,7 @@ opens «+ Nueva» for the same address, preventing duplicate cases.
 | 7 | operator · `record_case_won` | the case is at `negotiating`; the named revision (`quote_id` + `revision_no`) is on this case, `sent` and not superseded | `stage = won`, `won_quote_id`, `won_revision_no`, `closed_at`, `version + 1` | `opportunity.staged` + `opportunity.closed` | `case_not_negotiating`, `quote_revision_not_on_case` (404), `quote_revision_not_current`, `case_version_conflict`, `case_is_closed` |
 | 8 | operator · `resolve_current_revision` | the case is open; the quote is on it; the named revision is `sent` and not superseded; the quote has another current revision, each `sent`/`approved` and (if V2-authored) numbered below the chosen one | every other current revision of the quote gains `superseded_by_revision_no` = the chosen one and `superseded_at`; nothing is voided; case `version + 1` | `quote_revision.superseded` per revision | `quote_not_on_case` / `quote_revision_not_on_case` (404), `quote_revision_not_current`, `nothing_to_resolve`, `revision_cannot_be_superseded`, `case_version_conflict`, `case_is_closed` |
 | 9 | operator · `record_case_quotation` | the case is open, at `quoting`/`negotiating`, with a requesting institution; the Gmail message is linked to the case, carries the document and records `sent_at`; the number is not a quote on another case; with `supersedes_revision_no`, that revision of the same number is on this case | through the shared writer (`case_quotation.py`): the `printed_historical` `crm.quote` if new, one `sent` `historical_import` revision; the replaced revision superseded; case `version + 1` | `quote.created`, `quote_revision.historical_recorded` (+ `quote_revision.superseded`) | `message_not_on_case` (404), `not_a_gmail_message`, `source_record_does_not_carry_document`, `message_has_no_sent_at`, `number_on_other_opportunity`, `number_is_a_minted_quote`, `document_already_recorded`, `case_not_quoting`, `case_version_conflict` |
+| 10 | admin · `undo_case_win` | the case is `won` and has no `crm.invoice`; reason required | stage back to the win's `from_stage`; `closed_at`, `won_quote_id`, `won_revision_no` cleared | `opportunity.stage_corrected` (`undo_win`) | 409 `case_not_won`, 409 `case_has_invoice`, 403 for a non-admin |
 
 Every command carries the case it is about, the `version` of it the operator
 was shown, a non-blank reason and an `Idempotency-Key`; the operator comes from

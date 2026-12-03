@@ -76,6 +76,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_ORGANIZATION_ROLE,
     SET_CASE_ORIGIN,
     SET_CASE_FOLLOW_UP,
+    UNDO_CASE_WIN,
     SET_CASE_PAUSE,
     STAGES_REQUIRING_A_REQUESTING_INSTITUTION,
     SUPPLIER_RELATIONSHIP_ROLES,
@@ -89,6 +90,7 @@ from origenlab_api.v2.case_quotation import record_case_quotation
 from origenlab_api.v2.case_sent_quote import complete_case_from_sent_quote
 from origenlab_api.v2.forwarded_requests import create_request_from_forward, dismiss_forwarded_request
 from origenlab_api.v2.case_follow_up import set_case_follow_up
+from origenlab_api.v2.case_win_undo import undo_case_win
 from origenlab_api.v2.case_pause import retire_on_close, set_case_pause
 from origenlab_api.v2.case_won import record_case_won
 from origenlab_api.v2.command_core import CommandTransaction
@@ -1495,6 +1497,7 @@ class V2CaseCommandRepository(CommandTransaction):
         SET_CASE_FOLLOW_UP: set_case_follow_up,
         # The one writer of a win, shared with the email → cases rules (`case_won.py`).
         RECORD_CASE_WON: record_case_won,
+        UNDO_CASE_WIN: undo_case_win,
         # The quote acts, each in the module that owns the quote SQL (`current_revision.py`,
         # `case_quotation.py`), as `record_case_won` is: no quote SQL lives in this module.
         RESOLVE_CURRENT_REVISION: resolve_current_revision,

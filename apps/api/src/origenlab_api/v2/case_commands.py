@@ -86,6 +86,8 @@ DISMISS_FORWARDED_REQUEST = "dismiss_forwarded_request"
 #: An operator sets or corrects the channel a case came from (`case_origin.py`); null clears it.
 SET_CASE_ORIGIN = "set_case_origin"
 SET_CASE_PAUSE = "set_case_pause"
+#: «Deshacer ganada»: an admin takes a person's win back to the stage it came from (`case_win_undo.py`).
+UNDO_CASE_WIN = "undo_case_win"
 #: «Ventas › Seguimiento»: who follows a case with a delivered quote up, and by which channel (`case_follow_up.py`).
 SET_CASE_FOLLOW_UP = "set_case_follow_up"
 
@@ -105,6 +107,7 @@ CASE_COMMAND_NAMES: tuple[str, ...] = (
     CREATE_REQUEST_FROM_FORWARD,
     DISMISS_FORWARDED_REQUEST,
     SET_CASE_ORIGIN,
+    UNDO_CASE_WIN,
 )
 
 #: The one stage a case is won from (`STAGE_TRANSITIONS`: only `negotiating` leads to `won`).
@@ -607,6 +610,13 @@ class SetCasePauseBody(_CaseBody):
 FollowUpChannel = Literal["llamada", "correo", "whatsapp"]
 
 
+class UndoCaseWinBody(_CaseBody):
+    """Take a won case back to the stage its win came from. Admin only; `note` is the reason.
+
+    Refused when the case is not won (409) or has an invoice (409 `case_has_invoice`).
+    """
+
+
 class SetCaseFollowUpBody(_CaseBody):
     """Set who follows a case up and by which channel — `crm.opportunity.follow_up_operator_id` and
     `follow_up_channel` («Ventas › Seguimiento»).
@@ -640,6 +650,7 @@ CASE_BODY_BY_COMMAND: dict[str, type[DecisionBody]] = {
     SET_CASE_ORIGIN: SetCaseOriginBody,
     SET_CASE_PAUSE: SetCasePauseBody,
     SET_CASE_FOLLOW_UP: SetCaseFollowUpBody,
+    UNDO_CASE_WIN: UndoCaseWinBody,
 }
 
 

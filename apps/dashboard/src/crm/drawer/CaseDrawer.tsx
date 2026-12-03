@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { NoteList } from "../authoring/NoteList";
 import { OriginSelect } from "../authoring/OriginSelect";
-import { useMayAuthorCrm } from "../authoring/authoring";
+import { useIsAdmin, useMayAuthorCrm } from "../authoring/authoring";
 import { isReopenable, mayCarryAQuote, useMayRunCaseCommands, winnableRevisions } from "../caseCommands";
 import { quoteProduct, systemNotes } from "../caseDisplay";
 import { fetchProfiles, type ProfileCard } from "../../api/authClient";
@@ -35,6 +35,7 @@ import { useResource } from "../useResource";
 import { CaseTimeline } from "./CaseTimeline";
 import { PersonPhones } from "./PersonPhones";
 import { RevisionHistory } from "./RevisionHistory";
+import { UndoWinForm } from "./UndoWinForm";
 import { QueueIcon, type IconName } from "../pages/HoyQueueParts";
 
 export type DrawerTab = "resumen" | "cotizacion" | "contacto" | "notas" | "correos";
@@ -144,6 +145,8 @@ function CaseDrawerBody({
   embedded?: boolean;
 }) {
   const mayAuthor = useMayAuthorCrm();
+  const isAdmin = useIsAdmin();
+  const [undoOpen, setUndoOpen] = useState(false);
   const mayQuote = useMayRunCaseCommands();
   const mayOpenCotizador = useMayOpenCotizador();
   // Hoy's pane names the encargado and next channel; the drawer does not (Seguimiento does).
@@ -289,6 +292,7 @@ function CaseDrawerBody({
     { label: "Buscar la OC en otro hilo", go: () => ask("po"), show: card.stage === "negotiating" && card.quotes.length > 0 },
     { label: "No es una solicitud", go: () => ask("notrequest"), show: lifted.lost && card.quotes.length === 0 },
     { label: "Asignar institución", go: () => ask("institution"), show: !card.organization && !card.closed_at },
+    { label: "Deshacer ganada", go: () => setUndoOpen(true), show: isAdmin && card.stage === "won" && typeof card.version === "number" },
   ];
 
   // One layout for Hoy's pane and the drawer: the decisions as labelled icons over the tabs.
@@ -323,6 +327,7 @@ function CaseDrawerBody({
           ))}
         </ul>
       ) : null}
+      {undoOpen && card.stage === "won" ? <UndoWinForm card={card} onCancel={() => setUndoOpen(false)} onDone={() => { setUndoOpen(false); onChanged(); }} onRefresh={onChanged} /> : null}
       <div className="sticky top-0 z-10 bg-canvas-raised pb-1"><Tabs base={base} tab={tab} onChange={setTab} /></div>
       <div className="space-y-4">{children}</div>
     </div>
