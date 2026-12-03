@@ -327,7 +327,7 @@ function CaseDrawerBody({
           ))}
         </ul>
       ) : null}
-      {undoOpen && card.stage === "won" ? <UndoWinForm card={card} onCancel={() => setUndoOpen(false)} onDone={() => { setUndoOpen(false); onChanged(); }} /> : null}
+      {undoOpen && card.stage === "won" ? <UndoWinForm card={card} onCancel={() => setUndoOpen(false)} onDone={() => { setUndoOpen(false); onChanged(); }} onRefresh={onChanged} /> : null}
       <div className="sticky top-0 z-10 bg-canvas-raised pb-1"><Tabs base={base} tab={tab} onChange={setTab} /></div>
       <div className="space-y-4">{children}</div>
     </div>

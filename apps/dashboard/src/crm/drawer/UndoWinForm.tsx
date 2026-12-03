@@ -4,7 +4,7 @@ import { caseRefusalText, keyAfterFailure, newCaseCommandKey, undoCaseWin } from
 import type { OpportunityCardData } from "../crmTypes";
 import { Button, FormField, TextInput, toast } from "../ui";
 
-export function UndoWinForm({ card, onCancel, onDone }: { card: OpportunityCardData; onCancel: () => void; onDone: () => void }) {
+export function UndoWinForm({ card, onCancel, onDone, onRefresh }: { card: OpportunityCardData; onCancel: () => void; onDone: () => void; onRefresh: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,6 +22,7 @@ export function UndoWinForm({ card, onCancel, onDone }: { card: OpportunityCardD
     } catch (err) {
       key.current = keyAfterFailure(err, key.current);
       setError(caseRefusalText(err));
+      onRefresh(); // a stale version must not be sent again; the reason stays typed
     } finally {
       setBusy(false);
     }
@@ -31,7 +32,7 @@ export function UndoWinForm({ card, onCancel, onDone }: { card: OpportunityCardD
     <form onSubmit={(e) => void submit(e)} className="flex items-end gap-2 rounded-lg border border-line p-2" aria-label="Deshacer ganada">
       <div className="flex-1">
         <FormField label="Por qué se deshace" htmlFor="undo-win-reason" required>
-          <TextInput id="undo-win-reason" value={reason} onChange={setReason} maxLength={500} />
+          <TextInput id="undo-win-reason" value={reason} onChange={(v) => { setReason(v); setError(null); }} maxLength={500} />
         </FormField>
         {error ? <p role="alert" className="mt-1 text-xs text-bad">{error}</p> : null}
       </div>
