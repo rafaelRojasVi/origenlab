@@ -398,6 +398,9 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     # 20261118100000_slice8_opportunity_follow_up.sql — the Seguimiento encargado, covered by the
     # partial index opportunity_follow_up_operator_idx (WHERE ... IS NOT NULL).
     "crm.opportunity.opportunity_follow_up_operator_id_fkey",
+    # 20261203200000_slice9_expense_removal.sql — who removed a Gastos expense, covered by the
+    # partial index expense_removed_by_idx (WHERE ... IS NOT NULL).
+    "crm.expense.expense_removed_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
