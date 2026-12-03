@@ -12,7 +12,7 @@ clock, no network: the same snapshot always plans the same actions, in evidence-
 | R2 | a quote number — from a PDF name, or from the subject (CN token or number with year) when no PDF names one and the thread is new, or else from the sender's own text (`quote_refs:v1`) — equals a quote on exactly one open **or won** case (same year + correlative) | auto: link (a won case keeps its later mail — payment, order, delivery — without reopening) |
 | R3 | outbound, a NEW CN number in a PDF, recipient domain = one known institution | auto: case + quote |
 | R4 | as R3, recipient domain unknown and neither free-mail, supplier nor ours | auto: institution «por confirmar» + case + quote |
-| R5 | inbound purchase order on a thread linked to one case (with one live quote revision) | auto: link + won |
+| R5 | inbound purchase order on a thread linked to one case, a new email naming its quote, or a new email naming none that R12's matcher places (with one live quote revision) | auto: link + won |
 | R6 | inbound «otro proveedor» on a thread linked to one open case | auto: link + lost |
 | R7 | inbound quote request (quote words in the subject, or the AI reading's intent `quote_request`), no linked thread, not a reply; never when the AI reads a supplier's offer | numbered quotation references require review; otherwise open lead |
 | R8 | everything else (supplier, a reply to our own supplier RFQ, campaign thread, Labdelivery, nothing matched) | none |
@@ -1208,6 +1208,15 @@ def _context_rule(e: MailEvidence, ix: _Index) -> PlannedAction | None:
     c = ix.cases[case_id]
     if c.closed and c.stage != "won":
         return None  # a lost or abandoned case: a client writing again stays visible
+    if not c.closed and (_po_attachment(e) or _po_subject(e)):
+        # A purchase order in a new email that names no quote (production 2026-12-02: R12 only
+        # linked it, the case sat unwon): R5 reads it on the case the matcher is sure of.
+        signal = _signal_rules(e, [c], ix, already_linked=False, where="en un correo que se reconoce como del caso")
+        if signal is not None and signal.mode == AUTO and domain_of(_sender(e) or "") in FREE_MAIL_DOMAINS:
+            signal = replace(signal, mode=PROPOSAL, commands=(), context={}, reasons=(
+                signal.reasons[0], "remitente de correo gratuito fuera del hilo de la cotización", "un humano decide"))
+        if signal is not None:
+            return signal
     note = _note("R12", reasons)
     if c.closed:
         reasons.append("el caso está ganado: se archiva el correo sin reabrirlo")
