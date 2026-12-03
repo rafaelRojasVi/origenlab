@@ -64,6 +64,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_ORIGIN,
     SET_CASE_FOLLOW_UP,
     SET_CASE_PAUSE,
+    UNDO_CASE_WIN,
     AddCaseOrganizationBody,
     AdvanceCaseStageBody,
     CompleteCaseFromSentQuoteBody,
@@ -79,6 +80,7 @@ from origenlab_api.v2.case_commands import (
     SetCaseOriginBody,
     SetCaseFollowUpBody,
     SetCasePauseBody,
+    UndoCaseWinBody,
     validated_case,
 )
 from origenlab_api.v2.command_routes import Deciding, IdempotencyKey, _detail
@@ -301,6 +303,26 @@ def record_case_won(
     """
     return _run(
         command_name=RECORD_CASE_WON,
+        body=body,
+        repo=repo,
+        operator=operator,
+        idempotency_key=idempotency_key,
+    )
+
+
+@case_command_router.post("/undo-case-win")
+def undo_case_win(
+    body: UndoCaseWinBody,
+    operator: Deciding,
+    repo: V2CaseCommandRepository = Depends(get_case_command_repository),
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Admin only: take a won case back to the stage its win came from, with a reason.
+
+    Refused (409) when the case is not won or has an invoice. The role is checked in the handler.
+    """
+    return _run(
+        command_name=UNDO_CASE_WIN,
         body=body,
         repo=repo,
         operator=operator,

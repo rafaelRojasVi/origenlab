@@ -99,6 +99,8 @@ describe("dashboard read-only policy", () => {
     "/v2/commands/set-case-origin",
     "/v2/commands/set-case-pause",
     "/v2/commands/set-case-follow-up",
+    // «Deshacer ganada» (2026-12-03): an admin takes a person's win back.
+    "/v2/commands/undo-case-win",
   ];
   const CASE_DOCUMENTS_FILE = "../crm/caseDocuments.ts";
   const CASE_DOCUMENT_PATHS = [

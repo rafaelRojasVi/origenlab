@@ -42,6 +42,7 @@ export const CASE_COMMAND_PATHS = {
   setCaseOrigin: "/v2/commands/set-case-origin",
   setCasePause: "/v2/commands/set-case-pause",
   setCaseFollowUp: "/v2/commands/set-case-follow-up",
+  undoCaseWin: "/v2/commands/undo-case-win",
 } as const;
 
 /** `case_commands.py` STAGE_TRANSITIONS (WORKFLOWS.md §1.1). The API refuses any other move. */
@@ -541,6 +542,12 @@ export interface SetCaseFollowUpBody {
 export const setCaseFollowUp = (body: SetCaseFollowUpBody, idempotencyKey: string = newCaseCommandKey()) =>
   postCaseCommand(CASE_COMMAND_PATHS.setCaseFollowUp, body, idempotencyKey);
 
+/** «Deshacer ganada» (admin): the case goes back to the stage its win came from. */
+export const undoCaseWin = (
+  body: { opportunity_id: string; opportunity_version: number; note: string },
+  idempotencyKey: string = newCaseCommandKey(),
+) => postCaseCommand(CASE_COMMAND_PATHS.undoCaseWin, body, idempotencyKey);
+
 /** «En pausa hasta <día>» for a reason: one command, one receipt. */
 export async function pauseCase(
   card: { opportunity_id: string; version: number },
@@ -618,6 +625,8 @@ export async function markCaseWon(
 /* ── refusals, in Spanish ─────────────────────────────────────────────────── */
 
 const REFUSAL_ES: Record<string, string> = {
+  case_has_invoice: "Este caso ya tiene factura: no se deshace la ganada.",
+  case_not_won: "El caso ya no está ganado. Recarga el caso.",
   changed_since: "Alguien cambió este contacto después; revisa la ficha antes de quitarlo.",
   case_version_conflict: "Otra persona cambió este caso mientras lo veías. Se recargó: revisa y vuelve a intentarlo.",
   case_organization_not_found: "Ya no se encuentra la mención de esta institución en el caso.",

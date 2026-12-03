@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthSessionState } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
@@ -176,6 +176,31 @@ describe("CaseDrawer", () => {
     expect(within(menu).queryByRole("button", { name: "Registrar una cotización ya enviada" })).toBeNull();
     expect(within(menu).queryByRole("button", { name: "Nueva revisión de una cotización" })).toBeNull();
     expect(within(menu).getByRole("button", { name: "Cambiar estado" })).toBeInTheDocument();
+  });
+
+  it("«Deshacer ganada» is offered to an admin on a won case, asks a reason and posts the command", async () => {
+    stub();
+    const won = card({ stage: "won", closed_at: "2026-11-01T12:00:00Z" });
+    const sales = renderDrawer("sales", won);
+    fireEvent.click(within(sales).getByTestId("case-inline-more-toggle"));
+    expect(within(sales).queryByRole("button", { name: "Deshacer ganada" })).toBeNull();
+    cleanup();
+    const fetchMock = vi.fn((input: RequestInfo | URL) =>
+      String(input).includes("undo-case-win")
+        ? json({ command: "undo_case_win", opportunity_id: CASE, opportunity_version: 6, stage: "negotiating" })
+        : Promise.resolve(new Response("{}", { status: 404 })));
+    vi.stubGlobal("fetch", fetchMock);
+    const admin = renderDrawer("admin", won);
+    fireEvent.click(within(admin).getByTestId("case-inline-more-toggle"));
+    fireEvent.click(within(admin).getByRole("button", { name: "Deshacer ganada" }));
+    const form = within(admin).getByRole("form", { name: "Deshacer ganada" });
+    const submit = within(form).getByRole("button", { name: "Deshacer ganada" });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(/Por qué se deshace/), { target: { value: "  era otra cotización  " } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("undo-case-win"))).toBe(true));
+    const [, init] = fetchMock.mock.calls.find((c) => String(c[0]).includes("undo-case-win")) as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ opportunity_id: CASE, opportunity_version: 5, note: "era otra cotización" });
   });
 
   it("keeps Resumen short: no «Sin origen» badge, no «Calificar» form (removed, owner 2026-11-11)", () => {

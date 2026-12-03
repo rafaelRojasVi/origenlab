@@ -24,6 +24,7 @@ COMMAND_LABELS: dict[str, str] = {
     "set_case_follow_up": "Encargado o próximo contacto",
     "set_case_pause": "Pausó o retomó el caso",
     "record_case_won": "Marcó ganada",
+    "undo_case_win": "Deshizo la ganada",
     "record_case_quotation": "Registró una cotización",
     "record_historical_quotation": "Registró una cotización",
     "resolve_current_revision": "Eligió la revisión vigente",
