@@ -134,7 +134,7 @@ with
     select coalesce(sum(e.amount_clp), 0) as total,
            count(*) as count
       from crm.expense e, month_bounds mb
-     where e.month = mb.month_start
+     where e.month = mb.month_start and e.removed_at is null
   ),
   -- monthly target
   target as (
@@ -191,7 +191,7 @@ select e.id::text as expense_id, e.version, e.month::text, e.category, e.amount_
        op.display_name as created_by
   from crm.expense e
   left join platform.operator op on op.id = e.created_by_operator_id
- where e.month = %(month)s::date
+ where e.month = %(month)s::date and e.removed_at is null
  order by e.created_at desc
 """
 

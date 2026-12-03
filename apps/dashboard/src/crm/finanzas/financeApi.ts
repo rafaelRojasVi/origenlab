@@ -307,3 +307,8 @@ export interface SetPartnerRuleArgs {
 export async function setPartnerRule(args: SetPartnerRuleArgs, idempotencyKey = newCaseCommandKey()) {
   return post("/v2/commands/set-partner-rule", args as unknown as Record<string, unknown>, idempotencyKey);
 }
+
+/** Takes an expense out of the books (the row stays, with who, when and why). */
+export async function removeExpense(args: { expense_id: string; expected_version: number; reason: string }, idempotencyKey = newCaseCommandKey()): Promise<ExpenseReceipt> {
+  return (await post("/v2/commands/remove-expense", args, idempotencyKey)) as ExpenseReceipt;
+}

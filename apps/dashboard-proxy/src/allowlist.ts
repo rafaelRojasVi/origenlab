@@ -425,6 +425,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   // upserts one row per calendar month; `set-partner-rule` appends a new rule (admin-only upstream).
   // All four require Deciding (viewer → 403) and Idempotency-Key.
   /^\/v2\/commands\/upsert-expense$/,
+  // An expense taken out of the books, with a reason; the row stays (2026-12-03).
+  /^\/v2\/commands\/remove-expense$/,
   /^\/v2\/commands\/upsert-supplier-order$/,
   /^\/v2\/commands\/set-monthly-target$/,
   /^\/v2\/commands\/set-partner-rule$/,

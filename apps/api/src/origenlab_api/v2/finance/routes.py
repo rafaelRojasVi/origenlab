@@ -7,6 +7,7 @@
 | `GET /v2/workspace/finance/supplier-orders` | supplier orders (`?opportunity_id=` optional) |
 | `GET /v2/workspace/finance/settings` | active monthly target + active partner rule |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
+| `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
 | `POST /v2/commands/import-sii-purchases` | multipart: one SII «Registro de Compras» CSV (`file`); one expense per new document |
 | `POST /v2/commands/upsert-supplier-order` | add or update a supplier order |
 | `POST /v2/commands/set-monthly-target` | set the net-sales target for a calendar month |
@@ -32,10 +33,12 @@ from origenlab_api.v2.commands import CommandRefused, as_uuid, request_digest, r
 from origenlab_api.v2.contact_redaction import ContactRedactingRoute
 from origenlab_api.v2.finance.commands import (
     IMPORT_SII_PURCHASES,
+    REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
+    RemoveExpenseBody,
     SetMonthlyTargetBody,
     SetPartnerRuleBody,
     UpsertExpenseBody,
@@ -138,6 +141,18 @@ def upsert_expense(
 ) -> dict[str, Any]:
     """Add or update an operating expense for a calendar month."""
     return _run(command_name=UPSERT_EXPENSE, body=body, repo=repo, operator=operator,
+                idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-expense")
+def remove_expense(
+    body: RemoveExpenseBody,
+    operator: Deciding,
+    repo: FinanceCommandRepo,
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Remove an operating expense: who, when and why are kept; reads no longer count it."""
+    return _run(command_name=REMOVE_EXPENSE, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
 
 

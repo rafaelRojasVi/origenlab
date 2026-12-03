@@ -3,7 +3,7 @@
  *
  * Features:
  * - Month selector (default: current Santiago month)
- * - Add / edit / soft-delete expenses via upsert-expense command
+ * - Add / edit expenses via upsert-expense; remove one (with a reason, the row stays) via remove-expense
  * - Totals by category
  * - CSV export
  * - Loading / empty / error states
@@ -34,6 +34,7 @@ import {
   fetchFinanceExpenses,
   importSiiPurchases,
   isStaleFinanceEdit,
+  removeExpense,
   upsertExpense,
 } from "./financeApi";
 
@@ -139,6 +140,9 @@ function ExpenseForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keyRef = useRef(newCaseCommandKey());
+  const removeKey = useRef(newCaseCommandKey());
+  const [removing, setRemoving] = useState(false);
+  const [reason, setReason] = useState("");
 
   const set = (k: keyof FormState) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -183,6 +187,27 @@ function ExpenseForm({
     }
   }
 
+  async function remove() {
+    if (!form.expense_id || typeof form.version !== "number" || !reason.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await removeExpense({ expense_id: form.expense_id, expected_version: form.version, reason: reason.trim() }, removeKey.current);
+      toast("Gasto eliminado");
+      onDone();
+    } catch (err) {
+      removeKey.current = keyAfterFailure(err, removeKey.current);
+      if (isStaleFinanceEdit(err)) {
+        toast(STALE_FINANCE_TEXT, "bad");
+        onDone();
+        return;
+      }
+      setError(financeRefusal(err)?.message ?? (err instanceof Error ? err.message : "Error al eliminar"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4 p-4">
       <FormField label="Mes" htmlFor="exp-month" hint="Mes al que corresponde el gasto">
@@ -222,7 +247,21 @@ function ExpenseForm({
       {error && <p className="text-sm text-bad">{error}</p>}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={busy}>{busy ? "Guardando…" : form.expense_id ? "Actualizar" : "Registrar gasto"}</Button>
+        {form.expense_id && !removing && (
+          <Button type="button" variant="quiet" onClick={() => setRemoving(true)} disabled={busy}>Eliminar</Button>
+        )}
       </div>
+      {form.expense_id && removing && (
+        <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+          <FormField label="Por qué se elimina" htmlFor="exp-remove-reason" required hint="El gasto deja de contar; queda registrado quién y por qué.">
+            <TextareaInput id="exp-remove-reason" value={reason} onChange={setReason} disabled={busy} rows={2} />
+          </FormField>
+          <div className="flex gap-2">
+            <Button type="button" variant="primary" disabled={busy || !reason.trim()} onClick={() => void remove()}>Eliminar gasto</Button>
+            <Button type="button" variant="quiet" onClick={() => setRemoving(false)} disabled={busy}>Cancelar</Button>
+          </div>
+        </div>
+      )}
     </form>
   );
 }

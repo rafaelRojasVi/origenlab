@@ -152,7 +152,7 @@ describe("dashboard read-only policy", () => {
     "/v2/commands/mark-invoice-unpaid", "/v2/commands/set-invoice-case"];
   // «Finanzas» (Slice 9): expenses, supplier orders, monthly target, partner rule.
   const FINANCE_API_FILE = "../crm/finanzas/financeApi.ts";
-  const FINANCE_API_PATHS = ["/v2/commands/upsert-expense", "/v2/commands/upsert-supplier-order",
+  const FINANCE_API_PATHS = ["/v2/commands/upsert-expense", "/v2/commands/remove-expense", "/v2/commands/upsert-supplier-order",
     "/v2/commands/set-monthly-target", "/v2/commands/set-partner-rule", "/v2/commands/import-sii-purchases"];
   // «Catálogo web» (shown to admins only; the API lets any writing role through): webPublishApi.ts's one POST commits a model sheet to the site's repository
   // and starts its deployment; the API checks the schema and the role. Two GETs read a sheet and the
