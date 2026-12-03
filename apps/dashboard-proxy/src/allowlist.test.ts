@@ -798,6 +798,20 @@ describe("«Finanzas» v3 allowlist", () => {
   });
 });
 
+describe("«Gastos» SII purchases upload allowlist", () => {
+  it("allows the CSV upload as one exact POST path with the 2 MiB cap, never as a GET", async () => {
+    const { isAllowedPostPath, isAllowedUpstreamPath, isAllowedCatalogUploadPostPath, catalogCommandMaxBytes,
+      SII_SALES_UPLOAD_MAX_BYTES } = await import("./allowlist");
+    const path = "/v2/commands/import-sii-purchases";
+    expect(isAllowedPostPath(path)).toBe(true);
+    expect(isAllowedCatalogUploadPostPath(path)).toBe(true);
+    expect(isAllowedUpstreamPath(path)).toBe(false);
+    expect(isAllowedPostPath(`${path}/x`)).toBe(false);
+    expect(isAllowedPostPath(`${path}s`)).toBe(false);
+    expect(catalogCommandMaxBytes(path)).toBe(SII_SALES_UPLOAD_MAX_BYTES);
+  });
+});
+
 describe("«Pendientes» (todos) allowlist", () => {
   it("allows GET of the list only and the six commands only as exact POST paths", async () => {
     const { isAllowedPostPath, isAllowedUpstreamPath } = await import("./allowlist");

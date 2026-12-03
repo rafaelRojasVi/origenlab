@@ -629,12 +629,16 @@ export const TENDER_ANNEXES_UPLOAD_PATH_RE = /^\/v2\/commands\/attach-tender-ann
 /** «Pagos»: one month's SII «Registro de Ventas» CSV (`import-invoices`), at most 2 MiB. */
 export const SII_SALES_UPLOAD_PATH_RE = /^\/v2\/commands\/import-invoices$/;
 
+/** «Gastos»: one month's SII «Registro de Compras» CSV (`import-sii-purchases`), at most 2 MiB. */
+export const SII_PURCHASES_UPLOAD_PATH_RE = /^\/v2\/commands\/import-sii-purchases$/;
+
 export const CATALOG_UPLOAD_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/add-product-image$/,
   CASE_DOCUMENT_UPLOAD_PATH_RE,
   BIDDER_DOCUMENT_UPLOAD_PATH_RE,
   TENDER_ANNEXES_UPLOAD_PATH_RE,
   SII_SALES_UPLOAD_PATH_RE,
+  SII_PURCHASES_UPLOAD_PATH_RE,
 ];
 
 export const CATALOG_UPLOAD_MAX_BYTES = 8_388_608 + 65_536;
@@ -646,7 +650,7 @@ export const SII_SALES_UPLOAD_MAX_BYTES = 2_097_152 + 65_536;
 export function catalogCommandMaxBytes(pathname: string): number {
   const pathOnly = pathname.split("?")[0];
   if (TENDER_ANNEXES_UPLOAD_PATH_RE.test(pathOnly)) return TENDER_ANNEXES_UPLOAD_MAX_BYTES;
-  if (SII_SALES_UPLOAD_PATH_RE.test(pathOnly)) return SII_SALES_UPLOAD_MAX_BYTES;
+  if (SII_SALES_UPLOAD_PATH_RE.test(pathOnly) || SII_PURCHASES_UPLOAD_PATH_RE.test(pathOnly)) return SII_SALES_UPLOAD_MAX_BYTES;
   if (CASE_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly) || BIDDER_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly)) {
     return CASE_DOCUMENT_UPLOAD_MAX_BYTES;
   }

@@ -1,0 +1,73 @@
+"""The SII «Registro de Compras» reader (`v2/finance/sii_compras.py`). Fictitious rows only."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.finance.commands import EXPENSE_CATEGORIES
+from origenlab_api.v2.finance.sii_compras import CATEGORY_KEYWORDS, classify, parse_purchase_register
+
+HEADER = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Fecha Recepcion;Fecha Acuse;"
+          "Monto Exento;Monto Neto;Monto IVA Recuperable;Monto Iva No Recuperable;Codigo IVA No Rec.;Monto Total;"
+          "Monto Neto Activo Fijo")
+
+
+def _row(nro, doc_type, rut, name, folio, day, total):
+    return f"{nro};{doc_type};Del Giro;{rut};{name};{folio};{day};{day} 10:00:00;;0;0;0;0;;{total};0"
+
+
+def _file(*rows: str, encoding="latin-1") -> bytes:
+    return ("\n".join([HEADER, *rows]) + "\n").encode(encoding)
+
+
+def test_one_expense_per_document_with_ref_month_and_notes() -> None:
+    parsed = parse_purchase_register(_file(
+        _row(1, 33, "76.543.210-K", "Inmobiliaria Ficticia SpA", 98765, "09/10/2026", 450000),
+        _row(2, 33, "76543211-8", "Courier Ficticio Ltda", 11, "31/10/2026", 30000),
+    ))
+    (rent,) = parsed.expenses
+    assert rent.external_ref == "33:76543210-K:98765"
+    assert (rent.month, rent.amount_clp, rent.category) == (date(2026, 10, 1), 450000, "arriendo")
+    assert rent.notes == "Inmobiliaria Ficticia SpA · folio 98765 · tipo 33"
+    # The courier carried imported goods: their cost, not a gasto.
+    assert parsed.skipped == [{"line": 3, "external_ref": "33:76543211-8:11", "reason": "mercaderia_o_flete"}]
+
+
+def test_latin1_names_decode_and_credit_notes_zero_totals_and_repeats_are_reported() -> None:
+    parsed = parse_purchase_register(_file(
+        _row(1, 33, "76543210-K", "Cámara Ficticia SpA", 1, "05/10/2026", 1000),
+        _row(2, 61, "76543210-K", "Cámara Ficticia SpA", 2, "06/10/2026", 500),
+        _row(3, 33, "76543210-K", "Cámara Ficticia SpA", 3, "07/10/2026", 0),
+        _row(4, 33, "76543210-K", "Cámara Ficticia SpA", 1, "05/10/2026", 1000),
+    ))
+    assert [e.external_ref for e in parsed.expenses] == ["33:76543210-K:1"]
+    assert "Cámara" in parsed.expenses[0].notes
+    assert [s["reason"] for s in parsed.skipped] == ["nota_de_credito", "monto_no_positivo", "repetido_en_el_archivo"]
+
+
+def test_classification_table_only_names_allowed_categories_and_leaves_goods_out() -> None:
+    assert {c for c, _ in CATEGORY_KEYWORDS} <= EXPENSE_CATEGORIES
+    assert classify("Servicios de Software Ficticio") == "software"
+    assert classify("Distribuidora de Equipos Ficticia") is None
+    assert classify("Agencia de Aduanas Ficticia") is None
+    assert classify("Panadería Ficticia") == "otros"
+    # A customs import declaration (914) is goods' cost whatever the supplier column says.
+    parsed = parse_purchase_register(_file(_row(1, 914, "76543210-K", "null", 5, "05/10/2026", 9000)))
+    assert parsed.expenses == [] and parsed.skipped[0]["reason"] == "mercaderia_o_flete"
+
+
+def test_refuses_the_sales_register_and_other_files() -> None:
+    with pytest.raises(CommandRefused, match="VENTAS"):
+        parse_purchase_register(b"Nro;Tipo Doc;Rut cliente;Folio\n")
+    with pytest.raises(CommandRefused, match="Faltan columnas"):
+        parse_purchase_register(b"Nro;Algo\n1;2\n")
+
+
+def test_a_malformed_csv_row_is_refused_as_an_invalid_file() -> None:
+    bad = ("Nro;Tipo Doc;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
+           '1;33;76543210-K;Ficticia\rSpA;5;05/10/2026;100\n').encode()
+    with pytest.raises(CommandRefused, match="CSV"):
+        parse_purchase_register(bad)

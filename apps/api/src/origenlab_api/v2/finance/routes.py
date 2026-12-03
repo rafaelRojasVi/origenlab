@@ -7,6 +7,7 @@
 | `GET /v2/workspace/finance/supplier-orders` | supplier orders (`?opportunity_id=` optional) |
 | `GET /v2/workspace/finance/settings` | active monthly target + active partner rule |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
+| `POST /v2/commands/import-sii-purchases` | multipart: one SII «Registro de Compras» CSV (`file`); one expense per new document |
 | `POST /v2/commands/upsert-supplier-order` | add or update a supplier order |
 | `POST /v2/commands/set-monthly-target` | set the net-sales target for a calendar month |
 | `POST /v2/commands/set-partner-rule` | add a new partner distribution rule (admin-only) |
@@ -17,14 +18,20 @@ Any signed-in operator reads; commands require `Deciding` (a `viewer` is 403) an
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 
+from origenlab_api.v2.case_document_routes import read_document_form
 from origenlab_api.v2.command_routes import Deciding, IdempotencyKey, _detail
 from origenlab_api.v2.commands import CommandRefused, as_uuid, request_digest, require_idempotency_key
 from origenlab_api.v2.contact_redaction import ContactRedactingRoute
 from origenlab_api.v2.finance.commands import (
+    IMPORT_SII_PURCHASES,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
@@ -35,6 +42,7 @@ from origenlab_api.v2.finance.commands import (
     UpsertSupplierOrderBody,
     validated_finance,
 )
+from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.repository import FinanceCommandRepository
 from origenlab_api.v2.cockpit_routes import Operator
@@ -131,6 +139,53 @@ def upsert_expense(
     """Add or update an operating expense for a calendar month."""
     return _run(command_name=UPSERT_EXPENSE, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
+
+
+class ImportSiiPurchasesForm(BaseModel):
+    """No text field: the form is the file alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+IMPORT_NOTE = "Registro de Compras del SII subido en «Gastos»."
+MAX_CSV_BYTES = 2 * 1024 * 1024
+_IMPORT_OPENAPI = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+    "type": "object",
+    "required": ["file"],
+    "properties": {
+        "file": {"type": "string", "format": "binary",
+                 "description": "the SII «Registro de Compras» detail CSV (RCV_COMPRA_…), at most 2 MiB"},
+    },
+}}}}}
+
+
+def _execute_import(request: Request, operator: Any, key: str, data: bytes) -> dict[str, Any]:
+    try:
+        if len(data) > MAX_CSV_BYTES:
+            raise CommandRefused(413, "sii_file_too_large", "the file is larger than 2 MiB")
+        parsed = parse_purchase_register(data)
+        sha256 = hashlib.sha256(data).hexdigest()
+        fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+                  "sha256": sha256, "note": IMPORT_NOTE}
+        digest = hashlib.sha256(json.dumps({"command": IMPORT_SII_PURCHASES, "body": {"sha256": sha256}},
+                                           sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        return get_finance_command_repository(request).execute(
+            command_name=IMPORT_SII_PURCHASES, operator=operator, fields=fields,
+            idempotency_key=key, digest=digest)
+    except CommandRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=_detail(exc)) from exc
+
+
+@finance_command_router.post("/import-sii-purchases", openapi_extra=_IMPORT_OPENAPI)
+async def import_sii_purchases(request: Request, operator: Deciding,
+                               idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«Subir CSV de compras del SII»: one expense per new purchase document (notas de crédito skipped)."""
+    try:
+        key = require_idempotency_key(idempotency_key)
+    except CommandRefused as exc:
+        raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
+    _, data, _name = await read_document_form(request, ImportSiiPurchasesForm)
+    return await run_in_threadpool(_execute_import, request, operator, key, data)
 
 
 @finance_command_router.post("/upsert-supplier-order")

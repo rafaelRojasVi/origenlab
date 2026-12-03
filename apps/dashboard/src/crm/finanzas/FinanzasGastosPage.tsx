@@ -27,13 +27,18 @@ import {
   toast,
 } from "../ui";
 import { useResource } from "../useResource";
-import type { Expense } from "./financeApi";
+import type { Expense, ImportPurchasesResult } from "./financeApi";
 import {
   STALE_FINANCE_TEXT,
+  financeRefusal,
   fetchFinanceExpenses,
+  importSiiPurchases,
   isStaleFinanceEdit,
   upsertExpense,
 } from "./financeApi";
+
+/** The API's Spanish reason for a refused upload, else the error's own text. */
+const refusalMessage = (err: Error) => financeRefusal(err)?.message ?? err.message;
 
 const clp = (n: number) => formatMoney(String(n), "CLP") ?? "—";
 
@@ -222,6 +227,24 @@ function ExpenseForm({
   );
 }
 
+// ── SII purchases upload ──────────────────────────────────────────────────────
+
+const SKIP_REASON: Record<string, string> = {
+  nota_de_credito: "notas de crédito",
+  monto_no_positivo: "sin monto",
+  repetido_en_el_archivo: "repetidos en el archivo",
+  mercaderia_o_flete: "mercadería o flete: van en Pedidos de proveedor",
+};
+
+function purchasesSummary(results: ImportPurchasesResult[]): string {
+  const sum = (f: (r: ImportPurchasesResult) => number) => results.reduce((n, r) => n + f(r), 0);
+  const parts = [`${sum((r) => r.added)} agregados`, `${sum((r) => r.already_on_record)} ya estaban`];
+  const reasons: Record<string, number> = {};
+  for (const r of results) for (const k of r.skipped) reasons[k.reason] = (reasons[k.reason] ?? 0) + 1;
+  for (const [reason, n] of Object.entries(reasons)) parts.push(`${n} omitidos (${SKIP_REASON[reason] ?? reason})`);
+  return parts.join(", ");
+}
+
 // ── main page ─────────────────────────────────────────────────────────────────
 
 export function FinanzasGastosPage() {
@@ -230,6 +253,26 @@ export function FinanzasGastosPage() {
   const [state, reload] = useResource(() => fetchFinanceExpenses(month), [month]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<FormState | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function uploadPurchases(files: FileList | null) {
+    const list = files ? Array.from(files) : [];
+    if (list.length === 0) return;
+    setUploading(true);
+    const results: ImportPurchasesResult[] = [];
+    try {
+      for (const file of list) results.push(await importSiiPurchases(file));
+      toast(purchasesSummary(results));
+    } catch (err) {
+      const done = results.length ? ` (${purchasesSummary(results)} antes del error)` : "";
+      toast(`${err instanceof Error ? refusalMessage(err) : "No se pudo subir el archivo"}${done}`, "bad");
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+      reload();
+    }
+  }
 
   function openCreate() {
     setEditing(blankForm(selectedMonth));
@@ -274,6 +317,19 @@ export function FinanzasGastosPage() {
               Exportar CSV
             </Button>
           )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".csv,text/csv"
+            multiple
+            className="sr-only"
+            tabIndex={-1}
+            aria-label="Archivo CSV de compras del SII"
+            onChange={(e) => void uploadPurchases(e.target.files)}
+          />
+          <Button type="button" variant="secondary" disabled={uploading} onClick={() => fileInput.current?.click()}>
+            {uploading ? "Subiendo…" : "Subir CSV de compras del SII"}
+          </Button>
           <Button type="button" variant="primary" onClick={openCreate}>
             + Registrar gasto
           </Button>
