@@ -1,4 +1,4 @@
-"""The four «Finanzas» commands.
+"""The «Finanzas» commands (the fifth, `import_sii_purchases`, is multipart: see `routes.py`).
 
 | Command | What durable fact it records |
 |---|---|
@@ -36,12 +36,14 @@ UPSERT_EXPENSE = "upsert_expense"
 UPSERT_SUPPLIER_ORDER = "upsert_supplier_order"
 SET_MONTHLY_TARGET = "set_monthly_target"
 SET_PARTNER_RULE = "set_partner_rule"
+IMPORT_SII_PURCHASES = "import_sii_purchases"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
+    IMPORT_SII_PURCHASES,
 )
 
 EXPENSE_CATEGORIES = frozenset({

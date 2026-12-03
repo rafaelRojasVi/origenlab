@@ -197,16 +197,17 @@ export const fetchFinanceSettings = () =>
 
 // ── commands ──────────────────────────────────────────────────────────────────
 
-async function post(path: string, body: Record<string, unknown>, idempotencyKey: string): Promise<Record<string, unknown>> {
+async function post(path: string, body: Record<string, unknown> | FormData, idempotencyKey: string): Promise<Record<string, unknown>> {
+  const isForm = body instanceof FormData;
   const res = await fetch(operatorApiUrl(path), {
     method: "POST",
     credentials: "include",
     headers: {
       Accept: "application/json",
-      "Content-Type": "application/json",
+      ...(isForm ? {} : { "Content-Type": "application/json" }),
       "Idempotency-Key": idempotencyKey,
     },
-    body: JSON.stringify({ ...body, note: FINANCE_NOTE }),
+    body: isForm ? body : JSON.stringify({ ...body, note: FINANCE_NOTE }),
   });
   if (!res.ok) {
     notifyIfSessionRefused(res.status);
@@ -236,6 +237,22 @@ export interface ExpenseReceipt {
 
 export async function upsertExpense(args: UpsertExpenseArgs, idempotencyKey = newCaseCommandKey()): Promise<ExpenseReceipt> {
   return (await post("/v2/commands/upsert-expense", args as unknown as Record<string, unknown>, idempotencyKey)) as ExpenseReceipt;
+}
+
+export interface ImportPurchasesResult {
+  added: number;
+  already_on_record: number;
+  skipped: Array<{ line: number; external_ref: string; reason: string }>;
+}
+
+/** «Subir CSV de compras del SII»: one month's «Registro de Compras» detail (RCV_COMPRA_…), multipart. */
+export async function importSiiPurchases(file: File, idempotencyKey = newCaseCommandKey()): Promise<ImportPurchasesResult> {
+  if (file.size > 2 * 1024 * 1024) {
+    throw new OperatorApiError(JSON.stringify({ detail: { code: "sii_file_too_large", message: "el archivo pesa más de 2 MiB" } }), 413);
+  }
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return (await post("/v2/commands/import-sii-purchases", form, idempotencyKey)) as unknown as ImportPurchasesResult;
 }
 
 export interface UpsertSupplierOrderArgs {

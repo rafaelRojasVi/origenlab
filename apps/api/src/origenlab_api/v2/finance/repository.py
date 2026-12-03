@@ -27,6 +27,7 @@ from typing import Any
 from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
+    IMPORT_SII_PURCHASES,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
@@ -250,7 +251,46 @@ class FinanceCommandRepository(CommandTransaction):
         )
         return {"command": SET_PARTNER_RULE, "rule_id": rule_id, "rule_name": fields["rule_name"]}
 
+    def _import_sii_purchases(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """One `source='sii_purchase'` expense per new document; a ref already on record adds nothing."""
+        added = already = 0
+        event_ids: list[str] = []
+        for doc in fields["expenses"]:
+            cur.execute("select 1 from crm.expense where source = 'sii_purchase' and external_ref = %s",
+                        (doc["external_ref"],))
+            if cur.fetchone() is not None:
+                already += 1
+                continue
+            cur.execute(
+                """
+                insert into crm.expense
+                    (month, category, amount_clp, paid_by, notes, source, external_ref, supplier_rut,
+                     created_by_operator_id)
+                values (%s, %s, %s, 'empresa', %s, 'sii_purchase', %s, %s, %s)
+                returning id::text
+                """,
+                (doc["month"], doc["category"], doc["amount_clp"], doc["notes"], doc["external_ref"],
+                 doc["supplier_rut"], operator.operator_id),
+            )
+            added += 1
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="expense", aggregate_id=cur.fetchone()[0], event_type="expense.created",
+                payload={"month": doc["month"], "category": doc["category"], "amount_clp": doc["amount_clp"],
+                         "source": "sii_purchase", "external_ref": doc["external_ref"],
+                         "file_sha256": fields["sha256"], "note": fields["note"]},
+                operator=operator, receipt_id=receipt_id))
+        return {
+            "command": IMPORT_SII_PURCHASES,
+            "added": added,
+            "already_on_record": already,
+            "skipped": fields["skipped"],
+            "event_ids": event_ids,
+        }
+
     _HANDLERS = {
+        IMPORT_SII_PURCHASES: _import_sii_purchases,
         UPSERT_EXPENSE: _upsert_expense,
         UPSERT_SUPPLIER_ORDER: _upsert_supplier_order,
         SET_MONTHLY_TARGET: _set_monthly_target,

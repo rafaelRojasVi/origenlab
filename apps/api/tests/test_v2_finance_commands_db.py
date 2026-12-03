@@ -127,6 +127,36 @@ def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> N
 
 
 @needs_db
+def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
+           "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;450000\n"
+           "2;33;Del Giro;76543211-8;Distribuidora de Equipos Ficticia;12;10/10/2026;80000\n"
+           "3;61;Del Giro;76543211-8;Distribuidora de Equipos Ficticia;13;11/10/2026;5000\n").encode()
+    parsed = parse_purchase_register(csv)
+    fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+              "sha256": "0" * 64, "note": "prueba"}
+    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+
+    def run():
+        return repo.execute(command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=dict(fields),
+                            idempotency_key=f"pytest-finance-{next(_KEYS)}", digest="d" * 64)
+
+    first, second = run(), run()
+    assert (first["added"], first["already_on_record"]) == (1, 0)
+    assert (second["added"], second["already_on_record"]) == (0, 1)
+    assert [s["reason"] for s in first["skipped"]] == ["mercaderia_o_flete", "nota_de_credito"]
+    rows = _owner(world["db"], "select external_ref, category, amount_clp, month, source, supplier_rut "
+                               "from crm.expense order by external_ref")
+    assert rows == [("33:76543210-K:98765", "arriendo", 450000, date(2026, 10, 1), "sii_purchase", "76543210-K")]
+
+
+@needs_db
 def test_a_partner_payer_is_stored_generically_and_read_back_in_the_dashboards_name(world) -> None:
     out = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
         month=date(2026, 11, 1), category="arriendo", amount_clp=300000, paid_by="tatiana", note="arriendo"))
