@@ -1175,6 +1175,19 @@ def test_a_supplier_answering_about_a_clients_deal_goes_to_the_clients_case_when
     assert no_pick.rule_id == "R8"
 
 
+def test_a_purchase_order_in_a_new_email_naming_no_quote_wins_the_case_the_matcher_is_sure_of() -> None:
+    po = MailDocument(filename="orden de compra ORIGENLAB.xlsx", sha256=OTHER_SHA, cn_tokens=())
+    a = only(Snapshot(evidence=(inbound(sender="Compras <compras@cliente.test>", subject="ORDEN DE COMPRA MEDIDOR",
+                                        documents=(po,), case_match=_pick("c-1")),),
+                      cases=(case(quotes=(quote("01200-26"),)),), organizations=(org(),)))
+    assert (a.rule_id, a.mode, a.case_id) == ("R5", "auto", "c-1")
+    assert [c["command"] for c in a.commands] == ["link_case_evidence", "advance_case_stage", "record_case_won"]
+    free = only(Snapshot(evidence=(inbound(sender="persona@gmail.com", subject="Orden de compra",
+                                           documents=(po,), case_match=_pick("c-1")),),
+                         cases=(case(quotes=(quote("01200-26"),)),), organizations=(org(),)))
+    assert (free.rule_id, free.mode, free.commands) == ("R5", "proposal", ())
+
+
 def test_a_pick_of_a_lost_case_or_a_case_not_in_the_snapshot_does_nothing() -> None:
     lost = case(stage="lost", closed=True)
     assert only(Snapshot(evidence=(inbound(case_match=_pick("c-1")),), cases=(lost,), organizations=(org(),))).rule_id != "R12"
