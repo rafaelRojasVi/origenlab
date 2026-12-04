@@ -35,6 +35,7 @@ from origenlab_api.v2.cockpit_repository import CockpitRepository
 from origenlab_api.v2.crm_workspace import CrmWorkspaceRepository
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.reparto import read_reparto
+from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.venta import read_ventas
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.invoices.reads import InvoiceReadRepository
@@ -81,6 +82,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/calendario$",
         r"^\/v2\/workspace\/finance\/pronostico$",
         r"^\/v2\/workspace\/finance\/iva$",
+        r"^\/v2\/workspace\/finance\/importaciones$",
         r"^\/v2\/workspace\/finance\/ventas$",
         r"^\/v2\/workspace\/finance\/reparto$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
@@ -310,6 +312,10 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     (
         "GET /v2/workspace/finance/iva",
         lambda c, d: read_iva(FinanceReadRepository(c, d)),
+    ),
+    (
+        "GET /v2/workspace/finance/importaciones",
+        lambda c, d: read_importaciones(FinanceReadRepository(c, d)),
     ),
     (
         "GET /v2/workspace/finance/ventas",

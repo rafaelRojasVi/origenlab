@@ -114,6 +114,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   // «Contabilidad › IVA del mes» (2026-12-05): each month's IVA débito, crédito and what is due, read-only.
   /^\/v2\/workspace\/finance\/iva$/,
   // «Ficha de la venta» (2026-12-04): the list of the last 90 days' won sales and one sale's ficha (uuid), read-only.
+  // «Importaciones» (2026-12-06): the envíos of the last 12 months, their allocations and estimate gap.
+  /^\/v2\/workspace\/finance\/importaciones$/,
   /^\/v2\/workspace\/finance\/ventas$/,
   // «Reparto del mes»: the month's cash split, read-only, `?month=YYYY-MM` the only query.
   /^\/v2\/workspace\/finance\/reparto$/,
@@ -435,6 +437,9 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/set-case-payment-terms$/,
   // «Registrar F29» (2026-12-05): a month's PPM, F29 total and payment (`record-tax-period`).
   /^\/v2\/commands\/record-tax-period$/,
+  // «Importaciones» (2026-12-06): assign a purchase document to cases, or take one allocation away.
+  /^\/v2\/commands\/allocate-purchase$/,
+  /^\/v2\/commands\/remove-purchase-allocation$/,
   // «Finanzas» commands (`apps/api` v2/finance/routes.py): expenses, supplier orders, monthly target,
   // and partner rule. `upsert-expense` and `upsert-supplier-order` insert or update; `set-monthly-target`
   // upserts one row per calendar month; `set-partner-rule` appends a new rule (admin-only upstream).

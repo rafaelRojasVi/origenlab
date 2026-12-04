@@ -158,3 +158,58 @@ def test_the_loader_statements_run_and_feed_the_rule(db) -> None:
 def test_capital_already_put_counts_only_paid_supplier_orders() -> None:
     f = ficha(_inp(orders=[_order("P", 119_000, paid_on=date(2026, 11, 22)), _order("DHL", 59_500)]))
     assert f["sebastian"]["capital"] == 178_500 and f["sebastian"]["capital_puesto"] == 119_000
+
+
+def _usd(amount, paid_on, **kw):
+    return {**_order("OHAUS ficticio", amount, "USD", **kw), "amount_clp": None, "paid_on": paid_on, "ordered_on": date(2026, 10, 1)}
+
+
+FX = {"USD": {date(2026, 11, 2): Decimal("950.10"), date(2026, 11, 3): Decimal("960.20")}}
+
+
+def test_a_usd_order_is_valued_at_the_dolar_of_the_day_it_was_paid() -> None:
+    f = ficha(_inp(orders=[_usd(1_000, date(2026, 11, 3))], fx=FX))
+    [line] = f["cost"]["lines"]
+    assert line["total"] == 960_200 and line["fx"] == {"currency": "USD", "rate": 960.2, "as_of": "2026-11-03", "kind": "dolar_del_dia"}
+    assert line["source"] == "pedido OHAUS ficticio · US$ 1.000,00 × $960,20 · dólar del día 2026-11-03"
+    assert not any("dólar" in w for w in f["warnings"])
+
+
+def test_a_weekend_payment_takes_the_nearest_earlier_dolar() -> None:
+    f = ficha(_inp(orders=[_usd(1_000, date(2026, 11, 7))], fx=FX))  # a Saturday: the 3rd is 4 days before
+    assert f["cost"]["lines"][0]["fx"]["as_of"] == "2026-11-03" and f["cost"]["lines"][0]["fx"]["kind"] == "dolar_del_dia"
+
+
+def test_without_a_dolar_for_the_period_it_warns_and_uses_the_latest_as_estimated() -> None:
+    f = ficha(_inp(orders=[_usd(1_000, date(2026, 9, 1))], fx=FX))
+    line = f["cost"]["lines"][0]
+    assert line["fx"]["kind"] == "estimado" and line["total"] == 960_200
+    assert any(w.startswith("sin dólar para esa fecha") for w in f["warnings"])
+
+
+def test_pesos_the_operator_typed_win_over_the_dolar() -> None:
+    f = ficha(_inp(orders=[{**_usd(1_000, date(2026, 11, 3)), "amount_clp": 1_020_000}], fx=FX))
+    assert f["cost"]["lines"][0]["total"] == 1_020_000 and f["cost"]["lines"][0]["fx"] is None
+
+
+def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, supplier="DHL Ficticia"):
+    return {"doc_type": doc_type, "classification": classification, "supplier_name": supplier, "folio": folio,
+            "net_amount": net, "vat_recoverable": iva, "share": Decimal(share)}
+
+
+def test_the_din_neto_is_not_added_when_the_case_has_a_supplier_order_but_its_iva_is() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "0.5", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    flete = _doc("flete", 100_000, 19_000, "0.5")
+    f = ficha(_inp(sale_net=3_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din, flete]))
+    # order 960.200 net + DIN neto 0 + flete 50.000; IVA = 380.000 (DIN) + 9.500 (flete)
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (960_200 + 50_000, 389_500)
+    din_line = f["cost"]["lines"][1]
+    assert din_line["neto"] == 0 and din_line["iva"] == 380_000 and "ya cuenta en el pedido" in din_line["source"]
+    assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 4976082 · 50 %"
+
+
+def test_a_din_without_an_order_is_the_goods_cost_and_says_so() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    f = ficha(_inp(sale_net=5_000_000, allocations=[din]))
+    assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"]) == ("real", 4_000_000, 760_000)
+    assert "sin pedido al extranjero" in f["cost"]["lines"][0]["source"]

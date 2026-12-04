@@ -45,7 +45,7 @@ function Ficha({ f }: { f: VentaFicha }) {
           <ul className="flex flex-col gap-1 text-[13px]">
             {f.cost.lines.map((l, i) => (
               <li key={`${l.supplier}-${i}`} className="flex flex-wrap justify-between gap-x-3">
-                <span>{l.supplier}{l.paid_on ? ` · pagado ${fmtDate(l.paid_on)}` : ""}{l.received_on ? ` · llegó ${fmtDate(l.received_on)}` : ""}</span>
+                <span>{l.source ?? l.supplier}{l.paid_on ? ` · pagado ${fmtDate(l.paid_on)}` : ""}{l.received_on ? ` · llegó ${fmtDate(l.received_on)}` : ""}</span>
                 <span>{clp(l.total)}</span>
               </li>
             ))}

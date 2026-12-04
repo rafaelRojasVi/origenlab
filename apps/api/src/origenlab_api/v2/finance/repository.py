@@ -10,6 +10,9 @@ What it writes:
   * `crm.purchase_document` — `import_sii_purchases` stores every document of the SII register
     (insert only, never deleted)
   * `crm.tax_period` — `record_tax_period` inserts a month's F29 record or updates it at its version
+  * `crm.purchase_allocation` — `allocate_purchase` replaces a document's live allocations in one
+    transaction (the sum-of-shares rule lives here, under an advisory lock on the document);
+    `remove_purchase_allocation` marks one removed (never deleted)
   * `crm.supplier_order` — `upsert_supplier_order` inserts or updates
   * `crm.monthly_target` — `set_monthly_target` upserts (one row per calendar month)
   * `crm.partner_rule` — `set_partner_rule` inserts a new row (append-only by trigger)
@@ -31,6 +34,8 @@ from typing import Any
 from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
+    ALLOCATE_PURCHASE,
+    REMOVE_PURCHASE_ALLOCATION,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
@@ -414,7 +419,85 @@ class FinanceCommandRepository(CommandTransaction):
         return {"command": RECORD_TAX_PERIOD, "tax_period_id": tax_id, "version": int(version),
                 "period": fields["period"].isoformat()}
 
+    def _allocate_purchase(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """Replace a document's live allocations: remove the old ones (reason «reasignada»), insert the new ones."""
+        doc_id, wanted = fields["purchase_document_id"], fields["allocations"]
+        # The API may not `select ... for update` the document (it holds select/insert only), so two
+        # operators allocating one document queue on an advisory lock; the sum is checked after it.
+        cur.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("purchase_allocation:" + doc_id,))
+        cur.execute("select classification from crm.purchase_document where id = %s", (doc_id,))
+        doc = cur.fetchone()
+        if doc is None:
+            raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
+        if doc[0] == "nota_credito" or doc[0] == "gasto":
+            raise CommandRefused(409, "purchase_document_not_allocatable",
+                                 "only goods, freight and customs declarations are assigned to sales")
+        if wanted:
+            cur.execute("select id::text, stage from crm.opportunity where id = any(%s::uuid[])", (list(wanted),))
+            stages = dict(cur.fetchall())
+            for case in wanted:
+                if case not in stages:
+                    raise CommandRefused(404, "case_not_found", "no such case")
+                if stages[case] in ("lost", "abandoned"):
+                    raise CommandRefused(409, "case_closed", "only a won or open case takes a purchase document")
+        cur.execute("select id::text, opportunity_id::text, share from crm.purchase_allocation "
+                    "where purchase_document_id = %s and removed_at is null", (doc_id,))
+        live = {row[1]: (row[0], row[2]) for row in cur.fetchall()}
+        added: list[str] = []
+        event_ids: list[str] = []
+        for case, (alloc_id, share) in live.items():
+            if case in wanted and wanted[case] == share:
+                continue  # unchanged
+            cur.execute(
+                "update crm.purchase_allocation set removed_at = now(), removed_by_operator_id = %s, "
+                "remove_reason = 'reasignada' where id = %s", (operator.operator_id, alloc_id))
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="purchase_allocation", aggregate_id=alloc_id, event_type="purchase_allocation.removed",
+                payload={"purchase_document_id": doc_id, "opportunity_id": case, "share": str(share),
+                         "reason": "reasignada", "note": fields["note"]},
+                operator=operator, receipt_id=receipt_id))
+        for case, share in wanted.items():
+            if case in live and live[case][1] == share:
+                continue
+            cur.execute(
+                "insert into crm.purchase_allocation (purchase_document_id, opportunity_id, share, allocated_by_operator_id) "
+                "values (%s, %s, %s, %s) returning id::text", (doc_id, case, share, operator.operator_id))
+            alloc_id = cur.fetchone()[0]
+            added.append(alloc_id)
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="purchase_allocation", aggregate_id=alloc_id, event_type="purchase_allocation.added",
+                payload={"purchase_document_id": doc_id, "opportunity_id": case, "share": str(share),
+                         "note": fields["note"]},
+                operator=operator, receipt_id=receipt_id))
+        return {"command": ALLOCATE_PURCHASE, "purchase_document_id": doc_id, "allocation_ids": added,
+                "event_ids": event_ids}
+
+    def _remove_purchase_allocation(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        cur.execute("select purchase_document_id::text, opportunity_id::text, share, removed_at "
+                    "from crm.purchase_allocation where id = %s", (fields["allocation_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "purchase_allocation_not_found", "no such allocation")
+        if row[3] is not None:
+            raise CommandRefused(409, "purchase_allocation_removed", "this allocation was already removed")
+        cur.execute(
+            "update crm.purchase_allocation set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s "
+            "where id = %s and removed_at is null", (operator.operator_id, fields["reason"], fields["allocation_id"]))
+        self._append_event(
+            cur, aggregate_kind="purchase_allocation", aggregate_id=fields["allocation_id"],
+            event_type="purchase_allocation.removed",
+            payload={"purchase_document_id": row[0], "opportunity_id": row[1], "share": str(row[2]),
+                     "reason": fields["reason"], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_PURCHASE_ALLOCATION, "allocation_id": fields["allocation_id"]}
+
     _HANDLERS = {
+        ALLOCATE_PURCHASE: _allocate_purchase,
+        REMOVE_PURCHASE_ALLOCATION: _remove_purchase_allocation,
         RECORD_TAX_PERIOD: _record_tax_period,
         IMPORT_SII_PURCHASES: _import_sii_purchases,
         UPSERT_EXPENSE: _upsert_expense,

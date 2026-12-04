@@ -16,6 +16,10 @@ import pytest
 
 from origenlab_api.v2.commands import CommandRefused, request_digest
 from origenlab_api.v2.finance.commands import (
+    ALLOCATE_PURCHASE,
+    REMOVE_PURCHASE_ALLOCATION,
+    AllocatePurchaseBody,
+    RemovePurchaseAllocationBody,
     RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
@@ -62,6 +66,9 @@ def world(db):
         _owner(db, f"alter table {table} disable trigger {trigger}")
         _owner(db, f"delete from {table}")
         _owner(db, f"alter table {table} enable trigger {trigger}")
+    _owner(db, "alter table crm.purchase_allocation disable trigger purchase_allocation_never_deleted")
+    _owner(db, "delete from crm.purchase_allocation")
+    _owner(db, "alter table crm.purchase_allocation enable trigger purchase_allocation_never_deleted")
     _owner(db, "alter table crm.purchase_document disable trigger purchase_document_never_deleted")
     _owner(db, "delete from crm.purchase_document")
     _owner(db, "alter table crm.purchase_document enable trigger purchase_document_never_deleted")
@@ -519,3 +526,107 @@ def test_the_iva_read_chains_the_remanente_and_shows_the_recorded_f29(world) -> 
     assert (by["2026-11"]["carried_credit"], by["2026-11"]["to_pay"], by["2026-11"]["due_on"]) == (81, 90, "2026-12-20")
     assert by["2026-11"]["status"] == "por_pagar" and by["2026-10"]["status"] == "a_favor"
     assert by["2026-10"]["recorded"]["ppm_amount"] == 500 and by["2026-10"]["official"] is None
+
+
+def _doc(world, folio, classification, day, net, vat):
+    [(doc_id,)] = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, "
+                         "net_amount, vat_recoverable, total_amount, classification, source_file_sha256) "
+                         "values (%s, '76543210-K', 'Proveedor Ficticio SpA', %s, %s, %s, %s, %s, %s, %s) returning id::text",
+                         914 if classification == "importacion" else 33, folio, day, net, vat, net + vat, classification, "0" * 64)
+    return doc_id
+
+
+def _case(world, title, stage="lead"):
+    import psycopg
+
+    with psycopg.connect(world["db"], autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("set session_replication_role = replica")  # the stage walk is not under test
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id) values (%s, %s, %s) returning id::text",
+                    (title, "lead" if stage == "lost" else stage, world["operator_id"]))
+        [case] = cur.fetchone()
+        if stage == "lost":
+            cur.execute("update crm.opportunity set stage = 'lost', closed_at = now(), close_reason = 'sin respuesta' where id = %s", (case,))
+        return case
+
+
+@needs_db
+def test_a_purchase_document_is_allocated_replaced_and_removed_and_the_importaciones_read_shows_it(world) -> None:
+    from origenlab_api.v2.finance.importaciones import read_importaciones
+
+    din = _doc(world, 1001, "importacion", "2026-10-20", 4_000_000, 760_000)
+    flete = _doc(world, 1002, "flete", "2026-10-25", 100_000, 19_000)
+    a, b = _case(world, "Balanza A"), _case(world, "Balanza B")
+    lost = _case(world, "Perdido", "lost")
+
+    first = _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=flete, allocations=[{"opportunity_id": a, "share": 0.5}, {"opportunity_id": b, "share": 0.25}], note="x"))
+    assert len(first["allocation_ids"]) == 2
+    out = {e["id"]: e for e in read_importaciones(_reads(world))["envios"]}[din]
+    assert [d["assigned_share"] for d in out["documents"]] == [0.0, 0.75] and out["unassigned"] == 1
+    assert sorted(c["title"] for c in out["cases"]) == ["Balanza A", "Balanza B"]
+
+    # The list REPLACES: A goes to 25 %, B stays, the old A row is removed with a reason.
+    _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=flete, allocations=[{"opportunity_id": a, "share": 0.25}, {"opportunity_id": b, "share": 0.25}], note="x"))
+    [(live,)] = _owner(world["db"], "select count(*) from crm.purchase_allocation where purchase_document_id = %s and removed_at is null", flete)
+    [(removed, reason)] = _owner(world["db"], "select count(*), min(remove_reason) from crm.purchase_allocation "
+                                              "where purchase_document_id = %s and removed_at is not null", flete)
+    assert (live, removed, reason) == (2, 1, "reasignada")
+    kinds = [e[0] for e in _owner(world["db"], "select event_type from crm.domain_event where aggregate_kind = 'purchase_allocation'")]
+    assert kinds.count("purchase_allocation.added") == 3 and kinds.count("purchase_allocation.removed") == 1
+
+    for bad, code in (([{"opportunity_id": a, "share": 0.6}, {"opportunity_id": b, "share": 0.5}], "allocation_shares_over_one"),
+                      ([{"opportunity_id": a, "share": 0.5}, {"opportunity_id": a, "share": 0.5}], "allocation_case_repeated")):
+        with pytest.raises(CommandRefused) as refused:
+            validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=flete, allocations=bad, note="x"))
+        assert refused.value.code == code
+    with pytest.raises(CommandRefused) as closed:
+        _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+            purchase_document_id=flete, allocations=[{"opportunity_id": lost, "share": 0.5}], note="x"))
+    assert (closed.value.status_code, closed.value.code) == (409, "case_closed")
+
+    [(alloc_id,)] = _owner(world["db"], "select id::text from crm.purchase_allocation where purchase_document_id = %s "
+                                        "and opportunity_id = %s and removed_at is null", flete, a)
+    _run(world, REMOVE_PURCHASE_ALLOCATION, RemovePurchaseAllocationBody(allocation_id=alloc_id, reason="error", note="x"))
+    with pytest.raises(CommandRefused) as twice:
+        _run(world, REMOVE_PURCHASE_ALLOCATION, RemovePurchaseAllocationBody(allocation_id=alloc_id, reason="otra vez", note="x"))
+    assert (twice.value.status_code, twice.value.code) == (409, "purchase_allocation_removed")
+    out = {e["id"]: e for e in read_importaciones(_reads(world))["envios"]}[din]
+    assert [c["title"] for c in out["cases"]] == ["Balanza B"]
+
+
+@needs_db
+def test_the_ficha_counts_an_allocated_share_of_the_documents_and_a_usd_order_at_the_dolar_of_its_paid_day(world) -> None:
+    from origenlab_api.v2.finance.venta import read_venta
+
+    case = _case(world, "Balanza won")
+    [(quote_id,)] = _owner(world["db"], "insert into crm.quote (opportunity_id, quote_number, number_origin) "
+                                        "values (%s, '09902-26', 'printed_historical') returning id::text", case)
+    [(mail,)] = _owner(world["db"], "insert into evidence.source_record (kind, dedupe_key, payload, review_status) values "
+                                    "('gmail_message', %s, '{}'::jsonb, 'pending') returning id::text", f"gmail_message:imp-{world['tag']}")
+    _owner(world["db"], "insert into crm.quote_revision (quote_id, revision_no, status, origin, pdf_sha256, sent_at, "
+                        "origin_source_record_id, quote_currency, tax_rate, tax_base) values (%s, 1, 'sent', 'historical_import', "
+                        "%s, now(), %s, 'CLP', 0.19, 10000000)", quote_id, "b" * 64, mail)
+    import psycopg
+
+    with psycopg.connect(world["db"], autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("set session_replication_role = replica")  # the stage walk is not under test
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.organization (kind, name, confirmation) values ('customer', 'Instituto Ficticio', 'confirmed') returning id")
+        [(org,)] = cur.fetchall()
+        cur.execute("update crm.opportunity set stage = 'won', closed_at = '2026-11-10 15:00+00', won_quote_id = %s, "
+                    "won_revision_no = 1, organization_id = %s where id = %s", (quote_id, org, case))
+    _owner(world["db"], "insert into catalog.fx_rate (rate_date, currency, clp_per_unit, source, provider) values "
+                        "('2026-10-02', 'USD', 950.5, 'bcentral', 'mindicador'), ('2026-10-03', 'USD', 960.25, 'bcentral', 'mindicador')")
+    _owner(world["db"], "insert into crm.supplier_order (opportunity_id, supplier_name, ordered_on, paid_on, amount_original, currency) "
+                        "values (%s, 'OHAUS ficticio', '2026-09-20', '2026-10-03', 4000, 'USD')", case)
+    din = _doc(world, 2001, "importacion", "2026-10-20", 3_000_000, 570_000)
+    flete = _doc(world, 2002, "flete", "2026-10-25", 200_000, 38_000)
+    for doc in (din, flete):
+        _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=doc, allocations=[{"opportunity_id": case, "share": 0.5}], note="x"))
+    f = read_venta(_reads(world), case)
+    # order 4000 × 960,25 = 3.841.000 net; DIN neto not added (order exists), its IVA 285.000; flete 100.000 + IVA 19.000.
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (3_841_000 + 100_000, 285_000 + 19_000)
+    assert f["cost"]["lines"][0]["fx"]["kind"] == "dolar_del_dia" and f["cost"]["kind"] == "real"
+    assert any("ya cuenta en el pedido" in l["source"] for l in f["cost"]["lines"])

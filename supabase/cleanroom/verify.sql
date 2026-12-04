@@ -128,6 +128,7 @@ union all select 'crm.monthly_target', count(*)::text from crm.monthly_target
 union all select 'crm.partner_rule', count(*)::text from crm.partner_rule
 union all select 'crm.purchase_document', count(*)::text from crm.purchase_document
 union all select 'crm.tax_period', count(*)::text from crm.tax_period
+union all select 'crm.purchase_allocation', count(*)::text from crm.purchase_allocation
 ;
 
 commit;

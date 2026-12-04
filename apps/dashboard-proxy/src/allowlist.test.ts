@@ -557,6 +557,9 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-case-payment-terms",
       // «Registrar F29» (2026-12-05).
       "/v2/commands/record-tax-period",
+      // «Importaciones» (2026-12-06).
+      "/v2/commands/allocate-purchase",
+      "/v2/commands/remove-purchase-allocation",
       // «Finanzas» commands: expenses, supplier orders, monthly target, partner rule (2026-11-09).
       "/v2/commands/upsert-expense",
       "/v2/commands/remove-expense",
@@ -564,7 +567,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-monthly-target",
       "/v2/commands/set-partner-rule",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(36);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(38);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
@@ -786,6 +789,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/calendario",
       "/v2/workspace/finance/pronostico",
       "/v2/workspace/finance/iva",
+      "/v2/workspace/finance/importaciones",
       "/v2/workspace/finance/ventas",
       "/v2/workspace/finance/reparto",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
