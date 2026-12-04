@@ -35,7 +35,7 @@ const VENTAS: VentasData = {
     sale: { neto: 1_000_000, iva: 190_000, total: 1_190_000 },
     cost: { kind: "estimado", neto: 450_000, iva: 0, total: 450_000, lines: [] },
     iva_a_pagar_venta: 190_000, renta: { rate: null, reserva: 0 }, ganancia_real: 550_000, split_pct: 0.5,
-    sebastian: { capital: 450_000, mitad: 275_000, total: 725_000 }, tatiana: { mitad: 275_000 },
+    sebastian: { capital: 450_000, capital_puesto: 450_000, mitad: 275_000, total: 725_000 }, tatiana: { mitad: 275_000 },
     cobrado: 0, por_cobrar: 1_190_000, timeline: [], warnings: [],
   }],
 };

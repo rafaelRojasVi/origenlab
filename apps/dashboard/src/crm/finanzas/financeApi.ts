@@ -262,7 +262,7 @@ export interface VentaFicha {
   renta: { rate: number | null; reserva: number };
   ganancia_real: number | null;
   split_pct: number;
-  sebastian: { capital: number; mitad: number; total: number } | null;
+  sebastian: { capital: number; capital_puesto: number; mitad: number; total: number } | null;
   tatiana: { mitad: number } | null;
   cobrado: number;
   por_cobrar: number | null;

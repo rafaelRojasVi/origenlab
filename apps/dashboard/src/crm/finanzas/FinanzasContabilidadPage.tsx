@@ -215,7 +215,7 @@ function Ventas({ navigate }: { navigate: Navigate }) {
                 {data.items.map((f) => (
                   <tr key={f.case_id} className="border-t border-line">
                     <td className="py-2 pr-3">
-                      <a href={crmHash("fin-venta", f.case_id)} onClick={(e) => { e.preventDefault(); navigate("fin-venta", f.case_id); }} className="font-semibold text-accent hover:underline">
+                      <a href={crmHash("fin-venta", f.case_id)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-venta", f.case_id); }} className="font-semibold text-accent hover:underline">
                         {f.org_name ?? "Sin institución"}
                       </a>
                       <span className="block text-xs text-ink-muted">{f.title} · {fmtDate(f.closed_on)}</span>

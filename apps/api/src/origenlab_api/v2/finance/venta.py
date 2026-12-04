@@ -142,7 +142,10 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         ganancia = sale["neto"] - cost["neto"] - reserva
         pct = inp["split_pct"]
         half_seba = _r(ganancia * pct)
-        split = {"sebastian": {"capital": cost["total"], "mitad": half_seba, "total": cost["total"] + half_seba},
+        # «capital» is what he is owed back for this sale; «capital_puesto» only what was already paid to suppliers.
+        puesto = sum(line["total"] for line in cost["lines"] if line.get("paid_on")) if cost["kind"] == "real" else 0
+        split = {"sebastian": {"capital": cost["total"], "capital_puesto": puesto, "mitad": half_seba,
+                               "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
     invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
     cobrado = sum(int(i["paid"]) for i in inp["invoices"])

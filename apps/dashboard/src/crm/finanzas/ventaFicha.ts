@@ -6,7 +6,7 @@ type Clp = (n: number) => string;
 /** «Ganancia real $X · a Sebastián $Y (capital $C + mitad $H) · a Tatiana $Z», or why it cannot be said. */
 export function ventaHeadline(f: VentaFicha, clp: Clp): string {
   if (f.ganancia_real === null || !f.sebastian || !f.tatiana) return "Ganancia real: aún no se puede calcular.";
-  return `Ganancia real ${clp(f.ganancia_real)} · a Sebastián ${clp(f.sebastian.total)} (capital ${clp(f.sebastian.capital)} + mitad ${clp(f.sebastian.mitad)}) · a Tatiana ${clp(f.tatiana.mitad)}`;
+  return `Ganancia real ${clp(f.ganancia_real)} · a Sebastián ${clp(f.sebastian.total)} (capital ${clp(f.sebastian.capital)}${f.sebastian.capital_puesto < f.sebastian.capital ? `, ya puesto ${clp(f.sebastian.capital_puesto)}` : ""} + mitad ${clp(f.sebastian.mitad)}) · a Tatiana ${clp(f.tatiana.mitad)}`;
 }
 
 export const costKindLabel = (kind: VentaFicha["cost"]["kind"]): string =>

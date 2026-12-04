@@ -9,7 +9,7 @@ const FICHA: VentaFicha = {
   sale: { neto: 1_000_000, iva: 190_000, total: 1_190_000 },
   cost: { kind: "real", neto: 600_000, iva: 95_000, total: 695_000, lines: [] },
   iva_a_pagar_venta: 95_000, renta: { rate: 0.0025, reserva: 2_500 }, ganancia_real: 397_500, split_pct: 0.5,
-  sebastian: { capital: 695_000, mitad: 198_750, total: 893_750 }, tatiana: { mitad: 198_750 },
+  sebastian: { capital: 695_000, capital_puesto: 695_000, mitad: 198_750, total: 893_750 }, tatiana: { mitad: 198_750 },
   cobrado: 100_000, por_cobrar: 1_090_000, timeline: [], warnings: [],
 };
 

@@ -31,7 +31,7 @@ def test_real_cost_from_orders_and_the_split() -> None:
     assert f["renta"] == {"rate": 0.0025, "reserva": 2_500}
     assert f["ganancia_real"] == 1_000_000 - 600_000 - 2_500 == 397_500
     assert f["iva_a_pagar_venta"] == 190_000 - 95_000
-    assert f["sebastian"] == {"capital": 695_000, "mitad": 198_750, "total": 893_750}
+    assert f["sebastian"] == {"capital": 695_000, "capital_puesto": 0, "mitad": 198_750, "total": 893_750}
     assert f["tatiana"] == {"mitad": 198_750}
     # IVA is never profit: (sale with IVA − purchase with IVA) − (IVA venta − IVA compra) − reserve.
     assert (1_190_000 - 695_000) - f["iva_a_pagar_venta"] - 2_500 == f["ganancia_real"]
@@ -153,3 +153,8 @@ def test_the_loader_statements_run_and_feed_the_rule(db) -> None:
     assert read_venta(repo, str(open_id)) == "not_won"
     assert read_venta(repo, "00000000-0000-4000-8000-000000000000") is None
     assert str(case_id) in [x["case_id"] for x in read_ventas(repo)["items"]]
+
+
+def test_capital_already_put_counts_only_paid_supplier_orders() -> None:
+    f = ficha(_inp(orders=[_order("P", 119_000, paid_on=date(2026, 11, 22)), _order("DHL", 59_500)]))
+    assert f["sebastian"]["capital"] == 178_500 and f["sebastian"]["capital_puesto"] == 119_000
