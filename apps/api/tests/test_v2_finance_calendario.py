@@ -195,3 +195,10 @@ def test_pronostico_without_a_deficit_needs_no_capital_and_overdue_counts_today(
 def test_pronostico_that_never_recovers_has_no_return_date() -> None:
     p = pronostico(TODAY, [_m("2026-12-10", 700, "sale", "pedido_proveedor")])
     assert p["capital"]["amount"] == 700 and p["capital"]["recovers_on"] is None
+
+
+def test_an_unpaid_december_still_goes_out_in_january() -> None:
+    from origenlab_api.v2.finance.iva import iva_months
+    rows = iva_months(date(2027, 1, 4), {date(2026, 12, 1): 190_000}, {}, {}, from_year=2026)
+    dec = next(r for r in rows if r["period"] == "2026-12")
+    assert dec["to_pay"] == 190_000 and dec["due_on"] == "2027-01-20"

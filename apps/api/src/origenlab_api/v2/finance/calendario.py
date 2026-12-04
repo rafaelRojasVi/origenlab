@@ -305,7 +305,7 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
                 "coverage": e["cost_coverage"]["state"] if e else "none",
                 "product_cost": e["product_cost_clp"] if e else 0, "import_costs": e["import_costs_clp"] if e else 0})
         debit, credit, periods = iva_inputs(cur)
-        data["iva_rows"] = iva_months(today, debit, credit, periods)
+        data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
         data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
     return today, data
 

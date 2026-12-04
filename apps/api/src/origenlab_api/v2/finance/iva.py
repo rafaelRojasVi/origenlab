@@ -40,9 +40,12 @@ def _next_month(d: date) -> date:
 
 
 def iva_months(
-    today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]]
+    today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]],
+    *, from_year: int | None = None,
 ) -> list[dict[str, Any]]:
-    """One row per month of today's year up to today's month; the remanente is chained from the first month on record.
+    """One row per month from `from_year` (default: today's year) up to today's month; the remanente is chained
+    from the first month on record. The forecast asks for last year too, so a December still unpaid in January
+    keeps its payment.
 
     A recorded `carried_credit` replaces the chained remanente of that month (the owner's own opening figure).
     """
@@ -59,7 +62,7 @@ def iva_months(
         due_on = _next_month(month).replace(day=20)
         paid = recorded is not None and recorded.get("paid_on") is not None
         status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
-        if month.year == today.year:
+        if month.year >= (from_year or today.year):
             rows.append({
                 "period": month.strftime("%Y-%m"), "vat_debit": d, "vat_credit": c, "difference": d - c,
                 "carried_credit": carried, "to_pay": max(0, net), "leftover_credit": max(0, -net),
