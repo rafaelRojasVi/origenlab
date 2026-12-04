@@ -4,19 +4,15 @@ import type { CrmSection } from "../crmRoute";
 import { crmHash } from "../crmRoute";
 import type { CallDay } from "../crmTypes";
 import {
-  MONTHLY_TARGET_CLP,
   PILOT_CONVERSATIONS_30D,
   dateSantiago,
   formatMillions,
   formatWait,
-  lastIssuedOn,
   reach,
   requiredPace,
-  soldThisMonth,
 } from "../goals";
 import { formatMoney } from "../money";
-import { fetchFinanceSettings } from "../finanzas/financeApi";
-import { fetchInvoices } from "../pagos/invoiceApi";
+import { fetchFinanceResumen } from "../finanzas/financeApi";
 import type { StepPlan } from "../nextSteps";
 import { useResource } from "../useResource";
 
@@ -156,16 +152,14 @@ const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-ink-faint"
 /* ──────────────────────────────────────────── Meta del mes tile ── */
 
 function MetaTile({ today, navigate, tileBase }: { today: string; navigate: Navigate; tileBase: string }) {
-  const [state, reload] = useResource(fetchInvoices);
-  const [settingsState] = useResource(fetchFinanceSettings);
-  const monthlyTarget =
-    settingsState.kind === "ready" ? settingsState.data.monthly_target.net : MONTHLY_TARGET_CLP;
+  // The API's number (net won this month, Santiago time); the page keeps no formula of its own.
+  const [state, reload] = useResource(fetchFinanceResumen);
   const month = MONTHS[Number(today.slice(5, 7)) - 1] ?? "";
 
   if (state.kind === "loading") {
     return (
       <div className={tileBase} data-testid="goal-vendido" aria-busy="true">
-        <span className={LABEL}>Meta de {month}</span>
+        <span className={LABEL}>Ganado en {month}</span>
         <div className="crm-skeleton mt-1 h-5 w-20 rounded" aria-hidden="true" />
       </div>
     );
@@ -174,7 +168,7 @@ function MetaTile({ today, navigate, tileBase }: { today: string; navigate: Navi
   if (state.kind !== "ready") {
     return (
       <div className={tileBase} data-testid="goal-vendido">
-        <span className={LABEL}>Meta de {month}</span>
+        <span className={LABEL}>Ganado en {month}</span>
         <button type="button" onClick={reload} className="mt-1 text-left text-[11px] text-warn hover:underline">
           Sin datos · reintentar
         </button>
@@ -182,26 +176,25 @@ function MetaTile({ today, navigate, tileBase }: { today: string; navigate: Navi
     );
   }
 
-  const sold = soldThisMonth(state.data.items ?? [], today);
-  const pace = requiredPace(sold.net, monthlyTarget, today);
-  const pct = Math.min(100, Math.floor((sold.net / monthlyTarget) * 100));
-  const last = lastIssuedOn(state.data.items ?? []);
+  const { ganado_mes_neto: won, facturado_net: invoiced, meta_net: monthlyTarget } = state.data.meta;
+  const pace = requiredPace(won, monthlyTarget, today);
+  const pct = monthlyTarget > 0 ? Math.min(100, Math.floor((won / monthlyTarget) * 100)) : 0;
   const met = pace.remaining === 0;
 
   return (
     <a
-      href={crmHash("fin-cobrar")}
+      href={crmHash("fin-resumen")}
       data-testid="goal-vendido"
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
-        navigate("fin-cobrar");
+        navigate("fin-resumen");
       }}
       className={`${tileBase} block`}
     >
-      <span className={LABEL}>Meta de {month}</span>
+      <span className={LABEL}>Ganado en {month}</span>
       <span className={`text-[20px] font-semibold leading-tight tabular-nums ${met ? "text-good" : "text-ink"}`}>
-        {formatMillions(sold.net)}
+        {formatMillions(won)}
         <small className="ml-1.5 text-[13px] font-medium text-ink-muted">de {formatMillions(monthlyTarget)}</small>
       </span>
       <span aria-hidden="true" className="mt-1 block h-1.5 overflow-hidden rounded-full bg-canvas-sunken">
@@ -216,14 +209,9 @@ function MetaTile({ today, navigate, tileBase }: { today: string; navigate: Navi
           : pace.perDay !== null
             ? `faltan ${formatMillions(pace.remaining)} · ${formatMoney(String(pace.perDay), "CLP")}/día`
             : `faltan ${formatMillions(pace.remaining)}`}
-        {last ? ` · último folio ${fmtDay(last)}` : ""}
+        {` · facturado ${formatMillions(invoiced)}`}
       </span>
     </a>
   );
 }
 
-function fmtDay(day: string): string {
-  const [y, m, d] = day.split("-").map(Number);
-  if (!y || !m || !d) return day;
-  return new Date(y, m - 1, d).toLocaleDateString("es-CL", { day: "numeric", month: "short" });
-}

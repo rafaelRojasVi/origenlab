@@ -311,6 +311,20 @@ from month_bounds mb, vendido v, ganado_sin_facturar gsf, en_negociacion en
 left join target t on true
 """
 
+# «Ganado del mes» (owner rule 2026-12): the won revision's net (`tax_base`, CLP quotes) of the cases won
+# this month, Santiago time. The progress toward the month's target; «facturado» stays a separate figure.
+_GANADO_MES_SQL = """
+select o.id::text as opportunity_id, o.title, org.name as org_name, qr.tax_base as net,
+       (o.closed_at at time zone 'America/Santiago')::date::text as closed_on
+  from crm.opportunity o
+  join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
+  left join crm.organization org on org.id = o.organization_id
+ where o.stage = 'won' and qr.quote_currency = 'CLP' and qr.tax_base is not null
+   and (o.closed_at at time zone 'America/Santiago')::date >= date_trunc('month', %(today)s::date)::date
+   and (o.closed_at at time zone 'America/Santiago')::date < (date_trunc('month', %(today)s::date) + interval '1 month')::date
+ order by o.closed_at desc
+"""
+
 _INDICADORES_SQL = """
 with
   month_bounds as (
@@ -648,6 +662,10 @@ class FinanceReadRepository:
             names = [d.name for d in cur.description]
             mes_row = dict(zip(names, cur.fetchone(), strict=True))
 
+            cur.execute(_GANADO_MES_SQL, today)
+            gm_names = [d.name for d in cur.description]
+            ganado_mes = [dict(zip(gm_names, r, strict=True)) for r in cur.fetchall()]
+
             # 2. Indicadores: avg payment days, slow payers
             cur.execute(_INDICADORES_SQL, today)
             names2 = [d.name for d in cur.description]
@@ -733,10 +751,12 @@ class FinanceReadRepository:
         gsf_net = int(mes_row["ganado_sf_net"])
         neg_net = int(mes_row["neg_net"])
         dias_habiles = _business_days_left(today_d, month_end_d)
-        faltan = meta_net - vendido_net
+        faltan = meta_net - sum(int(g["net"]) for g in ganado_mes)
         ritmo = int(faltan / dias_habiles) if dias_habiles > 0 else 0
         meta = {
             "facturado_net": vendido_net,
+            "ganado_mes_neto": sum(int(g["net"]) for g in ganado_mes),
+            "ganado_mes_count": len(ganado_mes),
             "ganado_sin_facturar_net": gsf_net,
             "ganado_sin_facturar_count": int(mes_row["ganado_sf_count"]),
             "en_negociacion_net": neg_net,
@@ -805,6 +825,7 @@ class FinanceReadRepository:
         return {
             "caja": caja,
             "meta": meta,
+            "ganado_mes": [{**g, "net": int(g["net"])} for g in ganado_mes],
             "indicadores": indicadores,
             "cobrar_hoy": cobrar_hoy,
             "pedidos_estimados": pedidos_estimados,

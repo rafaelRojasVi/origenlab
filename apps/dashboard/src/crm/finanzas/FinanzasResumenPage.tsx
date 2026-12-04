@@ -97,23 +97,22 @@ function CajaSection({ horizons }: { horizons: CajaHorizon[] }) {
 
 // ── MetaSection ───────────────────────────────────────────────────────────────
 
-function MetaSection({ data }: { data: ResumenData["meta"] }) {
-  const [hov, setHov] = useState<1 | 2 | 3 | null>(null);
-  const { facturado_net: fac, ganado_sin_facturar_net: gsf, en_negociacion_net: neg,
+function MetaSection({ data, ganados }: { data: ResumenData["meta"]; ganados: ResumenData["ganado_mes"] }) {
+  const [hov, setHov] = useState<1 | 3 | null>(null);
+  const { facturado_net: fac, ganado_mes_neto: gm, ganado_sin_facturar_net: gsf, en_negociacion_net: neg,
     meta_net: meta, dias_habiles_restantes: dias, ritmo_necesario: ritmo, mes } = data;
-  const faltan = meta - fac;
-  const p1 = meta > 0 ? Math.min(fac / meta, 1) : 0;
-  const p2 = meta > 0 ? Math.min(gsf / meta, 1 - p1) : 0;
-  const p3 = meta > 0 ? Math.min(neg / meta, Math.max(0, 1 - p1 - p2)) : 0;
-  const seguro = fac + gsf;
-  const cob = meta > 0 ? ((fac + gsf + neg) / meta).toFixed(1).replace(".", ",") : "0";
+  const faltan = Math.max(0, meta - gm);
+  const p1 = meta > 0 ? Math.min(gm / meta, 1) : 0;
+  const p3 = meta > 0 ? Math.min(neg / meta, Math.max(0, 1 - p1)) : 0;
+  const cob = meta > 0 ? ((gm + neg) / meta).toFixed(1).replace(".", ",") : "0";
+  const mesNombre = mesLabel(mes).toLowerCase();
 
   return (
     <section className="rounded-xl border border-line bg-raised p-4 flex flex-col gap-3" aria-labelledby="meta-h">
       <div className="flex items-baseline justify-between gap-3 flex-wrap">
         <h2 id="meta-h" className="text-[15px] font-bold tracking-tight">¿Llegamos a la meta?</h2>
         <p className="text-xs text-ink-faint">
-          Meta de {mesLabel(mes)} {clp(meta)} neto ·{" "}
+          Meta de {mesNombre} {clp(meta)} neto ·{" "}
           <a className="text-accent font-semibold hover:underline underline-offset-2" href={crmHash("ajustes-meta")}>
             Cambiar meta
           </a>
@@ -122,17 +121,19 @@ function MetaSection({ data }: { data: ResumenData["meta"] }) {
       <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-4 items-start">
         <div className="flex flex-col gap-2.5">
           <div className="flex items-baseline gap-2.5 flex-wrap">
-            <span className="text-[30px] font-bold tracking-tight leading-tight">{clp(fac)}</span>
+            <span className="text-[30px] font-bold tracking-tight leading-tight" data-testid="meta-ganado">{clp(gm)}</span>
             <span className="text-[13px] text-ink-muted">
-              facturado neto ·{" "}
-              <strong className="text-ink">{clp(seguro)}</strong> seguro contando lo ganado · meta {clp(meta)}
+              ganado en {mesNombre}: {clp(gm)} de {clp(meta)}
             </span>
           </div>
+          <p className="text-xs text-ink-muted" data-testid="meta-facturado">
+            facturado {clp(fac)} · ganado sin facturar (todo el tiempo) {clp(gsf)}
+          </p>
           {/* Stacked bar */}
           <div
             className="flex h-[22px] rounded-md overflow-hidden bg-sunken"
             role="img"
-            aria-label={`Meta ${clp(meta)}: facturado ${clp(fac)}, ganado sin facturar ${clp(gsf)}, en negociación ${clp(neg)}`}
+            aria-label={`Meta ${clp(meta)}: ganado ${clp(gm)}, en negociación ${clp(neg)}`}
           >
             <button
               type="button"
@@ -140,15 +141,7 @@ function MetaSection({ data }: { data: ResumenData["meta"] }) {
               style={{ width: `${p1 * 100}%` }}
               onMouseEnter={() => setHov(1)} onMouseLeave={() => setHov(null)}
               onFocus={() => setHov(1)} onBlur={() => setHov(null)}
-              aria-label={`Facturado: ${clp(fac)}`}
-            />
-            <button
-              type="button"
-              className="h-full bg-accent-soft transition-[width] duration-700 hover:brightness-90 focus-visible:outline focus-visible:outline-2"
-              style={{ width: `${p2 * 100}%` }}
-              onMouseEnter={() => setHov(2)} onMouseLeave={() => setHov(null)}
-              onFocus={() => setHov(2)} onBlur={() => setHov(null)}
-              aria-label={`Ganado sin facturar: ${clp(gsf)}`}
+              aria-label={`Ganado del mes: ${clp(gm)}`}
             />
             <button
               type="button"
@@ -162,8 +155,7 @@ function MetaSection({ data }: { data: ResumenData["meta"] }) {
           {/* Legend */}
           <div className="flex gap-4 flex-wrap text-xs text-ink-muted">
             {([
-              { i: 1 as const, bg: "bg-accent", label: "Facturado", val: fac, hint: hov === 1 ? `· ${data.ganado_sin_facturar_count === 0 ? "sin casos ganados" : ""}` : "" },
-              { i: 2 as const, bg: "bg-accent-soft", label: "Ganado sin facturar", val: gsf, hint: hov === 2 ? `· ${data.ganado_sin_facturar_count} caso${data.ganado_sin_facturar_count !== 1 ? "s" : ""}` : "" },
+              { i: 1 as const, bg: "bg-accent", label: "Ganado del mes", val: gm, hint: hov === 1 ? `· ${data.ganado_mes_count} caso${data.ganado_mes_count !== 1 ? "s" : ""}` : "" },
               { i: 3 as const, bg: "", label: "En negociación", val: neg, hint: hov === 3 ? `· ${data.en_negociacion_count} casos · posible` : "" },
             ] as const).map((item) => (
               <span
@@ -181,14 +173,24 @@ function MetaSection({ data }: { data: ResumenData["meta"] }) {
             ))}
           </div>
           <p className="text-xs text-ink-faint">
-            La negociación es «posible», no se suma a lo seguro; cubriría la meta {cob} veces si cerrara entera.
+            La negociación es «posible», no se suma a lo ganado; cubriría la meta {cob} veces si cerrara entera.
           </p>
+          {ganados.length > 0 && (
+            <ul className="text-xs text-ink-muted flex flex-col gap-0.5" aria-label={`Casos ganados en ${mesNombre}`}>
+              {ganados.map((g) => (
+                <li key={g.opportunity_id} className="flex justify-between gap-3">
+                  <span className="truncate">{g.title}{g.org_name ? ` · ${g.org_name}` : ""} · {fmtDate(g.closed_on)}</span>
+                  <strong className="text-ink tabular-nums">{clp(g.net)}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 content-start pt-1">
           {[
-            { label: "Faltan", val: clp(faltan), sub: `o ${clp(Math.max(0, faltan - gsf))} si se factura lo ganado` },
+            { label: "Faltan", val: clp(faltan), sub: "neto para la meta" },
             { label: "Ritmo necesario", val: clp(ritmo), sub: "neto por día hábil" },
-            { label: "Días hábiles", val: String(dias), sub: `restantes de ${mesLabel(mes)}` },
+            { label: "Días hábiles", val: String(dias), sub: `restantes de ${mesNombre}` },
             { label: "Negociando", val: String(data.en_negociacion_count), sub: <a className="text-accent font-semibold hover:underline underline-offset-2 text-xs" href={crmHash("oportunidades")}>Ver en Ventas › Pipeline</a> },
           ].map((item) => (
             <div key={item.label}>
@@ -422,7 +424,7 @@ export function FinanzasResumenPage({ navigate, admin }: { navigate: Navigate; a
         {(data) => (
           <div className="flex flex-col gap-3.5">
             <CajaSection horizons={data.caja} />
-            <MetaSection data={data.meta} />
+            <MetaSection data={data.meta} ganados={data.ganado_mes} />
             <IndicadoresSection data={data.indicadores} />
             <CobrarHoySection
               items={data.cobrar_hoy}

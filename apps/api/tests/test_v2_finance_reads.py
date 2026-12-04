@@ -13,6 +13,7 @@ from typing import Any
 
 from origenlab_api.v2.finance.reads import (
     _EXPENSES_SQL,
+    _GANADO_MES_SQL,
     _INDICADORES_SQL,
     _MES_SQL,
     _MONTHLY_HISTORY_SQL,
@@ -93,6 +94,12 @@ FAKE_PEDIDO_ROW = {
 }
 
 
+GANADO_MES_ROW = {
+    "opportunity_id": "ddd00000-0000-0000-0000-000000000001", "title": "Instituto Ficticio — Equipo",
+    "org_name": "Instituto Ficticio", "net": Decimal("2500000"), "closed_on": "2026-11-05",
+}
+
+
 class FakeCursor:
     def __init__(self) -> None:
         self._rows: list[tuple[Any, ...]] = []
@@ -126,6 +133,9 @@ class FakeCursor:
             self._rows = [tuple(FAKE_PEDIDO_ROW.values())]
         elif sql in (_WON_REVISIONS_SQL, _WON_LINES_SQL, PARAMETERS_SQL):
             self._rows = []  # no won case this month: the margin is unknown
+        elif sql == _GANADO_MES_SQL:
+            self.description = [SimpleNamespace(name=k) for k in GANADO_MES_ROW]
+            self._rows = [tuple(GANADO_MES_ROW.values())]
         elif sql == _EXPENSES_SQL:
             self.description = [SimpleNamespace(name=k) for k in FAKE_EXPENSE_ROW]
             self._rows = [tuple(FAKE_EXPENSE_ROW.values())]
@@ -277,3 +287,11 @@ def test_pedidos_estimados_sql_excludes_invoiced_cases() -> None:
     assert "doc_type in (33, 34)" in sql_lower, (
         "_PEDIDOS_ESTIMADOS_SQL must filter doc_type in (33, 34) for the invoice check"
     )
+
+
+def test_resumen_meta_progress_is_the_net_won_this_month() -> None:
+    out = FinanceReadRepository(lambda dsn, autocommit=False: FakeConn(), "dsn", clock=lambda: date(2026, 11, 9)).resumen()
+    assert out["meta"]["ganado_mes_neto"] == 2_500_000 and out["meta"]["ganado_mes_count"] == 1
+    assert out["meta"]["facturado_net"] == 1_050_000  # still its own figure
+    assert out["ganado_mes"] == [{**GANADO_MES_ROW, "net": 2_500_000}]
+    assert out["meta"]["ritmo_necesario"] == int((6_000_000 - 2_500_000) / out["meta"]["dias_habiles_restantes"])

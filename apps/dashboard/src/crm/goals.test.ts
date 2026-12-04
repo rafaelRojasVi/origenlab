@@ -11,9 +11,7 @@ import {
   quoteSpeed,
   reach,
   requiredPace,
-  soldThisMonth,
 } from "./goals";
-import type { Invoice } from "./pagos/invoiceApi";
 import { buildParaTiQueue } from "./today";
 
 // Every value below is invented; the repository is public.
@@ -21,15 +19,6 @@ const NOW = new Date("2026-11-08T15:00:00Z");
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
-
-function invoice(doc_type: number, issued_on: string, net_amount: number, exempt_amount = 0): Invoice {
-  return {
-    invoice_id: `i-${doc_type}-${issued_on}`, version: 1, doc_type, folio: 100, issued_on, days_open: 0, age_bucket: null,
-    client_rut: "11.111.111-1", client_name: "Instituto Ficticio", organization: null, avg_days_client: 30, expected_pay_date: null,
-    net_amount, vat_amount: Math.round(net_amount * 0.19), exempt_amount, total_amount: net_amount + exempt_amount,
-    balance: null, reference: null, notes: [], status: "unpaid", paid_on: null, case_link: null, opportunity: null,
-  };
-}
 
 function rev(sentAt: string | null, over: Partial<RevisionCard> = {}): RevisionCard {
   return {
@@ -77,24 +66,6 @@ describe("dateSantiago", () => {
     } finally {
       Intl.DateTimeFormat = Real;
     }
-  });
-});
-
-describe("soldThisMonth", () => {
-  it("adds 33, 34 and 56 and takes off 61, net + exempt, by each document's month", () => {
-    const items = [
-      invoice(33, "2026-11-04", 1_050_000),
-      invoice(34, "2026-11-05", 0, 200_000),
-      invoice(61, "2026-11-06", 100_000),
-      invoice(33, "2026-10-31", 500_000),
-      invoice(56, "2026-11-07", 30_000),
-    ];
-    // Owner ruling 2026-11-08: a nota de débito (56) counts.
-    expect(soldThisMonth(items, "2026-11-08")).toEqual({ net: 1_180_000, docs: 4 });
-  });
-
-  it("is zero with no documents this month", () => {
-    expect(soldThisMonth([invoice(33, "2026-10-31", 500_000)], "2026-11-08")).toEqual({ net: 0, docs: 0 });
   });
 });
 
