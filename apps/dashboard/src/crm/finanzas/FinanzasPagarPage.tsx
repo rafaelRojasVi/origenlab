@@ -21,7 +21,7 @@ type Navigate = (section: CrmSection, id?: string | null) => void;
 type Pane = "pedidos" | "gastos";
 
 const clp = (n: number) => formatMoney(String(n), "CLP") ?? "—";
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(new Date()); // the operator's calendar day, not UTC
 
 /** Mini drawer for confirming a supplier order from an estimated row. */
 function ConfirmarPedidoDrawer({
