@@ -809,3 +809,9 @@ class FinanceReadRepository:
             "cobrar_hoy": cobrar_hoy,
             "pedidos_estimados": pedidos_estimados,
         }
+
+    def calendario(self) -> dict[str, Any]:
+        """The finance calendar: dated expected cobros and pagos (`finance/calendario.py`)."""
+        from origenlab_api.v2.finance.calendario import read_calendario
+
+        return read_calendario(self)

@@ -101,6 +101,8 @@ describe("dashboard read-only policy", () => {
     "/v2/commands/set-case-follow-up",
     // «Deshacer ganada» (2026-12-03): an admin takes a person's win back.
     "/v2/commands/undo-case-win",
+    // «Condición de pago» of a case (2026-12-04).
+    "/v2/commands/set-case-payment-terms",
   ];
   const CASE_DOCUMENTS_FILE = "../crm/caseDocuments.ts";
   const CASE_DOCUMENT_PATHS = [

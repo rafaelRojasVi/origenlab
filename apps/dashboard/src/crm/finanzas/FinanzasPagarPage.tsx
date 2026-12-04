@@ -15,6 +15,7 @@ import { useResource } from "../useResource";
 import { FinanzasGastosPage } from "./FinanzasGastosPage";
 import { FinanzasPorPagarPage } from "./FinanzasPorPagarPage";
 import { fetchFinanceResumen, upsertSupplierOrder, type PedidoEstimado } from "./financeApi";
+import { FinanzasTabs } from "./FinanzasTabs";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 type Pane = "pedidos" | "gastos";
@@ -80,34 +81,6 @@ function ConfirmarPedidoDrawer({
         </div>
       </form>
     </Drawer>
-  );
-}
-
-function FinanzasTabs({ active, navigate }: { active: "fin-resumen" | "fin-cobrar" | "fin-pagar"; navigate: Navigate }) {
-  const tabs: Array<{ id: "fin-resumen" | "fin-cobrar" | "fin-pagar"; label: string }> = [
-    { id: "fin-resumen", label: "Resumen" },
-    { id: "fin-cobrar", label: "Cobrar" },
-    { id: "fin-pagar", label: "Pagar" },
-  ];
-  return (
-    <nav className="inline-flex gap-0.5 rounded-lg bg-sunken p-0.5" aria-label="Pestañas de Finanzas">
-      {tabs.map((t) => (
-        <a
-          key={t.id}
-          href={crmHash(t.id)}
-          onClick={(e) => { e.preventDefault(); navigate(t.id); }}
-          aria-current={active === t.id ? "page" : undefined}
-          className={[
-            "inline-flex h-8 items-center rounded-md px-3.5 text-[13px] font-semibold transition-colors",
-            active === t.id
-              ? "bg-raised text-ink shadow-sm"
-              : "text-ink-muted hover:text-ink",
-          ].join(" ")}
-        >
-          {t.label}
-        </a>
-      ))}
-    </nav>
   );
 }
 

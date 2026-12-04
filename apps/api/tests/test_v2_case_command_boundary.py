@@ -45,6 +45,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_ORGANIZATION_ROLE,
     SET_CASE_ORIGIN,
     SET_CASE_FOLLOW_UP,
+    SET_CASE_PAYMENT_TERMS,
     SET_CASE_PAUSE,
     UNDO_CASE_WIN,
     STAGE_TRANSITIONS,
@@ -59,6 +60,7 @@ from origenlab_api.v2.case_commands import (
     SetCaseOrganizationRoleBody,
     SetCaseOriginBody,
     SetCasePauseBody,
+    SetCasePaymentTermsBody,
     stage_transition_allowed,
     validated_case,
 )
@@ -84,6 +86,9 @@ ROUTES: tuple[tuple[str, str, dict], ...] = (
     ("/v2/commands/set-case-follow-up", SET_CASE_FOLLOW_UP,
      {"opportunity_id": CASE_ID, "opportunity_version": 1, "follow_up_operator_id": None, "channel": "llamada",
       "note": "porque sí"}),
+    ("/v2/commands/set-case-payment-terms", SET_CASE_PAYMENT_TERMS,
+     {"opportunity_id": CASE_ID, "opportunity_version": 1, "payment_terms": "anticipo_50_entrega",
+      "expected_delivery_on": "2099-02-01", "note": "porque sí"}),
     ("/v2/commands/undo-case-win", UNDO_CASE_WIN,
      {"opportunity_id": CASE_ID, "opportunity_version": 1, "note": "porque sí"}),
     ("/v2/commands/create-request-from-forward", CREATE_REQUEST_FROM_FORWARD,
@@ -251,7 +256,7 @@ def _headers(key: str | None = "key-1") -> dict[str, str]:
 def test_every_case_command_has_a_route_and_every_route_a_command() -> None:
     """The vocabulary and the surface are the same list, counted from both ends."""
     assert {command for _, command, _ in ROUTES} == set(CASE_COMMAND_NAMES)
-    assert len(ROUTES) == len(CASE_COMMAND_NAMES) == 16
+    assert len(ROUTES) == len(CASE_COMMAND_NAMES) == 17
 
 
 def test_the_case_router_exposes_nothing_but_post() -> None:
@@ -2244,6 +2249,40 @@ def test_set_case_origin_works_on_a_closed_case(disposable_database, world) -> N
     done = _run(repo, SET_CASE_ORIGIN, SetCaseOriginBody(
         opportunity_id=case_id, opportunity_version=version, origin="llamada", note="fue una llamada"), world)
     assert done["origin"] == "llamada"
+
+
+@_needs_db
+def test_set_case_payment_terms_sets_refuses_no_change_and_refuses_a_lost_case(disposable_database, world) -> None:
+    repo = _repo(disposable_database)
+    case_id, version = _open_case(repo, world, "Caso con condición de pago")
+    body = SetCasePaymentTermsBody(
+        opportunity_id=case_id, opportunity_version=version, payment_terms="anticipo_50_factura_30",
+        expected_delivery_on="2099-02-01")
+    done = _run(repo, SET_CASE_PAYMENT_TERMS, body, world)
+    assert done["payment_terms"] == "anticipo_50_factura_30" and done["expected_delivery_on"] == "2099-02-01"
+    with pytest.raises(CommandRefused) as refused:
+        _run(repo, SET_CASE_PAYMENT_TERMS, SetCasePaymentTermsBody(
+            opportunity_id=case_id, opportunity_version=done["opportunity_version"],
+            payment_terms="anticipo_50_factura_30", expected_delivery_on="2099-02-01"), world)
+    assert refused.value.code == "case_payment_terms_unchanged"
+    lost_id, lost_version = _open_case(repo, world, "Caso perdido sin condición")
+    lost_version = _close(repo, world, lost_id, lost_version)
+    with pytest.raises(CommandRefused) as closed:
+        _run(repo, SET_CASE_PAYMENT_TERMS, SetCasePaymentTermsBody(
+            opportunity_id=lost_id, opportunity_version=lost_version, payment_terms="factura_30",
+            expected_delivery_on=None), world)
+    assert closed.value.code == "case_is_closed"
+
+
+def test_set_case_payment_terms_names_one_of_three_terms_and_never_defaults() -> None:
+    path, _command, body = next(r for r in ROUTES if r[0].endswith("/set-case-payment-terms"))
+    repo = _FakeCaseRepo()
+    assert _client(repo).post(path, json={**body, "payment_terms": "pago_a_90"}, headers=_headers()).status_code == 422
+    without = {k: v for k, v in body.items() if k != "expected_delivery_on"}
+    assert _client(repo).post(path, json=without, headers=_headers()).status_code == 422
+    assert repo.calls == []
+    for good in ("factura_30", "anticipo_50_factura_30", "anticipo_50_entrega"):
+        assert _client(repo).post(path, json={**body, "payment_terms": good}, headers=_headers()).status_code == 200
 
 
 @_needs_db

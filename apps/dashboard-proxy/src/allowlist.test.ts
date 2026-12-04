@@ -553,6 +553,8 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-case-follow-up",
       // «Deshacer ganada» (2026-12-03).
       "/v2/commands/undo-case-win",
+      // «Condición de pago» + «Entrega estimada» (2026-12-04).
+      "/v2/commands/set-case-payment-terms",
       // «Finanzas» commands: expenses, supplier orders, monthly target, partner rule (2026-11-09).
       "/v2/commands/upsert-expense",
       "/v2/commands/remove-expense",
@@ -560,7 +562,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-monthly-target",
       "/v2/commands/set-partner-rule",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(34);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(35);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
@@ -779,6 +781,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/expenses",
       "/v2/workspace/finance/supplier-orders",
       "/v2/workspace/finance/settings",
+      "/v2/workspace/finance/calendario",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(false);

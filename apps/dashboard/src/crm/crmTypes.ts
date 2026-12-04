@@ -250,6 +250,10 @@ export interface OpportunityCardData {
   /** «En pausa hasta…» as a state (2026-11-13): a Santiago day and a reason, both or neither. */
   paused_until?: string | null;
   pause_reason?: string | null;
+  /** «Condición de pago» (`paymentTerms.ts`); null = 100 % a 30 días de la factura. */
+  payment_terms?: string | null;
+  /** «Entrega estimada», a calendar day; null = unknown. */
+  expected_delivery_on?: string | null;
   organization: {
     organization_id: string;
     name: string | null;
