@@ -4,6 +4,7 @@
 |---|---|
 | `upsert_expense` | one operating expense for a calendar month (insert or update) |
 | `remove_expense` | an expense taken out of the books, with who, when and why (never deleted) |
+| `record_tax_period` | a month's F29: PPM, total, the day and amount paid (insert or update; `iva.py` reads it) |
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
 | `set_monthly_target` | the net-sales target for a calendar month |
 | `set_partner_rule` | a new partner distribution rule (append-only; most-recent row wins) |
@@ -39,6 +40,7 @@ SET_MONTHLY_TARGET = "set_monthly_target"
 SET_PARTNER_RULE = "set_partner_rule"
 IMPORT_SII_PURCHASES = "import_sii_purchases"
 REMOVE_EXPENSE = "remove_expense"
+RECORD_TAX_PERIOD = "record_tax_period"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -47,6 +49,7 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     SET_PARTNER_RULE,
     IMPORT_SII_PURCHASES,
     REMOVE_EXPENSE,
+    RECORD_TAX_PERIOD,
 )
 
 EXPENSE_CATEGORIES = frozenset({
@@ -87,6 +90,28 @@ class RemoveExpenseBody(DecisionBody):
     expense_id: str
     expected_version: Annotated[int, Field(ge=1)]
     reason: Annotated[str, Field(min_length=1, max_length=500)]  # stripped by DecisionBody's config
+
+
+class RecordTaxPeriodBody(DecisionBody):
+    """Record what the owner knows of a month's F29. `period` is `YYYY-MM`.
+
+    The month's IVA débito/crédito/remanente are computed on read; `vat_debit`, `vat_credit` and
+    `carried_credit` are only for the F29's own figures when typed. `source` is `f29` when the F29's
+    total is given, else `estimado`. An update names the `expected_version` of the row it read.
+    """
+
+    period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    expected_version: Annotated[int, Field(ge=1)] | None = None
+    vat_debit: Annotated[int, Field(ge=0)] | None = None
+    vat_credit: Annotated[int, Field(ge=0)] | None = None
+    carried_credit: Annotated[int, Field(ge=0)] | None = None
+    ppm_rate: Annotated[float, Field(ge=0, le=1)] | None = None
+    ppm_amount: Annotated[int, Field(ge=0)] | None = None
+    f29_total: Annotated[int, Field(ge=0)] | None = None
+    paid_on: date | None = None
+    paid_amount: Annotated[int, Field(ge=0)] | None = None
+    source: str | None = None
+    tax_notes: str | None = None
 
 
 class UpsertSupplierOrderBody(DecisionBody):
@@ -178,6 +203,21 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
     elif isinstance(body, RemoveExpenseBody):
         fields.update({"expense_id": str(body.expense_id), "expected_version": body.expected_version,
                        "reason": body.reason})
+
+    elif isinstance(body, RecordTaxPeriodBody):
+        if body.source not in (None, "estimado", "f29"):
+            raise CommandRefused(422, "tax_period_source_invalid", "source must be estimado or f29")
+        if (body.paid_on is None) != (body.paid_amount is None):
+            raise CommandRefused(422, "tax_period_payment_incomplete", "paid_on and paid_amount go together")
+        fields.update({
+            "period": date.fromisoformat(body.period + "-01"),
+            "expected_version": body.expected_version,
+            "vat_debit": body.vat_debit, "vat_credit": body.vat_credit, "carried_credit": body.carried_credit,
+            "ppm_rate": body.ppm_rate, "ppm_amount": body.ppm_amount, "f29_total": body.f29_total,
+            "paid_on": body.paid_on, "paid_amount": body.paid_amount,
+            "source": body.source or ("f29" if body.f29_total is not None else "estimado"),
+            "tax_notes": (body.tax_notes or "").strip() or None,
+        })
 
     elif isinstance(body, UpsertSupplierOrderBody):
         if body.expected_arrival_on is not None and body.expected_arrival_on < body.ordered_on:

@@ -1,0 +1,96 @@
+import "@testing-library/jest-dom";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearResourceCache } from "../useResource";
+import { Toaster } from "../ui";
+import type { IvaData, IvaMonth } from "./financeApi";
+import { FinanzasContabilidadPage } from "./FinanzasContabilidadPage";
+import { ivaHeadline } from "./ivaHeadline";
+
+// Every value below is invented; the repository is public.
+const month = (period: string, over: Partial<IvaMonth> = {}): IvaMonth => ({
+  period, vat_debit: 0, vat_credit: 0, difference: 0, carried_credit: 0, to_pay: 0, leftover_credit: 0,
+  due_on: `${period.slice(0, 4)}-${String(Number(period.slice(5)) + 1).padStart(2, "0")}-20`,
+  status: "a_favor", recorded: null, official: null, ...over,
+});
+
+const DATA: IvaData = {
+  today: "2026-12-04",
+  months: [
+    month("2026-10", { vat_debit: 19000, vat_credit: 100000, difference: -81000, leftover_credit: 81000 }),
+    month("2026-11", { vat_debit: 190000, vat_credit: 19000, difference: 171000, carried_credit: 81000, to_pay: 90000,
+      status: "por_pagar", due_on: "2026-12-20",
+      recorded: { vat_debit: null, vat_credit: null, carried_credit: null, ppm_rate: 0.0025, ppm_amount: 2500, f29_total: null,
+        paid_on: null, paid_amount: null, source: "estimado", notes: null, version: 3 } }),
+    month("2026-12", { vat_debit: 38000, vat_credit: 0, difference: 38000, to_pay: 38000, status: "por_pagar", due_on: "2027-01-20" }),
+  ],
+};
+
+const clp = (n: number) => `$ ${n.toLocaleString("es-CL")}`;
+
+function stub(data: IvaData = DATA) {
+  const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = new URL(url, "http://localhost").pathname;
+    const json = (b: unknown) => Promise.resolve(new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (init?.method === "POST") {
+      posts.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+      return json({ version: 4 });
+    }
+    return path === "/v2/workspace/finance/iva" ? json(data) : Promise.resolve(new Response("{}", { status: 404 }));
+  }));
+  return posts;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearResourceCache();
+});
+
+describe("ivaHeadline", () => {
+  it("says what to pay and when, or how much IVA is in favour", () => {
+    const h = ivaHeadline(DATA.months, DATA.today, clp);
+    expect(h.current).toBe("Este mes: pagar $ 38.000 al SII antes del 20 de enero.");
+    expect(h.pending.map((p) => p.text)).toEqual(["IVA de noviembre: $ 90.000, vence el 20 de diciembre."]);
+    const favour = ivaHeadline([month("2026-12", { leftover_credit: 5000 })], "2026-12-04", clp);
+    expect(favour.current).toBe("Quedan $ 5.000 de IVA a favor.");
+  });
+
+  it("marks an earlier unpaid month past its day as overdue", () => {
+    const old = month("2026-09", { to_pay: 10, status: "vencido", due_on: "2026-10-20" });
+    expect(ivaHeadline([old, month("2026-12")], "2026-12-04", clp).pending[0]).toMatchObject({ overdue: true });
+  });
+});
+
+describe("«Contabilidad › IVA del mes»", () => {
+  it("shows a row per month, the current one highlighted, the headline and the plain-Spanish line", async () => {
+    stub();
+    render(<FinanzasContabilidadPage navigate={() => undefined} />);
+    expect(await screen.findByTestId("iva-headline")).toHaveTextContent("Este mes: pagar $ 38.000 al SII antes del 20 de enero.");
+    expect(screen.getByText(/El IVA no es ganancia: se cobra al cliente y se paga al SII/)).toBeInTheDocument();
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toHaveAttribute("aria-current", "date");
+    expect(within(rows[1]).getByText("Por pagar")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("A favor")).toBeInTheDocument();
+  });
+
+  it("«Registrar F29» sends the month's version, only the fields typed, and the percent as a rate", async () => {
+    const posts = stub();
+    render(<><FinanzasContabilidadPage navigate={() => undefined} /><Toaster /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar F29 de noviembre" }));
+    expect(await screen.findByLabelText(/PPM \(%\)/)).toHaveValue("0.25");
+    fireEvent.change(screen.getByLabelText(/Total F29/), { target: { value: "92500" } });
+    fireEvent.change(screen.getByLabelText(/Pagado el/), { target: { value: "2026-12-18" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar F29" }));
+    expect(await screen.findByText(/Indica el día y el monto pagado/)).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText(/Monto pagado/), { target: { value: "92500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar F29" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].path).toBe("/v2/commands/record-tax-period");
+    expect(posts[0].body).toMatchObject({ period: "2026-11", expected_version: 3, ppm_rate: 0.0025, ppm_amount: 2500,
+      f29_total: 92500, paid_on: "2026-12-18", paid_amount: 92500 });
+  });
+});

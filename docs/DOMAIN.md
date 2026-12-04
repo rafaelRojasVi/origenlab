@@ -1522,3 +1522,22 @@ pgTAP `113_opportunity_pause.sql`.
 
 **Payment terms (2026-12-04).** `crm.opportunity.payment_terms` (`factura_30`, `anticipo_50_factura_30` or `anticipo_50_entrega`; null = `factura_30`) and `expected_delivery_on` say when the client pays (50 % at the OC, the rest 30 days after the factura or on delivery); written only by `set-case-payment-terms` (`opportunity.payment_terms_set`) and read by Finanzas › Calendario (`GET /v2/workspace/finance/calendario`), migration `20261204100000_slice9_case_payment_terms.sql`.
 
+### 7.19 «IVA del mes» — the purchase register kept whole and the F29, built 2026-12-05
+
+She invoices as a persona natural and pays each month's IVA by the F29: the IVA of her sales (débito, `crm.invoice.vat_amount`)
+less the IVA of her purchases (crédito) less any credit left over (remanente), plus a PPM, due on the 20th of the next month.
+The purchase-register import (§8) kept only operating rows, as `crm.expense`; the goods for resale, freight, customs declarations
+and notas de crédito, which carry the biggest crédito, were dropped. Two tables fix that. **Real profit = (sale with IVA − purchase
+with IVA) − (IVA venta − IVA compra)**, i.e. net − net: the IVA is not income.
+
+| # | Schema.table | Unique responsibility | Key invariant |
+|---|---|---|---|
+| 77 | `crm.purchase_document` | one SII purchase document of the «Registro de Compras» CSV: supplier RUT and name, folio, `issued_on`, exento / neto / IVA recuperable / IVA no recuperable / total (CLP), its `classification` (`gasto`, `mercaderia`, `flete`, `importacion`, `nota_credito`), the case it belongs to (`opportunity_id`, optional) and the operating expense created from it (`expense_id`, only a `gasto`) | (`doc_type`, `supplier_rut`, `folio`) unique — a re-uploaded file adds nothing; amounts ≥ 0 (a nota de crédito is stored positive with `doc_type` 61 and the reads subtract it); `expense_id` only on a `gasto`; `origenlab_api` select/insert only; **never physically deleted** (trigger) |
+| 78 | `crm.tax_period` | one row per month (`period` = its first day): what the owner recorded of that month's F29 — PPM (`ppm_rate`, `ppm_amount`), `f29_total`, `paid_on` + `paid_amount`, `source` (`estimado` or `f29`), and the F29's own débito / crédito / remanente when typed | `period` unique and a first day; `paid_on` and `paid_amount` together; `ppm_rate` in [0, 1]; `version` ≥ 1; written only by `record-tax-period` (`tax_period.recorded`); the IVA estimate itself is computed on read, never stored |
+
+`GET /v2/workspace/finance/iva` (`apps/api` `v2/finance/iva.py`) sums, per month of the year, `crm.invoice.vat_amount` (33/34/56 add, 61
+subtracts) and `crm.purchase_document.vat_recoverable` (61 subtracts); the remanente of a month is the previous month's unused crédito,
+chained from the first month on record (a typed `carried_credit` replaces it); `to_pay` = max(0, débito − crédito − remanente). The
+import stores a document as `purchase_document.imported`; migration `20261205100000_slice9_purchase_register_tax_period.sql`; pgTAP
+`122_purchase_register_tax_period.sql`.
+

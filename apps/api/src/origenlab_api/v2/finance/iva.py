@@ -1,0 +1,94 @@
+"""«IVA del mes»: what the F29 asks for each month (owner request 2026-12-04).
+
+She invoices as a persona natural, so each month she pays the SII the IVA she charged (débito: the
+sales documents, `crm.invoice.vat_amount`) less the IVA she paid (crédito: `crm.purchase_document.
+vat_recoverable`, every document of the SII purchase register: goods, freight and customs too), less any
+credit left over from earlier months (remanente). A nota de crédito (61) subtracts on both sides. Due on
+the 20th of the following month.
+
+`iva_months` is the one pure rule (no database, no clock). The estimate is always computed from the
+documents on record; what the owner recorded of the F29 itself (`crm.tax_period`: PPM, total, the payment,
+and the F29's own figures when typed) comes next to it, and a row with `source = 'f29'` is shown as the
+official one. shortcut: no IPC reajuste of the remanente and no other F29 lines (retenciones, impuesto
+único); the recorded F29 total says what was really due, upgrade when those matter.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+_DEBIT_SQL = """
+select date_trunc('month', issued_on)::date as month,
+       sum(case doc_type when 61 then -vat_amount else vat_amount end)::bigint as amount
+  from crm.invoice where doc_type in (33, 34, 56, 61) group by 1
+"""
+_CREDIT_SQL = """
+select date_trunc('month', issued_on)::date as month,
+       sum(case doc_type when 61 then -vat_recoverable else vat_recoverable end)::bigint as amount
+  from crm.purchase_document group by 1
+"""
+_PERIODS_SQL = """
+select period, vat_debit, vat_credit, carried_credit, ppm_rate::float8 as ppm_rate, ppm_amount, f29_total,
+       paid_on, paid_amount, source, notes, version
+  from crm.tax_period
+"""
+
+
+def _next_month(d: date) -> date:
+    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+
+
+def iva_months(
+    today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """One row per month of today's year up to today's month; the remanente is chained from the first month on record.
+
+    A recorded `carried_credit` replaces the chained remanente of that month (the owner's own opening figure).
+    """
+    first = min([*debit, *credit, *periods, date(today.year, 1, 1)])
+    rows: list[dict[str, Any]] = []
+    carried = 0
+    month = first
+    while month <= today.replace(day=1):
+        recorded = periods.get(month)
+        if recorded is not None and recorded.get("carried_credit") is not None:
+            carried = int(recorded["carried_credit"])
+        d, c = int(debit.get(month, 0)), int(credit.get(month, 0))
+        net = d - c - carried
+        due_on = _next_month(month).replace(day=20)
+        paid = recorded is not None and recorded.get("paid_on") is not None
+        status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
+        if month.year == today.year:
+            rows.append({
+                "period": month.strftime("%Y-%m"), "vat_debit": d, "vat_credit": c, "difference": d - c,
+                "carried_credit": carried, "to_pay": max(0, net), "leftover_credit": max(0, -net),
+                "due_on": due_on.isoformat(), "status": status,
+                "recorded": recorded,
+                "official": recorded if recorded is not None and recorded.get("source") == "f29" else None,
+            })
+        carried = max(0, -net)
+        month = _next_month(month)
+    return rows
+
+
+def read_iva(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/iva`: the three sources through `iva_months`."""
+    def rows(cur: Any) -> list[dict[str, Any]]:
+        names = [d.name for d in cur.description]
+        return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+
+    with repo._read() as cur:
+        today = repo._today(cur)
+        cur.execute(_DEBIT_SQL)
+        debit = {r["month"]: int(r["amount"]) for r in rows(cur)}
+        cur.execute(_CREDIT_SQL)
+        credit = {r["month"]: int(r["amount"]) for r in rows(cur)}
+        cur.execute(_PERIODS_SQL)
+        periods = {r["period"]: _json_row(r) for r in rows(cur)}
+    return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods)}
+
+
+def _json_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: (v.isoformat() if isinstance(v, date) and k != "period" else v) for k, v in row.items()
+            if k != "period"}

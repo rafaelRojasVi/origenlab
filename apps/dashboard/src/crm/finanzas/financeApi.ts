@@ -211,6 +211,43 @@ export interface CalendarioData {
 export const fetchFinanceCalendario = () =>
   fetchJsonGet<CalendarioData>(operatorApiUrl("/v2/workspace/finance/calendario"));
 
+/** One month of `GET /v2/workspace/finance/iva` (CLP). `recorded` is what the owner typed of the F29. */
+export interface TaxPeriodRecord {
+  vat_debit: number | null;
+  vat_credit: number | null;
+  carried_credit: number | null;
+  ppm_rate: number | null;
+  ppm_amount: number | null;
+  f29_total: number | null;
+  paid_on: string | null;
+  paid_amount: number | null;
+  source: "estimado" | "f29";
+  notes: string | null;
+  version: number;
+}
+
+export interface IvaMonth {
+  period: string; // "2026-11"
+  vat_debit: number;
+  vat_credit: number;
+  difference: number;
+  carried_credit: number;
+  to_pay: number;
+  leftover_credit: number;
+  due_on: string;
+  status: "pagado" | "por_pagar" | "vencido" | "a_favor";
+  recorded: TaxPeriodRecord | null;
+  official: TaxPeriodRecord | null;
+}
+
+export interface IvaData {
+  today: string;
+  months: IvaMonth[];
+}
+
+export const fetchFinanceIva = () =>
+  fetchJsonGet<IvaData>(operatorApiUrl("/v2/workspace/finance/iva"));
+
 export const fetchFinanceResumen = () =>
   fetchJsonGet<ResumenData>(operatorApiUrl("/v2/workspace/finance/resumen"));
 
@@ -344,4 +381,21 @@ export async function setPartnerRule(args: SetPartnerRuleArgs, idempotencyKey = 
 /** Takes an expense out of the books (the row stays, with who, when and why). */
 export async function removeExpense(args: { expense_id: string; expected_version: number; reason: string }, idempotencyKey = newCaseCommandKey()): Promise<ExpenseReceipt> {
   return (await post("/v2/commands/remove-expense", args, idempotencyKey)) as ExpenseReceipt;
+}
+
+export interface RecordTaxPeriodArgs {
+  period: string; // "2026-11"
+  /** With a month that already has a record the API requires the version the form was read at. */
+  expected_version?: number;
+  ppm_rate?: number;
+  ppm_amount?: number;
+  f29_total?: number;
+  paid_on?: string;
+  paid_amount?: number;
+  tax_notes?: string;
+}
+
+/** «Registrar F29»: a month's PPM, F29 total and payment. */
+export async function recordTaxPeriod(args: RecordTaxPeriodArgs, idempotencyKey = newCaseCommandKey()): Promise<{ version: number }> {
+  return (await post("/v2/commands/record-tax-period", args as unknown as Record<string, unknown>, idempotencyKey)) as unknown as { version: number };
 }

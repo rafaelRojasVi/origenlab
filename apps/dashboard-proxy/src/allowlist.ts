@@ -109,6 +109,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/settings$/,
   // «Calendario»: dated expected cobros and pagos (2026-12-04), read-only.
   /^\/v2\/workspace\/finance\/calendario$/,
+  // «Contabilidad › IVA del mes» (2026-12-05): each month's IVA débito, crédito and what is due, read-only.
+  /^\/v2\/workspace\/finance\/iva$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).
   // Three exact paths: person detail, organization authoring detail, and merge preview (with
   // query string). Named individually — not `/v2/workspace/.+` — so nothing else becomes
@@ -424,6 +426,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/undo-case-win$/,
   // «Condición de pago» of a case and its estimated delivery day (2026-12-04): the finance calendar's inputs.
   /^\/v2\/commands\/set-case-payment-terms$/,
+  // «Registrar F29» (2026-12-05): a month's PPM, F29 total and payment (`record-tax-period`).
+  /^\/v2\/commands\/record-tax-period$/,
   // «Finanzas» commands (`apps/api` v2/finance/routes.py): expenses, supplier orders, monthly target,
   // and partner rule. `upsert-expense` and `upsert-supplier-order` insert or update; `set-monthly-target`
   // upserts one row per calendar month; `set-partner-rule` appends a new rule (admin-only upstream).

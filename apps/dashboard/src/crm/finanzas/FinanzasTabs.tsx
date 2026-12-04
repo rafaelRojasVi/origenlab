@@ -1,14 +1,15 @@
-/** The tabs every Finanzas page shows at the top: Resumen · Cobrar · Pagar · Calendario. */
+/** The tabs every Finanzas page shows at the top: Resumen · Cobrar · Pagar · Calendario · Contabilidad. */
 import { crmHash, type CrmSection } from "../crmRoute";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
-type FinanzasTab = "fin-resumen" | "fin-cobrar" | "fin-pagar" | "fin-calendario";
+type FinanzasTab = "fin-resumen" | "fin-cobrar" | "fin-pagar" | "fin-calendario" | "fin-contabilidad";
 
 const TABS: Array<{ id: FinanzasTab; label: string }> = [
   { id: "fin-resumen", label: "Resumen" },
   { id: "fin-cobrar", label: "Cobrar" },
   { id: "fin-pagar", label: "Pagar" },
   { id: "fin-calendario", label: "Calendario" },
+  { id: "fin-contabilidad", label: "Contabilidad" },
 ];
 
 export function FinanzasTabs({ active, navigate }: { active: FinanzasTab; navigate: Navigate }) {
