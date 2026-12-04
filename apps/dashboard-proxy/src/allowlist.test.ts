@@ -562,7 +562,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-monthly-target",
       "/v2/commands/set-partner-rule",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(34);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(35);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
