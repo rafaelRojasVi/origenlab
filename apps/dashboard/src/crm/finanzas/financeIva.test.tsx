@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearResourceCache } from "../useResource";
 import { Toaster } from "../ui";
-import type { IvaData, IvaMonth } from "./financeApi";
+import type { IvaData, IvaMonth, VentasData } from "./financeApi";
 import { FinanzasContabilidadPage } from "./FinanzasContabilidadPage";
 import { ivaHeadline } from "./ivaHeadline";
 
@@ -28,6 +28,18 @@ const DATA: IvaData = {
 
 const clp = (n: number) => `$ ${n.toLocaleString("es-CL")}`;
 
+const VENTAS: VentasData = {
+  today: "2026-12-04", days: 90,
+  items: [{
+    case_id: "0b6c1e2a-0000-4000-8000-000000000001", title: "Balanza", org_name: "Instituto Ficticio", closed_on: "2026-11-20",
+    sale: { neto: 1_000_000, iva: 190_000, total: 1_190_000 },
+    cost: { kind: "estimado", neto: 450_000, iva: 0, total: 450_000, lines: [] },
+    iva_a_pagar_venta: 190_000, renta: { rate: null, reserva: 0 }, ganancia_real: 550_000, split_pct: 0.5,
+    sebastian: { capital: 450_000, mitad: 275_000, total: 725_000 }, tatiana: { mitad: 275_000 },
+    cobrado: 0, por_cobrar: 1_190_000, timeline: [], warnings: [],
+  }],
+};
+
 function stub(data: IvaData = DATA) {
   const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -38,6 +50,7 @@ function stub(data: IvaData = DATA) {
       posts.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
       return json({ version: 4 });
     }
+    if (path === "/v2/workspace/finance/ventas") return json(VENTAS);
     return path === "/v2/workspace/finance/iva" ? json(data) : Promise.resolve(new Response("{}", { status: 404 }));
   }));
   return posts;
@@ -69,7 +82,7 @@ describe("«Contabilidad › IVA del mes»", () => {
     render(<FinanzasContabilidadPage navigate={() => undefined} />);
     expect(await screen.findByTestId("iva-headline")).toHaveTextContent("Este mes: pagar $ 38.000 al SII antes del 20 de enero.");
     expect(screen.getByText(/El IVA no es ganancia: se cobra al cliente y se paga al SII/)).toBeInTheDocument();
-    const rows = screen.getAllByRole("row").slice(1);
+    const rows = within(screen.getByRole("region", { name: "IVA del mes" })).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(3);
     expect(rows[2]).toHaveAttribute("aria-current", "date");
     expect(within(rows[1]).getByText("Por pagar")).toBeInTheDocument();
@@ -92,5 +105,17 @@ describe("«Contabilidad › IVA del mes»", () => {
     expect(posts[0].path).toBe("/v2/commands/record-tax-period");
     expect(posts[0].body).toMatchObject({ period: "2026-11", expected_version: 3, ppm_rate: 0.0025, ppm_amount: 2500,
       f29_total: 92500, paid_on: "2026-12-18", paid_amount: 92500 });
+  });
+});
+
+describe("«Ventas» below «IVA del mes»", () => {
+  it("lists each won sale with its profit, the split and a «costo estimado» badge", async () => {
+    stub();
+    render(<FinanzasContabilidadPage navigate={() => {}} />);
+    const row = (await screen.findByText("Instituto Ficticio")).closest("tr")!;
+    expect(within(row).getByText(/\$\s*550\.000/)).toBeInTheDocument();
+    expect(within(row).getByText(/\$\s*725\.000/)).toBeInTheDocument();
+    expect(within(row).getByText("costo estimado")).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "Instituto Ficticio" })).toHaveAttribute("href", "#/finanzas/venta/0b6c1e2a-0000-4000-8000-000000000001");
   });
 });

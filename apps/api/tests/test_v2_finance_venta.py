@@ -1,0 +1,155 @@
+"""«Ficha de la venta»: the pure rule `ficha` (`v2/finance/venta.py`). Fictitious names and amounts only."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from origenlab_api.v2.finance.venta import ficha
+
+
+def _inp(**over):
+    base = {
+        "case": {"id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio"},
+        "closed_on": date(2026, 11, 20), "quote_currency": "CLP", "tax_rate": Decimal("0.19"),
+        "sale_net": 1_000_000, "estimate": None, "orders": [], "docs": [], "invoices": [], "payments": [],
+        "ppm_rate": Decimal("0.0025"), "split_pct": Decimal("0.5"), "oc_on": date(2026, 11, 19), "movements": None,
+    }
+    return {**base, **over}
+
+
+def _order(supplier, amount, currency="CLP", **kw):
+    return {"supplier_name": supplier, "currency": currency, "amount_original": amount, "amount_clp": amount,
+            "paid_on": None, "received_on": None, "expected_arrival_on": None, **kw}
+
+
+def test_real_cost_from_orders_and_the_split() -> None:
+    # Sale 1.000.000 neto. Orders: goods 595.000 CLP with IVA (500.000 + 95.000), freight 200 USD-in-pesos net 100.000.
+    f = ficha(_inp(orders=[_order("Proveedor Uno", 595_000), _order("Flete Ficticio", 100_000, "USD")]))
+    assert f["sale"] == {"neto": 1_000_000, "iva": 190_000, "total": 1_190_000}
+    assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"], f["cost"]["total"]) == ("real", 600_000, 95_000, 695_000)
+    assert f["renta"] == {"rate": 0.0025, "reserva": 2_500}
+    assert f["ganancia_real"] == 1_000_000 - 600_000 - 2_500 == 397_500
+    assert f["iva_a_pagar_venta"] == 190_000 - 95_000
+    assert f["sebastian"] == {"capital": 695_000, "mitad": 198_750, "total": 893_750}
+    assert f["tatiana"] == {"mitad": 198_750}
+    # IVA is never profit: (sale with IVA − purchase with IVA) − (IVA venta − IVA compra) − reserve.
+    assert (1_190_000 - 695_000) - f["iva_a_pagar_venta"] - 2_500 == f["ganancia_real"]
+    assert "faltan facturas: aún no hay factura de esta venta" in f["warnings"]
+
+
+def test_estimate_is_used_without_orders_and_labelled() -> None:
+    f = ficha(_inp(estimate={"coverage": "full", "product_cost": 400_000, "import_costs": 50_000}))
+    assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"]) == ("estimado", 450_000, 0)
+    assert f["ganancia_real"] == 547_500
+
+
+def test_purchase_documents_count_when_no_orders_and_a_nota_de_credito_subtracts() -> None:
+    docs = [{"doc_type": 33, "supplier_name": "P", "net_amount": 300_000, "vat_recoverable": 57_000},
+            {"doc_type": 61, "supplier_name": "P", "net_amount": 10_000, "vat_recoverable": 1_900}]
+    f = ficha(_inp(docs=docs))
+    assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"]) == ("real", 290_000, 55_100)
+
+
+def test_no_cost_means_no_profit_and_a_warning() -> None:
+    f = ficha(_inp(estimate={"coverage": "partial", "product_cost": 1, "import_costs": 0}))
+    assert f["cost"]["kind"] == "sin_costo" and f["ganancia_real"] is None and f["sebastian"] is None
+    assert any("sin costo de proveedor" in w for w in f["warnings"])
+
+
+def test_no_ppm_rate_means_zero_reserve_and_says_so() -> None:
+    f = ficha(_inp(ppm_rate=None, orders=[_order("P", 119_000)]))
+    assert f["renta"] == {"rate": None, "reserva": 0}
+    assert f["ganancia_real"] == 1_000_000 - 100_000
+    assert "sin tasa PPM registrada: la reserva de renta es 0" in f["warnings"]
+
+
+def test_a_usd_quote_is_not_computed() -> None:
+    f = ficha(_inp(quote_currency="USD", sale_net=None))
+    assert f["sale"] is None and f["ganancia_real"] is None
+    assert "cotización en USD: no se calcula" in f["warnings"]
+
+
+def test_a_foreign_order_without_pesos_is_left_out_with_a_warning() -> None:
+    f = ficha(_inp(orders=[_order("P", 119_000), {**_order("Ext", 500, "EUR"), "amount_clp": None}]))
+    assert f["cost"]["total"] == 119_000 and any("Ext" in w for w in f["warnings"])
+
+
+def test_cobrado_por_cobrar_and_missing_facturas() -> None:
+    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 11, 25), "paid_on": None, "total_amount": 595_000,
+           "paid": 100_000, "balance": 495_000}
+    pay = {"invoice_id": "i1", "paid_on": date(2026, 12, 1), "amount": 100_000}
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[inv], payments=[pay]))
+    assert f["cobrado"] == 100_000 and f["por_cobrar"] == 495_000 + (1_190_000 - 595_000)
+    assert any("lo facturado es menos" in w for w in f["warnings"])
+
+
+def test_timeline_is_dated_in_order_with_estimated_flags() -> None:
+    mov = [{"direction": "entra", "date": "2027-01-10", "amount_clp": 1_190_000, "estimated": True}]
+    f = ficha(_inp(orders=[_order("P", 119_000, paid_on=date(2026, 11, 22), received_on=date(2026, 12, 2))], movements=mov))
+    assert [(s["date"], s["kind"], s["estimated"]) for s in f["timeline"]] == [
+        ("2026-11-19", "oc", False), ("2026-11-20", "ganada", False), ("2026-11-22", "pago_proveedor", False),
+        ("2026-12-02", "llegada", False), ("2027-01-10", "cobro_esperado", True)]
+
+
+# ------------------------------------------------------------------ the SQL, against PostgreSQL
+
+import pytest  # noqa: E402
+from v2_command_harness import build_disposable_database, needs_db, runtime_dsn  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def db():
+    yield from build_disposable_database()
+
+
+@needs_db
+def test_the_loader_statements_run_and_feed_the_rule(db) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.venta import read_venta, read_ventas
+
+    owner = psycopg.connect(db, autocommit=True)
+    cur = owner.cursor()
+    cur.execute("set session_replication_role = replica")  # the stage walk is not under test (as test_v2_catalog_reads)
+    cur.execute("set role origenlab_owner")
+    cur.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                "(gen_random_uuid(), 'venta-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') "
+                "returning id")
+    [(operator_id,)] = cur.fetchall()
+    cur.execute("insert into crm.organization (kind, name, confirmation) values ('customer', 'Instituto Ficticio', 'confirmed') "
+                "returning id")
+    [(org_id,)] = cur.fetchall()
+    cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                "('Caso venta ficticio', 'quoting', %s, %s) returning id", (operator_id, org_id))
+    [(case_id,)] = cur.fetchall()
+    cur.execute("insert into crm.quote (opportunity_id, quote_number, number_origin) values (%s, '09901-26', "
+                "'printed_historical') returning id", (case_id,))
+    [(quote_id,)] = cur.fetchall()
+    cur.execute("insert into evidence.source_record (kind, dedupe_key, payload, review_status) values "
+                "('gmail_message', 'gmail_message:venta-ficha-fixture', '{}'::jsonb, 'pending') returning id")
+    [(mail_id,)] = cur.fetchall()
+    cur.execute("insert into crm.quote_revision (quote_id, revision_no, status, origin, pdf_sha256, sent_at, "
+                "origin_source_record_id, quote_currency, tax_rate, tax_base) values (%s, 1, 'sent', 'historical_import', "
+                "%s, now(), %s, 'CLP', 0.19, 1000000)", (quote_id, "a" * 64, mail_id))
+    cur.execute("update crm.opportunity set stage = 'won', closed_at = '2026-11-20 15:00+00', won_quote_id = %s, "
+                "won_revision_no = 1 where id = %s", (quote_id, case_id))
+    cur.execute("insert into crm.opportunity (title, stage, owner_operator_id) values ('Caso abierto', 'lead', %s) returning id",
+                (operator_id,))
+    [(open_id,)] = cur.fetchall()
+    cur.execute("insert into crm.supplier_order (opportunity_id, supplier_name, ordered_on, paid_on, amount_original, currency, "
+                "amount_clp) values (%s, 'Proveedor Ficticio', '2026-11-21', '2026-11-22', 119000, 'CLP', 119000)", (case_id,))
+    cur.execute("insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, "
+                "total_amount, opportunity_id, case_link) values (33, 987002, '2026-11-25', '76000000-1', "
+                "'CLIENTE FICTICIO SPA', 100, 19, 119, %s, 'operator')", (case_id,))
+    cur.execute("insert into crm.tax_period (period, ppm_rate) values ('2026-10-01', 0.0025)")
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: date(2026, 12, 4))
+    f = read_venta(repo, str(case_id))
+    assert f["sale"] == {"neto": 1_000_000, "iva": 190_000, "total": 1_190_000}
+    assert f["cost"]["kind"] == "real" and f["cost"]["neto"] == 100_000 and f["cost"]["iva"] == 19_000
+    assert f["org_name"] == "Instituto Ficticio" and f["renta"]["rate"] == 0.0025 and f["cobrado"] == 0 and f["closed_on"] == "2026-11-20"
+    assert [s["kind"] for s in f["timeline"]][:2] == ["ganada", "pago_proveedor"]
+    assert read_venta(repo, str(open_id)) == "not_won"
+    assert read_venta(repo, "00000000-0000-4000-8000-000000000000") is None
+    assert str(case_id) in [x["case_id"] for x in read_ventas(repo)["items"]]

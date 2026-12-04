@@ -1,0 +1,301 @@
+"""«Ficha de la venta»: what one won sale really leaves, and who gets what (owner request 2026-12-04).
+
+`ficha` is the one pure rule (no database, no clock); `read_venta` / `read_ventas` are the thin loaders.
+She invoices as a persona natural, so IVA is never profit and the income tax is reserved per sale:
+
+* sale = the won revision's neto (`quotes/economics.py`, CLP quotes only), IVA at the quote's rate;
+* cost = the case's supplier orders when there are any («real»: a CLP order is taken with IVA and netted
+  with / 1.19, a foreign-currency order is net with no Chilean IVA), else the case's linked SII purchase
+  documents («real»), else the quote's own estimate when it has a cost on every line («estimado»);
+* reserva de renta = the PPM rate of the latest `crm.tax_period` that has one × the sale's neto;
+* ganancia real = sale neto − cost neto − reserva;
+* Sebastián gets the capital he put up (everything paid to suppliers, IVA included) plus `split_pct` of
+  the ganancia (`crm.partner_rule`, default 0.5); Tatiana the rest of the ganancia;
+* IVA a pagar de la venta = IVA de la venta − IVA de la compra (an estimate has no IVA de compra: 0).
+
+shortcuts: no notas de crédito on the sale side (the sale is the quote's, not the facturas'); a purchase
+document counts its neto only; upgrade when a real case needs them.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+
+from origenlab_api.v2.finance.calendario import _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
+from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
+from origenlab_api.v2.quotes.economics import frozen_economics
+from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
+
+IVA = Decimal("1.19")
+DEFAULT_SPLIT = Decimal("0.5")
+LIST_DAYS = 90
+#: Facturas may differ from the quote by a few pesos of rounding.
+INVOICE_TOLERANCE = 10
+
+
+def _r(x: Decimal | int | float) -> int:
+    return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _order_line(o: dict[str, Any]) -> dict[str, Any] | None:
+    amount = o.get("amount_clp")
+    if amount is None and o["currency"] == "CLP":
+        amount = _r(o["amount_original"])
+    if amount is None:
+        return None
+    amount = int(amount)
+    if o["currency"] == "CLP":
+        net = _r(Decimal(amount) / IVA)
+        iva = amount - net
+    else:
+        net, iva = amount, 0
+    return {"supplier": o["supplier_name"], "currency": o["currency"], "total": amount, "neto": net, "iva": iva,
+            "paid_on": o.get("paid_on"), "received_on": o.get("received_on")}
+
+
+def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+    lines: list[dict[str, Any]] = []
+    for o in inp["orders"]:
+        line = _order_line(o)
+        if line is None:
+            warnings.append(f"el pedido a {o['supplier_name']} no tiene monto en pesos; no se cuenta")
+        else:
+            lines.append(line)
+    if lines:
+        kind = "real"
+    elif inp["docs"]:
+        kind = "real"
+        for d in inp["docs"]:
+            sign = -1 if d["doc_type"] == 61 else 1
+            lines.append({"supplier": d["supplier_name"], "currency": "CLP", "total": sign * (int(d["net_amount"]) + int(d["vat_recoverable"])),
+                          "neto": sign * int(d["net_amount"]), "iva": sign * int(d["vat_recoverable"]),
+                          "paid_on": None, "received_on": None})
+    elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
+        e = inp["estimate"]
+        kind = "estimado"
+        for label, amount in (("Productos (estimado)", e["product_cost"]), ("Gastos de importación (estimado)", e["import_costs"])):
+            if amount:
+                lines.append({"supplier": label, "currency": "CLP", "total": int(amount), "neto": int(amount), "iva": 0,
+                              "paid_on": None, "received_on": None})
+        warnings.append("costo estimado de la cotización: sin IVA de compra, el IVA a pagar es el máximo")
+    else:
+        warnings.append("sin costo de proveedor: ni pedidos, ni facturas de compra, ni costo completo en la cotización")
+        return {"kind": "sin_costo", "neto": None, "iva": None, "total": None, "lines": []}
+    neto, iva = sum(x["neto"] for x in lines), sum(x["iva"] for x in lines)
+    return {"kind": kind, "neto": neto, "iva": iva, "total": neto + iva, "lines": lines}
+
+
+def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]:
+    steps: list[tuple[date, str, str, bool, int | None]] = []
+    if inp.get("oc_on"):
+        steps.append((inp["oc_on"], "oc", "Llegó la orden de compra", False, None))
+    if inp.get("closed_on"):
+        steps.append((inp["closed_on"], "ganada", "Venta ganada", False, None))
+    for line in cost["lines"]:
+        if line["paid_on"]:
+            steps.append((line["paid_on"], "pago_proveedor", f"Pagado a {line['supplier']}", False, line["total"]))
+        if line["received_on"]:
+            steps.append((line["received_on"], "llegada", f"Llegó de {line['supplier']}", False, None))
+    for o in inp["orders"]:
+        if not o.get("received_on") and o.get("expected_arrival_on"):
+            steps.append((o["expected_arrival_on"], "llegada", f"Llegada esperada de {o['supplier_name']}", True, None))
+    paid_by_invoice: dict[str, int] = {}
+    for p in inp["payments"]:
+        paid_by_invoice[p["invoice_id"]] = paid_by_invoice.get(p["invoice_id"], 0) + 1
+        steps.append((p["paid_on"], "cobro", "Cobrado", False, int(p["amount"])))
+    for i in inp["invoices"]:
+        steps.append((i["issued_on"], "factura", f"Factura {i['folio']}", False, int(i["total_amount"])))
+        if i["paid_on"] and int(i["paid"]) > 0 and not paid_by_invoice.get(i["invoice_id"]):
+            steps.append((i["paid_on"], "cobro", f"Factura {i['folio']} marcada pagada", False, int(i["paid"])))
+    for m in inp.get("movements") or []:
+        if m["direction"] == "entra":
+            steps.append((date.fromisoformat(m["date"]), "cobro_esperado", "Cobro esperado", bool(m["estimated"]),
+                          int(m["amount_clp"])))
+    steps.sort(key=lambda s: s[0])
+    return [{"date": d.isoformat(), "kind": k, "label": t, "estimated": e, "amount": a} for d, k, t, e, a in steps]
+
+
+def ficha(inp: dict[str, Any]) -> dict[str, Any]:
+    """One sale's ficha from plain inputs (see the module docstring); every amount is whole CLP."""
+    warnings: list[str] = []
+    case = inp["case"]
+    out: dict[str, Any] = {"case_id": case["id"], "title": case["title"], "org_name": case["org_name"],
+                           "closed_on": inp["closed_on"].isoformat() if inp.get("closed_on") else None}
+    sale_net = inp["sale_net"]
+    cost = _cost(inp, warnings) if sale_net is not None else {"kind": "sin_costo", "neto": None, "iva": None,
+                                                              "total": None, "lines": []}
+    if sale_net is None:
+        warnings.append(f"cotización en {inp['quote_currency']}: no se calcula")
+        sale = None
+    else:
+        rate = inp["tax_rate"] if inp["tax_rate"] is not None else Decimal("0.19")
+        iva = _r(sale_net * rate)
+        sale = {"neto": sale_net, "iva": iva, "total": sale_net + iva}
+    ppm = inp["ppm_rate"]
+    if ppm is None:
+        warnings.append("sin tasa PPM registrada: la reserva de renta es 0")
+    reserva = _r(sale_net * ppm) if (sale_net is not None and ppm is not None) else 0
+    ganancia = split = None
+    if sale is not None and cost["neto"] is not None:
+        ganancia = sale["neto"] - cost["neto"] - reserva
+        pct = inp["split_pct"]
+        half_seba = _r(ganancia * pct)
+        split = {"sebastian": {"capital": cost["total"], "mitad": half_seba, "total": cost["total"] + half_seba},
+                 "tatiana": {"mitad": ganancia - half_seba}}
+    invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
+    cobrado = sum(int(i["paid"]) for i in inp["invoices"])
+    if not inp["invoices"]:
+        warnings.append("faltan facturas: aún no hay factura de esta venta")
+        por_cobrar = sale["total"] if sale else None
+    else:
+        por_cobrar = sum(int(i["balance"]) for i in inp["invoices"])
+        if sale is not None and invoiced < sale["total"] - INVOICE_TOLERANCE:
+            warnings.append("faltan facturas: lo facturado es menos que el total de la venta")
+            por_cobrar += sale["total"] - invoiced
+    out.update({
+        "sale": sale, "cost": cost,
+        "iva_a_pagar_venta": None if sale is None or cost["iva"] is None else sale["iva"] - cost["iva"],
+        "renta": {"rate": None if ppm is None else float(ppm), "reserva": reserva},
+        "ganancia_real": ganancia, "split_pct": float(inp["split_pct"]),
+        "sebastian": split and split["sebastian"], "tatiana": split and split["tatiana"],
+        "cobrado": cobrado, "por_cobrar": por_cobrar,
+        "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],
+        "warnings": warnings,
+    })
+    return out
+
+
+# -- loaders -------------------------------------------------------------------
+
+_CASES_SQL = """
+select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as quote_id,
+       (o.closed_at at time zone 'America/Santiago')::date as closed_on,
+       qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode
+  from crm.opportunity o
+  left join crm.organization org on org.id = o.organization_id
+  left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
+ where o.stage = 'won' and (%(id)s::uuid is null or o.id = %(id)s::uuid)
+   and (%(id)s::uuid is not null or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date)
+ order by o.closed_at desc
+"""
+_LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
+_ORDERS_BY_CASE_SQL = """
+select opportunity_id::text as case_id, supplier_name, currency, amount_original, amount_clp, ordered_on, paid_on,
+       received_on, expected_arrival_on
+  from crm.supplier_order where opportunity_id::text = any(%(ids)s) order by ordered_on
+"""
+_DOCS_SQL = """
+select opportunity_id::text as case_id, doc_type, supplier_name, net_amount, vat_recoverable
+  from crm.purchase_document where opportunity_id::text = any(%(ids)s)
+"""
+_INVOICES_BY_CASE_SQL = f"""
+with invoice_balance as ({INVOICE_BALANCE_SQL})
+select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, i.issued_on, i.paid_on,
+       i.total_amount, b.paid, b.balance
+  from crm.invoice i join invoice_balance b on b.invoice_id = i.id
+ where i.opportunity_id::text = any(%(ids)s)
+"""
+_PAYMENTS_SQL = """
+select i.opportunity_id::text as case_id, p.invoice_id::text as invoice_id, p.paid_on, p.amount
+  from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
+ where p.removed_at is null and i.doc_type in (33, 34) and i.opportunity_id::text = any(%(ids)s)
+"""
+_OC_SQL = """
+select opportunity_id::text as case_id, min((attached_at at time zone 'America/Santiago')::date) as oc_on
+  from crm.opportunity_document
+ where kind = 'purchase_order' and removed_at is null and opportunity_id::text = any(%(ids)s) group by 1
+"""
+_PPM_SQL = "select ppm_rate from crm.tax_period where ppm_rate is not null order by period desc limit 1"
+_SPLIT_SQL = "select split_pct from crm.partner_rule order by valid_from desc limit 1"
+
+
+def _rows(cur: Any) -> list[dict[str, Any]]:
+    names = [d.name for d in cur.description]
+    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+
+
+def _by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        out.setdefault(r["case_id"], []).append(r)
+    return out
+
+
+def _load(repo: Any, case_id: str | None, with_timeline: bool) -> tuple[date, list[dict[str, Any]]]:
+    """The ficha of one won case, or of every case won in the last `LIST_DAYS` days (no timeline)."""
+    with repo._read() as cur:
+        today = repo._today(cur)
+        cur.execute(_CASES_SQL, {"id": case_id, "since": today - timedelta(days=LIST_DAYS)})
+        cases = _rows(cur)
+        if not cases:
+            return today, []
+        ids = [c["id"] for c in cases]
+        rev_ids = [c["revision_id"] for c in cases if c["revision_id"]]
+
+        def q(sql: str, **p: Any) -> list[dict[str, Any]]:
+            cur.execute(sql, {"ids": ids, **p})
+            return _rows(cur)
+
+        cur.execute(_LINES_SQL, {"ids": rev_ids})
+        lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in _rows(cur)])
+        cur.execute(PARAMETERS_SQL)
+        params = parameters_from(cur.fetchall())
+        orders, docs, invs, pays = (_by_case(q(s)) for s in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _INVOICES_BY_CASE_SQL, _PAYMENTS_SQL))
+        oc = {r["case_id"]: r["oc_on"] for r in q(_OC_SQL)}
+        cur.execute(_PPM_SQL)
+        ppm = (cur.fetchone() or [None])[0]
+        cur.execute(_SPLIT_SQL)
+        split = (cur.fetchone() or [None])[0]
+        cal: tuple[list, list, list] | None = None
+        if with_timeline:
+            cur.execute(_INVOICES_SQL)
+            a = _rows(cur)
+            cur.execute(_WON_SQL)
+            b = _rows(cur)
+            cur.execute(_ORDERS_SQL)
+            cal = (a, b, _rows(cur))
+    out = []
+    for c in cases:
+        cid = c["id"]
+        sale_net = estimate = None
+        if c["quote_currency"] == "CLP":
+            e = None
+            if c["tax_rate"] is not None and c["expense_allocation_mode"] is not None:
+                e = frozen_economics(c, lines.get(c["revision_id"], []), params)
+            if e is not None and e["sale_net_clp"] > 0:
+                sale_net = int(e["sale_net_clp"])
+                estimate = {"coverage": e["cost_coverage"]["state"], "product_cost": int(e["product_cost_clp"]),
+                            "import_costs": int(e["import_costs_clp"])}
+            elif c["tax_base"] is not None:
+                sale_net = int(c["tax_base"])
+        movements = None
+        if cal is not None:
+            movements = [m for m in expected_movements(today, *cal) if m["case_id"] == cid]
+        out.append(ficha({
+            "case": c, "closed_on": c["closed_on"], "quote_currency": c["quote_currency"] or "?",
+            "tax_rate": c["tax_rate"], "sale_net": sale_net, "estimate": estimate,
+            "orders": orders.get(cid, []), "docs": docs.get(cid, []), "invoices": invs.get(cid, []),
+            "payments": pays.get(cid, []), "ppm_rate": ppm,
+            "split_pct": Decimal(split) if split is not None else DEFAULT_SPLIT,
+            "oc_on": oc.get(cid), "movements": movements,
+        }))
+    return today, out
+
+
+def read_venta(repo: Any, case_id: str) -> dict[str, Any] | str | None:
+    """`GET /v2/workspace/finance/venta/{id}`: the ficha; None when the case does not exist, `"not_won"` when
+    it is not won yet (the route says 404 / 409: no projection is computed)."""
+    _, fichas = _load(repo, case_id, True)
+    if fichas:
+        return fichas[0]
+    with repo._read() as cur:
+        cur.execute("select 1 from crm.opportunity where id = %(id)s::uuid", {"id": case_id})
+        return "not_won" if cur.fetchone() else None
+
+
+def read_ventas(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/ventas`: a ficha summary per case won in the last 90 days, newest first."""
+    today, fichas = _load(repo, None, False)
+    return {"today": today.isoformat(), "days": LIST_DAYS, "items": fichas}

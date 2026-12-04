@@ -248,6 +248,36 @@ export interface IvaData {
 export const fetchFinanceIva = () =>
   fetchJsonGet<IvaData>(operatorApiUrl("/v2/workspace/finance/iva"));
 
+/** `GET /v2/workspace/finance/venta/{id}` and the rows of `/ventas` (whole CLP; null = not computable). */
+export interface VentaTimelineStep { date: string; kind: string; label: string; estimated: boolean; amount: number | null }
+export interface VentaCostLine { supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null }
+export interface VentaFicha {
+  case_id: string;
+  title: string;
+  org_name: string | null;
+  closed_on: string | null;
+  sale: { neto: number; iva: number; total: number } | null;
+  cost: { kind: "real" | "estimado" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
+  iva_a_pagar_venta: number | null;
+  renta: { rate: number | null; reserva: number };
+  ganancia_real: number | null;
+  split_pct: number;
+  sebastian: { capital: number; mitad: number; total: number } | null;
+  tatiana: { mitad: number } | null;
+  cobrado: number;
+  por_cobrar: number | null;
+  timeline: VentaTimelineStep[];
+  warnings: string[];
+}
+
+export interface VentasData { today: string; days: number; items: VentaFicha[] }
+
+export const fetchFinanceVenta = (caseId: string) =>
+  fetchJsonGet<VentaFicha>(operatorApiUrl(`/v2/workspace/finance/venta/${caseId}`));
+
+export const fetchFinanceVentas = () =>
+  fetchJsonGet<VentasData>(operatorApiUrl("/v2/workspace/finance/ventas"));
+
 export const fetchFinanceResumen = () =>
   fetchJsonGet<ResumenData>(operatorApiUrl("/v2/workspace/finance/resumen"));
 

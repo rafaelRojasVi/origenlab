@@ -228,9 +228,6 @@ function IndicadoresSection({ data }: { data: ResumenData["indicadores"] }) {
           )}
           {cnt > 0 && <> · {cnt} factura{cnt !== 1 ? "s" : ""} pagada{cnt !== 1 ? "s" : ""}</>}
         </span>
-        <span className="text-[11px] text-ink-faint mt-auto leading-snug">
-          Desde ahora: las fechas de pago anteriores al 5 nov son de cuando se registraron.
-        </span>
       </div>
       <div className="bg-raised px-4 py-3 flex flex-col gap-1 min-h-[118px]">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Margen real del mes</span>

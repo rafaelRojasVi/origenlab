@@ -7,20 +7,22 @@
  */
 import { useRef, useState } from "react";
 import { keyAfterFailure, newCaseCommandKey } from "../caseCommands";
-import { type CrmSection } from "../crmRoute";
+import { crmHash, type CrmSection } from "../crmRoute";
 import { formatMoney } from "../money";
-import { Button, Drawer, FormField, ResourceGate, fmtDate, toast } from "../ui";
+import { Badge, Button, Drawer, FormField, ResourceGate, fmtDate, toast } from "../ui";
 import { useResource } from "../useResource";
 import {
   STALE_FINANCE_TEXT,
   financeRefusal,
   fetchFinanceIva,
+  fetchFinanceVentas,
   isStaleFinanceEdit,
   recordTaxPeriod,
   type IvaMonth,
 } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
 import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
+import { costKindLabel, cobroLabel } from "./ventaFicha";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -188,6 +190,53 @@ function IvaDelMes({ months, today, reload }: { months: IvaMonth[]; today: strin
   );
 }
 
+function Ventas({ navigate }: { navigate: Navigate }) {
+  const [state, reload] = useResource(fetchFinanceVentas);
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-line bg-raised px-4 pb-4 pt-3.5" aria-labelledby="ventas-90">
+      <h2 id="ventas-90" className="text-[15px] font-bold">Ventas</h2>
+      <p className="text-[13px] text-ink-muted">Cada venta ganada en los últimos 90 días: cuánto deja de verdad y cómo se reparte.</p>
+      <ResourceGate state={state} reload={reload} errorTitle="No se pudieron cargar las ventas">
+        {(data) => data.items.length === 0 ? <p className="text-[13px] text-ink-muted">No hay ventas ganadas en los últimos 90 días.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-[13px]">
+              <thead>
+                <tr className="text-left text-xs text-ink-muted">
+                  <th className="py-1.5 pr-3 font-semibold">Venta</th>
+                  <th className="px-2 text-right font-semibold">Total</th>
+                  <th className="px-2 text-right font-semibold">Ganancia real</th>
+                  <th className="px-2 text-right font-semibold">Sebastián</th>
+                  <th className="px-2 text-right font-semibold">Tatiana</th>
+                  <th className="px-2 font-semibold">Cobro</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((f) => (
+                  <tr key={f.case_id} className="border-t border-line">
+                    <td className="py-2 pr-3">
+                      <a href={crmHash("fin-venta", f.case_id)} onClick={(e) => { e.preventDefault(); navigate("fin-venta", f.case_id); }} className="font-semibold text-accent hover:underline">
+                        {f.org_name ?? "Sin institución"}
+                      </a>
+                      <span className="block text-xs text-ink-muted">{f.title} · {fmtDate(f.closed_on)}</span>
+                    </td>
+                    <td className="px-2 text-right">{f.sale ? clp(f.sale.total) : "—"}</td>
+                    <td className="px-2 text-right font-semibold">{f.ganancia_real === null ? "—" : signed(f.ganancia_real)}</td>
+                    <td className="px-2 text-right">{f.sebastian ? clp(f.sebastian.total) : "—"}</td>
+                    <td className="px-2 text-right">{f.tatiana ? signed(f.tatiana.mitad) : "—"}</td>
+                    <td className="px-2">{cobroLabel(f, clp)}</td>
+                    <td>{f.cost.kind !== "real" && <Badge tone="warn">{costKindLabel(f.cost.kind)}</Badge>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </ResourceGate>
+    </section>
+  );
+}
+
 export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceIva);
   return (
@@ -199,6 +248,7 @@ export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el IVA">
         {(data) => <IvaDelMes months={data.months} today={data.today} reload={reload} />}
       </ResourceGate>
+      <Ventas navigate={navigate} />
     </div>
   );
 }
