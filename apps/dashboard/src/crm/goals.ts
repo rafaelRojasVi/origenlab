@@ -8,7 +8,6 @@
  */
 import type { CallOutcome } from "./callOutcome";
 import type { CallDay, OpportunityCardData } from "./crmTypes";
-import type { Invoice } from "./pagos/invoiceApi";
 import { type QueueItem } from "./today";
 
 /** The monthly sales target, net, in CLP — until it is a setting (`finance.monthly_target`). */
@@ -102,38 +101,6 @@ export function businessDaysLeft(today: string): number {
 }
 
 /* ─────────────────────────────────────────────────────────────── sold ── */
-
-/** Doc types that add to what was sold: factura, factura exenta, nota de débito. */
-const SALE_DOCS = new Set([33, 34, 56]);
-/** A nota de crédito takes it back. */
-const CREDIT_DOC = 61;
-
-/**
- * What was sold in `today`'s month (owner ruling 2026-11-08): net + exempt of every factura (33),
- * factura exenta (34) and nota de débito (56) issued that month, less every nota de crédito (61)
- * issued that month — each document by its own `issued_on`. `docs` is how many were counted.
- */
-export function soldThisMonth(items: Invoice[], today: string): { net: number; docs: number } {
-  const month = today.slice(0, 7);
-  let net = 0;
-  let docs = 0;
-  for (const inv of items) {
-    if (!inv.issued_on || inv.issued_on.slice(0, 7) !== month) continue;
-    const amount = (Number(inv.net_amount) || 0) + (Number(inv.exempt_amount) || 0);
-    if (SALE_DOCS.has(inv.doc_type)) net += amount;
-    else if (inv.doc_type === CREDIT_DOC) net -= amount;
-    else continue;
-    docs += 1;
-  }
-  return { net, docs };
-}
-
-/** The newest `issued_on` in the register: how fresh «Vendido» is. */
-export function lastIssuedOn(items: Invoice[]): string | null {
-  let last: string | null = null;
-  for (const inv of items) if (inv.issued_on && (!last || inv.issued_on > last)) last = inv.issued_on;
-  return last;
-}
 
 /** What is left to reach `target` and what that asks per business day left (null: none left). */
 export function requiredPace(sold: number, target: number, today: string): { remaining: number; days: number; perDay: number | null } {

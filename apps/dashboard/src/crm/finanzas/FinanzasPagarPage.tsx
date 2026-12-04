@@ -35,6 +35,8 @@ function ConfirmarPedidoDrawer({
 }) {
   const [supplierName, setSupplierName] = useState(item.supplier_name);
   const [orderedOn, setOrderedOn] = useState(today());
+  // Default today; clear it for «todavía no pagado».
+  const [paidOn, setPaidOn] = useState(today());
   const [amountClp, setAmountClp] = useState(String(item.estimated_cost_clp));
   const [busy, setBusy] = useState(false);
 
@@ -48,6 +50,7 @@ function ConfirmarPedidoDrawer({
         opportunity_id: item.opportunity_id,
         supplier_name: supplierName.trim(),
         ordered_on: orderedOn,
+        ...(paidOn ? { paid_on: paidOn } : {}),
         amount_original: amt,
         currency: "CLP",
         amount_clp: amt,
@@ -72,9 +75,15 @@ function ConfirmarPedidoDrawer({
         <FormField label="Fecha del pedido" htmlFor="cp-ordered-on">
           <TextInput id="cp-ordered-on" value={orderedOn} onChange={setOrderedOn} placeholder="YYYY-MM-DD" required />
         </FormField>
+        <FormField label="Pagado el" htmlFor="cp-paid-on" hint="Deja vacío si todavía no está pagado">
+          <TextInput id="cp-paid-on" type="date" value={paidOn} onChange={setPaidOn} />
+        </FormField>
         <FormField label="Monto (CLP)" htmlFor="cp-amount">
           <TextInput id="cp-amount" value={amountClp} onChange={setAmountClp} placeholder="Monto estimado" required />
         </FormField>
+        <p className="text-xs text-ink-faint">
+          El flete y la aduana (DHL, agencia de aduanas) se registran como su propio pedido de proveedor en el mismo caso.
+        </p>
         <div className="flex gap-2 justify-end">
           <Button variant="quiet" type="button" onClick={onClose}>Cancelar</Button>
           <Button variant="primary" type="submit" busy={busy} busyLabel="Registrando…">Registrar pedido</Button>

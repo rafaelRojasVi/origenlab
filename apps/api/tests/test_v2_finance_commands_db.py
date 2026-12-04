@@ -414,3 +414,47 @@ def test_the_month_margin_is_the_engines_and_counts_logistics_or_refuses(world) 
     ind = _reads(world).resumen()["indicadores"]
     assert (ind["margen_mes_known"], ind["margen_mes_subtotal"], ind["margen_mes_pct"]) == (False, 0, 0.0)
     assert (ind["margen_mes_revisions"], ind["margen_mes_incomplete"]) == (2, 1)
+
+
+@needs_db
+def test_the_month_goal_counts_net_won_in_santiago_month_not_invoiced(world) -> None:
+    db = world["db"]
+
+    def won(net, closed_at, currency="CLP"):
+        [(org,)] = _owner(db, "insert into crm.organization (kind, name, confirmation) values ('company', %s, "
+                              "'confirmed') returning id::text", f"Instituto Meta {uuid.uuid4().hex[:8]}")
+        import psycopg
+
+        with psycopg.connect(db) as conn, conn.cursor() as cur:
+            cur.execute("set role origenlab_owner")
+            cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                        "(%s, 'lead', %s, %s) returning id::text", (f"Caso meta {world['tag']}", world["operator_id"], org))
+            case = cur.fetchone()[0]
+            cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                        "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                        "current_date, 'confirmed', %s)", (case, org, world["operator_id"]))
+        [(quote,)] = _owner(db, "insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                            case, f"Q-G{uuid.uuid4().hex[:8]}")
+        _owner(db, "insert into crm.quote_revision (quote_id, revision_no, status, quote_currency, price_decimals, "
+                   "tax_rate, expense_allocation_mode) values (%s, 1, 'draft', %s, 0, 0.19, 'principal')", quote, currency)
+        _owner(db, "update crm.quote_revision set status = 'approved', approved_at = now(), approved_by_operator_id = %s, "
+                   "party_snapshot = '{\"sold_to\": {}}', party_snapshot_version = 1, subtotal = 0, discount_total = 0, "
+                   "tax_base = %s, tax_total = 0, grand_total = 0, totals_computed_at = now() where quote_id = %s",
+               world["operator_id"], net, quote)
+        for step in ("qualifying", "qualified", "quoting", "negotiating"):
+            _owner(db, "update crm.opportunity set stage = %s where id = %s", step, case)
+        _owner(db, "update crm.opportunity set stage = 'won', closed_at = %s, won_quote_id = %s, won_revision_no = 1 "
+                   "where id = %s", closed_at, quote, case)
+
+    # TODAY is in November 2026; Santiago is UTC-3 then, so SANTIAGO_NOON is its wall clock.
+    won(1_000_000, datetime(2026, 11, 1, 0, 30, tzinfo=SANTIAGO_NOON))      # first minutes of the month: in
+    won(2_000_000, datetime(2026, 11, 30, 23, 30, tzinfo=SANTIAGO_NOON))    # last minutes of the month: in
+    won(4_000_000, datetime(2026, 12, 1, 0, 30, tzinfo=SANTIAGO_NOON))      # December: out
+    won(8_000_000, datetime(2026, 10, 31, 23, 30, tzinfo=SANTIAGO_NOON))    # October: out
+    won(16_000_000, datetime(2026, 11, 10, 12, 0, tzinfo=SANTIAGO_NOON), currency="USD")  # not CLP: out
+    _invoice(world, doc_type=33, issued_on=date(2026, 11, 3), total=119_000)  # facturado: separate figure
+    out = _reads(world).resumen()
+    mine = [g for g in out["ganado_mes"] if g["title"] == f"Caso meta {world['tag']}"]  # other tests leave won cases
+    assert out["meta"]["ganado_mes_neto"] >= 3_000_000 and [g["net"] for g in mine] == [2_000_000, 1_000_000]
+    assert [g["closed_on"] for g in mine] == ["2026-11-30", "2026-11-01"]
+    assert out["meta"]["facturado_net"] == 100_000

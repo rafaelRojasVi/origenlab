@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthSessionState, HomeFilter } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import type { CallDay, OpportunityCardData, RevisionCard } from "../crmTypes";
-import type { Invoice } from "../pagos/invoiceApi";
 import { planNextSteps } from "../nextSteps";
 import { clearResourceCache } from "../useResource";
 import { GoalStrip, type StripFilter } from "./GoalStrip";
@@ -14,21 +13,8 @@ const NOW = new Date("2026-11-08T15:00:00Z");
 const DAY = 86_400_000;
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 
-function invoice(doc_type: number, issued_on: string, net_amount: number, exempt_amount = 0): Invoice {
-  return {
-    invoice_id: `i-${doc_type}-${issued_on}`, version: 1, doc_type, folio: 100, issued_on, days_open: 0, age_bucket: null, avg_days_client: 0, expected_pay_date: null,
-    client_rut: "11.111.111-1", client_name: "Instituto Ficticio", organization: null,
-    net_amount, vat_amount: 0, exempt_amount, total_amount: net_amount + exempt_amount,
-    balance: null, reference: null, notes: [], status: "unpaid", paid_on: null, case_link: null, opportunity: null,
-  };
-}
-
-const INVOICES = {
-  items: [
-    invoice(33, "2026-11-04", 1_050_000),
-    invoice(33, "2026-10-31", 500_000),
-  ],
-  summary: { por_cobrar: 0, unpaid_count: 0, by_age: { "0-30": 0, "31-60": 0, "61-90": 0, "90+": 0 }, without_case: 0 },
+const RESUMEN = {
+  meta: { ganado_mes_neto: 2_500_000, facturado_net: 1_050_000, meta_net: 6_000_000 },
 };
 
 function rev(sentAt: string | null): RevisionCard {
@@ -76,7 +62,7 @@ function session(role: string, homeFilter: HomeFilter | null = null): AuthSessio
   };
 }
 
-function stub(invoices: unknown = INVOICES): string[] {
+function stub(resumen: unknown = RESUMEN): string[] {
   const paths: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -84,9 +70,9 @@ function stub(invoices: unknown = INVOICES): string[] {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const path = new URL(url, "http://localhost").pathname;
       paths.push(path);
-      if (path === "/v2/workspace/invoices") {
-        if (invoices instanceof Response) return Promise.resolve(invoices);
-        return Promise.resolve(new Response(JSON.stringify(invoices), { status: 200, headers: { "Content-Type": "application/json" } }));
+      if (path === "/v2/workspace/finance/resumen") {
+        if (resumen instanceof Response) return Promise.resolve(resumen);
+        return Promise.resolve(new Response(JSON.stringify(resumen), { status: 200, headers: { "Content-Type": "application/json" } }));
       }
       return Promise.resolve(new Response("{}", { status: 404 }));
     }),
@@ -158,13 +144,16 @@ describe("GoalStrip v3", () => {
     expect(navigate).toHaveBeenCalledWith("prospectos");
   });
 
-  it("admin sees Meta tile (loading then ready with invoice data)", async () => {
+  it("admin sees Meta tile (loading then ready with resumen data)", async () => {
     stub();
     renderStrip(session("admin"));
-    // After fetch resolves, the tile shows invoice data as a link.
-    const tile = await screen.findByRole("link", { name: /Meta de/ });
-    expect(tile).toBeInTheDocument();
+    // After fetch resolves, the tile shows the resumen numbers as a link.
+    const tile = await screen.findByRole("link", { name: /Ganado en noviembre/ });
     expect(tile).toHaveAttribute("data-testid", "goal-vendido");
+    // Progress is the API's net won this month; facturado is a separate line.
+    expect(tile).toHaveTextContent("$2,5 M");
+    expect(tile).toHaveTextContent("de $6 M");
+    expect(tile).toHaveTextContent("facturado $1,05 M");
   });
 
   it("viewer does not see Meta money tile (goal-vendido-hidden or similar)", () => {
@@ -172,7 +161,7 @@ describe("GoalStrip v3", () => {
     renderStrip(session("viewer"));
     // Viewer gets a placeholder tile, not the full money tile
     expect(screen.queryByTestId("goal-vendido")).not.toBeInTheDocument();
-    expect(paths).not.toContain("/v2/workspace/invoices");
+    expect(paths).not.toContain("/v2/workspace/finance/resumen");
   });
 
   it("Seguimientos button calls onFilterChange with 'followup'", () => {
@@ -212,7 +201,7 @@ describe("GoalStrip v3", () => {
     expect(screen.getByTestId("goal-cotizar")).toHaveTextContent("0");
   });
 
-  it("an invoices error shows retry option for admin", async () => {
+  it("a resumen error shows retry option for admin", async () => {
     stub(new Response("boom", { status: 500 }));
     renderStrip(session("admin"));
     expect(await screen.findByText(/Sin datos · reintentar/)).toBeInTheDocument();

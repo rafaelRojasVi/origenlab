@@ -124,6 +124,9 @@ export interface CajaHorizon {
 
 export interface ResumenMeta {
   facturado_net: number;
+  /** Net won this month (Santiago time): the progress toward `meta_net`. */
+  ganado_mes_neto: number;
+  ganado_mes_count: number;
   ganado_sin_facturar_net: number;
   ganado_sin_facturar_count: number;
   en_negociacion_net: number;
@@ -132,6 +135,14 @@ export interface ResumenMeta {
   dias_habiles_restantes: number;
   ritmo_necesario: number;
   mes: string;        // "2026-11-01"
+}
+
+export interface GanadoMesCaso {
+  opportunity_id: string;
+  title: string;
+  org_name: string | null;
+  net: number;
+  closed_on: string;  // ISO date
 }
 
 export interface ClienteLento {
@@ -173,6 +184,7 @@ export interface PedidoEstimado {
 export interface ResumenData {
   caja: CajaHorizon[];
   meta: ResumenMeta;
+  ganado_mes: GanadoMesCaso[];
   indicadores: ResumenIndicadores;
   cobrar_hoy: CobrarHoyItem[];
   pedidos_estimados: PedidoEstimado[];
