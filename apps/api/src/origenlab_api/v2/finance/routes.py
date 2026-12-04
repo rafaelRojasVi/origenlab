@@ -144,6 +144,12 @@ def finance_calendario(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     return repo.calendario()
 
 
+@finance_read_router.get("/pronostico")
+def finance_pronostico(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Pronóstico por mes»: four months of entra / sale / IVA and the capital Sebastián must put up."""
+    return repo.pronostico()
+
+
 @finance_read_router.get("/iva")
 def finance_iva(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«IVA del mes»: IVA ventas − IVA compras − remanente, per month of the current year (`finance/iva.py`)."""

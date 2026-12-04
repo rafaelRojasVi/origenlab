@@ -784,6 +784,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/supplier-orders",
       "/v2/workspace/finance/settings",
       "/v2/workspace/finance/calendario",
+      "/v2/workspace/finance/pronostico",
       "/v2/workspace/finance/iva",
       "/v2/workspace/finance/ventas",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
