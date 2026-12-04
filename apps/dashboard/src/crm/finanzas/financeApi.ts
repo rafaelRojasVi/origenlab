@@ -274,7 +274,13 @@ export const fetchFinanceIva = () =>
 
 /** `GET /v2/workspace/finance/venta/{id}` and the rows of `/ventas` (whole CLP; null = not computable). */
 export interface VentaTimelineStep { date: string; kind: string; label: string; estimated: boolean; amount: number | null }
-export interface VentaCostLine { supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null }
+export interface VentaCostLine {
+  supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null;
+  /** What the line is, in words («pedido OHAUS 002-26 · US$ 4.022,99 × $1.024,61»); absent from an older API. */
+  source?: string;
+  /** The dólar used for a foreign order the operator typed no pesos for. */
+  fx?: { currency: string; rate: number; as_of: string; kind: "dolar_del_dia" | "estimado" } | null;
+}
 export interface VentaFicha {
   case_id: string;
   title: string;
@@ -474,4 +480,44 @@ export interface RecordTaxPeriodArgs {
 /** «Registrar F29»: a month's PPM, F29 total and payment. */
 export async function recordTaxPeriod(args: RecordTaxPeriodArgs, idempotencyKey = newCaseCommandKey()): Promise<{ version: number }> {
   return (await post("/v2/commands/record-tax-period", args as unknown as Record<string, unknown>, idempotencyKey)) as unknown as { version: number };
+}
+
+/** `GET /v2/workspace/finance/importaciones`: envíos (a DIN and its freight), their allocations and the estimate gap. */
+export interface ImportAllocation { allocation_id: string; opportunity_id: string; title: string | null; share: number }
+export interface ImportDocument {
+  document_id: string; doc_type: number; supplier_name: string; folio: number; classification: string; issued_on: string;
+  net_amount: number; vat_recoverable: number; total_amount: number;
+  allocations: ImportAllocation[]; assigned_share: number;
+}
+export interface Envio {
+  id: string;
+  kind: "envio" | "flete_suelto" | "mercaderia";
+  date: string;
+  goods: number | null;
+  landing: number;
+  landing_pct: number | null;
+  documents: ImportDocument[];
+  cases: Array<{ opportunity_id: string; title: string; stage: string; sale_net: number | null }>;
+  unassigned: number;
+  estimate_missing: number;
+  comparison: { estimated: number | null; real: number; difference: number | null; difference_pct: number | null } | null;
+}
+export interface ImportacionesData { today: string; since: string; envios: Envio[]; unassigned_documents: number }
+
+export const fetchFinanceImportaciones = () =>
+  fetchJsonGet<ImportacionesData>(operatorApiUrl("/v2/workspace/finance/importaciones"));
+
+/** «Asignar a ventas»: the cases (and the share of each) a purchase document paid for; replaces its live allocations. */
+export async function allocatePurchase(
+  args: { purchase_document_id: string; allocations: Array<{ opportunity_id: string; share: number }> },
+  idempotencyKey = newCaseCommandKey(),
+): Promise<Record<string, unknown>> {
+  return post("/v2/commands/allocate-purchase", args as unknown as Record<string, unknown>, idempotencyKey);
+}
+
+export async function removePurchaseAllocation(
+  args: { allocation_id: string; reason: string },
+  idempotencyKey = newCaseCommandKey(),
+): Promise<Record<string, unknown>> {
+  return post("/v2/commands/remove-purchase-allocation", args as unknown as Record<string, unknown>, idempotencyKey);
 }

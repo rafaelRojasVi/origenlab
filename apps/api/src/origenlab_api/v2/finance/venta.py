@@ -4,9 +4,13 @@
 She invoices as a persona natural, so IVA is never profit and the income tax is reserved per sale:
 
 * sale = the won revision's neto (`quotes/economics.py`, CLP quotes only), IVA at the quote's rate;
-* cost = the case's supplier orders when there are any («real»: a CLP order is taken with IVA and netted
-  with / 1.19, a foreign-currency order is net with no Chilean IVA), else the case's linked SII purchase
-  documents («real»), else the quote's own estimate when it has a cost on every line («estimado»);
+* cost («real») = the case's supplier orders (a CLP order is taken with IVA and netted with / 1.19; a
+  foreign-currency order is net with no Chilean IVA, valued at the pesos the operator typed, else at the
+  dólar observado of the day it was paid, `catalog.fx_rate`) + its share of each SII purchase document
+  (`crm.purchase_allocation`, or the document's own `opportunity_id` at 100 %): neto × share, IVA × share.
+  A customs declaration (DIN) restates the goods already paid by the supplier order: with an order only its
+  IVA counts; without one its neto is the goods cost. Freight and agency documents add their neto.
+  No orders and no documents: the quote's own estimate when it has a cost on every line («estimado»);
 * reserva de renta = the PPM rate of the latest `crm.tax_period` that has one × the sale's neto;
 * ganancia real = sale neto − cost neto − reserva;
 * Sebastián gets the capital he put up (everything paid to suppliers, IVA included) plus `split_pct` of
@@ -14,7 +18,7 @@ She invoices as a persona natural, so IVA is never profit and the income tax is 
 * IVA a pagar de la venta = IVA de la venta − IVA de la compra (an estimate has no IVA de compra: 0).
 
 shortcuts: no notas de crédito on the sale side (the sale is the quote's, not the facturas'); a purchase
-document counts its neto only; upgrade when a real case needs them.
+document with no order is not netted against the quote; upgrade when a real case needs them.
 """
 
 from __future__ import annotations
@@ -39,46 +43,99 @@ def _r(x: Decimal | int | float) -> int:
     return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def _order_line(o: dict[str, Any]) -> dict[str, Any] | None:
+FX_WINDOW_DAYS = 7  # a stored dólar up to a week before the day still counts as «del día» (weekends, holidays)
+
+
+def _es(x: Decimal | int | float, decimals: int = 0) -> str:
+    """1024.61 -> «1.024,61» (Chilean thousands and decimal marks)."""
+    return f"{x:,.{decimals}f}".translate(str.maketrans(",.", ".,"))
+
+
+def _fx(inp: dict[str, Any], currency: str, day: date | None, warnings: list[str]) -> dict[str, Any] | None:
+    """The dólar (or euro) observado of `day`: the newest stored rate on or before it, within FX_WINDOW_DAYS
+    («dólar del día»); else the latest stored rate, marked estimated, with a warning; None with no rate at all."""
+    rates: dict[date, Decimal] = (inp.get("fx") or {}).get(currency) or {}
+    if not rates:
+        return None
+    if day is not None:
+        near = [d for d in rates if d <= day and (day - d).days <= FX_WINDOW_DAYS]
+        if near:
+            d = max(near)
+            return {"currency": currency, "rate": float(rates[d]), "as_of": d.isoformat(), "kind": "dolar_del_dia", "_rate": rates[d]}
+    d = max(rates)
+    warnings.append(f"sin dólar para esa fecha ({day.isoformat() if day else 'sin fecha'}): se usa el último, {d.isoformat()}")
+    return {"currency": currency, "rate": float(rates[d]), "as_of": d.isoformat(), "kind": "estimado", "_rate": rates[d]}
+
+
+def _order_line(o: dict[str, Any], inp: dict[str, Any], warnings: list[str]) -> dict[str, Any] | None:
     amount = o.get("amount_clp")
+    fx = None
     if amount is None and o["currency"] == "CLP":
         amount = _r(o["amount_original"])
+    elif amount is None:
+        fx = _fx(inp, o["currency"], o.get("paid_on") or o.get("ordered_on"), warnings)
+        if fx is not None:
+            amount = _r(Decimal(str(o["amount_original"])) * fx["_rate"])
     if amount is None:
         return None
     amount = int(amount)
+    symbol = {"USD": "US$", "EUR": "€"}.get(o["currency"], o["currency"])
     if o["currency"] == "CLP":
         net = _r(Decimal(amount) / IVA)
         iva = amount - net
+        source = f"pedido {o['supplier_name']} · ${_es(amount)} con IVA"
     else:
         net, iva = amount, 0
+        if fx is not None:
+            source = (f"pedido {o['supplier_name']} · {symbol} {_es(Decimal(str(o['amount_original'])), 2)} × ${_es(fx['_rate'], 2)}"
+                      f" · {'dólar del día' if fx['kind'] == 'dolar_del_dia' else 'dólar estimado'} {fx['as_of']}")
+            fx = {k: v for k, v in fx.items() if k != "_rate"}
+        else:
+            source = f"pedido {o['supplier_name']} · {symbol} {_es(Decimal(str(o['amount_original'])), 2)} · pesos pagados ${_es(amount)}"
     return {"supplier": o["supplier_name"], "currency": o["currency"], "total": amount, "neto": net, "iva": iva,
-            "paid_on": o.get("paid_on"), "received_on": o.get("received_on")}
+            "paid_on": o.get("paid_on"), "received_on": o.get("received_on"), "source": source, "fx": fx}
+
+
+def _doc_line(d: dict[str, Any], has_order: bool) -> dict[str, Any]:
+    """One purchase document's share of a case. A customs declaration (DIN) states the customs value of goods
+    that the supplier order already paid abroad: its neto counts only when the case has no order; its IVA
+    is always a purchase IVA (recovered)."""
+    share = Decimal(str(d.get("share", 1)))
+    sign = -1 if d["doc_type"] == 61 else 1
+    neto, iva = sign * _r(int(d["net_amount"]) * share), sign * _r(int(d["vat_recoverable"]) * share)
+    note = ""
+    if d.get("classification") == "importacion":
+        if has_order:
+            neto, note = 0, " · valor aduanero: ya cuenta en el pedido"
+        else:
+            note = " · sin pedido al extranjero: su neto es el costo de la mercadería"
+    label = {"importacion": "DIN", "flete": "flete"}.get(d.get("classification") or "", "compra")
+    pct = f" · {_es(share * 100, 0 if share * 100 == int(share * 100) else 1)} %"
+    return {"supplier": d["supplier_name"], "currency": "CLP", "total": neto + iva, "neto": neto, "iva": iva,
+            "paid_on": None, "received_on": None, "share": float(share),
+            "source": f"{d['supplier_name']} {label} folio {d['folio']}{pct}{note}" if d.get("folio") else f"{d['supplier_name']} {label}{pct}{note}"}
 
 
 def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     lines: list[dict[str, Any]] = []
     for o in inp["orders"]:
-        line = _order_line(o)
+        line = _order_line(o, inp, warnings)
         if line is None:
             warnings.append(f"el pedido a {o['supplier_name']} no tiene monto en pesos; no se cuenta")
         else:
             lines.append(line)
+    has_order = bool(lines)
+    # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
+    lines += [_doc_line(d, has_order) for d in [*inp["docs"], *inp.get("allocations", [])]]
     if lines:
         kind = "real"
-    elif inp["docs"]:
-        kind = "real"
-        for d in inp["docs"]:
-            sign = -1 if d["doc_type"] == 61 else 1
-            lines.append({"supplier": d["supplier_name"], "currency": "CLP", "total": sign * (int(d["net_amount"]) + int(d["vat_recoverable"])),
-                          "neto": sign * int(d["net_amount"]), "iva": sign * int(d["vat_recoverable"]),
-                          "paid_on": None, "received_on": None})
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
         e = inp["estimate"]
         kind = "estimado"
         for label, amount in (("Productos (estimado)", e["product_cost"]), ("Gastos de importación (estimado)", e["import_costs"])):
             if amount:
                 lines.append({"supplier": label, "currency": "CLP", "total": int(amount), "neto": int(amount), "iva": 0,
-                              "paid_on": None, "received_on": None})
+                              "paid_on": None, "received_on": None, "source": label})
         warnings.append("costo estimado de la cotización: sin IVA de compra, el IVA a pagar es el máximo")
     else:
         warnings.append("sin costo de proveedor: ni pedidos, ni facturas de compra, ni costo completo en la cotización")
@@ -190,8 +247,23 @@ select opportunity_id::text as case_id, supplier_name, currency, amount_original
   from crm.supplier_order where opportunity_id::text = any(%(ids)s) order by ordered_on
 """
 _DOCS_SQL = """
-select opportunity_id::text as case_id, doc_type, supplier_name, net_amount, vat_recoverable
-  from crm.purchase_document where opportunity_id::text = any(%(ids)s)
+select d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable
+  from crm.purchase_document d
+ where d.opportunity_id::text = any(%(ids)s)
+   and not exists (select 1 from crm.purchase_allocation a where a.purchase_document_id = d.id and a.removed_at is null)
+"""
+_ALLOCATIONS_SQL = """
+select a.opportunity_id::text as case_id, a.share, d.doc_type, d.supplier_name, d.folio, d.classification,
+       d.net_amount, d.vat_recoverable
+  from crm.purchase_allocation a join crm.purchase_document d on d.id = a.purchase_document_id
+ where a.removed_at is null and a.opportunity_id::text = any(%(ids)s)
+ order by d.issued_on, d.folio
+"""
+# One row per day and currency, a manual rate before Banco Central, BDE before mindicador (as `quotes/inputs.py`).
+_FX_SQL = """
+select distinct on (currency, rate_date) currency, rate_date, clp_per_unit
+  from catalog.fx_rate
+ order by currency, rate_date, (source = 'manual') desc, (provider = 'bde') desc, created_at desc, id desc
 """
 _INVOICES_BY_CASE_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
@@ -245,7 +317,12 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool) -> tuple[date, li
         lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in _rows(cur)])
         cur.execute(PARAMETERS_SQL)
         params = parameters_from(cur.fetchall())
-        orders, docs, invs, pays = (_by_case(q(s)) for s in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _INVOICES_BY_CASE_SQL, _PAYMENTS_SQL))
+        orders, docs, allocs, invs, pays = (_by_case(q(s)) for s in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL, _PAYMENTS_SQL))
+        fx: dict[str, dict[date, Decimal]] = {}
+        if any(o["currency"] != "CLP" and o["amount_clp"] is None for os_ in orders.values() for o in os_):
+            cur.execute(_FX_SQL)
+            for r in _rows(cur):
+                fx.setdefault(r["currency"], {})[r["rate_date"]] = Decimal(r["clp_per_unit"])
         oc = {r["case_id"]: r["oc_on"] for r in q(_OC_SQL)}
         cur.execute(_PPM_SQL)
         ppm = (cur.fetchone() or [None])[0]
@@ -279,7 +356,7 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool) -> tuple[date, li
         out.append(ficha({
             "case": c, "closed_on": c["closed_on"], "quote_currency": c["quote_currency"] or "?",
             "tax_rate": c["tax_rate"], "sale_net": sale_net, "estimate": estimate,
-            "orders": orders.get(cid, []), "docs": docs.get(cid, []), "invoices": invs.get(cid, []),
+            "orders": orders.get(cid, []), "docs": docs.get(cid, []), "allocations": allocs.get(cid, []), "fx": fx, "invoices": invs.get(cid, []),
             "payments": pays.get(cid, []), "ppm_rate": ppm,
             "split_pct": Decimal(split) if split is not None else DEFAULT_SPLIT,
             "oc_on": oc.get(cid), "movements": movements,

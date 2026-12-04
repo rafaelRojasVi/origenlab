@@ -1541,3 +1541,18 @@ chained from the first month on record (a typed `carried_credit` replaces it); `
 import stores a document as `purchase_document.imported`; migration `20261205100000_slice9_purchase_register_tax_period.sql`; pgTAP
 `122_purchase_register_tax_period.sql`.
 
+
+### 7.20 «Importaciones» — which sale each import cost belongs to, built 2026-12-06
+
+One shipment often serves several sales and its Chilean costs (the customs declaration DIN, courier, customs agency) arrive as
+purchase documents (§7.19) that nothing tied to a case, so the sale's ficha used the quote's estimated import costs.
+
+| # | Schema.table | Unique responsibility | Key invariant |
+|---|---|---|---|
+| 79 | `crm.purchase_allocation` | the share (`share`, 0 < share ≤ 1) of one `crm.purchase_document` an operator assigned to one case (`opportunity_id`), who did it and when | one live row per (document, case); a document's live shares sum to at most 1 (checked by `allocate-purchase` under an advisory lock on the document, not by a trigger); never deleted — removed once (`removed_at`, `removed_by_operator_id`, `remove_reason`, all or none); the API holds select/insert and update of the three removal columns; events `purchase_allocation.added` / `.removed` |
+
+`allocate-purchase` replaces a document's live allocations in one transaction; `remove-purchase-allocation` removes one with a reason. The sale's
+ficha (`v2/finance/venta.py`) counts neto × share and IVA × share of each allocated document; a DIN's neto is not added when the case has a
+supplier order (it restates goods already paid abroad), its IVA always is. `GET /v2/workspace/finance/importaciones` groups documents into
+envíos (a DIN plus freight dated −10 to +20 days from it) and compares landing cost with the quotes' estimated import costs. Migration
+`20261206100000_slice9_purchase_allocation.sql`; pgTAP `123_purchase_allocation.sql`.

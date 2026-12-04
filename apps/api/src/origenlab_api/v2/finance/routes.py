@@ -10,6 +10,9 @@
 | `GET /v2/workspace/finance/ventas` | «Ventas»: the ficha summary of each case won in the last 90 days |
 | `GET /v2/workspace/finance/venta/{id}` | «Ficha de la venta»: real profit, reserva de renta and the Sebastián / Tatiana split of one won case |
 | `GET /v2/workspace/finance/reparto` | «Reparto del mes»: what the month's cobros leave to share between Sebastián and Tatiana (`?month=YYYY-MM`) |
+| `GET /v2/workspace/finance/importaciones` | «Importaciones»: purchase documents of the last 12 months grouped into envíos, with their allocations and estimated vs real landing cost |
+| `POST /v2/commands/allocate-purchase` | assign a purchase document to cases (replaces its live allocations) |
+| `POST /v2/commands/remove-purchase-allocation` | take one allocation away (reason required; the row stays) |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
@@ -37,6 +40,10 @@ from origenlab_api.v2.command_routes import Deciding, IdempotencyKey, _detail
 from origenlab_api.v2.commands import CommandRefused, as_uuid, request_digest, require_idempotency_key
 from origenlab_api.v2.contact_redaction import ContactRedactingRoute
 from origenlab_api.v2.finance.commands import (
+    ALLOCATE_PURCHASE,
+    REMOVE_PURCHASE_ALLOCATION,
+    AllocatePurchaseBody,
+    RemovePurchaseAllocationBody,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
@@ -52,6 +59,7 @@ from origenlab_api.v2.finance.commands import (
     UpsertSupplierOrderBody,
     validated_finance,
 )
+from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
@@ -158,6 +166,12 @@ def finance_iva(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     return read_iva(repo)
 
 
+@finance_read_router.get("/importaciones")
+def finance_importaciones(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Importaciones»: envíos of the last 12 months, their allocations and estimated vs real cost (`finance/importaciones.py`)."""
+    return read_importaciones(repo)
+
+
 @finance_read_router.get("/ventas")
 def finance_ventas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«Ventas»: the ficha summary of each case won in the last 90 days (`finance/venta.py`)."""
@@ -211,6 +225,30 @@ def record_tax_period(
 ) -> dict[str, Any]:
     """Record a month's F29 (PPM, total, the day and amount paid)."""
     return _run(command_name=RECORD_TAX_PERIOD, body=body, repo=repo, operator=operator,
+                idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/allocate-purchase")
+def allocate_purchase(
+    body: AllocatePurchaseBody,
+    operator: Deciding,
+    repo: FinanceCommandRepo,
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Assign a purchase document to cases with a share each; replaces its live allocations."""
+    return _run(command_name=ALLOCATE_PURCHASE, body=body, repo=repo, operator=operator,
+                idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-purchase-allocation")
+def remove_purchase_allocation(
+    body: RemovePurchaseAllocationBody,
+    operator: Deciding,
+    repo: FinanceCommandRepo,
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Take one purchase allocation away: who, when and why are kept."""
+    return _run(command_name=REMOVE_PURCHASE_ALLOCATION, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
 
 

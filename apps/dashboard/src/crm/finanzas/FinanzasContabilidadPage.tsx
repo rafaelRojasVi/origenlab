@@ -22,6 +22,7 @@ import {
   type IvaMonth,
 } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
+import { ImportacionesSection } from "./FinanzasImportaciones";
 import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
 import { repartoHeadline } from "./repartoHeadline";
 import { costKindLabel, cobroLabel } from "./ventaFicha";
@@ -325,6 +326,7 @@ export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
         )}
       </ResourceGate>
       <Ventas navigate={navigate} />
+      <ImportacionesSection />
     </div>
   );
 }

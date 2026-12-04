@@ -21,8 +21,8 @@ mkdir -p "$OUT"
 SCHEMAS="crm,comms,outbound,evidence,catalog,procurement,platform"
 
 # The application invariants this evidence must reproduce (docs/DOMAIN.md §7, ARCHITECTURE.md §6.1).
-EXPECT_TABLES=74
-EXPECT_POLICIES=254
+EXPECT_TABLES=75
+EXPECT_POLICIES=257
 EXPECT_SCHEMAS=7
 EXPECT_ROLES=4
 

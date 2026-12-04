@@ -4,6 +4,8 @@
 |---|---|
 | `upsert_expense` | one operating expense for a calendar month (insert or update) |
 | `remove_expense` | an expense taken out of the books, with who, when and why (never deleted) |
+| `allocate_purchase` | the cases a purchase document paid for, each with its share (replaces the document's live allocations) |
+| `remove_purchase_allocation` | one allocation taken away, with a reason (never deleted) |
 | `record_tax_period` | a month's F29: PPM, total, the day and amount paid (insert or update; `iva.py` reads it) |
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
 | `set_monthly_target` | the net-sales target for a calendar month |
@@ -22,11 +24,12 @@ both and the reads answer in the dashboard's (`partners.py`).
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Any
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from origenlab_api.v2.commands import CommandRefused, DecisionBody
+from origenlab_api.v2.commands import CommandRefused, DecisionBody, as_uuid
 from origenlab_api.v2.finance.partners import (
     LEGACY_PARTNER_A_SALARY,
     LEGACY_PARTNER_B_RATE,
@@ -41,6 +44,8 @@ SET_PARTNER_RULE = "set_partner_rule"
 IMPORT_SII_PURCHASES = "import_sii_purchases"
 REMOVE_EXPENSE = "remove_expense"
 RECORD_TAX_PERIOD = "record_tax_period"
+ALLOCATE_PURCHASE = "allocate_purchase"
+REMOVE_PURCHASE_ALLOCATION = "remove_purchase_allocation"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -50,6 +55,8 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     IMPORT_SII_PURCHASES,
     REMOVE_EXPENSE,
     RECORD_TAX_PERIOD,
+    ALLOCATE_PURCHASE,
+    REMOVE_PURCHASE_ALLOCATION,
 )
 
 EXPENSE_CATEGORIES = frozenset({
@@ -90,6 +97,29 @@ class RemoveExpenseBody(DecisionBody):
     expense_id: str
     expected_version: Annotated[int, Field(ge=1)]
     reason: Annotated[str, Field(min_length=1, max_length=500)]  # stripped by DecisionBody's config
+
+
+class PurchaseShare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    opportunity_id: str
+    #: A fraction of the document: 0.5 is half, 1 is all of it.
+    share: Annotated[float, Field(gt=0, le=1)]
+
+
+class AllocatePurchaseBody(DecisionBody):
+    """Say which cases a purchase document paid for. The list REPLACES the document's live allocations
+    (an empty list clears them); the shares add up to at most 1 and a case appears once."""
+
+    purchase_document_id: str
+    allocations: Annotated[list[PurchaseShare], Field(max_length=40)]
+
+
+class RemovePurchaseAllocationBody(DecisionBody):
+    """Take one allocation away (the row stays). `reason` is required; 409 when already removed."""
+
+    allocation_id: str
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
 class RecordTaxPeriodBody(DecisionBody):
@@ -203,6 +233,23 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
     elif isinstance(body, RemoveExpenseBody):
         fields.update({"expense_id": str(body.expense_id), "expected_version": body.expected_version,
                        "reason": body.reason})
+
+    elif isinstance(body, AllocatePurchaseBody):
+        shares: dict[str, Decimal] = {}
+        for a in body.allocations:
+            case = str(as_uuid(a.opportunity_id, "opportunity_id"))
+            if case in shares:
+                raise CommandRefused(422, "allocation_case_repeated", "a case may appear once per document")
+            shares[case] = Decimal(str(a.share)).quantize(Decimal("0.00001"))
+        if sum(shares.values(), Decimal(0)) > 1:
+            raise CommandRefused(422, "allocation_shares_over_one", "the shares of a document add up to at most 100 %")
+        if any(v <= 0 for v in shares.values()):
+            raise CommandRefused(422, "allocation_share_too_small", "a share must be at least 0,001 %")
+        fields.update({"purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")),
+                       "allocations": shares})
+
+    elif isinstance(body, RemovePurchaseAllocationBody):
+        fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id")), "reason": body.reason})
 
     elif isinstance(body, RecordTaxPeriodBody):
         if body.source not in (None, "estimado", "f29"):
