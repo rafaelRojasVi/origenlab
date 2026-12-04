@@ -167,7 +167,7 @@ def finance_ventas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
 @finance_read_router.get("/reparto")
 def finance_reparto(
     _: Operator, repo: FinanceReadRepo,
-    month: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")] = None,
+    month: Annotated[str | None, Query(pattern=r"^20[0-9]{2}-(0[1-9]|1[0-2])$")] = None,
 ) -> dict[str, Any]:
     """«Reparto del mes» on a cash basis (`finance/reparto.py`); default: the current Santiago month."""
     return read_reparto(repo, month)
