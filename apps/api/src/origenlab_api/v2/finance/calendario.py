@@ -17,13 +17,22 @@ today is `overdue`. Supplier orders are paid up front: they leave on `ordered_on
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from origenlab_api.v2.finance.iva import iva_inputs, iva_months
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
+from origenlab_api.v2.quotes.economics import frozen_economics
+from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
 
 HORIZON_DAYS = 120
 PAYMENT_GAP_DAYS = 30
 DEFAULT_DELIVERY_GAP_DAYS = 30
+#: shortcut: a won case older than this with no supplier order is assumed bought some other way, so no
+#: cost is projected for it; upgrade when a real case is missed.
+COST_LOOKBACK_DAYS = 60
+PRONOSTICO_MONTHS = 4
+IVA_RATE = Decimal("0.19")
 
 _INVOICES_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
@@ -57,6 +66,26 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, 
 """
 
 
+# Won cases whose supplier is not on record yet: no supplier order, no linked purchase document.
+_COST_CASES_SQL = """
+select o.id::text as id, o.title, org.name as org_name,
+       (o.closed_at at time zone 'America/Santiago')::date as won_on,
+       qr.id::text as revision_id, qr.tax_rate, qr.expense_allocation_mode
+  from crm.opportunity o
+  join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
+  left join crm.organization org on org.id = o.organization_id
+ where o.stage = 'won' and qr.quote_currency = 'CLP'
+   and (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date
+   and not exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+   and not exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id)
+"""
+_LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
+
+
+def _r(x: Decimal | int) -> int:
+    return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def _move(when: date, amount: int, direction: str, kind: str, label: str, case_id: str | None,
           estimated: bool, today: date) -> dict[str, Any]:
     return {"date": when.isoformat(), "amount_clp": amount, "direction": direction, "kind": kind,
@@ -64,9 +93,10 @@ def _move(when: date, amount: int, direction: str, kind: str, label: str, case_i
 
 
 def expected_movements(
-    today: date, invoices: list[dict[str, Any]], won: list[dict[str, Any]], orders: list[dict[str, Any]]
+    today: date, invoices: list[dict[str, Any]], won: list[dict[str, Any]], orders: list[dict[str, Any]],
+    horizon_days: int = HORIZON_DAYS,
 ) -> list[dict[str, Any]]:
-    """The dated movements: those within `HORIZON_DAYS` of today and every overdue one, by date."""
+    """The dated movements: those within `horizon_days` of today and every overdue one, by date."""
     out: list[dict[str, Any]] = []
     for inv in invoices:
         balance = int(inv["balance"])
@@ -98,24 +128,212 @@ def expected_movements(
     for o in orders:
         out.append(_move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
                          f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today))
-    horizon = today + timedelta(days=HORIZON_DAYS)
+    horizon = today + timedelta(days=horizon_days)
     kept = [m for m in out if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]
     return sorted(kept, key=lambda m: (m["date"], m["direction"], m["label"]))
 
 
-def read_calendario(repo: Any) -> dict[str, Any]:
-    """`GET /v2/workspace/finance/calendario`: the rows of the three sources, through `expected_movements`."""
-    def rows(cur: Any) -> list[dict[str, Any]]:
-        names = [d.name for d in cur.description]
-        return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+def estimated_costs(today: date, cases: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """`costo_estimado` movements for won cases with no supplier on record, and how many were skipped.
 
+    A case needs `coverage == "full"` (a cost on every quote line) or it is skipped and counted. Each
+    movement carries `iva_credit`: the IVA of the import costs, which the F29 may deduct.
+    """
+    out: list[dict[str, Any]] = []
+    skipped = 0
+    for c in cases:
+        if c["coverage"] != "full":
+            skipped += 1
+            continue
+        iva = _r(Decimal(c["import_costs"]) * IVA_RATE)
+        amount = int(c["product_cost"]) + int(c["import_costs"]) + iva  # IVA on the import costs only
+        if amount <= 0:
+            continue
+        label = f"{c['org_name'] + ' · ' if c['org_name'] else ''}{c['title']} · pedido a proveedor por registrar"
+        m = _move(c["won_on"], amount, "sale", "costo_estimado", label, c["case_id"], True, today)
+        out.append({**m, "iva_credit": iva})
+    return out, skipped
+
+
+def _month(d: date) -> date:
+    return d.replace(day=1)
+
+
+def _next_month(d: date) -> date:
+    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+
+
+def iva_movements(
+    today: date, iva_rows: list[dict[str, Any]], won: list[dict[str, Any]], costs: list[dict[str, Any]],
+    paid_months: set[date], horizon_days: int,
+) -> list[dict[str, Any]]:
+    """Each month's IVA to the SII, due on the 20th of the next month; a month marked paid is not repeated.
+
+    Past months: what `iva_months` computed (a real figure). This month and the next ones: this month's
+    documents plus the projection. shortcut: the projection is the débito of the won cases not yet
+    invoiced (in the month of their assumed delivery) minus the IVA of the estimated import costs (in the
+    month they were won); real supplier orders and open facturas add nothing, because their IVA is already
+    in the documents or unknown. Upgrade when the purchase register lags the orders.
+    """
+    current = _month(today)
+    debit: dict[date, int] = {}
+    credit: dict[date, int] = {}
+    for w in won:
+        delivery = w["expected_delivery_on"] or w["won_on"] + timedelta(days=DEFAULT_DELIVERY_GAP_DAYS)
+        month = max(_month(delivery), current)
+        debit[month] = debit.get(month, 0) + _r(Decimal(int(w["amount"])) * IVA_RATE / (1 + IVA_RATE))
+    for c in costs:
+        month = max(_month(date.fromisoformat(c["date"])), current)
+        credit[month] = credit.get(month, 0) + c["iva_credit"]
+    out: list[dict[str, Any]] = []
+    carry = 0
+    for row in iva_rows:
+        month = date.fromisoformat(row["period"] + "-01")
+        if month < current:
+            amount, estimated = row["to_pay"], False
+        elif month == current:
+            net = row["vat_debit"] + debit.get(month, 0) - row["vat_credit"] - credit.get(month, 0) - row["carried_credit"]
+            amount, estimated, carry = max(0, net), True, max(0, -net)
+        else:
+            continue
+        if row["status"] != "pagado" and amount > 0:
+            out.append(_move(date.fromisoformat(row["due_on"]), amount, "sale", "iva",
+                             f"IVA al SII · período {row['period']}", None, estimated, today))
+    last = _month(today + timedelta(days=horizon_days))
+    month = _next_month(current)
+    while month <= last:
+        net = debit.get(month, 0) - credit.get(month, 0) - carry
+        carry = max(0, -net)
+        if month not in paid_months and net > 0:
+            out.append(_move(_next_month(month).replace(day=20), net, "sale", "iva",
+                             f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today))
+        month = _next_month(month)
+    return out
+
+
+def totals(movements: list[dict[str, Any]]) -> dict[str, int]:
+    """The window's sums, overdue included: what comes in, what goes out, of which overdue, and the IVA."""
+    def s(keep: Any) -> int:
+        return sum(m["amount_clp"] for m in movements if keep(m))
+
+    return {"entra": s(lambda m: m["direction"] == "entra"), "sale": s(lambda m: m["direction"] == "sale"),
+            "entra_atrasado": s(lambda m: m["direction"] == "entra" and m["overdue"]),
+            "sale_atrasado": s(lambda m: m["direction"] == "sale" and m["overdue"]),
+            "iva": s(lambda m: m["kind"] == "iva")}
+
+
+def pronostico(today: date, movements: list[dict[str, Any]]) -> dict[str, Any]:
+    """This month and the next three, with the running balance from 0 and the capital Sebastián must put up.
+
+    Overdue movements count in the current month, on today. The balance is the whole cash line (IVA
+    included); within a day the money that comes in is counted before what goes out. The capital is the
+    deepest point below 0, needed from the first day the balance goes below 0; «le vuelve» is the first
+    day after the low point that the balance is back to 0 or more.
+    """
+    current = _month(today)
+    months = [current]
+    for _ in range(PRONOSTICO_MONTHS - 1):
+        months.append(_next_month(months[-1]))
+    rows = {m: {"month": m.strftime("%Y-%m"), "entra": 0, "sale_proveedores": 0, "iva": 0, "saldo": 0,
+                "acumulado": 0, "capital": 0} for m in months}
+    events = sorted(
+        ((max(date.fromisoformat(m["date"]), today), m["direction"] != "entra", m) for m in movements),
+        key=lambda e: (e[0], e[1]))
+    balance = low = 0
+    first_negative: date | None = None
+    low_on: date | None = None
+    after_low: list[tuple[date, int]] = []
+    for when, _, m in events:
+        month = _month(when)
+        if month not in rows:
+            continue
+        row = rows[month]
+        sign = 1 if m["direction"] == "entra" else -1
+        key = "entra" if sign > 0 else "iva" if m["kind"] == "iva" else "sale_proveedores"
+        row[key] += m["amount_clp"]
+        balance += sign * m["amount_clp"]
+        row["saldo"] += sign * m["amount_clp"]
+        row["acumulado"] = balance
+        row["capital"] = max(row["capital"], -balance)
+        if balance < 0 and first_negative is None:
+            first_negative = when
+        if balance < low:
+            low, low_on, after_low = balance, when, []
+        else:
+            after_low.append((when, balance))
+    # A month with no movement keeps the balance of the one before.
+    carry = 0
+    for m in months:
+        if rows[m]["entra"] == rows[m]["sale_proveedores"] == rows[m]["iva"] == 0:
+            rows[m]["acumulado"] = carry
+        carry = rows[m]["acumulado"]
+    recovers_on = next((d for d, b in after_low if b >= 0), None) if low_on else None
+    return {
+        "today": today.isoformat(), "months": list(rows.values()),
+        "capital": {"amount": -low, "needed_by": first_negative and first_negative.isoformat(),
+                    "low_on": low_on and low_on.isoformat(), "recovers_on": recovers_on and recovers_on.isoformat()},
+    }
+
+
+def _rows(cur: Any) -> list[dict[str, Any]]:
+    names = [d.name for d in cur.description]
+    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+
+
+def _load(repo: Any) -> tuple[date, dict[str, Any]]:
     with repo._read() as cur:
         today = repo._today(cur)
-        cur.execute(_INVOICES_SQL)
-        invoices = rows(cur)
-        cur.execute(_WON_SQL)
-        won = rows(cur)
-        cur.execute(_ORDERS_SQL)
-        orders = rows(cur)
-    return {"today": today.isoformat(), "horizon_days": HORIZON_DAYS,
-            "movements": expected_movements(today, invoices, won, orders)}
+        data: dict[str, Any] = {}
+        for key, sql in (("invoices", _INVOICES_SQL), ("won", _WON_SQL), ("orders", _ORDERS_SQL)):
+            cur.execute(sql)
+            data[key] = _rows(cur)
+        cur.execute(_COST_CASES_SQL, {"since": today - timedelta(days=COST_LOOKBACK_DAYS)})
+        cases = _rows(cur)
+        lines: dict[str, list[dict[str, Any]]] = {}
+        if cases:
+            cur.execute(_LINES_SQL, {"ids": [c["revision_id"] for c in cases]})
+            for r in _rows(cur):
+                lines.setdefault(str(r["quote_revision_id"]), []).append(r)
+        cur.execute(PARAMETERS_SQL)
+        params = parameters_from(cur.fetchall())
+        data["cost_cases"] = []
+        for c in cases:
+            e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
+                c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
+            data["cost_cases"].append({
+                "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
+                "coverage": e["cost_coverage"]["state"] if e else "none",
+                "product_cost": e["product_cost_clp"] if e else 0, "import_costs": e["import_costs_clp"] if e else 0})
+        debit, credit, periods = iva_inputs(cur)
+        data["iva_rows"] = iva_months(today, debit, credit, periods)
+        data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
+    return today, data
+
+
+def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple[list[dict[str, Any]], int]:
+    """The three sources plus the estimated costs and the IVA, by date, and the cases skipped for no full cost."""
+    base = expected_movements(today, data["invoices"], data["won"], data["orders"], horizon_days)
+    costs, skipped = estimated_costs(today, data["cost_cases"])
+    iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days)
+    horizon = today + timedelta(days=horizon_days)
+    extra = [{k: v for k, v in m.items() if k != "iva_credit"} for m in [*costs, *iva]
+             if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]
+    return sorted([*base, *extra], key=lambda m: (m["date"], m["direction"], m["label"])), skipped
+
+
+def read_calendario(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/calendario`: the sources through `all_movements`, with the window's totals."""
+    today, data = _load(repo)
+    moves, skipped = all_movements(today, data, HORIZON_DAYS)
+    return {"today": today.isoformat(), "horizon_days": HORIZON_DAYS, "movements": moves, "totals": totals(moves),
+            "costs_without_coverage": skipped}
+
+
+def read_pronostico(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/pronostico`: four months of entra / sale / IVA and Sebastián's capital."""
+    today, data = _load(repo)
+    end = _month(today)
+    for _ in range(PRONOSTICO_MONTHS):
+        end = _next_month(end)
+    moves, skipped = all_movements(today, data, (end - today).days)
+    return {**pronostico(today, moves), "costs_without_coverage": skipped}

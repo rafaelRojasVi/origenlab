@@ -58,3 +58,18 @@ export function weekLabel(start: string, today: string): string {
 export function dayLabel(iso: string): string {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("es-CL", { day: "numeric", month: "short", timeZone: "UTC" }).replace(".", "");
 }
+
+/** «Sebastián necesita poner ~$X antes del 10 dic; le vuelve hacia el 15 ene.» `money` formats CLP. */
+export function capitalHeadline(
+  c: { amount: number; needed_by: string | null; recovers_on: string | null },
+  money: (n: number) => string,
+): string {
+  if (c.amount <= 0 || !c.needed_by) return "Sebastián no necesita poner capital en estos meses: lo que entra cubre lo que sale.";
+  const back = c.recovers_on ? `le vuelve hacia el ${dayLabel(c.recovers_on)}` : "no le vuelve en estos 4 meses";
+  return `Sebastián necesita poner ~${money(c.amount)} antes del ${dayLabel(c.needed_by)}; ${back}.`;
+}
+
+/** «diciembre 2026». */
+export function monthLabel(ym: string): string {
+  return new Date(`${ym}-01T00:00:00Z`).toLocaleDateString("es-CL", { month: "long", year: "numeric", timeZone: "UTC" });
+}

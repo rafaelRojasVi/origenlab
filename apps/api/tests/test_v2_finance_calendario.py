@@ -8,7 +8,13 @@ from datetime import date, timedelta
 
 import pytest
 
-from origenlab_api.v2.finance.calendario import expected_movements
+from origenlab_api.v2.finance.calendario import (
+    estimated_costs,
+    expected_movements,
+    iva_movements,
+    pronostico,
+    totals,
+)
 
 TODAY = date(2026, 12, 4)
 
@@ -104,9 +110,88 @@ def test_the_three_statements_run_and_feed_the_rule(db) -> None:
     assert [(m["date"], m["kind"], m["case_id"] == str(case_id)) for m in mine if m["direction"] == "entra"] == [
         ("2026-12-01", "anticipo", True), ("2026-12-31", "saldo", True)]
     assert any(m["direction"] == "sale" and m["amount_clp"] == 400000 for m in mine)
+    assert out["totals"]["sale"] >= 400000
+    forecast = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY).pronostico()
+    assert [r["month"] for r in forecast["months"]] == ["2026-12", "2027-01", "2027-02", "2027-03"]
 
 
 def test_an_invoiced_advance_stays_on_the_win_day_and_the_rest_is_due_on_delivery() -> None:
     moves = expected_movements(TODAY, [_inv(date(2026, 12, 4), 100, terms="anticipo_50_entrega",
                                             delivery=date(2026, 12, 10), won_on=date(2026, 12, 1))], [], [])
     assert _dates(moves) == [("2026-12-01", 50, "anticipo", False, True), ("2026-12-10", 50, "saldo", False, False)]
+
+
+# ------------------------------------------------------------------ pronóstico (pure)
+
+
+def _case(product=1_000_000, imports=100_000, coverage="full", won_on=date(2026, 12, 2)):
+    return {"case_id": "c3", "title": "Sonicador", "org_name": "Instituto Ficticio", "won_on": won_on,
+            "coverage": coverage, "product_cost": product, "import_costs": imports}
+
+
+def test_estimated_cost_adds_iva_to_the_import_costs_only_and_counts_the_skipped() -> None:
+    moves, skipped = estimated_costs(TODAY, [_case(), _case(coverage="partial")])
+    assert skipped == 1
+    [m] = moves
+    # 1 000 000 + 100 000 + 19 % of 100 000 = 1 119 000, out on the win day (overdue: it was 2 days ago)
+    assert (m["amount_clp"], m["date"], m["kind"], m["estimated"], m["overdue"], m["iva_credit"]) == (
+        1_119_000, "2026-12-02", "costo_estimado", True, True, 19_000)
+    assert "por registrar" in m["label"]
+
+
+def _iva_rows(debit=0, credit=0, carried=0, status="por_pagar", period="2026-12"):
+    return [{"period": period, "vat_debit": debit, "vat_credit": credit, "carried_credit": carried,
+             "to_pay": max(0, debit - credit - carried), "due_on": "2027-01-20", "status": status}]
+
+
+def test_iva_leaves_on_the_20th_of_next_month_and_a_paid_month_is_not_repeated() -> None:
+    rows = _iva_rows(debit=300_000, credit=100_000)
+    [m] = iva_movements(TODAY, rows, [], [], set(), 120)
+    assert (m["date"], m["amount_clp"], m["kind"], m["estimated"], m["direction"]) == (
+        "2027-01-20", 200_000, "iva", True, "sale")
+    assert iva_movements(TODAY, _iva_rows(debit=300_000, status="pagado"), [], [], set(), 120) == []
+
+
+def test_iva_projects_future_months_from_expected_sales_less_estimated_import_iva() -> None:
+    # Won case, 1 190 000 with IVA, delivered 2027-01-10: débito 190 000 in January, due 2027-02-20.
+    won = [_won(delivery=date(2027, 1, 10))]
+    costs, _ = estimated_costs(TODAY, [_case(product=0, imports=100_000, won_on=date(2027, 1, 5))])
+    moves = iva_movements(TODAY, _iva_rows(), won, costs, set(), 120)
+    assert [(m["date"], m["amount_clp"]) for m in moves] == [("2027-02-20", 171_000)]  # 190 000 - 19 000
+    # The same month marked paid in crm.tax_period is not repeated.
+    assert iva_movements(TODAY, _iva_rows(), won, costs, {date(2027, 1, 1)}, 120) == []
+
+
+def test_totals_include_the_overdue_ones() -> None:
+    order = {"ordered_on": date(2026, 11, 20), "amount_clp": 4_100_000, "supplier_name": "Proveedor Ficticio", "case_id": None}
+    t = totals(expected_movements(TODAY, [_inv(date(2026, 12, 1), 119_000)], [], [order]))
+    assert t == {"entra": 119_000, "sale": 4_100_000, "entra_atrasado": 0, "sale_atrasado": 4_100_000, "iva": 0}
+
+
+def _m(when, amount, direction, kind="factura"):
+    return {"date": when, "amount_clp": amount, "direction": direction, "kind": kind, "label": "x",
+            "case_id": None, "estimated": False, "overdue": when < TODAY.isoformat()}
+
+
+def test_pronostico_capital_is_the_lowest_point_and_it_comes_back() -> None:
+    # Worked example: pay the supplier 1 000 000 on 12-10, the client pays 1 400 000 on 01-15, IVA 100 000 on 01-20.
+    moves = [_m("2026-12-10", 1_000_000, "sale", "pedido_proveedor"), _m("2027-01-15", 1_400_000, "entra"),
+             _m("2027-01-20", 100_000, "sale", "iva")]
+    p = pronostico(TODAY, moves)
+    assert p["capital"] == {"amount": 1_000_000, "needed_by": "2026-12-10", "low_on": "2026-12-10",
+                            "recovers_on": "2027-01-15"}
+    dec, jan, feb, mar = p["months"]
+    assert (dec["sale_proveedores"], dec["saldo"], dec["acumulado"], dec["capital"]) == (1_000_000, -1_000_000, -1_000_000, 1_000_000)
+    assert (jan["entra"], jan["iva"], jan["saldo"], jan["acumulado"], jan["capital"]) == (1_400_000, 100_000, 1_300_000, 300_000, 0)
+    assert (feb["acumulado"], mar["acumulado"]) == (300_000, 300_000)
+
+
+def test_pronostico_without_a_deficit_needs_no_capital_and_overdue_counts_today() -> None:
+    p = pronostico(TODAY, [_m("2026-11-01", 500, "entra"), _m("2026-12-05", 200, "sale", "pedido_proveedor")])
+    assert p["capital"] == {"amount": 0, "needed_by": None, "low_on": None, "recovers_on": None}
+    assert p["months"][0]["acumulado"] == 300
+
+
+def test_pronostico_that_never_recovers_has_no_return_date() -> None:
+    p = pronostico(TODAY, [_m("2026-12-10", 700, "sale", "pedido_proveedor")])
+    assert p["capital"]["amount"] == 700 and p["capital"]["recovers_on"] is None

@@ -109,6 +109,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/settings$/,
   // «Calendario»: dated expected cobros and pagos (2026-12-04), read-only.
   /^\/v2\/workspace\/finance\/calendario$/,
+  // «Pronóstico por mes» (2026-12-04): four months of entra / sale / IVA and the capital Sebastián needs, read-only.
+  /^\/v2\/workspace\/finance\/pronostico$/,
   // «Contabilidad › IVA del mes» (2026-12-05): each month's IVA débito, crédito and what is due, read-only.
   /^\/v2\/workspace\/finance\/iva$/,
   // «Ficha de la venta» (2026-12-04): the list of the last 90 days' won sales and one sale's ficha (uuid), read-only.

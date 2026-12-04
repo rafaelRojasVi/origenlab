@@ -836,3 +836,9 @@ class FinanceReadRepository:
         from origenlab_api.v2.finance.calendario import read_calendario
 
         return read_calendario(self)
+
+    def pronostico(self) -> dict[str, Any]:
+        """Four months of entra / sale / IVA and Sebastián's capital (`finance/calendario.py`)."""
+        from origenlab_api.v2.finance.calendario import read_pronostico
+
+        return read_pronostico(self)

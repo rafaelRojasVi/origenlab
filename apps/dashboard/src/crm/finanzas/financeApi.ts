@@ -195,7 +195,7 @@ export interface CalendarMovement {
   date: string;
   amount_clp: number;
   direction: "entra" | "sale";
-  kind: "factura" | "anticipo" | "saldo" | "pedido_proveedor";
+  kind: "factura" | "anticipo" | "saldo" | "pedido_proveedor" | "costo_estimado" | "iva";
   label: string;
   case_id: string | null;
   estimated: boolean;
@@ -206,7 +206,31 @@ export interface CalendarioData {
   today: string;
   horizon_days: number;
   movements: CalendarMovement[];
+  totals: { entra: number; sale: number; entra_atrasado: number; sale_atrasado: number; iva: number };
+  /** Won cases left out of the estimated costs because a quote line has no cost. */
+  costs_without_coverage: number;
 }
+
+/** One month of `GET /v2/workspace/finance/pronostico` (CLP with IVA). */
+export interface PronosticoMonth {
+  month: string;
+  entra: number;
+  sale_proveedores: number;
+  iva: number;
+  saldo: number;
+  acumulado: number;
+  capital: number;
+}
+
+export interface PronosticoData {
+  today: string;
+  months: PronosticoMonth[];
+  capital: { amount: number; needed_by: string | null; low_on: string | null; recovers_on: string | null };
+  costs_without_coverage: number;
+}
+
+export const fetchFinancePronostico = () =>
+  fetchJsonGet<PronosticoData>(operatorApiUrl("/v2/workspace/finance/pronostico"));
 
 export const fetchFinanceCalendario = () =>
   fetchJsonGet<CalendarioData>(operatorApiUrl("/v2/workspace/finance/calendario"));

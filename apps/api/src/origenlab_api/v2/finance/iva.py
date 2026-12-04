@@ -72,20 +72,25 @@ def iva_months(
     return rows
 
 
-def read_iva(repo: Any) -> dict[str, Any]:
-    """`GET /v2/workspace/finance/iva`: the three sources through `iva_months`."""
-    def rows(cur: Any) -> list[dict[str, Any]]:
+def iva_inputs(cur: Any) -> tuple[dict[date, int], dict[date, int], dict[date, dict[str, Any]]]:
+    """The débito, crédito and recorded periods by month, read with `cur`."""
+    def rows() -> list[dict[str, Any]]:
         names = [d.name for d in cur.description]
         return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
 
+    cur.execute(_DEBIT_SQL)
+    debit = {r["month"]: int(r["amount"]) for r in rows()}
+    cur.execute(_CREDIT_SQL)
+    credit = {r["month"]: int(r["amount"]) for r in rows()}
+    cur.execute(_PERIODS_SQL)
+    return debit, credit, {r["period"]: _json_row(r) for r in rows()}
+
+
+def read_iva(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/iva`: the three sources through `iva_months`."""
     with repo._read() as cur:
         today = repo._today(cur)
-        cur.execute(_DEBIT_SQL)
-        debit = {r["month"]: int(r["amount"]) for r in rows(cur)}
-        cur.execute(_CREDIT_SQL)
-        credit = {r["month"]: int(r["amount"]) for r in rows(cur)}
-        cur.execute(_PERIODS_SQL)
-        periods = {r["period"]: _json_row(r) for r in rows(cur)}
+        debit, credit, periods = iva_inputs(cur)
     return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods)}
 
 

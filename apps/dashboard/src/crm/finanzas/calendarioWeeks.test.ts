@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, groupByWeek, weekLabel, weekStart } from "./calendarioWeeks";
+import { capitalHeadline, dayLabel, groupByWeek, weekLabel, weekStart } from "./calendarioWeeks";
 import type { CalendarMovement } from "./financeApi";
 
 // Every value is invented; the repository is public.
@@ -32,5 +32,17 @@ describe("groupByWeek", () => {
     expect(weekLabel("2026-11-30", "2026-12-04")).toBe("Esta semana");
     expect(weekLabel("2026-12-07", "2026-12-04")).toBe("Próxima semana");
     expect(weekLabel("2026-12-21", "2026-12-04")).toBe(`Semana del ${dayLabel("2026-12-21")}`);
+  });
+});
+
+describe("capitalHeadline", () => {
+  const money = (n: number) => `$${n}`;
+  it("says how much, by when and when it comes back", () => {
+    expect(capitalHeadline({ amount: 1000, needed_by: "2026-12-10", recovers_on: "2027-01-15" }, money))
+      .toBe("Sebastián necesita poner ~$1000 antes del 10 dic; le vuelve hacia el 15 ene.");
+  });
+  it("says so when it does not come back, or when no capital is needed", () => {
+    expect(capitalHeadline({ amount: 5, needed_by: "2026-12-10", recovers_on: null }, money)).toContain("no le vuelve");
+    expect(capitalHeadline({ amount: 0, needed_by: null, recovers_on: null }, money)).toContain("no necesita");
   });
 });
