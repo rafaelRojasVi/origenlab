@@ -11,10 +11,11 @@
 import { useState } from "react";
 import { crmHash } from "../crmRoute";
 import { formatMoney } from "../money";
-import { ResourceGate, Skeleton, fmtDate, toast } from "../ui";
+import { ResourceGate, fmtDate, toast } from "../ui";
 import { useResource } from "../useResource";
 import type { CajaHorizon, CobrarHoyItem, ResumenData } from "./financeApi";
-import { fetchFinanceResumen, fetchFinanceSettings } from "./financeApi";
+import { fetchFinanceReparto, fetchFinanceResumen } from "./financeApi";
+import { repartoHeadline } from "./repartoHeadline";
 import type { CrmSection } from "../crmRoute";
 import { FinanzasTabs } from "./FinanzasTabs";
 
@@ -350,48 +351,20 @@ function CobrarHoySection({ items, totalStr, navigate }: { items: CobrarHoyItem[
 
 // ── SociosSection ─────────────────────────────────────────────────────────────
 
-function SociosSection({ mes, facturadoNet }: { mes: string; facturadoNet: number }) {
-  const [settingsState] = useResource(fetchFinanceSettings);
-  if (settingsState.kind === "loading") return <Skeleton rows={2} />;
-  const settings = settingsState.kind === "ready" ? settingsState.data : null;
-  const rule = settings?.partner_rule ?? null;
-
+function SociosSection({ mes }: { mes: string }) {
+  const [state] = useResource(() => fetchFinanceReparto(mes.slice(0, 7)), [mes]);
   return (
-    <section className="rounded-xl border border-line bg-raised px-5 py-2.5" aria-labelledby="socios-h">
-      <details>
-        <summary className="list-none flex items-center gap-2 text-[13px] font-semibold text-ink-muted min-h-8 cursor-pointer [&::-webkit-details-marker]:hidden">
-          <span className="text-sm font-bold text-ink">Lo que queda para socios</span>
-          <span className="inline-flex items-center h-5 px-2 rounded-full bg-sunken text-ink-muted border border-line text-[11px] font-semibold">solo administración</span>
-          <span className="ml-auto text-xs text-ink-muted">{mesLabel(mes)} · calculado sobre facturado y gastos registrados</span>
-        </summary>
-        <div className="pt-3 pb-1.5">
-          {rule ? (
-            <div className="grid grid-cols-2 gap-6">
-              <div className="grid grid-cols-[1fr_auto] gap-y-1.5 gap-x-6 text-[13px] max-w-xs">
-                <span>Facturado neto del mes</span><strong>{clp(facturadoNet)}</strong>
-                <span className="font-semibold border-t border-line-strong pt-1.5">Regla: {rule.rule_name}</span>
-                <span className="border-t border-line-strong pt-1.5 text-ink-faint text-xs">vigente desde {fmtDate(rule.valid_from)}</span>
-              </div>
-              <div className="flex flex-col gap-1.5 text-[13px]">
-                <a
-                  className="text-accent font-semibold text-xs hover:underline underline-offset-2"
-                  href={crmHash("ajustes-meta")}
-                >
-                  Cambiar la regla en Ajustes › Meta y socios →
-                </a>
-                <p className="text-xs text-ink-faint">Se reparte lo facturado y cobrado, no lo ganado.</p>
-              </div>
-            </div>
-          ) : (
-            <p className="text-xs text-ink-faint">
-              Sin regla configurada.{" "}
-              <a className="text-accent font-semibold hover:underline underline-offset-2" href={crmHash("ajustes-meta")}>
-                Configurar en Ajustes › Meta y socios
-              </a>
-            </p>
-          )}
-        </div>
-      </details>
+    <section className="rounded-xl border border-line bg-raised px-5 py-3" aria-labelledby="socios-h">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="socios-h" className="text-sm font-bold">Lo que queda para socios</h2>
+        <span className="inline-flex items-center h-5 px-2 rounded-full bg-sunken text-ink-muted border border-line text-[11px] font-semibold">solo administración</span>
+        <a className="ml-auto text-accent font-semibold text-xs hover:underline underline-offset-2" href={crmHash("fin-contabilidad")}>
+          Ver el reparto en Contabilidad →
+        </a>
+      </div>
+      <p className="mt-2 text-[13px]" data-testid="socios-headline">
+        {state.kind === "loading" ? "Calculando…" : state.kind === "ready" ? repartoHeadline(state.data, clp) : "No se pudo calcular el reparto."}
+      </p>
     </section>
   );
 }
@@ -429,7 +402,7 @@ export function FinanzasResumenPage({ navigate, admin }: { navigate: Navigate; a
               navigate={navigate}
             />
             {admin && (
-              <SociosSection mes={data.meta.mes} facturadoNet={data.meta.facturado_net} />
+              <SociosSection mes={data.meta.mes} />
             )}
           </div>
         )}

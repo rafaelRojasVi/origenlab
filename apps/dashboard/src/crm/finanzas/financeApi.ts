@@ -299,6 +299,28 @@ export interface VentasData { today: string; days: number; items: VentaFicha[] }
 export const fetchFinanceVenta = (caseId: string) =>
   fetchJsonGet<VentaFicha>(operatorApiUrl(`/v2/workspace/finance/venta/${caseId}`));
 
+/** `GET /v2/workspace/finance/reparto?month=YYYY-MM` (whole CLP). */
+export interface RepartoData {
+  month: string; // "2026-11"
+  entro: number;
+  iva: number;
+  capital: number;
+  reserva: number;
+  ganancia: number;
+  gastos: number;
+  gastos_registrados: number;
+  a_repartir: number;
+  split_pct: number;
+  sebastian: { capital: number; mitad: number; reembolso: number; total: number };
+  tatiana: { mitad: number; reembolso: number; total: number };
+  ventas: Array<{ case_id: string; title: string; org_name: string | null; cost_kind: "real" | "estimado"; entro: number; ganancia: number }>;
+  sin_ficha: Array<{ folio: number; case_id: string | null; paid_on: string; amount: number; reason: string }>;
+  warnings: string[];
+}
+
+export const fetchFinanceReparto = (month?: string) =>
+  fetchJsonGet<RepartoData>(operatorApiUrl("/v2/workspace/finance/reparto", month ? { month } : undefined));
+
 export const fetchFinanceVentas = () =>
   fetchJsonGet<VentasData>(operatorApiUrl("/v2/workspace/finance/ventas"));
 
