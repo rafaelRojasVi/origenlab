@@ -38,7 +38,7 @@ CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # Freight/customs of imported goods: part of the goods' cost (their supplier order), not a gasto.
 FREIGHT_KEYWORDS = ("courier", "dhl", "tnt", "chilexpress", "aduana", "aeroportuario", "importaci", "transporte")
 # A supplier that looks like a goods-for-resale seller (its order is already a supplier order).
-# shortcut: a name heuristic; a supplier it misses lands in «otros» and can be deleted in Gastos.
+# shortcut: a name heuristic; a supplier it misses lands in «otros» and can be removed in Gastos.
 RESALE_KEYWORDS = ("equipos", "instrumentos", "cientific", "laboratorio", "distribuidora",
                    "importadora", "comercializadora", "suministros")
 # ─────────────────────────────────────────────────────────────────────────────────────────────

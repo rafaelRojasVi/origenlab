@@ -5,7 +5,8 @@ The same `CommandTransaction` as every other V2 command: one transaction, one re
 three.
 
 What it writes:
-  * `crm.expense` — `upsert_expense` inserts a new row or updates an existing manual one
+  * `crm.expense` — `upsert_expense` inserts a new row or updates an existing manual one;
+    `remove_expense` marks one removed (never deleted)
   * `crm.supplier_order` — `upsert_supplier_order` inserts or updates
   * `crm.monthly_target` — `set_monthly_target` upserts (one row per calendar month)
   * `crm.partner_rule` — `set_partner_rule` inserts a new row (append-only by trigger)
@@ -28,6 +29,7 @@ from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
     IMPORT_SII_PURCHASES,
+    REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
@@ -54,12 +56,14 @@ class FinanceCommandRepository(CommandTransaction):
         if expense_id:
             # Update path: load the existing row and check it is a manual entry
             cur.execute(
-                "select id::text as id, source, version from crm.expense where id = %s for update",
+                "select id::text as id, source, version, removed_at from crm.expense where id = %s for update",
                 (expense_id,),
             )
             existing = self._row(cur)
             if existing is None:
                 raise CommandRefused(404, "expense_not_found", "no such expense")
+            if existing["removed_at"] is not None:
+                raise CommandRefused(409, "expense_removed", "this expense was removed")
             if existing["source"] != "manual":
                 raise CommandRefused(
                     409, "expense_not_manual",
@@ -113,6 +117,37 @@ class FinanceCommandRepository(CommandTransaction):
         )
         return {"command": UPSERT_EXPENSE, "expense_id": expense_id, "version": int(version),
                 "event_type": event_type}
+
+    def _remove_expense(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """Mark an expense removed (who, when, why); the row stays."""
+        cur.execute(
+            "select version, removed_at from crm.expense where id = %s for update", (fields["expense_id"],)
+        )
+        existing = self._row(cur)
+        if existing is None:
+            raise CommandRefused(404, "expense_not_found", "no such expense")
+        if existing["removed_at"] is not None:
+            raise CommandRefused(409, "expense_removed", "this expense was already removed")
+        cur.execute(
+            """
+            update crm.expense
+               set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s,
+                   version = version + 1, updated_at = now()
+             where id = %s and version = %s
+            returning version
+            """,
+            (operator.operator_id, fields["reason"], fields["expense_id"], fields["expected_version"]),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise _stale("expense", fields["expected_version"], int(existing["version"]))
+        self._append_event(
+            cur, aggregate_kind="expense", aggregate_id=fields["expense_id"], event_type="expense.removed",
+            payload={"reason": fields["reason"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_EXPENSE, "expense_id": fields["expense_id"], "version": int(row[0]),
+                "event_type": "expense.removed"}
 
     def _upsert_supplier_order(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
@@ -254,7 +289,7 @@ class FinanceCommandRepository(CommandTransaction):
     def _import_sii_purchases(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
     ) -> dict[str, Any]:
-        """One `source='sii_purchase'` expense per new document; a ref already on record adds nothing."""
+        """One `source='sii_purchase'` expense per new document; a ref already on record (removed or not) adds nothing."""
         added = already = 0
         event_ids: list[str] = []
         for doc in fields["expenses"]:
@@ -292,6 +327,7 @@ class FinanceCommandRepository(CommandTransaction):
     _HANDLERS = {
         IMPORT_SII_PURCHASES: _import_sii_purchases,
         UPSERT_EXPENSE: _upsert_expense,
+        REMOVE_EXPENSE: _remove_expense,
         UPSERT_SUPPLIER_ORDER: _upsert_supplier_order,
         SET_MONTHLY_TARGET: _set_monthly_target,
         SET_PARTNER_RULE: _set_partner_rule,

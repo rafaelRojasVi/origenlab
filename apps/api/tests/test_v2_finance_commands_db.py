@@ -16,10 +16,12 @@ import pytest
 
 from origenlab_api.v2.commands import CommandRefused, request_digest
 from origenlab_api.v2.finance.commands import (
+    REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
+    RemoveExpenseBody,
     SetMonthlyTargetBody,
     SetPartnerRuleBody,
     UpsertExpenseBody,
@@ -124,6 +126,56 @@ def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> N
         validated_finance(UPSERT_EXPENSE, UpsertExpenseBody(
             expense_id=created["expense_id"], month=date(2026, 11, 1), category="otros", amount_clp=1, note="x"))
     assert (unversioned.value.status_code, unversioned.value.code) == (422, "expected_version_required")
+
+
+@needs_db
+def test_a_removed_expense_stays_but_counts_nowhere_and_an_upload_does_not_bring_it_back(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
+           "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/11/2026;450000\n").encode()
+    parsed = parse_purchase_register(csv)
+    fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+              "sha256": "0" * 64, "note": "prueba"}
+    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+
+    def upload():
+        return repo.execute(command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=dict(fields),
+                            idempotency_key=f"pytest-finance-{next(_KEYS)}", digest="e" * 64)
+
+    assert upload()["added"] == 1
+    [(expense_id,)] = _owner(world["db"], "select id::text from crm.expense where external_ref = %s",
+                             "33:76543210-K:98765")
+    assert [e["expense_id"] for e in _reads(world).expenses(month="2026-11-01")["items"]] == [expense_id]
+
+    with pytest.raises(CommandRefused) as stale:
+        _run(world, REMOVE_EXPENSE, RemoveExpenseBody(expense_id=expense_id, expected_version=7, reason="x", note="x"))
+    assert (stale.value.status_code, stale.value.code) == (409, "stale_version")
+
+    removed = _run(world, REMOVE_EXPENSE, RemoveExpenseBody(
+        expense_id=expense_id, expected_version=1, reason="Mercadería para reventa", note="x"))
+    assert (removed["event_type"], removed["version"]) == ("expense.removed", 2)
+    assert _reads(world).expenses(month="2026-11-01")["items"] == []
+    [(reason, who)] = _owner(world["db"], "select remove_reason, removed_by_operator_id from crm.expense where id = %s",
+                             expense_id)
+    assert (reason, str(who)) == ("Mercadería para reventa", str(world["operator_id"]))
+    assert [e for e, _ in _events(world, "expense", expense_id)][-1] == "expense.removed"
+
+    for name, body in (
+        (REMOVE_EXPENSE, RemoveExpenseBody(expense_id=expense_id, expected_version=2, reason="otra vez", note="x")),
+        (UPSERT_EXPENSE, UpsertExpenseBody(expense_id=expense_id, expected_version=2, month=date(2026, 11, 1),
+                                           category="otros", amount_clp=1, note="x")),
+    ):
+        with pytest.raises(CommandRefused) as again:
+            _run(world, name, body)
+        assert (again.value.status_code, again.value.code) == (409, "expense_removed")
+
+    assert upload()["already_on_record"] == 1
+    assert _owner(world["db"], "select count(*) from crm.expense where external_ref = %s", "33:76543210-K:98765") == [(1,)]
 
 
 @needs_db

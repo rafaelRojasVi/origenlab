@@ -3,6 +3,7 @@
 | Command | What durable fact it records |
 |---|---|
 | `upsert_expense` | one operating expense for a calendar month (insert or update) |
+| `remove_expense` | an expense taken out of the books, with who, when and why (never deleted) |
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
 | `set_monthly_target` | the net-sales target for a calendar month |
 | `set_partner_rule` | a new partner distribution rule (append-only; most-recent row wins) |
@@ -37,6 +38,7 @@ UPSERT_SUPPLIER_ORDER = "upsert_supplier_order"
 SET_MONTHLY_TARGET = "set_monthly_target"
 SET_PARTNER_RULE = "set_partner_rule"
 IMPORT_SII_PURCHASES = "import_sii_purchases"
+REMOVE_EXPENSE = "remove_expense"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -44,6 +46,7 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     IMPORT_SII_PURCHASES,
+    REMOVE_EXPENSE,
 )
 
 EXPENSE_CATEGORIES = frozenset({
@@ -73,6 +76,17 @@ class UpsertExpenseBody(DecisionBody):
     amount_clp: Annotated[int, Field(gt=0)]
     paid_by: str = "empresa"
     expense_notes: str | None = None
+
+
+class RemoveExpenseBody(DecisionBody):
+    """Take an expense out of the books (it is never deleted). `reason` is required.
+
+    409 when it is already removed (`expense_removed`) or `expected_version` is stale.
+    """
+
+    expense_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+    reason: Annotated[str, Field(min_length=1, max_length=500)]  # stripped by DecisionBody's config
 
 
 class UpsertSupplierOrderBody(DecisionBody):
@@ -160,6 +174,10 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "paid_by": paid_by,
             "expense_notes": (body.expense_notes or "").strip() or None,
         })
+
+    elif isinstance(body, RemoveExpenseBody):
+        fields.update({"expense_id": str(body.expense_id), "expected_version": body.expected_version,
+                       "reason": body.reason})
 
     elif isinstance(body, UpsertSupplierOrderBody):
         if body.expected_arrival_on is not None and body.expected_arrival_on < body.ordered_on:

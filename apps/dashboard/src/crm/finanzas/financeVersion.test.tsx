@@ -82,6 +82,22 @@ describe("Gastos: an edit names the version it read", () => {
     expect(posts[1].body).not.toHaveProperty("expected_version");
   });
 
+  it("«Eliminar» asks why, then sends remove-expense at the version read and reloads", async () => {
+    const { posts, reads } = stub();
+    page(<FinanzasGastosPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Eliminar" }));
+    const confirm = screen.getByRole("button", { name: "Eliminar gasto" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Por qué se elimina/), { target: { value: "Mercadería para reventa" } });
+    const before = reads.length;
+    fireEvent.click(confirm);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].path).toBe("/v2/commands/remove-expense");
+    expect(posts[0].body).toMatchObject({ expense_id: "e-1", expected_version: 4, reason: "Mercadería para reventa" });
+    await waitFor(() => expect(reads.length).toBeGreaterThan(before));
+  });
+
   it("a 409 stale_version says so and reloads", async () => {
     const { posts, reads } = stub(() => stale());
     page(<FinanzasGastosPage />);
