@@ -7,6 +7,8 @@
 | `GET /v2/workspace/finance/supplier-orders` | supplier orders (`?opportunity_id=` optional) |
 | `GET /v2/workspace/finance/settings` | active monthly target + active partner rule |
 | `GET /v2/workspace/finance/iva` | «IVA del mes»: each month of the year, débito − crédito − remanente, what is due to the SII |
+| `GET /v2/workspace/finance/ventas` | «Ventas»: the ficha summary of each case won in the last 90 days |
+| `GET /v2/workspace/finance/venta/{id}` | «Ficha de la venta»: real profit, reserva de renta and the Sebastián / Tatiana split of one won case |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
@@ -50,6 +52,7 @@ from origenlab_api.v2.finance.commands import (
     validated_finance,
 )
 from origenlab_api.v2.finance.iva import read_iva
+from origenlab_api.v2.finance.venta import read_venta, read_ventas
 from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.repository import FinanceCommandRepository
@@ -145,6 +148,27 @@ def finance_calendario(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
 def finance_iva(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«IVA del mes»: IVA ventas − IVA compras − remanente, per month of the current year (`finance/iva.py`)."""
     return read_iva(repo)
+
+
+@finance_read_router.get("/ventas")
+def finance_ventas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Ventas»: the ficha summary of each case won in the last 90 days (`finance/venta.py`)."""
+    return read_ventas(repo)
+
+
+@finance_read_router.get("/venta/{opportunity_id}")
+def finance_venta(opportunity_id: str, _: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Ficha de la venta» of one won case: real profit and the split (404 unknown case, 409 not won)."""
+    try:
+        case = as_uuid(opportunity_id, "opportunity_id")
+    except CommandRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=_detail(exc)) from exc
+    ficha = read_venta(repo, case)
+    if ficha is None:
+        raise HTTPException(status_code=404, detail="case not found")
+    if isinstance(ficha, str):
+        raise HTTPException(status_code=409, detail="the case is not won: no ficha de la venta yet")
+    return ficha
 
 
 # ── commands ──────────────────────────────────────────────────────────────────

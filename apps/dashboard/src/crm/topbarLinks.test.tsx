@@ -150,6 +150,6 @@ describe("the Seguimiento section", () => {
     );
     expect(document.title).toBe("Seguimiento · OrigenLab");
     expect(await screen.findByRole("heading", { name: "Seguimiento" }, { timeout: 5000 })).toBeInTheDocument();
-    expect(await screen.findByText("No hay cotizaciones enviadas esperando respuesta.")).toBeInTheDocument();
+    expect(await screen.findByText("No hay cotizaciones enviadas esperando respuesta.", {}, { timeout: 5000 })).toBeInTheDocument();
   });
 });

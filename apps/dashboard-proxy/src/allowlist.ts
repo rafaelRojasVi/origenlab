@@ -111,6 +111,9 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/calendario$/,
   // «Contabilidad › IVA del mes» (2026-12-05): each month's IVA débito, crédito and what is due, read-only.
   /^\/v2\/workspace\/finance\/iva$/,
+  // «Ficha de la venta» (2026-12-04): the list of the last 90 days' won sales and one sale's ficha (uuid), read-only.
+  /^\/v2\/workspace\/finance\/ventas$/,
+  /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).
   // Three exact paths: person detail, organization authoring detail, and merge preview (with
   // query string). Named individually — not `/v2/workspace/.+` — so nothing else becomes

@@ -34,6 +34,7 @@ from origenlab_api.v2.catalog.reads import V2CatalogReads
 from origenlab_api.v2.cockpit_repository import CockpitRepository
 from origenlab_api.v2.crm_workspace import CrmWorkspaceRepository
 from origenlab_api.v2.finance.iva import read_iva
+from origenlab_api.v2.finance.venta import read_ventas
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.invoices.reads import InvoiceReadRepository
 from origenlab_api.v2.prospect_findings.reads import ProspectFindingReadRepository
@@ -78,6 +79,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/settings$",
         r"^\/v2\/workspace\/finance\/calendario$",
         r"^\/v2\/workspace\/finance\/iva$",
+        r"^\/v2\/workspace\/finance\/ventas$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
         r"^\/v2\/workspace\/pipeline\/drafts$",
         # «Pendientes» and «Pagos»
@@ -204,6 +206,7 @@ SKIPPED_PATTERNS: dict[str, str] = {
     r"^\/v2\/catalog\/suppliers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/terms$": "requires existing record UUID",
     r"^\/v2\/catalog\/images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$": "requires existing record UUID + storage",
     r"^\/v2\/quotes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": "requires existing record UUID",
+    r"^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": "requires existing won-case UUID; the same loader runs in the ventas check",
 }
 
 
@@ -300,6 +303,10 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     (
         "GET /v2/workspace/finance/iva",
         lambda c, d: read_iva(FinanceReadRepository(c, d)),
+    ),
+    (
+        "GET /v2/workspace/finance/ventas",
+        lambda c, d: read_ventas(FinanceReadRepository(c, d)),
     ),
     (
         "GET /v2/workspace/finance/mes",

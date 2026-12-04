@@ -309,6 +309,11 @@ function CaseDrawerBody({
         </div>
       ) : null}
       {stepper}
+      {card.stage === "won" ? (
+        <a href={crmHash("fin-venta", card.opportunity_id)} className="inline-block text-[12.5px] font-medium text-accent hover:underline" data-testid="case-venta-link">
+          Ver ficha de la venta
+        </a>
+      ) : null}
       {embedded && profiles.length > 0 ? (
         <section className="space-y-1.5" aria-label="Seguimiento" data-testid="case-inline-follow-up">
           <FollowUpPicker card={card} profiles={profiles} onChanged={() => onChanged()} onConflict={() => onChanged()} />
