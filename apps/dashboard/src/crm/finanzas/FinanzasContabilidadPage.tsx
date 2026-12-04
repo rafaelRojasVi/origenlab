@@ -44,7 +44,8 @@ function formFor(month: IvaMonth): F29Form {
   };
 }
 
-const whole = (v: string) => (v.trim() === "" ? undefined : Math.round(Number(v.replace(/\./g, "").replace(",", "."))));
+// type="number" inputs give a canonical decimal ("1000.00"), never thousands separators.
+const whole = (v: string) => (v.trim() === "" ? undefined : Math.round(Number(v)));
 
 function RegistrarF29({ months, initial, onDone }: { months: IvaMonth[]; initial: IvaMonth; onDone: () => void }) {
   const [form, setForm] = useState<F29Form>(formFor(initial));

@@ -86,3 +86,10 @@ def test_every_document_is_kept_with_its_iva_and_a_classification() -> None:
         (7, "mercaderia", 190), (8, "nota_credito", 19), (9, "flete", 38), (10, "importacion", 950),
         (11, "gasto", 19)]
     assert (docs[4].exempt_amount, docs[4].net_amount, docs[4].vat_non_recoverable, docs[4].total_amount) == (50, 100, 3, 172)
+
+
+def test_a_file_without_the_vat_columns_stores_no_purchase_document() -> None:
+    bare = ("Nro;Tipo Doc;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
+            "1;33;76543210-K;Inmobiliaria Ficticia SpA;5;05/10/2026;450000\n").encode()
+    parsed = parse_purchase_register(bare)
+    assert parsed.documents == [] and len(parsed.expenses) == 1

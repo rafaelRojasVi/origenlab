@@ -54,7 +54,8 @@ _COLUMNS = {
     "issued_on": "fecha docto",
     "total": "monto total",
 }
-# Read when the file has them (the SII export always does); a missing column reads as 0.
+# The SII export always has them. A file without all four stores no purchase document (its IVA would
+# be an invented zero in a never-deleted table); its operating rows still become Gastos.
 _AMOUNT_COLUMNS = {
     "exempt": "monto exento",
     "net": "monto neto",
@@ -163,6 +164,7 @@ def _parse(data: bytes) -> PurchaseFile:
         raise _refuse("Este archivo no es el detalle del Registro de Compras del SII (RCV_COMPRA_…). "
                       "Faltan columnas: " + ", ".join(missing))
     at = {key: header.index(name) for key, name in {**_COLUMNS, **_AMOUNT_COLUMNS}.items() if name in header}
+    has_amounts = all(name in header for name in _AMOUNT_COLUMNS.values())
 
     expenses: list[PurchaseExpense] = []
     skipped: list[dict[str, object]] = []
@@ -195,11 +197,12 @@ def _parse(data: bytes) -> PurchaseFile:
         amounts = {k: abs(_int(cell[k], line=line, column=col)) if cell.get(k) else 0
                    for k, col in _AMOUNT_COLUMNS.items()}
         kind = classification_of(doc_type, name)
-        documents.append(PurchaseDocument(
-            external_ref=ref, doc_type=doc_type, supplier_rut=rut, supplier_name=name, folio=folio,
-            issued_on=issued_on, exempt_amount=amounts["exempt"], net_amount=amounts["net"],
-            vat_recoverable=amounts["vat_recoverable"], vat_non_recoverable=amounts["vat_non_recoverable"],
-            total_amount=abs(total), classification=kind))
+        if has_amounts:
+            documents.append(PurchaseDocument(
+                external_ref=ref, doc_type=doc_type, supplier_rut=rut, supplier_name=name, folio=folio,
+                issued_on=issued_on, exempt_amount=amounts["exempt"], net_amount=amounts["net"],
+                vat_recoverable=amounts["vat_recoverable"], vat_non_recoverable=amounts["vat_non_recoverable"],
+                total_amount=abs(total), classification=kind))
         if doc_type == CREDIT_NOTE:
             skipped.append({**who, "reason": "nota_de_credito"})
             continue
