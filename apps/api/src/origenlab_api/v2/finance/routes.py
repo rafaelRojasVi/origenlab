@@ -9,6 +9,7 @@
 | `GET /v2/workspace/finance/iva` | «IVA del mes»: each month of the year, débito − crédito − remanente, what is due to the SII |
 | `GET /v2/workspace/finance/ventas` | «Ventas»: the ficha summary of each case won in the last 90 days |
 | `GET /v2/workspace/finance/venta/{id}` | «Ficha de la venta»: real profit, reserva de renta and the Sebastián / Tatiana split of one won case |
+| `GET /v2/workspace/finance/reparto` | «Reparto del mes»: what the month's cobros leave to share between Sebastián and Tatiana (`?month=YYYY-MM`) |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
@@ -52,6 +53,7 @@ from origenlab_api.v2.finance.commands import (
     validated_finance,
 )
 from origenlab_api.v2.finance.iva import read_iva
+from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
 from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 from origenlab_api.v2.finance.reads import FinanceReadRepository
@@ -160,6 +162,15 @@ def finance_iva(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
 def finance_ventas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«Ventas»: the ficha summary of each case won in the last 90 days (`finance/venta.py`)."""
     return read_ventas(repo)
+
+
+@finance_read_router.get("/reparto")
+def finance_reparto(
+    _: Operator, repo: FinanceReadRepo,
+    month: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")] = None,
+) -> dict[str, Any]:
+    """«Reparto del mes» on a cash basis (`finance/reparto.py`); default: the current Santiago month."""
+    return read_reparto(repo, month)
 
 
 @finance_read_router.get("/venta/{opportunity_id}")

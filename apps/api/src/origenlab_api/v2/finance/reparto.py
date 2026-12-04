@@ -1,0 +1,138 @@
+"""«Reparto del mes»: what the month's cobros leave to share, on a cash basis (owner request 2026-12-04).
+
+`reparto` is the one pure rule (no database, no clock); `read_reparto` is the thin loader. The per-sale
+formulas are NOT here: each sale's `ficha` (`venta.py`) gives its capital, IVA, reserva and ganancia, and a
+payment received in the month counts its share of the sale (payment / sale total with IVA) of each.
+
+* entró = client payments received in the month (`crm.invoice_payment.paid_on`, not removed, plus a factura
+  marked paid with `paid_on` and no payment rows, as `INVOICE_BALANCE_SQL` counts it);
+* a payment whose factura has no case, or whose ficha cannot be computed, is listed «sin ficha»: shown, not split;
+* ganancia de lo cobrado = sum of the shares of ganancia; capital = shares of the cost with IVA (to Sebastián);
+* gastos del mes = `crm.expense` (not removed) of the month. paid_by `empresa` reduces the profit; paid_by a
+  partner is reimbursed to that partner first: it reduces the profit and is added to his / her amount;
+* the rent (category `arriendo`) counts only the company's part: × `arriendo_pct_empresa` of the latest
+  `crm.partner_rule` (0 is the column's default and is read as «not set» = 100 %). The rest stays personal;
+* a repartir = ganancia − gastos counted (negative is shown as is, with a warning);
+* Sebastián = capital + split_pct × a repartir (+ his reimbursements); Tatiana = the rest of a repartir
+  (+ her reimbursements). `split_pct` is Sebastián's share, as in the ficha.
+
+shortcuts: a payment is prorated over the sale total even when the factura is partial or has notas de
+crédito; upgrade when a real case needs it. Fichas are loaded one case at a time.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+
+from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _load, _r, _rows
+from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
+
+_PAYMENTS_SQL = f"""
+with invoice_balance as ({INVOICE_BALANCE_SQL})
+select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, p.paid_on, p.amount::bigint as amount
+  from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
+ where p.removed_at is null and i.doc_type in (33, 34) and p.paid_on >= %(start)s::date and p.paid_on < %(end)s::date
+union all
+select i.opportunity_id::text, i.id::text, i.folio, i.paid_on, b.paid::bigint
+  from crm.invoice i join invoice_balance b on b.invoice_id = i.id
+ where i.paid_on >= %(start)s::date and i.paid_on < %(end)s::date and b.live_paid = 0 and b.paid > 0
+ order by 4, 3
+"""
+_EXPENSES_SQL = "select category, amount_clp, paid_by from crm.expense where month = %(start)s::date and removed_at is null"
+_RULE_SQL = "select arriendo_pct_empresa, split_pct from crm.partner_rule order by valid_from desc limit 1"
+_MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def month_bounds(month: str) -> tuple[date, date]:
+    start = date.fromisoformat(f"{month}-01")
+    return start, date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+
+
+def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[str, Any]],
+            expenses: list[dict[str, Any]], rule: dict[str, Any] | None) -> dict[str, Any]:
+    """The month's reparto from plain inputs (see the module docstring); every amount is whole CLP."""
+    warnings: list[str] = []
+    pct = Decimal(rule["split_pct"]) if rule else DEFAULT_SPLIT
+    rent_pct = Decimal(rule["arriendo_pct_empresa"]) if rule and rule["arriendo_pct_empresa"] else Decimal(1)
+    entro = iva = capital = reserva = ganancia = Decimal(0)
+    ventas: dict[str, dict[str, Any]] = {}
+    sin_ficha: list[dict[str, Any]] = []
+    for p in payments:
+        amount = int(p["amount"])
+        entro += amount
+        f = fichas.get(p["case_id"]) if p["case_id"] else None
+        if not p["case_id"]:
+            reason = "la factura no está ligada a un caso"
+        elif f is None:
+            reason = "el caso no está ganado"
+        elif f["sale"] is None or f["ganancia_real"] is None:
+            reason = "la venta no tiene ficha calculable: " + "; ".join(f["warnings"][:1])
+        else:
+            reason = None
+        if reason:
+            sin_ficha.append({"folio": p["folio"], "case_id": p["case_id"], "paid_on": p["paid_on"].isoformat(), "amount": amount, "reason": reason})
+            continue
+        share = Decimal(amount) / f["sale"]["total"]
+        part = {"iva": (f["iva_a_pagar_venta"] or 0) * share, "capital": f["cost"]["total"] * share,
+                "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
+        iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
+        v = ventas.setdefault(p["case_id"], {"case_id": p["case_id"], "title": f["title"], "org_name": f["org_name"],
+                                             "cost_kind": f["cost"]["kind"], "entro": 0, "ganancia": Decimal(0)})
+        v["entro"] += amount
+        v["ganancia"] += part["ganancia"]
+        if f["cost"]["kind"] == "estimado":
+            warnings.append(f"«{f['title']}»: costo estimado, no real")
+        if f["renta"]["rate"] is None:
+            warnings.append(f"«{f['title']}»: sin tasa PPM, la reserva de renta es 0")
+    warnings = list(dict.fromkeys(warnings))
+    if sin_ficha:
+        warnings.append(f"{len(sin_ficha)} cobro(s) sin ficha: se muestran pero no se reparten")
+
+    gastos = reembolso_a = reembolso_b = 0
+    gastos_total = 0
+    for e in expenses:
+        amount = int(e["amount_clp"])
+        gastos_total += amount
+        counted = _r(Decimal(amount) * rent_pct) if e["category"] == "arriendo" else amount
+        gastos += counted
+        if e["paid_by"] == "partner_a":
+            reembolso_a += counted
+        elif e["paid_by"] == "partner_b":
+            reembolso_b += counted
+    a_repartir = _r(ganancia) - gastos
+    if a_repartir < 0:
+        warnings.append("el mes no alcanza a cubrir los gastos")
+    mitad_seba = _r(Decimal(a_repartir) * pct)
+    capital_r = _r(capital)
+    return {
+        "month": month, "entro": int(entro), "iva": _r(iva), "capital": capital_r, "reserva": _r(reserva),
+        "ganancia": _r(ganancia), "gastos": gastos, "gastos_registrados": gastos_total, "a_repartir": a_repartir,
+        "split_pct": float(pct),
+        "sebastian": {"capital": capital_r, "mitad": mitad_seba, "reembolso": reembolso_b,
+                      "total": capital_r + mitad_seba + reembolso_b},
+        "tatiana": {"mitad": a_repartir - mitad_seba, "reembolso": reembolso_a, "total": a_repartir - mitad_seba + reembolso_a},
+        "ventas": [{**v, "ganancia": _r(v["ganancia"])} for v in ventas.values()],
+        "sin_ficha": sin_ficha, "warnings": warnings,
+    }
+
+
+def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/reparto?month=YYYY-MM` (default: the current Santiago month)."""
+    with repo._read() as cur:
+        month = month or repo._today(cur).isoformat()[:7]
+        start, end = month_bounds(month)
+        cur.execute(_PAYMENTS_SQL, {"start": start, "end": end})
+        payments = _rows(cur)
+        cur.execute(_EXPENSES_SQL, {"start": start})
+        expenses = _rows(cur)
+        cur.execute(_RULE_SQL)
+        row = cur.fetchone()
+    rule = {"arriendo_pct_empresa": row[0], "split_pct": row[1]} if row else None
+    fichas: dict[str, dict[str, Any]] = {}
+    for cid in {p["case_id"] for p in payments if p["case_id"]}:
+        found = _load(repo, cid, False)[1]
+        if found:
+            fichas[cid] = found[0]
+    return reparto(month, payments, fichas, expenses, rule)

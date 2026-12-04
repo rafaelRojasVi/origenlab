@@ -8,7 +8,6 @@ import {
   ageBucket,
   buildBarSeries,
   businessDaysLeft,
-  computeApartir,
   factoringCost,
   monthAbbr,
   requiredPaceForTarget,
@@ -117,42 +116,6 @@ describe("factoringCost", () => {
     const r30 = factoringCost(1_000_000, 30, 0.015);
     const r60 = factoringCost(1_000_000, 60, 0.015);
     expect(r60.cost).toBe(r30.cost * 2);
-  });
-});
-
-// ── socios ────────────────────────────────────────────────────────────────────
-
-describe("computeApartir", () => {
-  const BASE = { arriendo_clp: 600_000, tasa_sebastian: null, sueldo_tatiana: 800_000, arriendo_pct_empresa: 0.5, split_pct: 0.5 };
-
-  it("actual_50_50 splits equally", () => {
-    const { tatiana, sebastian } = computeApartir(5_000_000, 1_000_000, { ...BASE, rule_name: "actual_50_50" });
-    expect(tatiana + sebastian).toBe(4_000_000);
-    expect(tatiana).toBe(sebastian);
-  });
-
-  it("opcion_b gives Tatiana sueldo first, then 50/50 of residual", () => {
-    const margen = 5_000_000;
-    const gastos = 1_000_000;
-    const utilidad = margen - gastos; // 4_000_000
-    const sueldo = 800_000;
-    const residual = utilidad - sueldo; // 3_200_000
-    const { tatiana, sebastian } = computeApartir(margen, gastos, { ...BASE, rule_name: "opcion_b" });
-    expect(tatiana).toBe(sueldo + Math.round(residual * 0.5));
-    expect(tatiana + sebastian).toBe(utilidad);
-  });
-
-  it("negative utilidad propagates correctly in actual_50_50", () => {
-    const { tatiana, sebastian } = computeApartir(500_000, 1_000_000, { ...BASE, rule_name: "actual_50_50" });
-    expect(tatiana + sebastian).toBe(-500_000); // loss split equally
-  });
-
-  it("opcion_d gives Sebastian interest + residual share", () => {
-    const margen = 5_000_000;
-    const gastos = 1_000_000;
-    const { tatiana, sebastian, utilidad_bruta } = computeApartir(margen, gastos, { ...BASE, rule_name: "opcion_d", tasa_sebastian: 0.02 });
-    expect(utilidad_bruta).toBe(4_000_000);
-    expect(tatiana + sebastian).toBe(utilidad_bruta);
   });
 });
 

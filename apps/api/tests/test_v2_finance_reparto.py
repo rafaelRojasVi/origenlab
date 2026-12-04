@@ -1,0 +1,113 @@
+"""«Reparto del mes»: the pure rule `reparto` (`v2/finance/reparto.py`). Fictitious names and amounts only."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from origenlab_api.v2.finance.reparto import month_bounds, reparto
+from origenlab_api.v2.finance.venta import ficha
+
+RULE = {"arriendo_pct_empresa": Decimal("0.50"), "split_pct": Decimal("0.5")}
+
+
+def _ficha(case_id="c1", net=1_000_000, cost=595_000, ppm=Decimal("0.0025"), **over):
+    # cost 595.000 with IVA = 500.000 neto + 95.000 IVA.
+    order = {"supplier_name": "Proveedor Uno", "currency": "CLP", "amount_original": cost, "amount_clp": cost,
+             "paid_on": None, "received_on": None, "expected_arrival_on": None}
+    return ficha({"case": {"id": case_id, "title": "Balanza", "org_name": "Instituto Ficticio"}, "closed_on": date(2026, 11, 2),
+                  "quote_currency": "CLP", "tax_rate": Decimal("0.19"), "sale_net": net, "estimate": None, "orders": [order],
+                  "docs": [], "invoices": [], "payments": [], "ppm_rate": ppm, "split_pct": Decimal("0.5"), "oc_on": None,
+                  "movements": None, **over})
+
+
+def _pay(amount, case_id="c1", folio=1):
+    return {"case_id": case_id, "folio": folio, "paid_on": date(2026, 11, 10), "amount": amount}
+
+
+def test_month_bounds_cross_the_year() -> None:
+    assert month_bounds("2026-12") == (date(2026, 12, 1), date(2027, 1, 1))
+
+
+def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> None:
+    # Sale 1.000.000 neto, 1.190.000 with IVA. Cost neto 500.000, IVA compra 95.000, reserva 2.500.
+    # ganancia = 1.000.000 − 500.000 − 2.500 = 497.500. Half paid (595.000) → half of everything.
+    f = _ficha()
+    assert f["ganancia_real"] == 497_500
+    exp = [{"category": "arriendo", "amount_clp": 400_000, "paid_by": "partner_a"},   # counts 200.000, reimbursed to Tatiana
+           {"category": "otros", "amount_clp": 20_000, "paid_by": "empresa"}]
+    r = reparto("2026-11", [_pay(595_000)], {"c1": f}, exp, RULE)
+    assert (r["entro"], r["iva"], r["capital"], r["reserva"]) == (595_000, 47_500, 297_500, 1_250)
+    assert r["ganancia"] == 248_750
+    assert r["gastos"] == 220_000 and r["gastos_registrados"] == 420_000
+    assert r["a_repartir"] == 28_750
+    assert r["sebastian"] == {"capital": 297_500, "mitad": 14_375, "reembolso": 0, "total": 311_875}
+    assert r["tatiana"] == {"mitad": 14_375, "reembolso": 200_000, "total": 214_375}
+    assert r["ventas"] == [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real",
+                            "entro": 595_000, "ganancia": 248_750}]
+
+
+def test_rent_counts_in_full_without_a_company_share_and_a_partner_b_expense_goes_to_sebastian() -> None:
+    exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": "empresa"},
+           {"category": "otros", "amount_clp": 10_000, "paid_by": "partner_b"}]
+    r = reparto("2026-11", [], {}, exp, {"arriendo_pct_empresa": Decimal("0"), "split_pct": Decimal("0.5")})
+    assert r["gastos"] == 110_000 and r["a_repartir"] == -110_000
+    assert r["sebastian"]["reembolso"] == 10_000 and r["tatiana"]["reembolso"] == 0
+    assert "el mes no alcanza a cubrir los gastos" in r["warnings"]
+
+
+def test_payments_without_a_ficha_are_listed_not_split_and_warned() -> None:
+    usd = _ficha(case_id="c2", quote_currency="USD", sale_net=None)
+    r = reparto("2026-11", [_pay(50_000, case_id=None), _pay(70_000, case_id="c2", folio=2), _pay(30_000, case_id="c3", folio=3)],
+                {"c2": usd}, [], None)
+    assert r["entro"] == 150_000 and r["ganancia"] == 0 and r["ventas"] == []
+    assert [s["amount"] for s in r["sin_ficha"]] == [50_000, 70_000, 30_000]
+    assert all(s["reason"] for s in r["sin_ficha"])
+    assert "3 cobro(s) sin ficha: se muestran pero no se reparten" in r["warnings"]
+
+
+def test_estimated_cost_and_missing_ppm_are_warned() -> None:
+    f = _ficha(orders=[], estimate={"coverage": "full", "product_cost": 400_000, "import_costs": 0}, ppm=None)
+    r = reparto("2026-11", [_pay(1_190_000)], {"c1": f}, [], RULE)
+    assert "«Balanza»: costo estimado, no real" in r["warnings"]
+    assert "«Balanza»: sin tasa PPM, la reserva de renta es 0" in r["warnings"]
+    assert r["ganancia"] == 600_000
+
+
+# ------------------------------------------------------------------ the SQL, against PostgreSQL
+
+import pytest  # noqa: E402
+from v2_command_harness import build_disposable_database, needs_db, runtime_dsn  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def db():
+    yield from build_disposable_database()
+
+
+@needs_db
+def test_the_loader_statements_run(db) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.reparto import read_reparto
+
+    owner = psycopg.connect(db, autocommit=True)
+    cur = owner.cursor()
+    cur.execute("set role origenlab_owner")
+    cur.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                "(gen_random_uuid(), 'reparto-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') "
+                "returning id")
+    [(operator_id,)] = cur.fetchall()
+    cur.execute("insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, "
+                "total_amount) values (33, 987101, '2026-11-05', '76000000-1', 'CLIENTE FICTICIO SPA', 100, 19, 119) returning id")
+    [(inv_id,)] = cur.fetchall()
+    cur.execute("insert into crm.invoice_payment (invoice_id, paid_on, amount, recorded_by_operator_id) "
+                "values (%s, '2026-11-12', 119, %s)", (inv_id, operator_id))
+    cur.execute("insert into crm.invoice (doc_type, folio, issued_on, paid_on, client_rut, client_name, net_amount, vat_amount, "
+                "total_amount) values (33, 987102, '2026-10-05', '2026-11-20', '76000000-1', 'CLIENTE FICTICIO SPA', 200, 38, 238)")
+    cur.execute("insert into crm.expense (month, category, amount_clp, paid_by) values ('2026-11-01', 'otros', 5000, 'empresa')")
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: date(2026, 12, 4))
+    r = read_reparto(repo, "2026-11")
+    assert r["entro"] == 357 and len(r["sin_ficha"]) == 2 and r["gastos"] == 5000
+    assert read_reparto(repo, None)["month"] == "2026-12"

@@ -15,6 +15,7 @@ import {
   STALE_FINANCE_TEXT,
   financeRefusal,
   fetchFinanceIva,
+  fetchFinanceReparto,
   fetchFinanceVentas,
   isStaleFinanceEdit,
   recordTaxPeriod,
@@ -22,6 +23,7 @@ import {
 } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
 import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
+import { repartoHeadline } from "./repartoHeadline";
 import { costKindLabel, cobroLabel } from "./ventaFicha";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
@@ -190,6 +192,75 @@ function IvaDelMes({ months, today, reload }: { months: IvaMonth[]; today: strin
   );
 }
 
+function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate }) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [state, reload] = useResource(() => fetchFinanceReparto(month), [month]);
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-line bg-raised px-4 pb-4 pt-3.5" aria-labelledby="reparto-mes">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 id="reparto-mes" className="text-[15px] font-bold">Reparto del mes</h2>
+        <input type="month" aria-label="Mes del reparto" className="h-9 rounded-lg border border-line-strong bg-raised px-2 text-sm"
+          value={month} max={today.slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+      </div>
+      <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el reparto">
+        {(r) => (
+          <>
+            <p className="text-[18px] font-semibold tracking-tight" data-testid="reparto-headline">{repartoHeadline(r, clp)}</p>
+            <div className="grid max-w-md grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-[13px]">
+              <span>Entró (cobrado)</span><strong>{clp(r.entro)}</strong>
+              <span className="text-ink-muted">IVA de esas ventas (al SII)</span><span className="text-ink-muted">{clp(r.iva)}</span>
+              <span>Capital que vuelve a Sebastián</span><span>{clp(r.capital)}</span>
+              <span>Reserva de renta</span><span>{clp(r.reserva)}</span>
+              <span>Ganancia de lo cobrado</span><span>{signed(r.ganancia)}</span>
+              <span>− Gastos del mes</span><span>{clp(r.gastos)}</span>
+              <span className="border-t border-line-strong pt-1 font-semibold">= A repartir</span>
+              <strong className="border-t border-line-strong pt-1">{signed(r.a_repartir)}</strong>
+              <span>Sebastián: capital + {Math.round(r.split_pct * 100)} %</span><span>{clp(r.sebastian.total)}</span>
+              <span>Tatiana: {Math.round((1 - r.split_pct) * 100)} %{r.tatiana.reembolso > 0 ? ` + reembolso ${clp(r.tatiana.reembolso)}` : ""}</span><span>{clp(r.tatiana.total)}</span>
+            </div>
+            {r.ventas.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[480px] text-[13px]">
+                  <thead><tr className="text-left text-xs text-ink-muted">
+                    <th className="py-1.5 pr-3 font-semibold">Venta</th>
+                    <th className="px-2 text-right font-semibold">Entró</th>
+                    <th className="px-2 text-right font-semibold">Ganancia</th>
+                    <th />
+                  </tr></thead>
+                  <tbody>
+                    {r.ventas.map((v) => (
+                      <tr key={v.case_id} className="border-t border-line">
+                        <td className="py-2 pr-3">
+                          <a href={crmHash("fin-venta", v.case_id)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-venta", v.case_id); }} className="font-semibold text-accent hover:underline">
+                            {v.org_name ?? "Sin institución"}
+                          </a>
+                          <span className="block text-xs text-ink-muted">{v.title}</span>
+                        </td>
+                        <td className="px-2 text-right">{clp(v.entro)}</td>
+                        <td className="px-2 text-right font-semibold">{signed(v.ganancia)}</td>
+                        <td>{v.cost_kind !== "real" && <Badge tone="warn">{costKindLabel(v.cost_kind)}</Badge>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {r.sin_ficha.length > 0 && (
+              <ul className="text-[13px] text-ink-muted">
+                {r.sin_ficha.map((s, i) => <li key={i}>Sin ficha: factura {s.folio}, {clp(s.amount)} — {s.reason}</li>)}
+              </ul>
+            )}
+            {r.warnings.map((w) => <p key={w} className="text-[13px] font-semibold text-bad">{w}</p>)}
+            <p className="text-xs text-ink-faint">
+              Solo cuenta lo cobrado en el mes. Cada pago reparte su parte de la venta; los gastos del mes (el arriendo según la regla de socios) se descuentan antes de dividir, y lo que Tatiana o Sebastián pagaron de su bolsillo se les devuelve.
+            </p>
+          </>
+        )}
+      </ResourceGate>
+    </section>
+  );
+}
+
 function Ventas({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceVentas);
   return (
@@ -246,7 +317,12 @@ export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
         <FinanzasTabs active="fin-contabilidad" navigate={navigate} />
       </div>
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el IVA">
-        {(data) => <IvaDelMes months={data.months} today={data.today} reload={reload} />}
+        {(data) => (
+          <>
+            <RepartoDelMes today={data.today} navigate={navigate} />
+            <IvaDelMes months={data.months} today={data.today} reload={reload} />
+          </>
+        )}
       </ResourceGate>
       <Ventas navigate={navigate} />
     </div>
