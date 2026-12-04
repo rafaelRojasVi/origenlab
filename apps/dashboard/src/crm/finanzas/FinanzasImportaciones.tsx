@@ -37,7 +37,7 @@ function AsignarAVentas({ envio, onDone }: { envio: Envio; onDone: () => void })
   const [picked, setPicked] = useState<Picked[]>(() => {
     const first = envio.documents.find((d) => d.allocations.length > 0)?.allocations ?? [];
     return first.map((a) => ({ id: a.opportunity_id, label: a.title ?? a.opportunity_id,
-      net: envio.cases.find((c) => c.opportunity_id === a.opportunity_id)?.sale_net ?? null, pct: String(Math.round(a.share * 1000) / 10) }));
+      net: envio.cases.find((c) => c.opportunity_id === a.opportunity_id)?.sale_net ?? null, pct: String(Math.round(a.share * 100000) / 1000) }));
   });
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,11 +88,11 @@ function AsignarAVentas({ envio, onDone }: { envio: Envio; onDone: () => void })
         por defecto, en proporción a la venta neta de cada una.
       </p>
       <SearchInput value={query} onChange={setQuery} placeholder="Número, institución o título…" label="Buscar venta" />
-      {q && (matches.length === 0 ? <p className="text-[13px] text-ink-muted">Ninguna venta coincide.</p> : (
+      {q && !busy && (matches.length === 0 ? <p className="text-[13px] text-ink-muted">Ninguna venta coincide.</p> : (
         <ul className="flex flex-col gap-px">
           {matches.map((c) => (
             <li key={c.opportunity_id}>
-              <button type="button" className="block min-h-9 w-full rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-sunken" onClick={() => add(c)}>{caseLabel(c)}</button>
+              <button type="button" className="block min-h-9 w-full rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-sunken disabled:opacity-50" disabled={busy} onClick={() => add(c)}>{caseLabel(c)}</button>
             </li>
           ))}
         </ul>

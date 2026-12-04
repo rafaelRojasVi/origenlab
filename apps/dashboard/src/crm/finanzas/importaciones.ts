@@ -9,9 +9,13 @@ export function defaultShares(nets: Array<number | null>): number[] {
   if (n === 0) return [];
   const known = nets.every((x) => x != null && x > 0);
   const total = known ? (nets as number[]).reduce((a, b) => a + b, 0) : n;
-  const out = nets.map((x) => Math.round((((known ? (x as number) : 1) / total) * 100) * 10) / 10);
-  out[n - 1] = Math.round((100 - out.slice(0, -1).reduce((a, b) => a + b, 0)) * 10) / 10;
-  return out;
+  // Largest remainder in thousandths of a percent: never negative, always exactly 100.
+  const raw = nets.map((x) => ((known ? (x as number) : 1) / total) * 100000);
+  const floors = raw.map(Math.floor);
+  let left = 100000 - floors.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => [r - floors[i], i] as const).sort((a, b) => b[0] - a[0]);
+  for (const [, i] of order) { if (left <= 0) break; floors[i] += 1; left -= 1; }
+  return floors.map((f) => f / 1000);
 }
 
 /** «costó traerla $R (X % de la mercadería)». */

@@ -10,9 +10,15 @@ const ENVIO: Envio = {
 };
 
 describe("defaultShares", () => {
+  it("never gives a negative share and always sums to exactly 100", () => {
+    const s = defaultShares([1000, 1000, 1000, 1000, 1000, 1000, 1]);
+    expect(s.every((x) => x > 0)).toBe(true);
+    expect(Math.round(s.reduce((a, b) => a + b, 0) * 1000)).toBe(100000);
+    expect(defaultShares([1, 1, 1])).toEqual([33.334, 33.333, 33.333]);
+  });
   it("splits in proportion to each sale neto and adds up to 100", () => {
     expect(defaultShares([3_000_000, 1_000_000])).toEqual([75, 25]);
-    expect(defaultShares([1, 1, 1])).toEqual([33.3, 33.3, 33.4]);
+    
   });
   it("splits equally when a sale neto is unknown", () => {
     expect(defaultShares([3_000_000, null])).toEqual([50, 50]);
