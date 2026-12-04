@@ -1,0 +1,204 @@
+/**
+ * «Contabilidad» — Finanzas fifth tab. First section: «IVA del mes».
+ *
+ * She pays the SII each month the IVA she charged (ventas) less the IVA she paid (compras, every document of
+ * the SII purchase register) less the remanente of earlier months, by the F29 form. The numbers come from the
+ * API (`finance/iva.py`); «Registrar F29» records what the F29 itself said (PPM, total, the payment).
+ */
+import { useRef, useState } from "react";
+import { keyAfterFailure, newCaseCommandKey } from "../caseCommands";
+import { type CrmSection } from "../crmRoute";
+import { formatMoney } from "../money";
+import { Button, Drawer, FormField, ResourceGate, fmtDate, toast } from "../ui";
+import { useResource } from "../useResource";
+import {
+  STALE_FINANCE_TEXT,
+  financeRefusal,
+  fetchFinanceIva,
+  isStaleFinanceEdit,
+  recordTaxPeriod,
+  type IvaMonth,
+} from "./financeApi";
+import { FinanzasTabs } from "./FinanzasTabs";
+import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
+
+type Navigate = (section: CrmSection, id?: string | null) => void;
+
+const clp = (n: number) => formatMoney(String(Math.round(n)), "CLP") ?? "—";
+const signed = (n: number) => `${n < 0 ? "−" : ""}${clp(Math.abs(n))}`;
+const STATUS: Record<IvaMonth["status"], string> = { pagado: "Pagado", por_pagar: "Por pagar", vencido: "Vencido", a_favor: "A favor" };
+const STATUS_TONE: Record<IvaMonth["status"], string> = { pagado: "text-ok", por_pagar: "text-ink", vencido: "text-bad", a_favor: "text-ink-muted" };
+const INPUT = "h-10 w-full rounded-lg border border-line-strong bg-raised px-3 text-sm text-ink focus:border-accent focus:outline-none";
+
+interface F29Form { period: string; ppm_rate: string; ppm_amount: string; f29_total: string; paid_on: string; paid_amount: string; notes: string }
+
+const text = (n: number | null | undefined) => (n == null ? "" : String(n));
+
+function formFor(month: IvaMonth): F29Form {
+  const r = month.recorded;
+  return {
+    period: month.period,
+    ppm_rate: r?.ppm_rate == null ? "" : String(Math.round(r.ppm_rate * 100000) / 1000),
+    ppm_amount: text(r?.ppm_amount), f29_total: text(r?.f29_total), paid_on: r?.paid_on ?? "",
+    paid_amount: text(r?.paid_amount), notes: r?.notes ?? "",
+  };
+}
+
+// type="number" inputs give a canonical decimal ("1000.00"), never thousands separators.
+const whole = (v: string) => (v.trim() === "" ? undefined : Math.round(Number(v)));
+
+function RegistrarF29({ months, initial, onDone }: { months: IvaMonth[]; initial: IvaMonth; onDone: () => void }) {
+  const [form, setForm] = useState<F29Form>(formFor(initial));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const keyRef = useRef(newCaseCommandKey());
+  const set = (k: keyof F29Form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const month = months.find((m) => m.period === form.period) ?? initial;
+  const pickPeriod = (period: string) => setForm(formFor(months.find((m) => m.period === period) ?? initial));
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const paidOn = form.paid_on || undefined;
+    const paidAmount = whole(form.paid_amount);
+    if ((paidOn === undefined) !== (paidAmount === undefined)) {
+      setError("Indica el día y el monto pagado, o ninguno de los dos.");
+      return;
+    }
+    const rate = form.ppm_rate.trim() === "" ? undefined : Number(form.ppm_rate.replace(",", ".")) / 100;
+    setBusy(true);
+    setError(null);
+    try {
+      await recordTaxPeriod({
+        period: form.period,
+        ...(month.recorded ? { expected_version: month.recorded.version } : {}),
+        ppm_rate: rate, ppm_amount: whole(form.ppm_amount), f29_total: whole(form.f29_total),
+        paid_on: paidOn, paid_amount: paidAmount, tax_notes: form.notes.trim() || undefined,
+      }, keyRef.current);
+      keyRef.current = newCaseCommandKey();
+      toast("F29 registrado");
+      onDone();
+    } catch (err) {
+      keyRef.current = keyAfterFailure(err, keyRef.current);
+      if (isStaleFinanceEdit(err)) {
+        toast(STALE_FINANCE_TEXT, "bad");
+        onDone();
+        return;
+      }
+      setError(financeRefusal(err)?.message ?? (err instanceof Error ? err.message : "Error al guardar"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4 p-4">
+      <FormField label="Período" htmlFor="f29-period" hint={`Se paga antes del ${dueLabel(month.due_on)}. Estimado: ${clp(month.to_pay)} de IVA.`}>
+        <select id="f29-period" className={INPUT} value={form.period} disabled={busy} onChange={(e) => pickPeriod(e.target.value)}>
+          {months.map((m) => <option key={m.period} value={m.period}>{monthName(m.period)} {m.period.slice(0, 4)}</option>)}
+        </select>
+      </FormField>
+      <FormField label="PPM (%)" htmlFor="f29-ppm-rate" hint="La tasa del PPM, por ejemplo 0,25">
+        <input id="f29-ppm-rate" className={INPUT} inputMode="decimal" value={form.ppm_rate} onChange={set("ppm_rate")} disabled={busy} />
+      </FormField>
+      <FormField label="PPM (monto, CLP)" htmlFor="f29-ppm">
+        <input id="f29-ppm" className={INPUT} type="number" min="0" step="1" value={form.ppm_amount} onChange={set("ppm_amount")} disabled={busy} />
+      </FormField>
+      <FormField label="Total F29 (CLP)" htmlFor="f29-total" hint="El total que dice el formulario del SII; lo vuelve el valor oficial del mes.">
+        <input id="f29-total" className={INPUT} type="number" min="0" step="1" value={form.f29_total} onChange={set("f29_total")} disabled={busy} />
+      </FormField>
+      <FormField label="Pagado el" htmlFor="f29-paid-on">
+        <input id="f29-paid-on" className={INPUT} type="date" value={form.paid_on} onChange={set("paid_on")} disabled={busy} />
+      </FormField>
+      <FormField label="Monto pagado (CLP)" htmlFor="f29-paid">
+        <input id="f29-paid" className={INPUT} type="number" min="0" step="1" value={form.paid_amount} onChange={set("paid_amount")} disabled={busy} />
+      </FormField>
+      <FormField label="Notas" htmlFor="f29-notes">
+        <input id="f29-notes" className={INPUT} value={form.notes} onChange={set("notes")} disabled={busy} placeholder="Opcional" />
+      </FormField>
+      {error && <p className="text-sm text-bad">{error}</p>}
+      <div><Button type="submit" variant="primary" disabled={busy}>{busy ? "Guardando…" : "Guardar F29"}</Button></div>
+    </form>
+  );
+}
+
+function IvaDelMes({ months, today, reload }: { months: IvaMonth[]; today: string; reload: () => void }) {
+  const [editing, setEditing] = useState<IvaMonth | null>(null);
+  const headline = ivaHeadline(months, today, clp);
+  const currentPeriod = today.slice(0, 7);
+  const open = (m?: IvaMonth) => setEditing(m ?? months.find((x) => x.period === currentPeriod) ?? months[months.length - 1] ?? null);
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-line bg-raised px-4 pb-4 pt-3.5" aria-labelledby="iva-del-mes">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 id="iva-del-mes" className="text-[15px] font-bold">IVA del mes</h2>
+        <Button type="button" variant="secondary" onClick={() => open()}>Registrar F29</Button>
+      </div>
+      <p className="text-[18px] font-semibold tracking-tight" data-testid="iva-headline">{headline.current}</p>
+      {headline.pending.map((p) => (
+        <p key={p.period} className={`text-[13px] font-semibold ${p.overdue ? "text-bad" : "text-ink"}`}>{p.text}</p>
+      ))}
+      <p className="text-[13px] text-ink-muted">
+        El IVA no es ganancia: se cobra al cliente y se paga al SII. Ganancia = neto de venta − neto de compra.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-[13px]">
+          <thead>
+            <tr className="text-left text-xs text-ink-muted">
+              <th className="py-1.5 pr-3 font-semibold">Mes</th>
+              <th className="px-2 text-right font-semibold">IVA ventas</th>
+              <th className="px-2 text-right font-semibold">IVA compras</th>
+              <th className="px-2 text-right font-semibold">Diferencia</th>
+              <th className="px-2 text-right font-semibold">Remanente</th>
+              <th className="px-2 text-right font-semibold">A pagar</th>
+              <th className="px-2 font-semibold">Vence el</th>
+              <th className="px-2 font-semibold">Estado</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {months.map((m) => (
+              <tr key={m.period} className={`border-t border-line ${m.period === currentPeriod ? "bg-sunken font-semibold" : ""}`} aria-current={m.period === currentPeriod ? "date" : undefined}>
+                <td className="py-2 pr-3 capitalize">{monthName(m.period)}</td>
+                <td className="px-2 text-right">{clp(m.vat_debit)}</td>
+                <td className="px-2 text-right">{clp(m.vat_credit)}</td>
+                <td className="px-2 text-right">{signed(m.difference)}</td>
+                <td className="px-2 text-right">{clp(m.carried_credit)}</td>
+                <td className="px-2 text-right">
+                  {clp(m.to_pay)}
+                  {m.official?.f29_total != null ? <span className="block text-xs font-normal text-ink-muted">F29: {clp(m.official.f29_total)}</span> : null}
+                </td>
+                <td className="px-2">{fmtDate(m.due_on)}</td>
+                <td className={`px-2 ${STATUS_TONE[m.status]}`}>{STATUS[m.status]}</td>
+                <td className="text-right">
+                  <Button type="button" variant="quiet" aria-label={`Registrar F29 de ${monthName(m.period)}`} onClick={() => open(m)}>
+                    {m.recorded ? "Editar" : "Registrar"}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-ink-faint">
+        Estimado con las facturas emitidas y el Registro de Compras del SII subido en Gastos. El remanente (IVA a favor) se arrastra de mes en mes.
+      </p>
+      <Drawer open={editing !== null} onClose={() => setEditing(null)} title="Registrar F29" subtitle="IVA del mes">
+        {editing && <RegistrarF29 months={months} initial={editing} onDone={() => { setEditing(null); reload(); }} />}
+      </Drawer>
+    </section>
+  );
+}
+
+export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
+  const [state, reload] = useResource(fetchFinanceIva);
+  return (
+    <div className="flex flex-col gap-3.5 pb-10">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
+        <FinanzasTabs active="fin-contabilidad" navigate={navigate} />
+      </div>
+      <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el IVA">
+        {(data) => <IvaDelMes months={data.months} today={data.today} reload={reload} />}
+      </ResourceGate>
+    </div>
+  );
+}

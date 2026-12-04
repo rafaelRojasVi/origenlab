@@ -71,3 +71,25 @@ def test_a_malformed_csv_row_is_refused_as_an_invalid_file() -> None:
            '1;33;76543210-K;Ficticia\rSpA;5;05/10/2026;100\n').encode()
     with pytest.raises(CommandRefused, match="CSV"):
         parse_purchase_register(bad)
+
+
+def test_every_document_is_kept_with_its_iva_and_a_classification() -> None:
+    header = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+              "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n")
+    rows = ("1;33;Del Giro;76543210-K;Distribuidora de Equipos Ficticia;7;05/10/2026;0;1000;190;0;1190\n"
+            "2;61;Del Giro;76543210-K;Distribuidora de Equipos Ficticia;8;06/10/2026;0;100;19;0;119\n"
+            "3;33;Del Giro;76543211-8;Courier Ficticio Ltda;9;07/10/2026;0;200;38;0;238\n"
+            "4;914;Del Giro;76543212-6;null;10;08/10/2026;0;5000;950;0;5950\n"
+            "5;33;Del Giro;76543213-4;Panadería Ficticia;11;09/10/2026;50;100;19;3;172\n")
+    docs = parse_purchase_register((header + rows).encode("latin-1")).documents
+    assert [(d.folio, d.classification, d.vat_recoverable) for d in docs] == [
+        (7, "mercaderia", 190), (8, "nota_credito", 19), (9, "flete", 38), (10, "importacion", 950),
+        (11, "gasto", 19)]
+    assert (docs[4].exempt_amount, docs[4].net_amount, docs[4].vat_non_recoverable, docs[4].total_amount) == (50, 100, 3, 172)
+
+
+def test_a_file_without_the_vat_columns_stores_no_purchase_document() -> None:
+    bare = ("Nro;Tipo Doc;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
+            "1;33;76543210-K;Inmobiliaria Ficticia SpA;5;05/10/2026;450000\n").encode()
+    parsed = parse_purchase_register(bare)
+    assert parsed.documents == [] and len(parsed.expenses) == 1

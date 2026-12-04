@@ -315,9 +315,16 @@ insert into expected_policies values
     ('crm', 'monthly_target', 'origenlab_api', 'UPDATE'),
     -- 20261112100000: crm.partner_rule — api select/insert only (append-only), no worker policy.
     ('crm', 'partner_rule', 'origenlab_api', 'SELECT'),
-    ('crm', 'partner_rule', 'origenlab_api', 'INSERT');
+    ('crm', 'partner_rule', 'origenlab_api', 'INSERT'),
+    -- 20261205100000: crm.purchase_document — api select/insert only, no worker policy.
+    ('crm', 'purchase_document', 'origenlab_api', 'SELECT'),
+    ('crm', 'purchase_document', 'origenlab_api', 'INSERT'),
+    -- 20261205100000: crm.tax_period — api select/insert/update, no worker policy.
+    ('crm', 'tax_period', 'origenlab_api', 'SELECT'),
+    ('crm', 'tax_period', 'origenlab_api', 'INSERT'),
+    ('crm', 'tax_period', 'origenlab_api', 'UPDATE');
 
-select is((select count(*)::int from expected_policies), 249, 'the matrix implies 249 policies');
+select is((select count(*)::int from expected_policies), 254, 'the matrix implies 254 policies');
 
 -- Posture.
 select is(

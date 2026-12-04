@@ -7,6 +7,9 @@ three.
 What it writes:
   * `crm.expense` — `upsert_expense` inserts a new row or updates an existing manual one;
     `remove_expense` marks one removed (never deleted)
+  * `crm.purchase_document` — `import_sii_purchases` stores every document of the SII register
+    (insert only, never deleted)
+  * `crm.tax_period` — `record_tax_period` inserts a month's F29 record or updates it at its version
   * `crm.supplier_order` — `upsert_supplier_order` inserts or updates
   * `crm.monthly_target` — `set_monthly_target` upserts (one row per calendar month)
   * `crm.partner_rule` — `set_partner_rule` inserts a new row (append-only by trigger)
@@ -29,6 +32,7 @@ from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
     IMPORT_SII_PURCHASES,
+    RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
@@ -289,7 +293,8 @@ class FinanceCommandRepository(CommandTransaction):
     def _import_sii_purchases(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
     ) -> dict[str, Any]:
-        """One `source='sii_purchase'` expense per new document; a ref already on record (removed or not) adds nothing."""
+        """One `source='sii_purchase'` expense per new operating document and one `crm.purchase_document` per
+        new document of any kind; a ref already on record (removed or not) adds nothing."""
         added = already = 0
         event_ids: list[str] = []
         for doc in fields["expenses"]:
@@ -316,15 +321,101 @@ class FinanceCommandRepository(CommandTransaction):
                          "source": "sii_purchase", "external_ref": doc["external_ref"],
                          "file_sha256": fields["sha256"], "note": fields["note"]},
                 operator=operator, receipt_id=receipt_id))
+        stored = stored_already = 0
+        for d in fields["documents"]:
+            expense_id = None
+            if d["classification"] == "gasto":  # the expense is new, or on record from an earlier upload (maybe removed)
+                cur.execute("select id from crm.expense where source = 'sii_purchase' and external_ref = %s",
+                            (d["external_ref"],))
+                found = cur.fetchone()
+                expense_id = found[0] if found else None
+            cur.execute(
+                """
+                insert into crm.purchase_document
+                    (doc_type, supplier_rut, supplier_name, folio, issued_on, exempt_amount, net_amount,
+                     vat_recoverable, vat_non_recoverable, total_amount, classification, expense_id,
+                     source_file_sha256, imported_by_operator_id)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                on conflict (doc_type, supplier_rut, folio) do nothing
+                returning id::text
+                """,
+                (d["doc_type"], d["supplier_rut"], d["supplier_name"], d["folio"], d["issued_on"],
+                 d["exempt_amount"], d["net_amount"], d["vat_recoverable"], d["vat_non_recoverable"],
+                 d["total_amount"], d["classification"], expense_id, fields["sha256"], operator.operator_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                stored_already += 1
+                continue
+            stored += 1
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="purchase_document", aggregate_id=row[0], event_type="purchase_document.imported",
+                payload={"external_ref": d["external_ref"], "issued_on": d["issued_on"],
+                         "classification": d["classification"], "total_amount": d["total_amount"],
+                         "vat_recoverable": d["vat_recoverable"], "file_sha256": fields["sha256"],
+                         "note": fields["note"]},
+                operator=operator, receipt_id=receipt_id))
         return {
             "command": IMPORT_SII_PURCHASES,
             "added": added,
             "already_on_record": already,
+            "documents_stored": stored,
+            "documents_already_on_record": stored_already,
             "skipped": fields["skipped"],
             "event_ids": event_ids,
         }
 
+    def _record_tax_period(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """Insert a month's F29 record, or update it at the version the operator saw."""
+        cols = ("vat_debit", "vat_credit", "carried_credit", "ppm_rate", "ppm_amount", "f29_total",
+                "paid_on", "paid_amount", "source", "tax_notes")
+        values = [fields[c] for c in cols]
+        cur.execute("select id::text, version from crm.tax_period where period = %s for update", (fields["period"],))
+        existing = cur.fetchone()
+        if existing is None:
+            cur.execute(
+                """
+                insert into crm.tax_period
+                    (period, vat_debit, vat_credit, carried_credit, ppm_rate, ppm_amount, f29_total,
+                     paid_on, paid_amount, source, notes, set_by_operator_id)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id::text, version
+                """,
+                (fields["period"], *values, operator.operator_id),
+            )
+        else:
+            if fields["expected_version"] is None:
+                raise CommandRefused(409, "tax_period_exists",
+                                     "this month already has a record; re-read it and update it at its version")
+            cur.execute(
+                """
+                update crm.tax_period
+                   set vat_debit = %s, vat_credit = %s, carried_credit = %s, ppm_rate = %s, ppm_amount = %s,
+                       f29_total = %s, paid_on = %s, paid_amount = %s, source = %s, notes = %s,
+                       set_by_operator_id = %s, version = version + 1, updated_at = now()
+                 where id = %s and version = %s
+                returning id::text, version
+                """,
+                (*values, operator.operator_id, existing[0], fields["expected_version"]),
+            )
+        row = cur.fetchone()
+        if row is None:
+            raise _stale("tax period", fields["expected_version"], int(existing[1]))
+        tax_id, version = row
+        self._append_event(
+            cur, aggregate_kind="tax_period", aggregate_id=tax_id, event_type="tax_period.recorded",
+            payload={"period": fields["period"].isoformat(), "source": fields["source"],
+                     "ppm_amount": fields["ppm_amount"], "f29_total": fields["f29_total"],
+                     "paid_on": fields["paid_on"].isoformat() if fields["paid_on"] else None,
+                     "paid_amount": fields["paid_amount"], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": RECORD_TAX_PERIOD, "tax_period_id": tax_id, "version": int(version),
+                "period": fields["period"].isoformat()}
+
     _HANDLERS = {
+        RECORD_TAX_PERIOD: _record_tax_period,
         IMPORT_SII_PURCHASES: _import_sii_purchases,
         UPSERT_EXPENSE: _upsert_expense,
         REMOVE_EXPENSE: _remove_expense,

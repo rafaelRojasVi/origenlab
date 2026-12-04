@@ -1,8 +1,11 @@
 """Read the SII «Registro de Compras» detail CSV (`RCV_COMPRA_REGISTRO_<rut>_<yyyymm>.csv`).
 
 `;`-separated, latin-1/cp1252, one header line, one row per purchase document. Only the columns in
-`_COLUMNS` are read, by name (case-insensitive), so SII adding one changes nothing. One document
-becomes one `crm.expense` (`source='sii_purchase'`, `external_ref='<tipo>:<rut>:<folio>'`).
+`_COLUMNS` are read, by name (case-insensitive), so SII adding one changes nothing. One operating
+document becomes one `crm.expense` (`source='sii_purchase'`, `external_ref='<tipo>:<rut>:<folio>'`);
+EVERY document (but a repeat in the file) also becomes one `crm.purchase_document`, with its neto, exento,
+IVA recuperable and no recuperable, so the IVA crédito of goods, freight, customs and notas de crédito is
+kept for «IVA del mes».
 
 Skipped, and reported with the reason: notas de crédito (tipo 61, they would be negative),
 documents whose total is not above zero, a document that appears twice in the file, and goods for
@@ -51,6 +54,14 @@ _COLUMNS = {
     "issued_on": "fecha docto",
     "total": "monto total",
 }
+# The SII export always has them. A file without all four stores no purchase document (its IVA would
+# be an invented zero in a never-deleted table); its operating rows still become Gastos.
+_AMOUNT_COLUMNS = {
+    "exempt": "monto exento",
+    "net": "monto neto",
+    "vat_recoverable": "monto iva recuperable",
+    "vat_non_recoverable": "monto iva no recuperable",
+}
 
 
 @dataclass(frozen=True)
@@ -67,9 +78,31 @@ class PurchaseExpense:
 
 
 @dataclass(frozen=True)
+class PurchaseDocument:
+    """One row of the register, as `crm.purchase_document` keeps it (a nota de crédito stays positive)."""
+
+    external_ref: str
+    doc_type: int
+    supplier_rut: str
+    supplier_name: str
+    folio: int
+    issued_on: date
+    exempt_amount: int
+    net_amount: int
+    vat_recoverable: int
+    vat_non_recoverable: int
+    total_amount: int
+    classification: str
+
+    def as_fields(self) -> dict[str, object]:
+        return {**self.__dict__, "issued_on": self.issued_on.isoformat()}
+
+
+@dataclass(frozen=True)
 class PurchaseFile:
     expenses: list[PurchaseExpense]
     skipped: list[dict[str, object]]
+    documents: list[PurchaseDocument]
 
 
 def _refuse(message: str) -> CommandRefused:
@@ -102,6 +135,18 @@ def classify(supplier_name: str) -> str | None:
     return "otros"
 
 
+def classification_of(doc_type: int, supplier_name: str) -> str:
+    """`crm.purchase_document.classification`: gasto, mercaderia, flete, importacion or nota_credito."""
+    if doc_type == CREDIT_NOTE:
+        return "nota_credito"
+    if doc_type == IMPORT_DECLARATION:
+        return "importacion"
+    if classify(supplier_name) is not None:
+        return "gasto"
+    name = supplier_name.lower()
+    return "flete" if any(w in name for w in FREIGHT_KEYWORDS) else "mercaderia"
+
+
 def parse_purchase_register(data: bytes) -> PurchaseFile:
     try:
         return _parse(data)
@@ -118,10 +163,12 @@ def _parse(data: bytes) -> PurchaseFile:
     if missing:
         raise _refuse("Este archivo no es el detalle del Registro de Compras del SII (RCV_COMPRA_…). "
                       "Faltan columnas: " + ", ".join(missing))
-    at = {key: header.index(name) for key, name in _COLUMNS.items()}
+    at = {key: header.index(name) for key, name in {**_COLUMNS, **_AMOUNT_COLUMNS}.items() if name in header}
+    has_amounts = all(name in header for name in _AMOUNT_COLUMNS.values())
 
     expenses: list[PurchaseExpense] = []
     skipped: list[dict[str, object]] = []
+    documents: list[PurchaseDocument] = []
     seen: set[str] = set()
     for line, row in enumerate(reader, start=2):
         if not any(cell.strip() for cell in row):
@@ -137,29 +184,37 @@ def _parse(data: bytes) -> PurchaseFile:
             raise _refuse(f"línea {line}: folio o RUT del proveedor no válido")
         ref = f"{doc_type}:{rut}:{folio}"
         who = {"line": line, "external_ref": ref}
-        if doc_type == CREDIT_NOTE:
-            skipped.append({**who, "reason": "nota_de_credito"})
-            continue
-        total = _int(cell["total"], line=line, column="Monto Total")
-        if total <= 0:
-            skipped.append({**who, "reason": "monto_no_positivo"})
-            continue
         if ref in seen:
             skipped.append({**who, "reason": "repetido_en_el_archivo"})
             continue
         seen.add(ref)
+        total = _int(cell["total"], line=line, column="Monto Total")
         try:
             issued_on = datetime.strptime(cell["issued_on"], "%d/%m/%Y").date()
         except ValueError:
             raise _refuse(f"línea {line}: «Fecha Docto» no es una fecha ({cell['issued_on']!r})") from None
         name = cell["supplier_name"] or rut
-        category = None if doc_type == IMPORT_DECLARATION else classify(name)
-        if category is None:
+        amounts = {k: abs(_int(cell[k], line=line, column=col)) if cell.get(k) else 0
+                   for k, col in _AMOUNT_COLUMNS.items()}
+        kind = classification_of(doc_type, name)
+        if has_amounts:
+            documents.append(PurchaseDocument(
+                external_ref=ref, doc_type=doc_type, supplier_rut=rut, supplier_name=name, folio=folio,
+                issued_on=issued_on, exempt_amount=amounts["exempt"], net_amount=amounts["net"],
+                vat_recoverable=amounts["vat_recoverable"], vat_non_recoverable=amounts["vat_non_recoverable"],
+                total_amount=abs(total), classification=kind))
+        if doc_type == CREDIT_NOTE:
+            skipped.append({**who, "reason": "nota_de_credito"})
+            continue
+        if total <= 0:
+            skipped.append({**who, "reason": "monto_no_positivo"})
+            continue
+        if kind != "gasto":
             skipped.append({**who, "reason": "mercaderia_o_flete"})
             continue
         expenses.append(PurchaseExpense(
-            external_ref=ref, month=issued_on.replace(day=1), amount_clp=total, category=category,
+            external_ref=ref, month=issued_on.replace(day=1), amount_clp=total, category=classify(name) or "otros",
             supplier_rut=rut, notes=f"{name} · folio {folio} · tipo {doc_type}"))
     if not expenses and not skipped:
         raise _refuse("el archivo no trae ningún documento")
-    return PurchaseFile(expenses=expenses, skipped=skipped)
+    return PurchaseFile(expenses=expenses, skipped=skipped, documents=documents)

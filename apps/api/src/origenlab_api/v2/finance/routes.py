@@ -6,6 +6,8 @@
 | `GET /v2/workspace/finance/expenses` | expenses for a month (`?month=YYYY-MM-DD`; default: current Santiago month) |
 | `GET /v2/workspace/finance/supplier-orders` | supplier orders (`?opportunity_id=` optional) |
 | `GET /v2/workspace/finance/settings` | active monthly target + active partner rule |
+| `GET /v2/workspace/finance/iva` | «IVA del mes»: each month of the year, débito − crédito − remanente, what is due to the SII |
+| `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
 | `POST /v2/commands/import-sii-purchases` | multipart: one SII «Registro de Compras» CSV (`file`); one expense per new document |
@@ -33,11 +35,13 @@ from origenlab_api.v2.commands import CommandRefused, as_uuid, request_digest, r
 from origenlab_api.v2.contact_redaction import ContactRedactingRoute
 from origenlab_api.v2.finance.commands import (
     IMPORT_SII_PURCHASES,
+    RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
+    RecordTaxPeriodBody,
     RemoveExpenseBody,
     SetMonthlyTargetBody,
     SetPartnerRuleBody,
@@ -45,6 +49,7 @@ from origenlab_api.v2.finance.commands import (
     UpsertSupplierOrderBody,
     validated_finance,
 )
+from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.repository import FinanceCommandRepository
@@ -136,6 +141,12 @@ def finance_calendario(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     return repo.calendario()
 
 
+@finance_read_router.get("/iva")
+def finance_iva(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«IVA del mes»: IVA ventas − IVA compras − remanente, per month of the current year (`finance/iva.py`)."""
+    return read_iva(repo)
+
+
 # ── commands ──────────────────────────────────────────────────────────────────
 
 @finance_command_router.post("/upsert-expense")
@@ -147,6 +158,18 @@ def upsert_expense(
 ) -> dict[str, Any]:
     """Add or update an operating expense for a calendar month."""
     return _run(command_name=UPSERT_EXPENSE, body=body, repo=repo, operator=operator,
+                idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tax-period")
+def record_tax_period(
+    body: RecordTaxPeriodBody,
+    operator: Deciding,
+    repo: FinanceCommandRepo,
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Record a month's F29 (PPM, total, the day and amount paid)."""
+    return _run(command_name=RECORD_TAX_PERIOD, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
 
 
@@ -187,6 +210,7 @@ def _execute_import(request: Request, operator: Any, key: str, data: bytes) -> d
         parsed = parse_purchase_register(data)
         sha256 = hashlib.sha256(data).hexdigest()
         fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+                  "documents": [d.as_fields() for d in parsed.documents],
                   "sha256": sha256, "note": IMPORT_NOTE}
         digest = hashlib.sha256(json.dumps({"command": IMPORT_SII_PURCHASES, "body": {"sha256": sha256}},
                                            sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()

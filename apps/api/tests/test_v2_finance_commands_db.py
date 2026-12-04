@@ -16,11 +16,13 @@ import pytest
 
 from origenlab_api.v2.commands import CommandRefused, request_digest
 from origenlab_api.v2.finance.commands import (
+    RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
+    RecordTaxPeriodBody,
     RemoveExpenseBody,
     SetMonthlyTargetBody,
     SetPartnerRuleBody,
@@ -60,6 +62,10 @@ def world(db):
         _owner(db, f"alter table {table} disable trigger {trigger}")
         _owner(db, f"delete from {table}")
         _owner(db, f"alter table {table} enable trigger {trigger}")
+    _owner(db, "alter table crm.purchase_document disable trigger purchase_document_never_deleted")
+    _owner(db, "delete from crm.purchase_document")
+    _owner(db, "alter table crm.purchase_document enable trigger purchase_document_never_deleted")
+    _owner(db, "delete from crm.tax_period")
     _owner(db, "delete from crm.supplier_order")
     _owner(db, "delete from crm.expense")
     tag = uuid.uuid4().hex[:10]
@@ -140,7 +146,7 @@ def test_a_removed_expense_stays_but_counts_nowhere_and_an_upload_does_not_bring
            "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/11/2026;450000\n").encode()
     parsed = parse_purchase_register(csv)
     fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
-              "sha256": "0" * 64, "note": "prueba"}
+              "documents": [d.as_fields() for d in parsed.documents], "sha256": "0" * 64, "note": "prueba"}
     repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
 
     def upload():
@@ -186,13 +192,14 @@ def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
     from origenlab_api.v2.finance.repository import FinanceCommandRepository
     from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 
-    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Total\n"
-           "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;450000\n"
-           "2;33;Del Giro;76543211-8;Distribuidora de Equipos Ficticia;12;10/10/2026;80000\n"
-           "3;61;Del Giro;76543211-8;Distribuidora de Equipos Ficticia;13;11/10/2026;5000\n").encode()
+    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+           "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n"
+           "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;0;378151;71849;0;450000\n"
+           "2;33;Del Giro;76543211-8;Distribuidora de Equipos Ficticia;12;10/10/2026;0;67227;12773;0;80000\n"
+           "3;61;Del Giro;76543211-8;Distribuidora de Equipos Ficticia;13;11/10/2026;0;4202;798;0;5000\n").encode()
     parsed = parse_purchase_register(csv)
     fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
-              "sha256": "0" * 64, "note": "prueba"}
+              "documents": [d.as_fields() for d in parsed.documents], "sha256": "0" * 64, "note": "prueba"}
     repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
 
     def run():
@@ -206,6 +213,12 @@ def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
     rows = _owner(world["db"], "select external_ref, category, amount_clp, month, source, supplier_rut "
                                "from crm.expense order by external_ref")
     assert rows == [("33:76543210-K:98765", "arriendo", 450000, date(2026, 10, 1), "sii_purchase", "76543210-K")]
+    # Every document is kept, with its IVA; the nota de crédito stays positive; re-uploading adds nothing.
+    assert (first["documents_stored"], second["documents_stored"], second["documents_already_on_record"]) == (3, 0, 3)
+    docs = _owner(world["db"], "select doc_type, folio, classification, vat_recoverable, expense_id is not null "
+                               "from crm.purchase_document order by folio")
+    assert docs == [(33, 12, "mercaderia", 12773, False), (61, 13, "nota_credito", 798, False),
+                    (33, 98765, "gasto", 71849, True)]
 
 
 @needs_db
@@ -458,3 +471,51 @@ def test_the_month_goal_counts_net_won_in_santiago_month_not_invoiced(world) -> 
     assert out["meta"]["ganado_mes_neto"] >= 3_000_000 and [g["net"] for g in mine] == [2_000_000, 1_000_000]
     assert [g["closed_on"] for g in mine] == ["2026-11-30", "2026-11-01"]
     assert out["meta"]["facturado_net"] == 100_000
+
+def test_a_tax_period_is_recorded_once_per_month_and_updated_only_at_its_version(world) -> None:
+    body = dict(period="2026-11", ppm_rate=0.0025, ppm_amount=2500, f29_total=52500, note="F29 de noviembre")
+    created = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(**body))
+    assert (created["version"], created["period"]) == (1, "2026-11-01")
+    [(event, payload)] = _events(world, "tax_period", created["tax_period_id"])
+    assert (event, payload["f29_total"]) == ("tax_period.recorded", 52500)
+    [(source,)] = _owner(world["db"], "select source from crm.tax_period where id = %s", created["tax_period_id"])
+    assert source == "f29"  # a typed F29 total makes it the official figure
+
+    with pytest.raises(CommandRefused) as unversioned:
+        _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(**body))
+    assert (unversioned.value.status_code, unversioned.value.code) == (409, "tax_period_exists")
+
+    paid = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        **body, expected_version=1, paid_on=date(2026, 12, 18), paid_amount=52500))
+    assert paid["version"] == 2
+    with pytest.raises(CommandRefused) as stale:
+        _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(**body, expected_version=1))
+    assert (stale.value.status_code, stale.value.code) == (409, "stale_version")
+    with pytest.raises(CommandRefused) as half:
+        validated_finance(RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-11", paid_on=date(2026, 12, 18), note="x"))
+    assert half.value.code == "tax_period_payment_incomplete"
+
+
+@needs_db
+def test_the_iva_read_chains_the_remanente_and_shows_the_recorded_f29(world) -> None:
+    from origenlab_api.v2.finance.iva import read_iva
+
+    import psycopg
+
+    # October: débito 19, crédito 100 (a goods purchase) -> 81 of remanente. November: débito 190, crédito 19.
+    for doc_type, folio, day, vat in ((33, 920001, "2026-10-05", 19), (33, 920002, "2026-11-05", 190)):
+        _owner(world["db"], "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, "
+                            "vat_amount, total_amount) values (%s, %s, %s, '76000000-1', 'CLIENTE FICTICIO SPA', 1, %s, 1)",
+               doc_type, folio, day, vat)
+    for folio, day, vat in ((930001, "2026-10-07", 100), (930002, "2026-11-07", 19)):
+        _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, "
+                            "vat_recoverable, total_amount, classification, source_file_sha256) "
+                            "values (33, '76543210-K', 'Proveedor Ficticio SpA', %s, %s, %s, 1, 'mercaderia', %s)",
+               folio, day, vat, "0" * 64)
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-10", ppm_amount=500, note="F29 octubre"))
+    out = read_iva(_reads(world))
+    by = {m["period"]: m for m in out["months"]}
+    assert (by["2026-10"]["difference"], by["2026-10"]["to_pay"], by["2026-10"]["leftover_credit"]) == (-81, 0, 81)
+    assert (by["2026-11"]["carried_credit"], by["2026-11"]["to_pay"], by["2026-11"]["due_on"]) == (81, 90, "2026-12-20")
+    assert by["2026-11"]["status"] == "por_pagar" and by["2026-10"]["status"] == "a_favor"
+    assert by["2026-10"]["recorded"]["ppm_amount"] == 500 and by["2026-10"]["official"] is None

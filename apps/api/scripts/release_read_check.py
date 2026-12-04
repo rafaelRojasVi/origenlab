@@ -33,6 +33,7 @@ from fastapi.encoders import jsonable_encoder
 from origenlab_api.v2.catalog.reads import V2CatalogReads
 from origenlab_api.v2.cockpit_repository import CockpitRepository
 from origenlab_api.v2.crm_workspace import CrmWorkspaceRepository
+from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.invoices.reads import InvoiceReadRepository
 from origenlab_api.v2.prospect_findings.reads import ProspectFindingReadRepository
@@ -76,6 +77,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/supplier-orders$",
         r"^\/v2\/workspace\/finance\/settings$",
         r"^\/v2\/workspace\/finance\/calendario$",
+        r"^\/v2\/workspace\/finance\/iva$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
         r"^\/v2\/workspace\/pipeline\/drafts$",
         # «Pendientes» and «Pagos»
@@ -294,6 +296,10 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     (
         "GET /v2/workspace/finance/calendario",
         lambda c, d: FinanceReadRepository(c, d).calendario(),
+    ),
+    (
+        "GET /v2/workspace/finance/iva",
+        lambda c, d: read_iva(FinanceReadRepository(c, d)),
     ),
     (
         "GET /v2/workspace/finance/mes",
