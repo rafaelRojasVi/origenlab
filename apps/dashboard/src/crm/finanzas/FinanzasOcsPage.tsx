@@ -79,7 +79,7 @@ function CaseRow({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
       </div>
       {mayAttach ? (
         <div className="mt-2">
-          <input ref={input} type="file" accept={ACCEPTED_DOCUMENT_TYPES} className="sr-only" aria-label={`Archivo del pedido a proveedor de ${c.title}`}
+          <input ref={input} type="file" accept={ACCEPTED_DOCUMENT_TYPES} className="sr-only" disabled={busy} aria-label={`Archivo del pedido a proveedor de ${c.title}`}
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void attach(f); }} />
           <Button onClick={() => input.current?.click()} disabled={busy} busy={busy} busyLabel="Adjuntando…">Adjuntar pedido a proveedor</Button>
         </div>
