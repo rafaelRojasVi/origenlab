@@ -141,10 +141,10 @@ def _one(db, sql, *args):
         return conn.execute(sql, args).fetchone()
 
 
-def _attach(db, world, case_id, *, sha=None, source="upload", revision=None, number="4500", key=None):
+def _attach(db, world, case_id, *, sha=None, source="upload", revision=None, number="4500", key=None, kind="purchase_order"):
     sha = sha or world["po_sha"]
     fields = {
-        "opportunity_id": case_id, "kind": "purchase_order", "quote_revision_id": revision,
+        "opportunity_id": case_id, "kind": kind, "quote_revision_id": revision,
         "document_number": number, "note": "OC adjuntada", "storage_path": document_path(case_id, sha, "application/pdf"),
         "sha256": sha, "content_type": "application/pdf", "byte_size": 2048, "original_filename": "OC 4500.pdf",
         "source": source, "source_record_id": world["record_id"] if source == "email" else None,
@@ -218,3 +218,20 @@ def test_an_unknown_case_is_a_404(db, world) -> None:
     with pytest.raises(CommandRefused) as refused:
         _attach(db, world, str(uuid.uuid4()))
     assert (refused.value.status_code, refused.value.code) == (404, "case_not_found")
+
+
+def test_a_supplier_order_sits_beside_the_client_oc_and_the_ocs_read_groups_them(db, world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.ocs import read_ocs
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    case_id, _, _ = _quoted_case(db, world)
+    _attach(db, world, case_id)
+    _attach(db, world, case_id, kind="supplier_order", number=None)  # same bytes, other kind: allowed
+    _one(db, "update crm.opportunity set stage = 'negotiating' where id = %s returning 1", case_id)
+    _one(db, """update crm.opportunity o set stage = 'won', closed_at = now(), won_quote_id = q.id, won_revision_no = 1
+                  from crm.quote q where q.opportunity_id = o.id and o.id = %s returning 1""", case_id)
+    item = next(i for i in read_ocs(FinanceReadRepository(psycopg.connect, runtime_dsn(db)))["items"] if i["opportunity_id"] == case_id)
+    assert [d["kind"] for d in item["purchase_orders"]] == ["purchase_order"]
+    assert [d["kind"] for d in item["supplier_orders"]] == ["supplier_order"]

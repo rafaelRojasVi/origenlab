@@ -3,7 +3,7 @@
 -- Synthetic fixtures only.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(21);
 
 grant origenlab_api    to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -79,7 +79,13 @@ select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.opportunity_do
   values ('92000000-0000-4000-8000-000000000050', 'invoice',
           'opportunities/92000000-0000-4000-8000-000000000050/' || repeat('e', 64) || '.pdf', repeat('e', 64),
           'application/pdf', 1024, 'x.pdf', 'upload', '92000000-0000-4000-8000-000000000001') $$), 5), '23514',
-  'a purchase order or a tender anexo, nothing else');
+  'a purchase order, a supplier order or a tender anexo, nothing else');
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.opportunity_document
+    (opportunity_id, kind, storage_path, sha256, content_type, byte_size, original_filename, source, attached_by_operator_id)
+  values ('92000000-0000-4000-8000-000000000050', 'supplier_order',
+          'opportunities/92000000-0000-4000-8000-000000000050/' || repeat('8', 64) || '.pdf', repeat('8', 64),
+          'application/pdf', 1024, 'pedido.pdf', 'upload', '92000000-0000-4000-8000-000000000001') $$), 'ok',
+  'the API attaches a supplier order to a case');
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.opportunity_document
     (opportunity_id, kind, storage_path, sha256, content_type, byte_size, original_filename, source, attached_by_operator_id)
   values ('92000000-0000-4000-8000-000000000050', 'purchase_order',

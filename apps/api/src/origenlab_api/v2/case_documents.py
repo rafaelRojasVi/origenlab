@@ -2,7 +2,7 @@
 
 Owner request 2026-10-12: «en ganada attach the oc too, upload it to the database so it's there
 with the cotización». A document is a file a person attaches to a case — today only
-`purchase_order` — with the quote revision it closes when known. Its bytes live in the private
+`purchase_order` (the client's OC) or `supplier_order` (our order to the supplier) — with the quote revision it closes when known. Its bytes live in the private
 Storage bucket `crm-documents` under `opportunities/<case>/<sha256>.<ext>` (ARCHITECTURE §7); the
 row in `crm.opportunity_document` says what it is, who attached it, from where and when.
 
@@ -61,7 +61,7 @@ EXTENSIONS = {
 }
 #: Word and Excel are a tender's anexos only; a purchase order stays PDF, JPEG or PNG.
 ANNEX_TYPES = frozenset({DOCX, XLSX, DOC, XLS})
-KINDS = ("purchase_order",)
+KINDS = ("purchase_order", "supplier_order")
 _OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _OLE_WORD_STREAM = "WordDocument".encode("utf-16-le")
 _OLE_EXCEL_STREAM = "Workbook".encode("utf-16-le")

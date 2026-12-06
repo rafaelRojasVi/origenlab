@@ -60,7 +60,7 @@ DocumentNumber = Annotated[str, Field(min_length=1, max_length=64)]
 
 class _AttachFields(DecisionBody):
     opportunity_id: str
-    kind: Literal["purchase_order"] = "purchase_order"
+    kind: Literal["purchase_order", "supplier_order"] = "purchase_order"
     quote_revision_id: str | None = None
     document_number: DocumentNumber | None = None
 
@@ -221,7 +221,7 @@ _ATTACH_OPENAPI = {"requestBody": {"required": True, "content": {"multipart/form
         "opportunity_id": {"type": "string", "format": "uuid"},
         "quote_revision_id": {"type": "string", "format": "uuid"},
         "document_number": {"type": "string", "maxLength": 64},
-        "kind": {"type": "string", "enum": ["purchase_order"], "default": "purchase_order"},
+        "kind": {"type": "string", "enum": ["purchase_order", "supplier_order"], "default": "purchase_order"},
         "note": {"type": "string", "maxLength": 2000},
         "file": {"type": "string", "format": "binary", "description": "PDF, JPEG or PNG, at most 20 MiB"},
     },
@@ -245,7 +245,7 @@ async def attach_case_document(request: Request, operator: Deciding,
     fields = _common_fields(parsed)
     stored = await run_in_threadpool(_store, request, fields["opportunity_id"], data)
     fields.update(stored, original_filename=filename, source="upload", source_record_id=None)
-    if fields["document_number"] is None:
+    if fields["document_number"] is None and fields["kind"] == "purchase_order":
         fields["document_number"] = document_number_from(filename)
     return await run_in_threadpool(_execute, request, operator, key, ATTACH_CASE_DOCUMENT, fields)
 
@@ -337,7 +337,7 @@ def attach_case_document_from_email(body: AttachCaseDocumentFromEmailBody, reque
     copied = _copy_from_email(request, fields["opportunity_id"], source_record_id, sha256)
     hint = copied.pop("number_hint")
     fields.update(copied, source="email", source_record_id=source_record_id)
-    if fields["document_number"] is None:
+    if fields["document_number"] is None and fields["kind"] == "purchase_order":
         fields["document_number"] = hint
     return _execute(request, operator, key, ATTACH_CASE_DOCUMENT, fields)
 

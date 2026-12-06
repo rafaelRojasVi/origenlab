@@ -133,6 +133,8 @@ async function send(path: string, init: RequestInit, idempotencyKey: string): Pr
 export interface AttachFields {
   opportunity_id: string;
   quote_revision_id?: string | null;
+  /** Default `purchase_order` (the client's OC); `supplier_order` is our order to the supplier. */
+  kind?: "purchase_order" | "supplier_order";
   document_number?: string | null;
   note: string;
 }
@@ -151,6 +153,7 @@ export async function attachPurchaseOrder(
     const form = new FormData();
     form.append("opportunity_id", fields.opportunity_id);
     form.append("note", fields.note);
+    if (fields.kind) form.append("kind", fields.kind);
     if (fields.quote_revision_id) form.append("quote_revision_id", fields.quote_revision_id);
     if (number) form.append("document_number", number);
     form.append("file", choice.file, choice.file.name);
@@ -162,6 +165,7 @@ export async function attachPurchaseOrder(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         opportunity_id: fields.opportunity_id,
+        ...(fields.kind ? { kind: fields.kind } : {}),
         source_record_id: choice.source_record_id,
         document_sha256: choice.document_sha256,
         quote_revision_id: fields.quote_revision_id || null,
