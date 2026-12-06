@@ -1163,7 +1163,7 @@ computer or copied from a case email — with the quote revision it closes when 
 
 | # | Schema.table | Unique responsibility | Key invariant |
 |---|---|---|---|
-| 56 | `crm.opportunity_document` | a document attached to a case (its purchase order, or a tender's anexo since §7.11) | `kind ∈ {purchase_order, tender_annex}`; bytes in the private bucket `crm-documents` under `opportunities/<case>/<sha256>.<pdf\|jpg\|png\|docx\|xlsx\|doc\|xls>`; `source ∈ {upload, email}` and `email` ⇔ the captured message (`source_record_id`); one live copy of the same bytes per case; never deleted or rewritten — removal sets `removed_at`, its reason and who, once |
+| 56 | `crm.opportunity_document` | a document attached to a case (its purchase order, or a tender's anexo since §7.11, or our order to the supplier since 2026-12-06) | `kind ∈ {purchase_order, tender_annex, supplier_order}`; bytes in the private bucket `crm-documents` under `opportunities/<case>/<sha256>.<pdf\|jpg\|png\|docx\|xlsx\|doc\|xls>`; `source ∈ {upload, email}` and `email` ⇔ the captured message (`source_record_id`); one live copy of the same bytes per case; never deleted or rewritten — removal sets `removed_at`, its reason and who, once |
 
 Domain events added: `opportunity.document_attached` and `opportunity.document_removed` (aggregate
 `opportunity`). Attaching changes no case column and takes no case version; a win is still only
@@ -1310,6 +1310,8 @@ Migration `20261020100000_slice7_tender_bid_preparation.sql`.
 - **`crm.opportunity_document`** (#56) also holds a tender's anexos: `kind = 'tender_annex'`, in Word
   and Excel (`.docx`, `.xlsx`, legacy `.doc`, `.xls`) as well as PDF and images. A zip is unpacked
   by the API, never stored.
+  `kind = 'supplier_order'` is our order to the supplier, attached from Finanzas › OCs (same bucket,
+  same commands; the case card lists the client's OC only).
 - **`procurement.notice`** (#28): the API inserts the notice of a tender opened by hand and records
   what it read from it (`title`, `buyer_name`, `buyer_code`, `closes_at`, `source_status`,
   `published_at`, `head`, `head_history`, `last_seen_at`) and the promotion to the case. It also

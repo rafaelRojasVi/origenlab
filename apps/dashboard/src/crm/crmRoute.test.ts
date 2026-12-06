@@ -21,6 +21,7 @@ describe("section paths", () => {
       "fin-pagar": "finanzas/pagar",
       "fin-calendario": "finanzas/calendario",
       "fin-contabilidad": "finanzas/contabilidad",
+      "fin-ocs": "finanzas/ocs",
       "fin-venta": "finanzas/venta",
       "fin-mes": "finanzas/mes",
       pagos: "finanzas/por-cobrar",

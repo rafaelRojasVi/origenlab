@@ -116,6 +116,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   // «Ficha de la venta» (2026-12-04): the list of the last 90 days' won sales and one sale's ficha (uuid), read-only.
   // «Importaciones» (2026-12-06): the envíos of the last 12 months, their allocations and estimate gap.
   /^\/v2\/workspace\/finance\/importaciones$/,
+  // «OCs» (2026-12-06): each won case with its client OC and supplier-order documents, read-only.
+  /^\/v2\/workspace\/finance\/ocs$/,
   /^\/v2\/workspace\/finance\/ventas$/,
   // «Reparto del mes»: the month's cash split, read-only, `?month=YYYY-MM` the only query.
   /^\/v2\/workspace\/finance\/reparto$/,

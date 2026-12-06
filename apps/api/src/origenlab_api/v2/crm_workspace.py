@@ -383,7 +383,7 @@ select d.id::text as document_id, d.opportunity_id::text as opportunity_id,
        d.attached_at::text as attached_at, o.display_name as attached_by
   from crm.opportunity_document d
   join platform.operator o on o.id = d.attached_by_operator_id
- where d.removed_at is null
+ where d.removed_at is null and d.kind <> 'supplier_order'  -- the case card lists the client's OC only
  order by d.attached_at desc, d.id
 """
 

@@ -122,7 +122,7 @@ export interface CaseMoney {
 export interface CaseDocument {
   document_id: string;
   quote_revision_id: string | null;
-  kind: "purchase_order";
+  kind: "purchase_order" | "supplier_order";
   document_number: string | null;
   original_filename: string;
   content_type: string;

@@ -29,6 +29,7 @@ const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then(
 // Finanzas v3
 const FinanzasResumenPage = lazyPage(() => import("./finanzas/FinanzasResumenPage").then((m) => m.FinanzasResumenPage));
 const FinanzasCobrarPage = lazyPage(() => import("./finanzas/FinanzasCobrarPage").then((m) => m.FinanzasCobrarPage));
+const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
 const FinanzasCalendarioPage = lazyPage(() => import("./finanzas/FinanzasCalendarioPage").then((m) => m.FinanzasCalendarioPage));
 const FinanzasVentaPage = lazyPage(() => import("./finanzas/FinanzasVentaPage").then((m) => m.FinanzasVentaPage));
 const FinanzasContabilidadPage = lazyPage(() => import("./finanzas/FinanzasContabilidadPage").then((m) => m.FinanzasContabilidadPage));
@@ -174,6 +175,8 @@ function Section({
       return <FinanzasCalendarioPage navigate={navigate} />;
     case "fin-contabilidad":
       return <FinanzasContabilidadPage navigate={navigate} />;
+    case "fin-ocs":
+      return <FinanzasOcsPage navigate={navigate} />;
     case "fin-venta":
       return <FinanzasVentaPage key={id ?? "none"} id={id} navigate={navigate} />;
     case "marketing":

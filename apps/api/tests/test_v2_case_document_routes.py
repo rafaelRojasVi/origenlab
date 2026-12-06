@@ -132,6 +132,19 @@ def test_an_upload_is_stored_first_then_recorded_over_its_hash() -> None:
     }
 
 
+def test_a_supplier_order_upload_keeps_its_kind_and_reads_no_number_from_the_file_name() -> None:
+    app, client = _client()
+    r = _upload(client, kind="supplier_order")
+    assert r.status_code == 200, r.text
+    [call] = app.state.v2_case_command_repository.calls
+    assert call["fields"]["kind"] == "supplier_order" and call["fields"]["document_number"] is None
+
+
+def test_an_unknown_document_kind_is_refused() -> None:
+    _, client = _client()
+    assert _upload(client, kind="invoice").status_code == 422
+
+
 def test_a_typed_number_wins_over_the_file_name_and_a_blank_revision_is_absent() -> None:
     app, client = _client()
     assert _upload(client, document_number="77-A", quote_revision_id="").status_code == 200

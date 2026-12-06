@@ -11,6 +11,7 @@
 | `GET /v2/workspace/finance/venta/{id}` | «Ficha de la venta»: real profit, reserva de renta and the Sebastián / Tatiana split of one won case |
 | `GET /v2/workspace/finance/reparto` | «Reparto del mes»: what the month's cobros leave to share between Sebastián and Tatiana (`?month=YYYY-MM`) |
 | `GET /v2/workspace/finance/importaciones` | «Importaciones»: purchase documents of the last 12 months grouped into envíos, with their allocations and estimated vs real landing cost |
+| `GET /v2/workspace/finance/ocs` | «OCs»: each won case with its live client OC and supplier-order documents |
 | `POST /v2/commands/allocate-purchase` | assign a purchase document to cases (replaces its live allocations) |
 | `POST /v2/commands/remove-purchase-allocation` | take one allocation away (reason required; the row stays) |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
@@ -61,6 +62,7 @@ from origenlab_api.v2.finance.commands import (
 )
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
+from origenlab_api.v2.finance.ocs import read_ocs
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
 from origenlab_api.v2.finance.sii_compras import parse_purchase_register
@@ -170,6 +172,12 @@ def finance_iva(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
 def finance_importaciones(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«Importaciones»: envíos of the last 12 months, their allocations and estimated vs real cost (`finance/importaciones.py`)."""
     return read_importaciones(repo)
+
+
+@finance_read_router.get("/ocs")
+def finance_ocs(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«OCs»: every won case, newest first, with its live client OC and supplier-order documents (`finance/ocs.py`)."""
+    return read_ocs(repo)
 
 
 @finance_read_router.get("/ventas")

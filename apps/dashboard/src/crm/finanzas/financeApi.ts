@@ -482,6 +482,14 @@ export async function recordTaxPeriod(args: RecordTaxPeriodArgs, idempotencyKey 
   return (await post("/v2/commands/record-tax-period", args as unknown as Record<string, unknown>, idempotencyKey)) as unknown as { version: number };
 }
 
+/** `GET /v2/workspace/finance/ocs`: each won case with its live client OC and supplier-order documents. */
+export interface OcDocument { document_id: string; kind: "purchase_order" | "supplier_order"; document_number: string | null; original_filename: string; attached_at: string }
+export interface OcCase {
+  opportunity_id: string; title: string; org_name: string | null; closed_on: string | null;
+  purchase_orders: OcDocument[]; supplier_orders: OcDocument[];
+}
+export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[] }>(operatorApiUrl("/v2/workspace/finance/ocs"));
+
 /** `GET /v2/workspace/finance/importaciones`: envíos (a DIN and its freight), their allocations and the estimate gap. */
 export interface ImportAllocation { allocation_id: string; opportunity_id: string; title: string | null; share: number }
 export interface ImportDocument {

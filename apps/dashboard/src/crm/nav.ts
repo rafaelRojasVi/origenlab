@@ -43,6 +43,7 @@ export const AREAS: Area[] = [
       { label: "Pagar", sections: ["fin-pagar"] },
       { label: "Calendario", sections: ["fin-calendario"] },
       { label: "Contabilidad", sections: ["fin-contabilidad"] },
+      { label: "OCs", sections: ["fin-ocs"] },
     ],
   },
   {
