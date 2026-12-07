@@ -178,7 +178,7 @@ function Pronostico({ data }: { data: PronosticoData }) {
       <h2 id="cal-pronostico" className="text-[13px] font-bold">Pronóstico por mes</h2>
       <p className="mb-2 mt-1 text-[14px] font-semibold">{capitalHeadline(data.capital, clp)}</p>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[520px] text-right text-[12px]">
+        <table className="w-full min-w-[520px] whitespace-nowrap text-right text-[12px]">
           <thead className="text-ink-muted">
             <tr>
               <th className="py-1 text-left font-medium">Mes</th>
