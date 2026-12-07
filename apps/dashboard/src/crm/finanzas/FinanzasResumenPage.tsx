@@ -18,6 +18,7 @@ import { fetchFinanceReparto, fetchFinanceResumen } from "./financeApi";
 import { repartoHeadline } from "./repartoHeadline";
 import type { CrmSection } from "../crmRoute";
 import { FinanzasTabs } from "./FinanzasTabs";
+import { QuienHaceQue } from "./QuienHaceQue";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -389,6 +390,7 @@ export function FinanzasResumenPage({ navigate, admin }: { navigate: Navigate; a
           <FinanzasTabs active="fin-resumen" navigate={navigate} />
         </div>
       </div>
+      <QuienHaceQue navigate={navigate} />
 
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar Finanzas">
         {(data) => (

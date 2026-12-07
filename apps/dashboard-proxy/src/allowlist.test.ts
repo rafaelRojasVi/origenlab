@@ -791,6 +791,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/iva",
       "/v2/workspace/finance/importaciones",
       "/v2/workspace/finance/ocs",
+      "/v2/workspace/finance/quien-hace-que",
       "/v2/workspace/finance/ventas",
       "/v2/workspace/finance/reparto",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",

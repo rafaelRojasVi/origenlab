@@ -113,6 +113,11 @@ def test_the_three_statements_run_and_feed_the_rule(db) -> None:
     assert out["totals"]["sale"] >= 400000
     forecast = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY).pronostico()
     assert [r["month"] for r in forecast["months"]] == ["2026-12", "2027-01", "2027-02", "2027-03"]
+    from origenlab_api.v2.finance.quien import read_quien_hace_que
+
+    block = read_quien_hace_que(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY))
+    assert any(i["label"] == "Proveedor Ficticio" and i["detail"] == "sin caso" for i in block["sebastian"]["transferir"])
+    assert block["sebastian"]["transferir_total"] >= 400000
 
 
 def test_an_invoiced_advance_stays_on_the_win_day_and_the_rest_is_due_on_delivery() -> None:

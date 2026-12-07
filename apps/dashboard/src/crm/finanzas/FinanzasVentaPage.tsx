@@ -8,6 +8,7 @@ import { Badge, EmptyState, ResourceGate, fmtDate } from "../ui";
 import { useResource } from "../useResource";
 import { fetchFinanceVenta, type VentaFicha } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
+import { QuienHaceQue } from "./QuienHaceQue";
 import { costKindLabel, ivaLine, ventaHeadline, ventaMath } from "./ventaFicha";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
@@ -83,6 +84,7 @@ export function FinanzasVentaPage({ id, navigate }: { id: string | null; navigat
         <h1 className="text-[17px] font-semibold tracking-tight">Ficha de la venta</h1>
         <FinanzasTabs active="fin-contabilidad" navigate={navigate} />
       </div>
+      <QuienHaceQue navigate={navigate} />
       {id === null ? <EmptyState title="Falta el caso">Abre la ficha desde una venta ganada.</EmptyState> : (
         <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar la ficha (¿la venta ya está ganada?)">
           {(f) => <Ficha f={f} />}
