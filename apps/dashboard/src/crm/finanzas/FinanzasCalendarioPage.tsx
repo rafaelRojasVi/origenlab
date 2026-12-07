@@ -219,7 +219,7 @@ function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; fo
   const [ym, setYm] = useState(data.today.slice(0, 7));
   const [view, setView] = useState<View>("mes");
   const [picked, setPicked] = useState<string | null>(null);
-  const { overdue, overdueNet, weeks } = groupByWeek(data.movements);
+  const { overdue, overdueNet, weeks } = groupByWeek(data.movements.filter((m) => m.overdue || m.date.startsWith(ym)));
   const day = picked?.startsWith(ym) ? picked : null;
   const dayItems = day ? data.movements.filter((m) => m.date === day) : [];
   const go = (delta: number) => { setYm(shiftMonth(ym, delta)); setPicked(null); };

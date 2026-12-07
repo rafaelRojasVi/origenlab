@@ -27,7 +27,7 @@ function Row({ item, navigate }: { item: QuienItem; navigate: Navigate }) {
           <a
             className={`${title} block truncate text-accent underline-offset-2 hover:underline`}
             href={crmHash(target.section, target.id)}
-            onClick={(e) => { e.preventDefault(); navigate(target.section, target.id); }}
+            onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(target.section, target.id); }}
           >
             {item.label}
           </a>

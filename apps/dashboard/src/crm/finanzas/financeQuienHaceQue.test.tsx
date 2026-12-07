@@ -115,5 +115,7 @@ describe("«Calendario» month view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mes siguiente" }));
     expect(screen.getByText("enero de 2027")).toBeInTheDocument();
     expect(screen.queryByLabelText("Movimientos del 12 dic")).toBeNull();
+    // The week list follows the month too: December's movements are gone from January's list.
+    expect(within(screen.getByLabelText("Lista por semana")).queryByText("Instituto Ficticio · Sonicador")).toBeNull();
   });
 });
