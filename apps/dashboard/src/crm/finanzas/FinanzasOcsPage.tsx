@@ -1,5 +1,5 @@
 /**
- * «OCs» — Finanzas › OCs. One row per won case: the client's purchase order and our order to the supplier,
+ * «Ventas» (until its own page) — Finanzas › Ventas, the OCs page. One row per won case: the client's purchase order and our order to the supplier,
  * each with «Ver» / «Descargar», and a button to attach the supplier order (PDF, JPG or PNG from the computer).
  * Both are `crm.opportunity_document` rows (kind `purchase_order` / `supplier_order`); the files are opened with
  * the same signed link as the case drawer.
@@ -7,12 +7,11 @@
 import { useRef, useState } from "react";
 import { ACCEPTED_DOCUMENT_TYPES, attachPurchaseOrder, documentRefusalText, fetchCaseDocumentUrl, useMayAttachCaseDocuments } from "../caseDocuments";
 import { keyAfterFailure, newCaseCommandKey } from "../caseCommands";
-import type { CrmSection } from "../crmRoute";
+import { crmHash, type CrmSection } from "../crmRoute";
 import { Badge, Button, ResourceGate, fmtDate } from "../ui";
 import { useResource } from "../useResource";
 import { fetchFinanceOcs, type OcCase, type OcDocument } from "./financeApi";
-import { FinanzasTabs } from "./FinanzasTabs";
-import { QuienHaceQue } from "./QuienHaceQue";
+import { FinanzasHeader } from "./FinanzasTabs";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -39,7 +38,7 @@ function DocLine({ caseId, doc, onError }: { caseId: string; doc: OcDocument; on
   );
 }
 
-function CaseRow({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
+function CaseRow({ c, onChanged, navigate }: { c: OcCase; onChanged: () => void; navigate: Navigate }) {
   const mayAttach = useMayAttachCaseDocuments();
   const input = useRef<HTMLInputElement>(null);
   const key = useRef(newCaseCommandKey());
@@ -73,6 +72,13 @@ function CaseRow({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-[13px] font-bold">{c.title}</h2>
         <span className="text-xs text-ink-muted">{[c.org_name, c.closed_on ? `ganada ${fmtDate(c.closed_on)}` : null].filter(Boolean).join(" · ")}</span>
+        <a
+          href={crmHash("fin-venta", c.opportunity_id)}
+          onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-venta", c.opportunity_id); }}
+          className="ml-auto text-xs font-semibold text-accent underline-offset-2 hover:underline"
+        >
+          Ver la ficha de la venta
+        </a>
       </div>
       <div className="flex flex-wrap gap-4">
         {group("OC del cliente", "falta OC del cliente", c.purchase_orders)}
@@ -94,15 +100,11 @@ export function FinanzasOcsPage({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceOcs);
   return (
     <div className="flex flex-col gap-3.5 pb-10">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
-        <FinanzasTabs active="fin-ocs" navigate={navigate} />
-      </div>
-      <QuienHaceQue navigate={navigate} />
+      <FinanzasHeader active="fin-ventas" navigate={navigate} />
       <ResourceGate state={state} reload={reload} errorTitle="No se pudieron cargar las OCs">
         {(data) => data.items.length === 0
           ? <p className="rounded-xl border border-line bg-raised px-4 py-6 text-center text-[13px] text-ink-muted">No hay ventas ganadas.</p>
-          : <ul className="flex flex-col gap-3">{data.items.map((c) => <CaseRow key={c.opportunity_id} c={c} onChanged={reload} />)}</ul>}
+          : <ul className="flex flex-col gap-3">{data.items.map((c) => <CaseRow key={c.opportunity_id} c={c} onChanged={reload} navigate={navigate} />)}</ul>}
       </ResourceGate>
     </div>
   );

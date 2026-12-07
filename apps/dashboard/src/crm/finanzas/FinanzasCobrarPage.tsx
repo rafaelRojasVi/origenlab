@@ -2,13 +2,11 @@
  * «Cobrar» — Finanzas v3 second tab.
  *
  * Renders the existing PagosPage (invoices, SII CSV import, case linking, pay marking)
- * with the v3 Finanzas nav tabs at the top plus a «¿Cómo cobrar antes?» help popover.
+ * plus a «¿Cómo cobrar antes?» help panel. It is the «Cobrar» sub-view of Movimientos.
  */
 import { useState } from "react";
 import { type CrmSection } from "../crmRoute";
 import { PagosPage } from "../pagos/PagosPage";
-import { FinanzasTabs } from "./FinanzasTabs";
-import { QuienHaceQue } from "./QuienHaceQue";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -47,22 +45,16 @@ export function FinanzasCobrarPage({ navigate }: { navigate: Navigate }) {
   const [showHelp, setShowHelp] = useState(false);
   return (
     <div className="flex flex-col gap-3.5">
-      <div className="flex items-end justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
-          <button
-            type="button"
-            aria-label="¿Cómo cobrar antes?"
-            aria-expanded={showHelp}
-            onClick={() => setShowHelp((v) => !v)}
-            className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-line text-[11px] font-bold text-ink-muted hover:border-line-strong hover:text-ink transition-colors"
-          >
-            ?
-          </button>
-        </div>
-        <FinanzasTabs active="fin-cobrar" navigate={navigate} />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={showHelp}
+          onClick={() => setShowHelp((v) => !v)}
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold text-accent underline-offset-2 hover:underline"
+        >
+          ¿Cómo cobrar antes?
+        </button>
       </div>
-      <QuienHaceQue navigate={navigate} />
       {showHelp && <ComoCobraAntesPanel />}
       <PagosPage navigate={navigate} />
     </div>

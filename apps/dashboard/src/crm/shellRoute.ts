@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AREA_HOME, crmHash, FINANZAS_LEGACY_REDIRECT, isShellHash, legacyCrmTarget, matchSectionPath, parseCrmHash, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab } from "./crmRoute";
+import { AREA_HOME, crmHash, FINANZAS_LEGACY_PANE, FINANZAS_LEGACY_REDIRECT, isShellHash, legacyCrmTarget, matchSectionPath, parseCrmHash, type AreaKey, type CotizadorPane, type MovimientosPane, type CrmSection, type DatosTab } from "./crmRoute";
 
 /**
  * One dashboard, one navigation, one sign-in: five areas, `#/hoy`, `#/ventas/…`, `#/finanzas/…`,
@@ -16,7 +16,7 @@ export interface ShellRoute {
   /** «Datos» opened through an old Proveedores / Archivo Drive link. */
   tab?: DatosTab;
   /** The Cotizador's fixed pane «Preferencias». */
-  pane?: CotizadorPane;
+  pane?: CotizadorPane | MovimientosPane;
 }
 
 /** Earlier-panel paths (without `#/` and query) → the page they now open («proveedores» and «drive» are «Datos» tabs).
@@ -87,7 +87,7 @@ export function redirectHash(hash: string): string | null {
     if (matched) {
       // A legacy finanzas section (fin-mes, pagos, fin-por-pagar, …) redirects to its v3 equivalent.
       const legacyTarget = FINANZAS_LEGACY_REDIRECT[matched.section];
-      return legacyTarget ? crmHash(legacyTarget) : null;
+      return legacyTarget ? crmHash(legacyTarget, FINANZAS_LEGACY_PANE[matched.section]) : null;
     }
     return crmHash(AREA_HOME[parts[0] as AreaKey]);
   }

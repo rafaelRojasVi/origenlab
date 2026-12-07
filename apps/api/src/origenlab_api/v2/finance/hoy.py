@@ -1,0 +1,224 @@
+"""«Hoy»: the Finanzas front page in one read (spec 2026-12-07, owner-approved mockup).
+
+`compose_hoy` is the pure composition (no database, no clock): it adds no money formula, it only groups what
+`calendario` (movements, capital), `reads.resumen` (the month's goal), the unpaid supplier orders, the SII
+giros and `contador` already say, and guarantees that every headline is the exact sum of the items shown under
+it. `read_hoy` loads the inputs.
+
+Shape (amounts whole CLP with IVA, except the goal, which is net):
+
+* `sources` — SII (last read = newest import-sii-purchases / import-invoices / import-sii-giros command), banco
+  and DHL (never connected);
+* `money` — `series` (91 daily points: `balance`, and `confirmed` without the estimated movements), `cells`
+  (30/60/90: entra, sale, saldo), `low` (the lowest point), `events` (the movements behind the line) and `meta`
+  (the month's goal: ganado = facturado + sin_facturar, per-sale rows, negociación apart);
+* `sebastian` — unpaid supplier orders grouped by (supplier, order day), each with its `parts` (the orders to
+  mark paid) and a `source`; `transferir_total` is their exact sum; `capital` is flagged estimated;
+* `tatiana` — `giros` (the SII's, else the estimated IVA) with `giros_total`; `le_deben` (open facturas and the
+  advances expected with no factura) with `le_deben_total`; `por_emitir_count` and the `next_f29`;
+* `contador` — `contador.contador` plus `checked_at`;
+* `pending_count` — the items above, for the tab's badge.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from origenlab_api.v2.finance.calendario import (
+    _load, _rows, all_movements, pronostico,
+)
+from origenlab_api.v2.finance.contador import contador
+from origenlab_api.v2.finance.venta import _load as _load_fichas
+
+HORIZON_DAYS = 90
+#: Movements are loaded further out than the chart so «le deben» holds every open factura.
+LOAD_DAYS = 400
+CELL_DAYS = (30, 60, 90)
+SII_COMMANDS = ("import_sii_purchases", "import_invoices", "import_sii_giros")
+
+_ORDERS_SQL = """
+select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.currency,
+       so.amount_original::float8 as amount_original, so.amount_clp, so.expected_arrival_on, so.received_on, so.notes,
+       so.opportunity_id::text as case_id, so.quote_id::text as quote_id, o.title, org.name as org_name,
+       exists (select 1 from crm.opportunity_document d where d.opportunity_id = so.opportunity_id
+                and d.kind = 'supplier_order' and d.removed_at is null) as has_pdf
+  from crm.supplier_order so
+  left join crm.opportunity o on o.id = so.opportunity_id
+  left join crm.organization org on org.id = o.organization_id
+ where so.amount_clp is not null and so.amount_clp > 0
+"""
+_WON_FACTS_SQL = """
+select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label,
+       (exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
+        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id)) as has_cost,
+       exists (select 1 from crm.opportunity_document d where d.opportunity_id = o.id
+                and d.kind = 'purchase_order' and d.removed_at is null) as has_oc
+  from crm.opportunity o left join crm.organization org on org.id = o.organization_id
+ where o.stage = 'won' order by o.closed_at desc nulls last
+"""
+_PURCHASES_SQL = """
+select pd.supplier_name || ' · folio ' || pd.folio as label, pd.classification, pd.total_amount as total,
+       pd.opportunity_id::text as case_id,
+       exists (select 1 from crm.purchase_allocation a where a.purchase_document_id = pd.id and a.removed_at is null) as has_allocation
+  from crm.purchase_document pd
+"""
+_INVOICES_FACTS_SQL = """
+select i.client_name || ' · factura ' || i.folio as label, i.doc_type, i.total_amount as total, i.opportunity_id::text as case_id
+  from crm.invoice i
+"""
+# What each case has invoiced, net, all time (notas de crédito subtract): a case won this month may have its advance invoiced earlier.
+_FACTURADO_SQL = """
+select i.opportunity_id::text as case_id,
+       sum(case i.doc_type when 61 then -i.net_amount else i.net_amount end)::bigint as net
+  from crm.invoice i
+ where i.opportunity_id is not null and i.doc_type in (33, 34, 56, 61)
+ group by 1
+"""
+_SII_READ_SQL = """
+select max(completed_at) from platform.command_receipt
+ where status = 'completed' and command_name = any(%(names)s)
+"""
+
+
+def _label(org: str | None, title: str | None) -> str:
+    return f"{org} · {title}" if org and title else (title or "Sin venta")
+
+
+def _days_over(today: date, when: date) -> int:
+    return max(0, (today - when).days)
+
+
+def series_and_cells(today: date, moves: list[dict[str, Any]]) -> dict[str, Any]:
+    """The cash line: day 0..90 cumulative balance (an overdue movement counts on today), plus the 30/60/90 cells."""
+    effective = [(max(date.fromisoformat(m["date"]), today), 1 if m["direction"] == "entra" else -1, m) for m in moves]
+    points = []
+    for d in range(HORIZON_DAYS + 1):
+        day = today + timedelta(days=d)
+        upto = [(s, m) for when, s, m in effective if when <= day]
+        points.append({"day": d, "date": day.isoformat(), "balance": sum(s * m["amount_clp"] for s, m in upto),
+                       "confirmed": sum(s * m["amount_clp"] for s, m in upto if not m["estimated"])})
+    cells = []
+    for h in CELL_DAYS:
+        until = today + timedelta(days=h)
+        entra = sum(m["amount_clp"] for when, s, m in effective if s > 0 and when <= until)
+        sale = sum(m["amount_clp"] for when, s, m in effective if s < 0 and when <= until)
+        cells.append({"days": h, "until": until.isoformat(), "entra": entra, "sale": sale, "saldo": entra - sale})
+    low = min(points, key=lambda p: (p["balance"], p["day"]))
+    events = [{"date": when.isoformat(), "label": m["label"], "amount_clp": s * m["amount_clp"], "estimated": m["estimated"],
+               "kind": m["kind"]} for when, s, m in effective if when <= today + timedelta(days=HORIZON_DAYS)]
+    return {"series": points, "cells": cells, "low": {"amount_clp": low["balance"], "on": low["date"], "day": low["day"]},
+            "events": sorted(events, key=lambda e: (e["date"], e["label"]))}
+
+
+def goal(meta: dict[str, Any], ganado_mes: list[dict[str, Any]], facturado: dict[str, int]) -> dict[str, Any]:
+    """The month's goal: ganado = facturado + sin_facturar, summed from the per-sale rows."""
+    sales = sorted(({"case_id": g["opportunity_id"], "label": _label(g["org_name"], g["title"]), "net": int(g["net"]),
+                     "facturado_net": min(max(int(facturado.get(g["opportunity_id"], 0)), 0), int(g["net"]))}
+                    for g in ganado_mes), key=lambda s: (-s["net"], s["label"]))
+    ganado = sum(s["net"] for s in sales)
+    fact = sum(s["facturado_net"] for s in sales)
+    target = int(meta["meta_net"])
+    return {"month": meta["mes"], "meta_net": target, "ganado_net": ganado, "facturado_net": fact,
+            "sin_facturar_net": ganado - fact, "pct": round(ganado / target * 100) if target > 0 else 0, "sales": sales,
+            "ganado_sin_facturar_total_net": int(meta["ganado_sin_facturar_net"]),
+            "en_negociacion_net": int(meta["en_negociacion_net"]), "en_negociacion_count": int(meta["en_negociacion_count"])}
+
+
+def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]) -> dict[str, Any]:
+    groups: dict[tuple[str, date], list[dict[str, Any]]] = defaultdict(list)
+    for o in orders:
+        if o["paid_on"] is None:
+            groups[(o["supplier_name"], o["ordered_on"])].append(o)
+    items = []
+    for (supplier, ordered_on), parts in groups.items():
+        items.append({
+            "id": parts[0]["order_id"], "supplier": supplier, "ordered_on": ordered_on.isoformat(),
+            "amount_clp": sum(int(p["amount_clp"]) for p in parts), "overdue_days": _days_over(today, ordered_on),
+            "source": "pedido_pdf" if all(p["has_pdf"] for p in parts) else "anotado_a_mano",
+            "sin_venta": any(not p["case_id"] for p in parts),
+            "parts": [{"order_id": p["order_id"], "version": p["version"], "label": _label(p["org_name"], p["title"]),
+                       "case_id": p["case_id"], "quote_id": p["quote_id"], "amount_clp": int(p["amount_clp"]),
+                       "currency": p["currency"], "amount_original": p["amount_original"], "ordered_on": ordered_on.isoformat(),
+                       "supplier_name": supplier, "expected_arrival_on": p["expected_arrival_on"] and p["expected_arrival_on"].isoformat(),
+                       "received_on": p["received_on"] and p["received_on"].isoformat(), "notes": p["notes"]} for p in parts]})
+    items.sort(key=lambda i: (i["ordered_on"], -i["amount_clp"], i["supplier"]))
+    return {"transferir": items, "transferir_total": sum(i["amount_clp"] for i in items),
+            "capital": {**capital, "estimated": True}}
+
+
+def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, moves: list[dict[str, Any]],
+            won: list[dict[str, Any]]) -> dict[str, Any]:
+    ivas = sorted((m for m in moves if m["kind"] == "iva" and not m.get("folio")), key=lambda m: m["date"])
+    if giro_cutoff is not None:  # the SII is the truth: only its giros
+        giro_items = [{"folio": g["folio"], "label": f"Giro IVA · {g['period']:%Y-%m}", "period": g["period"].isoformat(),
+                       "amount_clp": int(g["balance"]), "due_on": g["due_on"].isoformat(),
+                       "overdue_days": _days_over(today, g["due_on"]), "estimated": False} for g in giros]
+    else:  # no giro ever imported: the IVA estimates (the overdue ones and the next), flagged
+        shown = [m for m in ivas if m["overdue"]] + [m for m in ivas if not m["overdue"]][:1]
+        giro_items = [{"folio": None, "label": m["label"], "period": None, "amount_clp": m["amount_clp"], "due_on": m["date"],
+                       "overdue_days": _days_over(today, date.fromisoformat(m["date"])), "estimated": True} for m in shown]
+    giro_items.sort(key=lambda g: (g["due_on"], g["label"]))
+    deben = [{"kind": "factura", "invoice_id": m["invoice_id"], "invoice_version": m["invoice_version"], "label": m["label"],
+              "amount_clp": m["amount_clp"], "due_on": m["date"], "overdue_days": _days_over(today, date.fromisoformat(m["date"])),
+              "case_id": m["case_id"], "source": "sii", "falta_factura": False} for m in moves if "invoice_id" in m]
+    deben += [{"kind": "anticipo", "invoice_id": None, "invoice_version": None, "label": _label(w["org_name"], w["title"]),
+               "amount_clp": int(w["amount"]) // 2, "due_on": w["won_on"].isoformat(), "overdue_days": _days_over(today, w["won_on"]),
+               "case_id": w["case_id"], "source": "oc", "falta_factura": True}
+              for w in won if (w["payment_terms"] or "").startswith("anticipo_50") and not w.get("invoiced")]
+    deben.sort(key=lambda d: (d["due_on"], d["label"]))
+    upcoming = [m for m in ivas if not m["overdue"]]
+    return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items),
+            "le_deben": deben, "le_deben_total": sum(d["amount_clp"] for d in deben),
+            "por_emitir_count": len(won),
+            "next_f29": {"date": upcoming[0]["date"], "amount_clp": upcoming[0]["amount_clp"], "estimated": upcoming[0]["estimated"]}
+            if upcoming else None}
+
+
+def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]], orders: list[dict[str, Any]],
+                meta: dict[str, Any], ganado_mes: list[dict[str, Any]], facturado: dict[str, int],
+                sii_read_at: datetime | None, facts: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    capital = pronostico(today, moves)["capital"]
+    seb = sebastian(today, orders, capital)
+    tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"])
+    read_at = sii_read_at.isoformat() if sii_read_at else None
+    return {
+        "today": today.isoformat(),
+        "sources": [{"key": "sii", "connected": read_at is not None, "read_at": read_at},
+                    {"key": "banco", "connected": False, "read_at": None},
+                    {"key": "dhl", "connected": False, "read_at": None}],
+        "money": {**series_and_cells(today, moves), "meta": goal(meta, ganado_mes, facturado)},
+        "sebastian": seb, "tatiana": tat,
+        "contador": {**contador(today, {**facts, "moves": moves, "giros": data["giros"], "orders": [
+            {"supplier": o["supplier_name"], "ordered_on": o["ordered_on"], "amount_clp": int(o["amount_clp"]),
+             "paid_on": o["paid_on"], "case_id": o["case_id"]} for o in orders]}), "checked_at": read_at},
+        "pending_count": len(seb["transferir"]) + len(tat["giros"]) + len(tat["le_deben"]),
+    }
+
+
+def read_hoy(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/hoy`."""
+    today, data = _load(repo)
+    moves, _skipped = all_movements(today, data, LOAD_DAYS)
+    resumen = repo.resumen()
+    _, fichas = _load_fichas(repo, None, False)
+    with repo._read() as cur:
+        cur.execute(_ORDERS_SQL)
+        orders = _rows(cur)
+        cur.execute(_WON_FACTS_SQL)
+        won = _rows(cur)
+        cur.execute(_PURCHASES_SQL)
+        purchases = _rows(cur)
+        cur.execute(_INVOICES_FACTS_SQL)
+        invoices = _rows(cur)
+        cur.execute(_FACTURADO_SQL)
+        facturado = {r["case_id"]: int(r["net"]) for r in _rows(cur)}
+        cur.execute(_SII_READ_SQL, {"names": list(SII_COMMANDS)})
+        sii_read_at = cur.fetchone()[0]
+    facts = {"won": won, "purchases": purchases, "invoices": invoices,
+             "fichas": [{"label": _label(f["org_name"], f["title"]), "ganancia_real": f["ganancia_real"], "cost_kind": f["cost"]["kind"]}
+                        for f in fichas]}
+    return compose_hoy(today, data=data, moves=moves, orders=orders, meta=resumen["meta"], ganado_mes=resumen["ganado_mes"],
+                       facturado=facturado, sii_read_at=sii_read_at, facts=facts)

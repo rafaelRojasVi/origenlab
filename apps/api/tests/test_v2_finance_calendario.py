@@ -38,9 +38,10 @@ def test_an_open_factura_is_due_30_days_after_issue_and_overdue_when_past() -> N
     assert _dates(moves) == [("2026-10-31", 50_000, "factura", False, True), ("2026-12-31", 119_000, "factura", False, False)]
 
 
-def test_a_factura_with_an_advance_term_and_nothing_paid_splits_in_two() -> None:
-    moves = expected_movements(TODAY, [_inv(date(2026, 12, 1), 101, terms="anticipo_50_factura_30")], [], [])
-    assert _dates(moves) == [("2026-12-01", 50, "anticipo", False, True), ("2026-12-31", 51, "saldo", False, False)]
+def test_a_factura_that_is_the_advance_is_owed_in_full_not_halved() -> None:
+    # Regression: a factura that IS the 50 % advance once showed as receivable for half its amount.
+    moves = expected_movements(TODAY, [_inv(date(2026, 12, 1), 2_380_000, terms="anticipo_50_factura_30")], [], [])
+    assert _dates(moves) == [("2026-12-31", 2_380_000, "factura", False, False)]
 
 
 def test_a_factura_with_something_paid_owes_its_balance_at_30_days() -> None:
@@ -60,6 +61,28 @@ def test_a_won_case_with_an_advance_asks_half_at_the_oc_and_the_rest_by_term() -
     assert _dates(moves) == [("2026-12-01", 595_000, "anticipo", False, True), ("2027-01-19", 595_000, "saldo", True, False)]
     moves = expected_movements(TODAY, [], [_won("anticipo_50_entrega", delivery=date(2026, 12, 20))], [])
     assert _dates(moves) == [("2026-12-01", 595_000, "anticipo", False, True), ("2026-12-20", 595_000, "saldo", True, False)]
+
+
+def test_a_case_with_only_its_advance_invoiced_still_owes_the_remainder_as_an_estimated_saldo() -> None:
+    # `_WON_SQL` hands over the remainder as `amount` and what is invoiced as `invoiced`.
+    adv = _inv(date(2026, 12, 4), 595_000, terms="anticipo_50_factura_30")
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=595_000) | {"invoiced": 595_000}
+    moves = expected_movements(TODAY, [adv], [won], [])
+    # The factura in full, and the other half only once (no second «anticipo»), 30 days after the expected factura.
+    assert _dates(moves) == [("2027-01-03", 595_000, "factura", False, False), ("2027-01-19", 595_000, "saldo", True, False)]
+    assert sum(m["amount_clp"] for m in moves) == 1_190_000
+    # With delivery terms the remainder is due on delivery; without advance terms it is a plain factura.
+    assert _dates(expected_movements(TODAY, [], [_won("anticipo_50_entrega", delivery=date(2026, 12, 20), amount=300) | {"invoiced": 300}], []))[0][2:] == ("saldo", True, False)
+    assert _dates(expected_movements(TODAY, [], [_won(amount=300) | {"invoiced": 300}], []))[0][2] == "factura"
+
+
+def test_a_case_invoiced_in_full_has_no_remainder_and_a_credit_note_gives_it_back() -> None:
+    em = expected_movements
+    # A fully invoiced case is simply not in the `won` list (the SQL's remainder is 0): only its factura is owed.
+    assert _dates(em(TODAY, [_inv(date(2026, 12, 1), 1_190_000)], [], [])) == [("2026-12-31", 1_190_000, "factura", False, False)]
+    # A credit note reduces what is invoiced: the SQL then lists the case again with the amount back as remainder.
+    back = _won(amount=1_190_000) | {"invoiced": 0}
+    assert _dates(em(TODAY, [], [back], [])) == [("2027-01-30", 1_190_000, "factura", True, False)]
 
 
 def test_an_unpaid_supplier_order_leaves_on_its_order_day() -> None:
@@ -107,23 +130,18 @@ def test_the_three_statements_run_and_feed_the_rule(db) -> None:
                 "values ('Proveedor Ficticio', '2026-12-10', 400000, 'CLP', 400000)")
     out = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY).calendario()
     mine = [m for m in out["movements"] if m["label"].startswith(("CLIENTE FICTICIO", "Proveedor Ficticio"))]
-    assert [(m["date"], m["kind"], m["case_id"] == str(case_id)) for m in mine if m["direction"] == "entra"] == [
-        ("2026-12-01", "anticipo", True), ("2026-12-31", "saldo", True)]
+    assert [(m["date"], m["kind"], m["amount_clp"], m["case_id"] == str(case_id)) for m in mine if m["direction"] == "entra"] == [
+        ("2026-12-31", "factura", 119, True)]
     assert any(m["direction"] == "sale" and m["amount_clp"] == 400000 for m in mine)
     assert out["totals"]["sale"] >= 400000
     forecast = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY).pronostico()
     assert [r["month"] for r in forecast["months"]] == ["2026-12", "2027-01", "2027-02", "2027-03"]
-    from origenlab_api.v2.finance.quien import read_quien_hace_que
-
-    block = read_quien_hace_que(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY))
-    assert any(i["label"] == "Proveedor Ficticio" and i["detail"] == "sin caso" for i in block["sebastian"]["transferir"])
-    assert block["sebastian"]["transferir_total"] >= 400000
 
 
-def test_an_invoiced_advance_stays_on_the_win_day_and_the_rest_is_due_on_delivery() -> None:
+def test_an_invoiced_factura_with_delivery_terms_is_owed_in_full_on_delivery() -> None:
     moves = expected_movements(TODAY, [_inv(date(2026, 12, 4), 100, terms="anticipo_50_entrega",
                                             delivery=date(2026, 12, 10), won_on=date(2026, 12, 1))], [], [])
-    assert _dates(moves) == [("2026-12-01", 50, "anticipo", False, True), ("2026-12-10", 50, "saldo", False, False)]
+    assert _dates(moves) == [("2026-12-10", 100, "factura", False, False)]
 
 
 # ------------------------------------------------------------------ pronóstico (pure)
@@ -241,3 +259,20 @@ def test_an_unpaid_december_still_goes_out_in_january() -> None:
     rows = iva_months(date(2027, 1, 4), {date(2026, 12, 1): 190_000}, {}, {}, from_year=2026)
     dec = next(r for r in rows if r["period"] == "2026-12")
     assert dec["to_pay"] == 190_000 and dec["due_on"] == "2027-01-20"
+
+
+def test_covered_through_is_the_last_period_already_due_on_the_day_of_the_giros_read() -> None:
+    from origenlab_api.v2.finance.iva import covered_through
+    assert covered_through(date(2026, 12, 7)) == date(2026, 10, 1)   # November is due on 20 Dec: not covered yet
+    assert covered_through(date(2026, 12, 20)) == date(2026, 10, 1)
+    assert covered_through(date(2026, 12, 21)) == date(2026, 11, 1)
+    assert covered_through(date(2027, 1, 5)) == date(2026, 11, 1)
+
+
+def test_an_empty_giros_read_silences_the_estimates_of_the_periods_already_due_but_not_later_ones() -> None:
+    from origenlab_api.v2.finance.iva import covered_through
+    rows = [*_iva_rows(debit=40_000, period="2026-10"), *_iva_rows(debit=70_000, period="2026-11")]
+    rows[0]["due_on"], rows[1]["due_on"] = "2026-11-20", "2026-12-20"
+    rows[1]["status"] = "por_pagar"
+    out = iva_movements(TODAY, rows, [], [], set(), 120, [], covered_through(TODAY))
+    assert [(m["date"], m["amount_clp"]) for m in out] == [("2026-12-20", 70_000)]  # October is gone, November stays

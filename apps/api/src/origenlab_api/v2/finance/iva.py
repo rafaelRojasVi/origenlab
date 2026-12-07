@@ -15,7 +15,7 @@ official one. shortcut: no IPC reajuste of the remanente and no other F29 lines 
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 _DEBIT_SQL = """
@@ -38,15 +38,38 @@ select folio, period, form, issued_on, due_on, balance, status from crm.tax_giro
 """
 
 
-def read_giros(cur: Any) -> tuple[list[dict[str, Any]], date | None]:
-    """The giros vigentes (what the SII says is owed) and the newest period any giro was ever read for.
+_GIROS_READ_SQL = """
+select (max(completed_at) at time zone 'America/Santiago')::date from platform.command_receipt
+ where status = 'completed' and command_name = 'import_sii_giros'
+"""
 
-    The newest period is the point up to which the SII, not the estimate, is the truth. `None` when no giro
-    was ever imported: callers then behave exactly as before giros existed."""
+
+def covered_through(read_on: date) -> date:
+    """The newest period whose F29 was already due (the 20th of the next month) before `read_on`: a giros read
+    on that day says what is owed for it, so no estimate stands in for it."""
+    month = read_on.replace(day=1)
+    back = 1 if read_on.day > 20 else 2
+    for _ in range(back):
+        month = (month - timedelta(days=1)).replace(day=1)
+    return month
+
+
+def read_giros(cur: Any) -> tuple[list[dict[str, Any]], date | None]:
+    """The giros vigentes (what the SII says is owed) and the newest period the SII, not the estimate, is the truth for.
+
+    A giros read has happened when the `import_sii_giros` command has ever completed (its receipt), not when a
+    giro row exists: an empty list is a valid read («nothing owed»). The newest period is then the later of the
+    newest giro period and the last period already due on the day of the read. `None` when no giros read ever
+    happened and no giro is stored: callers then behave exactly as before giros existed."""
     cur.execute(_GIROS_SQL)
     names = [d.name for d in cur.description]
     rows = [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
-    return [r for r in rows if r["status"] == "vigente"], max((r["period"] for r in rows), default=None)
+    cur.execute(_GIROS_READ_SQL)
+    read_on = cur.fetchone()[0]
+    newest = max((r["period"] for r in rows), default=None)
+    if read_on is not None:
+        newest = max(newest, covered_through(read_on)) if newest else covered_through(read_on)
+    return [r for r in rows if r["status"] == "vigente"], newest
 
 
 def _next_month(d: date) -> date:

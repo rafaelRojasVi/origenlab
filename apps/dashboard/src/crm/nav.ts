@@ -18,7 +18,7 @@ export interface Area {
 
 /**
  * The five sections of the side nav and the tabs inside each (canvas `Main.dc.html`). «Hoy» has no
- * tabs in phase 1; Finanzas has only «Por cobrar» until its other tabs are built.
+ * tabs in phase 1; Finanzas has four: Hoy · Ventas · Impuestos · Movimientos.
  */
 export const AREAS: Area[] = [
   { key: "hoy", label: "Hoy", tabs: [] },
@@ -38,12 +38,10 @@ export const AREAS: Area[] = [
     key: "finanzas",
     label: "Finanzas",
     tabs: [
-      { label: "Resumen", sections: ["fin-resumen"] },
-      { label: "Cobrar", sections: ["fin-cobrar"] },
-      { label: "Pagar", sections: ["fin-pagar"] },
-      { label: "Calendario", sections: ["fin-calendario"] },
-      { label: "Contabilidad", sections: ["fin-contabilidad"] },
-      { label: "OCs", sections: ["fin-ocs"] },
+      { label: "Hoy", sections: ["fin-hoy"] },
+      { label: "Ventas", sections: ["fin-ventas"] },
+      { label: "Impuestos", sections: ["fin-impuestos"] },
+      { label: "Movimientos", sections: ["fin-movimientos"] },
     ],
   },
   {

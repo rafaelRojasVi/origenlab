@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthSessionState } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import { clearCatalogIndexMemory } from "../catalog/catalogIndex";
-import { crmHash } from "../crmRoute";
+import { crmHash, type CotizadorPane } from "../crmRoute";
 import { computedFixture, economicsReportFixture, workspaceFixture } from "../quotes/quoteFixtures";
 import { forgetTabEditors } from "../quotes/tabEditors";
 import { MAX_TABS, tabsStorageKey } from "../quotes/tabStore";
@@ -92,7 +92,7 @@ function Routed() {
   return (
     <CotizadorModulePage
       quoteId={route.section === "cotizador" ? route.id : null}
-      pane={route.pane}
+      pane={route.pane as CotizadorPane | undefined}
       navigate={(section, id) => {
         window.location.hash = crmHash(section, id);
       }}

@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from origenlab_api.v2.finance.calendario import _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
+from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -35,8 +35,6 @@ from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
 IVA = Decimal("1.19")
 DEFAULT_SPLIT = Decimal("0.5")
 LIST_DAYS = 90
-#: Facturas may differ from the quote by a few pesos of rounding.
-INVOICE_TOLERANCE = 10
 
 
 def _r(x: Decimal | int | float) -> int:

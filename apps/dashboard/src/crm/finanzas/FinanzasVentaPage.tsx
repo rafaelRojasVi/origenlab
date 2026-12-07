@@ -7,8 +7,7 @@ import { formatMoney } from "../money";
 import { Badge, EmptyState, ResourceGate, fmtDate } from "../ui";
 import { useResource } from "../useResource";
 import { fetchFinanceVenta, type VentaFicha } from "./financeApi";
-import { FinanzasTabs } from "./FinanzasTabs";
-import { QuienHaceQue } from "./QuienHaceQue";
+import { FinanzasHeader } from "./FinanzasTabs";
 import { costKindLabel, ivaLine, ventaHeadline, ventaMath } from "./ventaFicha";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
@@ -80,11 +79,8 @@ export function FinanzasVentaPage({ id, navigate }: { id: string | null; navigat
   const [state, reload] = useResource(() => (id ? fetchFinanceVenta(id) : Promise.reject(new Error("sin caso"))), [id]);
   return (
     <div className="flex flex-col gap-3.5 pb-10">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-[17px] font-semibold tracking-tight">Ficha de la venta</h1>
-        <FinanzasTabs active="fin-contabilidad" navigate={navigate} />
-      </div>
-      <QuienHaceQue navigate={navigate} />
+      <FinanzasHeader active="fin-ventas" navigate={navigate} />
+      <h2 className="text-[17px] font-semibold tracking-tight">Ficha de la venta</h2>
       {id === null ? <EmptyState title="Falta el caso">Abre la ficha desde una venta ganada.</EmptyState> : (
         <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar la ficha (¿la venta ya está ganada?)">
           {(f) => <Ficha f={f} />}

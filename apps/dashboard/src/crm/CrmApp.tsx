@@ -5,7 +5,7 @@ import { Skeleton, Toaster } from "./ui";
 import { googleLoginUrl } from "../api/authClient";
 import { useAuthSession } from "../context/AuthSessionContext";
 import { REDACTION_NOTICE, contactAddressesRedacted } from "./redaction";
-import { AREA_HOME, FINANZAS_LEGACY_REDIRECT, areaOf, crmHash, sectionTitle, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab } from "./crmRoute";
+import { AREA_HOME, FINANZAS_LEGACY_REDIRECT, areaOf, crmHash, sectionTitle, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab, type MovimientosPane } from "./crmRoute";
 import { AREAS, visibleTabs, type AreaTab, type NavAccess } from "./nav";
 import type { ShellRoute } from "./shellRoute";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -26,14 +26,12 @@ const ModelSheetPage = lazyPage(() => import("./pages/ModelSheetPage").then((m) 
 const CotizadorModulePage = lazyPage(() => import("./pages/CotizadorModulePage").then((m) => m.CotizadorModulePage));
 const LicitacionesPage = lazyPage(() => import("./tenders/LicitacionesPage").then((m) => m.LicitacionesPage));
 const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then((m) => m.ProspectosPage));
-// Finanzas v3
-const FinanzasResumenPage = lazyPage(() => import("./finanzas/FinanzasResumenPage").then((m) => m.FinanzasResumenPage));
-const FinanzasCobrarPage = lazyPage(() => import("./finanzas/FinanzasCobrarPage").then((m) => m.FinanzasCobrarPage));
+// Finanzas: Hoy · Ventas · Impuestos · Movimientos
+const FinanzasHoyPage = lazyPage(() => import("./finanzas/FinanzasHoyPage").then((m) => m.FinanzasHoyPage));
 const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
-const FinanzasCalendarioPage = lazyPage(() => import("./finanzas/FinanzasCalendarioPage").then((m) => m.FinanzasCalendarioPage));
 const FinanzasVentaPage = lazyPage(() => import("./finanzas/FinanzasVentaPage").then((m) => m.FinanzasVentaPage));
 const FinanzasContabilidadPage = lazyPage(() => import("./finanzas/FinanzasContabilidadPage").then((m) => m.FinanzasContabilidadPage));
-const FinanzasPagarPage = lazyPage(() => import("./finanzas/FinanzasPagarPage").then((m) => m.FinanzasPagarPage));
+const FinanzasMovimientosPage = lazyPage(() => import("./finanzas/FinanzasMovimientosPage").then((m) => m.FinanzasMovimientosPage));
 const MarketingPage = lazyPage(() => import("./pages/MarketingPage").then((m) => m.MarketingPage));
 const HistoryPage = lazyPage(() => import("./pages/HistoryPage").then((m) => m.HistoryPage));
 const OperacionesPage = lazyPage(() => import("./pages/OperacionesPage").then((m) => m.OperacionesPage));
@@ -123,26 +121,11 @@ function Section({
   section: CrmSection;
   id: string | null;
   tab?: DatosTab;
-  pane?: CotizadorPane;
+  pane?: CotizadorPane | MovimientosPane;
   navigate: (s: CrmSection, id?: string | null, tab?: DatosTab) => void;
 }) {
-  const { admin } = useNavAccess();
-
-  // Redirect legacy finanzas hashes to v3 equivalents
-  const legacyTarget = FINANZAS_LEGACY_REDIRECT[section];
-  useEffect(() => {
-    if (legacyTarget) {
-      window.location.replace(crmHash(legacyTarget));
-    }
-  }, [legacyTarget]);
-  if (legacyTarget) {
-    // Render the new page immediately (hash update is async) to avoid a blank flash
-    switch (legacyTarget) {
-      case "fin-resumen": return <FinanzasResumenPage navigate={navigate} admin={admin} />;
-      case "fin-cobrar": return <FinanzasCobrarPage navigate={navigate} />;
-      case "fin-pagar": return <FinanzasPagarPage navigate={navigate} />;
-    }
-  }
+  // An old Finanzas page: the shell has already replaced the hash with its new tab (`redirectHash`).
+  if (FINANZAS_LEGACY_REDIRECT[section]) return <Skeleton rows={6} />;
 
   switch (section) {
     case "oportunidades":
@@ -159,24 +142,19 @@ function Section({
       return <ModelSheetPage id={id} navigate={navigate} />;
     case "cotizador":
       // Not keyed by the quote: the module stays mounted while its tabs change.
-      return <CotizadorModulePage quoteId={id} pane={pane} navigate={navigate} />;
+      return <CotizadorModulePage quoteId={id} pane={pane as CotizadorPane | undefined} navigate={navigate} />;
     case "licitaciones":
       return <LicitacionesPage key={id ?? "all"} id={id} navigate={navigate} />;
     case "prospectos":
       return <ProspectosPage key={id ?? "all"} id={id} navigate={navigate} />;
-    // Finanzas v3
-    case "fin-resumen":
-      return <FinanzasResumenPage navigate={navigate} admin={admin} />;
-    case "fin-cobrar":
-      return <FinanzasCobrarPage navigate={navigate} />;
-    case "fin-pagar":
-      return <FinanzasPagarPage navigate={navigate} />;
-    case "fin-calendario":
-      return <FinanzasCalendarioPage navigate={navigate} />;
-    case "fin-contabilidad":
-      return <FinanzasContabilidadPage navigate={navigate} />;
-    case "fin-ocs":
+    case "fin-hoy":
+      return <FinanzasHoyPage navigate={navigate} />;
+    case "fin-ventas":
       return <FinanzasOcsPage navigate={navigate} />;
+    case "fin-impuestos":
+      return <FinanzasContabilidadPage navigate={navigate} />;
+    case "fin-movimientos":
+      return <FinanzasMovimientosPage navigate={navigate} pane={(pane as MovimientosPane | undefined) ?? "calendario"} />;
     case "fin-venta":
       return <FinanzasVentaPage key={id ?? "none"} id={id} navigate={navigate} />;
     case "marketing":

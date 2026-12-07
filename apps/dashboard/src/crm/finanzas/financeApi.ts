@@ -235,32 +235,102 @@ export const fetchFinancePronostico = () =>
 export const fetchFinanceCalendario = () =>
   fetchJsonGet<CalendarioData>(operatorApiUrl("/v2/workspace/finance/calendario"));
 
-/** One line of «Quién hace qué» (`GET /v2/workspace/finance/quien-hace-que`); overdue ones come first. */
-export interface QuienItem {
-  kind: "transferir" | "te_vuelve" | "emitir_factura" | "iva" | "cobrar";
+/** `GET /v2/workspace/finance/hoy`: the Finanzas front page (see `api/.../finance/hoy.py` for every rule). */
+export interface HoyPart {
+  order_id: string;
+  version: number;
   label: string;
-  detail: string | null;
-  amount_clp: number;
-  date: string;
-  overdue: boolean;
-  estimated: boolean;
   case_id: string | null;
+  quote_id: string | null;
+  amount_clp: number;
+  currency: string;
+  amount_original: number;
+  ordered_on: string;
+  supplier_name: string;
+  expected_arrival_on: string | null;
+  received_on: string | null;
+  notes: string | null;
 }
-
-export interface QuienHaceQueData {
+export interface HoyTransfer {
+  id: string;
+  supplier: string;
+  ordered_on: string;
+  amount_clp: number;
+  overdue_days: number;
+  source: "pedido_pdf" | "anotado_a_mano";
+  sin_venta: boolean;
+  parts: HoyPart[];
+}
+export interface HoyGiro {
+  folio: number | null;
+  label: string;
+  period: string | null;
+  amount_clp: number;
+  due_on: string;
+  overdue_days: number;
+  estimated: boolean;
+}
+export interface HoyDeben {
+  kind: "factura" | "anticipo";
+  invoice_id: string | null;
+  invoice_version: number | null;
+  label: string;
+  amount_clp: number;
+  due_on: string;
+  overdue_days: number;
+  case_id: string | null;
+  source: "sii" | "oc";
+  falta_factura: boolean;
+}
+export interface HoyFinding {
+  rule: string;
+  severity: "grave" | "alto" | "medio";
+  title: string;
+  why: string;
+  count: number;
+  amount_clp: number | null;
+  route: "ventas" | "impuestos" | "movimientos";
+  labels: string[];
+}
+export interface HoyData {
   today: string;
-  sebastian: {
-    transferir: QuienItem[];
-    transferir_total: number;
-    transferir_desde: string | null;
-    capital: PronosticoData["capital"];
-    te_vuelve: QuienItem[];
+  sources: { key: "sii" | "banco" | "dhl"; connected: boolean; read_at: string | null }[];
+  money: {
+    series: { day: number; date: string; balance: number; confirmed: number }[];
+    cells: { days: number; until: string; entra: number; sale: number; saldo: number }[];
+    low: { amount_clp: number; on: string; day: number };
+    events: { date: string; label: string; amount_clp: number; estimated: boolean; kind: string }[];
+    meta: {
+      month: string;
+      meta_net: number;
+      ganado_net: number;
+      facturado_net: number;
+      sin_facturar_net: number;
+      pct: number;
+      sales: { case_id: string; label: string; net: number; facturado_net: number }[];
+      ganado_sin_facturar_total_net: number;
+      en_negociacion_net: number;
+      en_negociacion_count: number;
+    };
   };
-  tatiana: { emitir_factura: QuienItem[]; iva: QuienItem[]; cobrar: QuienItem[] };
+  sebastian: {
+    transferir: HoyTransfer[];
+    transferir_total: number;
+    capital: PronosticoData["capital"] & { estimated: true };
+  };
+  tatiana: {
+    giros: HoyGiro[];
+    giros_total: number;
+    le_deben: HoyDeben[];
+    le_deben_total: number;
+    por_emitir_count: number;
+    next_f29: { date: string; amount_clp: number; estimated: boolean } | null;
+  };
+  contador: { controls: number; findings: HoyFinding[]; passed: string[]; checked_at: string | null };
+  pending_count: number;
 }
 
-export const fetchFinanceQuienHaceQue = () =>
-  fetchJsonGet<QuienHaceQueData>(operatorApiUrl("/v2/workspace/finance/quien-hace-que"));
+export const fetchFinanceHoy = () => fetchJsonGet<HoyData>(operatorApiUrl("/v2/workspace/finance/hoy"));
 
 /** One month of `GET /v2/workspace/finance/iva` (CLP). `recorded` is what the owner typed of the F29. */
 export interface TaxPeriodRecord {
