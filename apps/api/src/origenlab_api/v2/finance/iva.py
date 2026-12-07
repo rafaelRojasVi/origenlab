@@ -33,6 +33,20 @@ select period, vat_debit, vat_credit, carried_credit, ppm_rate::float8 as ppm_ra
        paid_on, paid_amount, source, notes, version
   from crm.tax_period
 """
+_GIROS_SQL = """
+select folio, period, form, issued_on, due_on, balance, status from crm.tax_giro order by due_on, folio
+"""
+
+
+def read_giros(cur: Any) -> tuple[list[dict[str, Any]], date | None]:
+    """The giros vigentes (what the SII says is owed) and the newest period any giro was ever read for.
+
+    The newest period is the point up to which the SII, not the estimate, is the truth. `None` when no giro
+    was ever imported: callers then behave exactly as before giros existed."""
+    cur.execute(_GIROS_SQL)
+    names = [d.name for d in cur.description]
+    rows = [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+    return [r for r in rows if r["status"] == "vigente"], max((r["period"] for r in rows), default=None)
 
 
 def _next_month(d: date) -> date:
@@ -94,7 +108,11 @@ def read_iva(repo: Any) -> dict[str, Any]:
     with repo._read() as cur:
         today = repo._today(cur)
         debit, credit, periods = iva_inputs(cur)
-    return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods)}
+        giros, _ = read_giros(cur)
+    return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods),
+            "giros": [{"folio": g["folio"], "period": g["period"].strftime("%Y-%m"), "form": g["form"],
+                       "issued_on": g["issued_on"].isoformat(), "due_on": g["due_on"].isoformat(),
+                       "balance": int(g["balance"]), "overdue": g["due_on"] < today} for g in giros]}
 
 
 def _json_row(row: dict[str, Any]) -> dict[str, Any]:

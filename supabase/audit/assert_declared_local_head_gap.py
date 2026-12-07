@@ -99,6 +99,8 @@ EXPECTED_EXTRA_TABLES = {
     "tax_period",
     # 20261206100000_slice9_purchase_allocation.sql — DOMAIN.md §8 #79.
     "purchase_allocation",
+    # 20261208100000_slice9_tax_giro.sql — DOMAIN.md §8 #80.
+    "tax_giro",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -437,18 +439,18 @@ EXPECTED_COVERED_UNCONDITIONALLY = (
 
 EXPECTED_SUMMARIES = {
     "a04": {
-        "relation_count": 77,
+        "relation_count": 78,
     },
     "a05": {
         "function_count": EXPECTED_FUNCTION_COUNT,
         "security_definer_count": len(EXPECTED_SECURITY_DEFINERS),
     },
     "a08": {
-        "table_count": 75,
+        "table_count": 76,
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 257,
+        "policy_count": 260,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,
@@ -563,8 +565,8 @@ def main() -> int:
     if unreviewed_tables:
         refuse(f"a08 names unreviewed tables: {unreviewed_tables!r}")
 
-    if "42 entr(y|ies) are present here and not in the baseline" not in a08_text:
-        refuse("a08 does not report exactly forty-two extra tables")
+    if "43 entr(y|ies) are present here and not in the baseline" not in a08_text:
+        refuse("a08 does not report exactly forty-three extra tables")
 
     # The 93 policy additions must belong to those same twenty-nine reviewed tables, plus one each on
     # two existing tables (crm.quote_line and procurement.notice, below):
@@ -618,8 +620,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "132 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and thirty-two extra policies")
+    if "135 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and thirty-five extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must
@@ -643,7 +645,7 @@ def main() -> int:
     # reviewed one would each add or change an a05 finding, and an uncovered
     # foreign key an a10 finding.
     expected_findings = {
-        "a04": ["relations in scope: observed 77, expected 34"],
+        "a04": ["relations in scope: observed 78, expected 34"],
         "a05": [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             f"{len(EXPECTED_SECURITY_DEFINERS)} entr(y|ies) are present here and not in the baseline: "

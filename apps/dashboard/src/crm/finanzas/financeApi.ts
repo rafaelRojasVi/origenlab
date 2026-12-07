@@ -291,9 +291,21 @@ export interface IvaMonth {
   official: TaxPeriodRecord | null;
 }
 
+/** A giro vigente: what the SII itself says is owed (read daily by the local robot; CLP). */
+export interface IvaGiro {
+  folio: number;
+  period: string; // "2026-10"
+  form: number;
+  issued_on: string;
+  due_on: string;
+  balance: number;
+  overdue: boolean;
+}
+
 export interface IvaData {
   today: string;
   months: IvaMonth[];
+  giros: IvaGiro[];
 }
 
 export const fetchFinanceIva = () =>

@@ -167,6 +167,40 @@ def test_iva_projects_future_months_from_expected_sales_less_estimated_import_iv
     assert iva_movements(TODAY, _iva_rows(), won, costs, {date(2027, 1, 1)}, 120) == []
 
 
+def _giro(folio, balance, period, due_on):
+    return {"folio": folio, "period": period, "form": 29, "issued_on": due_on - timedelta(days=18),
+            "due_on": due_on, "balance": balance, "status": "vigente"}
+
+
+def test_a_giro_replaces_the_estimate_of_its_period_and_of_every_earlier_one() -> None:
+    # October's estimate was 100 000 (due 2026-11-20, overdue); the SII's real giro says 123 456 and is
+    # due the same day. September's estimate (paid at the SII, so no giro vigente) must not come back either.
+    rows = [*_iva_rows(debit=40_000, period="2026-09"), *_iva_rows(debit=100_000, period="2026-10"),
+            *_iva_rows(debit=70_000, period="2026-11")]
+    rows[0]["due_on"], rows[1]["due_on"], rows[2]["due_on"] = "2026-10-20", "2026-11-20", "2026-12-20"
+    rows[2]["status"] = "por_pagar"
+    giro = _giro(900201, 123_456, date(2026, 10, 1), date(2026, 11, 20))
+    moves = iva_movements(TODAY, rows, [], [], set(), 120, [giro], date(2026, 10, 1))
+    # The giro, plus November's own figure (the period after the newest giro); nothing else for Sep/Oct.
+    assert [(m["date"], m["amount_clp"], m["estimated"], m["overdue"], m.get("folio")) for m in moves] == [
+        ("2026-11-20", 123_456, False, True, 900201), ("2026-12-20", 70_000, False, False, None)]
+
+
+def test_with_no_giro_ever_imported_the_iva_is_exactly_the_estimate() -> None:
+    rows = [*_iva_rows(debit=40_000, period="2026-10"), *_iva_rows(debit=70_000, period="2026-11")]
+    rows[0]["due_on"], rows[1]["due_on"] = "2026-11-20", "2026-12-20"
+    assert iva_movements(TODAY, rows, [], [], set(), 120, [], None) == iva_movements(TODAY, rows, [], [], set(), 120)
+    assert [(m["date"], m["amount_clp"], m["estimated"]) for m in iva_movements(TODAY, rows, [], [], set(), 120)] == [
+        ("2026-11-20", 40_000, False), ("2026-12-20", 70_000, False)]
+
+
+def test_a_cutoff_with_no_vigente_giro_still_silences_the_estimates_it_covers() -> None:
+    # Every giro is cerrado (paid): the SII owes nothing for the periods read, so no estimate for them.
+    rows = _iva_rows(debit=40_000, period="2026-10")
+    rows[0]["due_on"] = "2026-11-20"
+    assert iva_movements(TODAY, rows, [], [], set(), 120, [], date(2026, 10, 1)) == []
+
+
 def test_totals_include_the_overdue_ones() -> None:
     order = {"ordered_on": date(2026, 11, 20), "amount_clp": 4_100_000, "supplier_name": "Proveedor Ficticio", "case_id": None}
     t = totals(expected_movements(TODAY, [_inv(date(2026, 12, 1), 119_000)], [], [order]))

@@ -16,7 +16,7 @@ const REPARTO: RepartoData = {
   sin_ficha: [{ folio: 987, case_id: null, paid_on: "2026-11-10", amount: 50_000, reason: "la factura no está ligada a un caso" }],
   warnings: ["«Balanza»: costo estimado, no real"],
 };
-const IVA: IvaData = { today: "2026-12-04", months: [] };
+const IVA: IvaData = { today: "2026-12-04", months: [], giros: [] };
 const VENTAS: VentasData = { today: "2026-12-04", days: 90, items: [] };
 const clp = (n: number) => `$ ${n.toLocaleString("es-CL")}`;
 

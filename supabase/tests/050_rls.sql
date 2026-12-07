@@ -326,9 +326,13 @@ insert into expected_policies values
     -- 20261206100000: crm.purchase_allocation — api select/insert/update (removal columns), no worker policy.
     ('crm', 'purchase_allocation', 'origenlab_api', 'SELECT'),
     ('crm', 'purchase_allocation', 'origenlab_api', 'INSERT'),
-    ('crm', 'purchase_allocation', 'origenlab_api', 'UPDATE');
+    ('crm', 'purchase_allocation', 'origenlab_api', 'UPDATE'),
+    -- 20261208100000: crm.tax_giro — api select/insert/update, no worker policy.
+    ('crm', 'tax_giro', 'origenlab_api', 'SELECT'),
+    ('crm', 'tax_giro', 'origenlab_api', 'INSERT'),
+    ('crm', 'tax_giro', 'origenlab_api', 'UPDATE');
 
-select is((select count(*)::int from expected_policies), 257, 'the matrix implies 257 policies');
+select is((select count(*)::int from expected_policies), 260, 'the matrix implies 260 policies');
 
 -- Posture.
 select is(

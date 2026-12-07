@@ -13,6 +13,7 @@ What it writes:
   * `crm.purchase_allocation` — `allocate_purchase` replaces a document's live allocations in one
     transaction (the sum-of-shares rule lives here, under an advisory lock on the document);
     `remove_purchase_allocation` marks one removed (never deleted)
+  * `crm.tax_giro` — `import_sii_giros` inserts or updates the giros the SII lists and closes the others
   * `crm.supplier_order` — `upsert_supplier_order` inserts or updates
   * `crm.monthly_target` — `set_monthly_target` upserts (one row per calendar month)
   * `crm.partner_rule` — `set_partner_rule` inserts a new row (append-only by trigger)
@@ -36,6 +37,7 @@ from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
+    IMPORT_SII_GIROS,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
@@ -495,7 +497,59 @@ class FinanceCommandRepository(CommandTransaction):
             operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_PURCHASE_ALLOCATION, "allocation_id": fields["allocation_id"]}
 
+    def _import_sii_giros(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """Upsert the listed giros; every stored vigente giro not listed becomes cerrado on `read_on`."""
+        read_on, giros = fields["read_on"], fields["giros"]
+        cur.execute("select pg_advisory_xact_lock(hashtextextended('tax_giro', 0))")
+        cur.execute("select max(greatest(last_seen_on, closed_seen_on)) from crm.tax_giro")
+        newest = cur.fetchone()[0]
+        if newest is not None and read_on < newest:
+            raise CommandRefused(409, "giros_read_older",
+                                 f"a read of {newest.isoformat()} is already stored; this one is older")
+        cols = ("period", "form", "issued_on", "due_on", "balance")
+        recorded = updated = 0
+        event_ids: list[str] = []
+        for g in giros:
+            cur.execute("select id::text, status, period, form, issued_on, due_on, balance from crm.tax_giro "
+                        "where folio = %s", (g["folio"],))
+            row = cur.fetchone()
+            if row is None:
+                cur.execute(
+                    "insert into crm.tax_giro (folio, period, form, issued_on, due_on, balance, first_seen_on, "
+                    "last_seen_on) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
+                    (g["folio"], *(g[c] for c in cols), read_on, read_on))
+                giro_id, recorded = cur.fetchone()[0], recorded + 1
+            else:
+                giro_id = row[0]
+                cur.execute(
+                    "update crm.tax_giro set period = %s, form = %s, issued_on = %s, due_on = %s, balance = %s, "
+                    "status = 'vigente', closed_seen_on = null, last_seen_on = %s where id = %s",
+                    (*(g[c] for c in cols), read_on, giro_id))
+                if row[1] == "vigente" and tuple(row[2:]) == tuple(g[c] for c in cols):
+                    continue  # the same giro seen again: only last_seen_on moved, no event
+                updated += 1
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="tax_giro", aggregate_id=giro_id, event_type="tax_giro.recorded",
+                payload={"folio": g["folio"], "period": g["period"].isoformat(), "due_on": g["due_on"].isoformat(),
+                         "balance": g["balance"], "read_on": read_on.isoformat(), "note": fields["note"]},
+                operator=operator, receipt_id=receipt_id))
+        cur.execute(
+            "update crm.tax_giro set status = 'cerrado', closed_seen_on = %s "
+            "where status = 'vigente' and folio <> all(%s) returning id::text, folio, balance",
+            (read_on, [g["folio"] for g in giros]))
+        closed = cur.fetchall()
+        for giro_id, folio, balance in closed:
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="tax_giro", aggregate_id=giro_id, event_type="tax_giro.closed",
+                payload={"folio": folio, "balance": balance, "read_on": read_on.isoformat(), "note": fields["note"]},
+                operator=operator, receipt_id=receipt_id))
+        return {"command": IMPORT_SII_GIROS, "read_on": read_on.isoformat(), "recorded": recorded,
+                "updated": updated, "closed": sorted(c[1] for c in closed), "event_ids": event_ids}
+
     _HANDLERS = {
+        IMPORT_SII_GIROS: _import_sii_giros,
         ALLOCATE_PURCHASE: _allocate_purchase,
         REMOVE_PURCHASE_ALLOCATION: _remove_purchase_allocation,
         RECORD_TAX_PERIOD: _record_tax_period,

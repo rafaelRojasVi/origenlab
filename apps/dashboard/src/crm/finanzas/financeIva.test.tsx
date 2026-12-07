@@ -24,7 +24,13 @@ const DATA: IvaData = {
         paid_on: null, paid_amount: null, source: "estimado", notes: null, version: 3 } }),
     month("2026-12", { vat_debit: 38000, vat_credit: 0, difference: 38000, to_pay: 38000, status: "por_pagar", due_on: "2027-01-20" }),
   ],
+  giros: [],
 };
+
+const GIROS: IvaData["giros"] = [
+  { folio: 900501, period: "2026-10", form: 29, issued_on: "2026-11-02", due_on: "2026-11-20", balance: 123456, overdue: true },
+  { folio: 900502, period: "2026-11", form: 29, issued_on: "2026-12-02", due_on: "2026-12-20", balance: 80000, overdue: false },
+];
 
 const clp = (n: number) => `$ ${n.toLocaleString("es-CL")}`;
 
@@ -87,6 +93,26 @@ describe("«Contabilidad › IVA del mes»", () => {
     expect(rows[2]).toHaveAttribute("aria-current", "date");
     expect(within(rows[1]).getByText("Por pagar")).toBeInTheDocument();
     expect(within(rows[0]).getByText("A favor")).toBeInTheDocument();
+  });
+
+  it("lists the giros vigentes with folio, real balance and due date, the overdue one flagged", async () => {
+    stub({ ...DATA, giros: GIROS });
+    render(<FinanzasContabilidadPage navigate={() => undefined} />);
+    const list = await screen.findByTestId("giros-vigentes");
+    const rows = within(list).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("900501");
+    expect(rows[0]).toHaveTextContent("$ 123.456");
+    expect(rows[0]).toHaveTextContent("vencido");
+    expect(rows[1]).toHaveTextContent("$ 80.000");
+    expect(rows[1]).not.toHaveTextContent("vencido");
+  });
+
+  it("shows no giros block when the SII has none on record", async () => {
+    stub();
+    render(<FinanzasContabilidadPage navigate={() => undefined} />);
+    await screen.findByTestId("iva-headline");
+    expect(screen.queryByTestId("giros-vigentes")).not.toBeInTheDocument();
   });
 
   it("«Registrar F29» sends the month's version, only the fields typed, and the percent as a rate", async () => {
