@@ -298,7 +298,7 @@ export interface HoyData {
   money: {
     series: { day: number; date: string; balance: number; confirmed: number }[];
     cells: { days: number; until: string; entra: number; sale: number; saldo: number }[];
-    low: { amount_clp: number; on: string; day: number };
+    low: { amount_clp: number; on: string; day: number; recovers_on: string | null };
     events: { date: string; label: string; amount_clp: number; estimated: boolean; kind: string }[];
     meta: {
       month: string;
@@ -311,6 +311,16 @@ export interface HoyData {
       ganado_sin_facturar_total_net: number;
       en_negociacion_net: number;
       en_negociacion_count: number;
+    };
+    /** «Ganancia del mes»: the fichas of the sales won this month, summed (`ganancia_mes` in hoy.py). */
+    ganancia: {
+      ganancia_net: number;
+      venta_net: number;
+      pct: number;
+      real_net: number;
+      estimado_net: number;
+      rows: { case_id: string; label: string; venta_net: number; costo_net: number; ganancia_net: number; kind: "real" | "estimado" }[];
+      sin_costo: { case_id: string; label: string; venta_net: number }[];
     };
   };
   sebastian: {

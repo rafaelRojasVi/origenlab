@@ -22,16 +22,18 @@ export const tickLabel = (v: number): string =>
   `${v < 0 ? "\u2212" : ""}$${(Math.abs(v) / 1e6).toLocaleString("es-CL", { maximumFractionDigits: 1 })}\u00a0M`;
 
 type Cell = { days: number; until: string; entra: number; sale: number; saldo: number };
+type Low = { amount_clp: number; on: string; day: number; recovers_on: string | null };
 
-/** The headline of the cash panel, from the 30/60/90 cells: when the money is short, when it turns, else how much is left. */
-export function cashHeadline(cells: Cell[], money: (n: number) => string): string {
-  const [c30, c60, c90] = cells;
-  if (c30.saldo < 0) {
-    const turn = [c60, c90].find((c) => c.saldo >= 0);
-    return `En 30 días faltan ≈ ${money(c30.saldo).replace("−", "")}.${turn ? ` A los ${turn.days} días se da vuelta a ${money(turn.saldo)}.` : " Y sigue faltando a los 90 días."}`;
+/**
+ * The headline of the cash panel. The company has no cash of its own: below zero is Sebastián's money put in,
+ * so the sentence says how much he has to have put in and by when, and when the balance comes back to zero.
+ */
+export function cashHeadline(low: Low, end: Cell, today: string, money: (n: number) => string, date: (iso: string) => string): string {
+  if (low.amount_clp >= 0) {
+    return `Sebastián no tiene que poner plata en los próximos 90 días: el saldo no baja de cero. A los 90 días quedan libres ≈ ${money(end.saldo)}.`;
   }
-  const worse = [c60, c90].find((c) => c.saldo < 0);
-  return worse
-    ? `En 30 días sobran ≈ ${money(c30.saldo)}. A los ${worse.days} días faltan ≈ ${money(worse.saldo).replace("−", "")}.`
-    : `En 30 días sobran ≈ ${money(c30.saldo)}. A los 90 días, ≈ ${money(c90.saldo)}.`;
+  const when = low.on === today ? "hoy" : `antes del ${date(low.on)}`;
+  const put = `Sebastián tiene que poner ≈ ${money(-low.amount_clp)} ${when}`;
+  if (low.recovers_on) return `${put}. Vuelve a cero hacia el ${date(low.recovers_on)}.`;
+  return `${put}, y a los 90 días todavía tiene ≈ ${money(-end.saldo)} puestos.`;
 }

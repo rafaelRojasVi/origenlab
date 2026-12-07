@@ -32,6 +32,7 @@ export function CashChart({ series, low, label }: { series: Pt[]; low: { amount_
   const area = `${line}V${y0}H${x(0)}Z`;
   const hasEstimates = series.some((p) => p.balance !== p.confirmed);
   const at = (d: number) => series[Math.min(90, Math.max(0, d))];
+  const firstNeg = series.find((p) => p.balance < 0)?.day;
   const marks = [30, 60, 90].map((d) => ({ d, p: at(d) }));
   const lowPt = low.amount_clp < 0 ? { x: x(low.day), y: y(low.amount_clp) } : null;
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
@@ -44,8 +45,8 @@ export function CashChart({ series, low, label }: { series: Pt[]; low: { amount_
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={label} className="block h-auto overflow-visible">
         <defs>
           <pattern id="hoy-neg" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="6" height="6" fill="var(--color-bad-bg)" />
-            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--color-bad)" strokeWidth="2" />
+            <rect width="6" height="6" fill="var(--color-warn-bg)" />
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--color-warn)" strokeWidth="2" />
           </pattern>
           <clipPath id="hoy-pos"><rect x="0" y="0" width={W} height={y0} /></clipPath>
           <clipPath id="hoy-below"><rect x="0" y={y0} width={W} height={H} /></clipPath>
@@ -67,12 +68,17 @@ export function CashChart({ series, low, label }: { series: Pt[]; low: { amount_
         ))}
         <line x1={m.l} x2={W - m.r} y1={y0} y2={y0} stroke={INK} strokeWidth="1.5" />
         <text x={m.l - 6} y={y0 + 4} textAnchor="end" fontSize="11" fontWeight="700" fill={INK}>$0</text>
+        {firstNeg !== undefined ? (
+          <text x={Math.min(x(firstNeg) + 6, W - 170)} y={y0 - 6} fontSize="11" fontWeight="700" fill="var(--color-warn)" stroke={RAISED} strokeWidth="3" paintOrder="stroke">
+            {W < 520 ? "Plata de Sebastián" : "Plata de Sebastián invertida"}
+          </text>
+        ) : null}
         {hasEstimates ? <path d={step("confirmed")} fill="none" stroke={MUTED} strokeWidth="1.25" strokeDasharray="2 3" /> : null}
         <path d={line} fill="none" stroke="var(--color-accent-strong)" strokeWidth="2" strokeLinejoin="round" />
         {lowPt ? (
           <>
             <text x={Math.min(x(low.day) + 4, W - 120)} y={Math.min(lowPt.y + 19, H - m.b)} fontSize="12" fontWeight="700" fill={INK} stroke={RAISED} strokeWidth="3" paintOrder="stroke">{millions(low.amount_clp)}</text>
-            <circle cx={lowPt.x} cy={lowPt.y} r="5" fill="var(--color-bad)" stroke={RAISED} strokeWidth="2" />
+            <circle cx={lowPt.x} cy={lowPt.y} r="5" fill="var(--color-warn)" stroke={RAISED} strokeWidth="2" />
           </>
         ) : null}
         {marks.map(({ d, p }) => (p.balance >= 0 ? <circle key={d} cx={x(d)} cy={y(p.balance)} r={d === 90 ? 4 : 5} fill="var(--color-brand-600)" stroke={RAISED} strokeWidth="2" /> : null))}
