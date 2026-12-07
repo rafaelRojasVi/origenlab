@@ -19,6 +19,7 @@ import {
   fetchFinanceVentas,
   isStaleFinanceEdit,
   recordTaxPeriod,
+  type IvaGiro,
   type IvaMonth,
 } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
@@ -127,7 +128,7 @@ function RegistrarF29({ months, initial, onDone }: { months: IvaMonth[]; initial
   );
 }
 
-function IvaDelMes({ months, today, reload }: { months: IvaMonth[]; today: string; reload: () => void }) {
+function IvaDelMes({ months, giros, today, reload }: { months: IvaMonth[]; giros: IvaGiro[]; today: string; reload: () => void }) {
   const [editing, setEditing] = useState<IvaMonth | null>(null);
   const headline = ivaHeadline(months, today, clp);
   const currentPeriod = today.slice(0, 7);
@@ -184,6 +185,34 @@ function IvaDelMes({ months, today, reload }: { months: IvaMonth[]; today: strin
           </tbody>
         </table>
       </div>
+      {giros.length > 0 ? (
+        <div className="flex flex-col gap-1.5" data-testid="giros-vigentes">
+          <h3 className="text-[13px] font-bold">Giros vigentes</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[420px] text-[13px]">
+              <caption className="sr-only">Giros vigentes del SII</caption>
+              <thead>
+                <tr className="text-left text-xs text-ink-muted">
+                  <th className="py-1.5 pr-3 font-semibold">Folio</th>
+                  <th className="px-2 font-semibold">Período</th>
+                  <th className="px-2 text-right font-semibold">Saldo</th>
+                  <th className="px-2 font-semibold">Vence el</th>
+                </tr>
+              </thead>
+              <tbody>
+                {giros.map((g) => (
+                  <tr key={g.folio} className="border-t border-line">
+                    <td className="py-2 pr-3">{g.folio}</td>
+                    <td className="px-2 capitalize">{monthName(g.period)}</td>
+                    <td className="px-2 text-right">{clp(g.balance)}</td>
+                    <td className={`px-2 ${g.overdue ? "font-semibold text-bad" : ""}`}>{fmtDate(g.due_on)}{g.overdue ? " · vencido" : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
       <p className="text-xs text-ink-faint">
         Estimado con las facturas emitidas y el Registro de Compras del SII subido en Gastos. El remanente (IVA a favor) se arrastra de mes en mes.
       </p>
@@ -323,7 +352,7 @@ export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
         {(data) => (
           <>
             <RepartoDelMes today={data.today} navigate={navigate} />
-            <IvaDelMes months={data.months} today={data.today} reload={reload} />
+            <IvaDelMes months={data.months} giros={data.giros} today={data.today} reload={reload} />
           </>
         )}
       </ResourceGate>

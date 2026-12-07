@@ -6,6 +6,7 @@
 | `remove_expense` | an expense taken out of the books, with who, when and why (never deleted) |
 | `allocate_purchase` | the cases a purchase document paid for, each with its share (replaces the document's live allocations) |
 | `remove_purchase_allocation` | one allocation taken away, with a reason (never deleted) |
+| `import_sii_giros` | the SII giros vigentes of one day, posted by the local robot (upserts them, closes the ones no longer listed) |
 | `record_tax_period` | a month's F29: PPM, total, the day and amount paid (insert or update; `iva.py` reads it) |
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
 | `set_monthly_target` | the net-sales target for a calendar month |
@@ -46,6 +47,7 @@ REMOVE_EXPENSE = "remove_expense"
 RECORD_TAX_PERIOD = "record_tax_period"
 ALLOCATE_PURCHASE = "allocate_purchase"
 REMOVE_PURCHASE_ALLOCATION = "remove_purchase_allocation"
+IMPORT_SII_GIROS = "import_sii_giros"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -57,6 +59,7 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     RECORD_TAX_PERIOD,
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
+    IMPORT_SII_GIROS,
 )
 
 EXPENSE_CATEGORIES = frozenset({
@@ -120,6 +123,25 @@ class RemovePurchaseAllocationBody(DecisionBody):
 
     allocation_id: str
     reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class SiiGiro(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folio: Annotated[int, Field(gt=0)]
+    period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    form: Annotated[int, Field(ge=1, le=999)]
+    issued_on: date
+    due_on: date
+    balance: Annotated[int, Field(gt=0)]
+
+
+class ImportSiiGirosBody(DecisionBody):
+    """The full list of giros vigentes the SII showed on `read_on`. Every stored vigente giro missing from
+    the list becomes cerrado. An empty list is valid (nothing is owed any more)."""
+
+    read_on: date
+    giros: Annotated[list[SiiGiro], Field(max_length=200)]
 
 
 class RecordTaxPeriodBody(DecisionBody):
@@ -250,6 +272,17 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, RemovePurchaseAllocationBody):
         fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id")), "reason": body.reason})
+
+    elif isinstance(body, ImportSiiGirosBody):
+        folios = [g.folio for g in body.giros]
+        if len(set(folios)) != len(folios):
+            raise CommandRefused(422, "giro_folio_repeated", "a folio may appear once in the list")
+        try:
+            giros = [{"folio": g.folio, "period": date.fromisoformat(g.period + "-01"), "form": g.form,
+                      "issued_on": g.issued_on, "due_on": g.due_on, "balance": g.balance} for g in body.giros]
+        except ValueError as exc:  # e.g. year 0000 passes the pattern but is no date
+            raise CommandRefused(422, "giro_period_invalid", "period must be a real month, YYYY-MM") from exc
+        fields.update({"read_on": body.read_on, "giros": giros})
 
     elif isinstance(body, RecordTaxPeriodBody):
         if body.source not in (None, "estimado", "f29"):

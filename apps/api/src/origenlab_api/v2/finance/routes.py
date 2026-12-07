@@ -45,7 +45,9 @@ from origenlab_api.v2.finance.commands import (
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
     AllocatePurchaseBody,
+    ImportSiiGirosBody,
     RemovePurchaseAllocationBody,
+    IMPORT_SII_GIROS,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
@@ -241,6 +243,18 @@ def record_tax_period(
 ) -> dict[str, Any]:
     """Record a month's F29 (PPM, total, the day and amount paid)."""
     return _run(command_name=RECORD_TAX_PERIOD, body=body, repo=repo, operator=operator,
+                idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/import-sii-giros")
+def import_sii_giros(
+    body: ImportSiiGirosBody,
+    operator: Deciding,
+    repo: FinanceCommandRepo,
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Post the SII giros vigentes of one day: upsert each, close the ones no longer listed."""
+    return _run(command_name=IMPORT_SII_GIROS, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
 
 

@@ -1558,3 +1558,16 @@ ficha (`v2/finance/venta.py`) counts neto × share and IVA × share of each allo
 supplier order (it restates goods already paid abroad), its IVA always is. `GET /v2/workspace/finance/importaciones` groups documents into
 envíos (a DIN plus freight dated −10 to +20 days from it) and compares landing cost with the quotes' estimated import costs. Migration
 `20261206100000_slice9_purchase_allocation.sql`; pgTAP `123_purchase_allocation.sql`.
+
+### 7.21 «Giros del SII» — the tax bills the SII has issued, built 2026-12-08
+
+«Pagar IVA / giros» showed an estimate per month; the SII holds the real giros. A local read-only robot posts them daily.
+
+| # | Schema.table | Unique responsibility | Key invariant |
+|---|---|---|---|
+| 80 | `crm.tax_giro` | one SII giro by `folio`: `period` (first day of the month), `form`, `issued_on`, `due_on`, `balance` (CLP > 0), `status` `vigente` / `cerrado`, `first_seen_on`, `last_seen_on`, `closed_seen_on` | unique folio; `closed_seen_on` is set exactly when `cerrado`; never deleted; the API holds select/insert and update of everything but `folio` and `first_seen_on`; events `tax_giro.recorded` / `.closed` |
+
+`import-sii-giros` takes the full list of giros vigentes of a `read_on` day: it upserts each, closes every stored vigente giro missing from the
+list (paid or annulled at the SII) and refuses a `read_on` older than the newest stored one. The SII is the truth for the past: `v2/finance/calendario.iva_movements`
+lists each vigente giro on its real due date and balance and produces no estimate for any period up to the newest period ever read as a giro; later periods keep
+their estimate. With no giro ever imported nothing changes. Migration `20261208100000_slice9_tax_giro.sql`; pgTAP `124_tax_giro.sql`.

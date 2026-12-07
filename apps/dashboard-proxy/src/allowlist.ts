@@ -444,6 +444,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   // «Importaciones» (2026-12-06): assign a purchase document to cases, or take one allocation away.
   /^\/v2\/commands\/allocate-purchase$/,
   /^\/v2\/commands\/remove-purchase-allocation$/,
+  // «Giros del SII» (2026-12-07): the local robot posts the SII giros vigentes of the day.
+  /^\/v2\/commands\/import-sii-giros$/,
   // «Finanzas» commands (`apps/api` v2/finance/routes.py): expenses, supplier orders, monthly target,
   // and partner rule. `upsert-expense` and `upsert-supplier-order` insert or update; `set-monthly-target`
   // upserts one row per calendar month; `set-partner-rule` appends a new rule (admin-only upstream).

@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from origenlab_api.v2.finance.iva import iva_inputs, iva_months
+from origenlab_api.v2.finance.iva import iva_inputs, iva_months, read_giros
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -166,6 +166,7 @@ def _next_month(d: date) -> date:
 def iva_movements(
     today: date, iva_rows: list[dict[str, Any]], won: list[dict[str, Any]], costs: list[dict[str, Any]],
     paid_months: set[date], horizon_days: int,
+    giros: list[dict[str, Any]] | None = None, giro_cutoff: date | None = None,
 ) -> list[dict[str, Any]]:
     """Each month's IVA to the SII, due on the 20th of the next month; a month marked paid is not repeated.
 
@@ -174,6 +175,11 @@ def iva_movements(
     invoiced (in the month of their assumed delivery) minus the IVA of the estimated import costs (in the
     month they were won); real supplier orders and open facturas add nothing, because their IVA is already
     in the documents or unknown. Upgrade when the purchase register lags the orders.
+
+    Giros (the SII's real bills, `read_giros`): each giro vigente is a movement on its real due date and
+    balance, with its `folio`. The SII is the truth for the past, so no estimate is produced for any period
+    up to `giro_cutoff` (the newest period a giro was ever read for); later periods keep theirs. With no
+    giros and no cutoff the result is exactly the estimate.
     """
     current = _month(today)
     debit: dict[date, int] = {}
@@ -185,7 +191,10 @@ def iva_movements(
     for c in costs:
         month = max(_month(date.fromisoformat(c["date"])), current)
         credit[month] = credit.get(month, 0) + c["iva_credit"]
-    out: list[dict[str, Any]] = []
+    out: list[dict[str, Any]] = [
+        {**_move(g["due_on"], int(g["balance"]), "sale", "iva",
+                 f"Giro SII folio {g['folio']} · período {g['period'].strftime('%Y-%m')}", None, False, today),
+         "folio": g["folio"]} for g in giros or []]
     carry = 0
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
@@ -196,6 +205,8 @@ def iva_movements(
             amount, estimated, carry = max(0, net), True, max(0, -net)
         else:
             continue
+        if giro_cutoff is not None and month <= giro_cutoff:
+            continue
         if row["status"] != "pagado" and amount > 0:
             out.append(_move(date.fromisoformat(row["due_on"]), amount, "sale", "iva",
                              f"IVA al SII · período {row['period']}", None, estimated, today))
@@ -204,7 +215,7 @@ def iva_movements(
     while month <= last:
         net = debit.get(month, 0) - credit.get(month, 0) - carry
         carry = max(0, -net)
-        if month not in paid_months and net > 0:
+        if month not in paid_months and net > 0 and not (giro_cutoff is not None and month <= giro_cutoff):
             out.append(_move(_next_month(month).replace(day=20), net, "sale", "iva",
                              f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today))
         month = _next_month(month)
@@ -307,6 +318,7 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
         debit, credit, periods = iva_inputs(cur)
         data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
         data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
+        data["giros"], data["giro_cutoff"] = read_giros(cur)
     return today, data
 
 
@@ -314,7 +326,8 @@ def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple
     """The three sources plus the estimated costs and the IVA, by date, and the cases skipped for no full cost."""
     base = expected_movements(today, data["invoices"], data["won"], data["orders"], horizon_days)
     costs, skipped = estimated_costs(today, data["cost_cases"])
-    iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days)
+    iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days,
+                        data["giros"], data["giro_cutoff"])
     horizon = today + timedelta(days=horizon_days)
     extra = [{k: v for k, v in m.items() if k != "iva_credit"} for m in [*costs, *iva]
              if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]

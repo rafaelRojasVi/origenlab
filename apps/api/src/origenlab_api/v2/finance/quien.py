@@ -9,7 +9,8 @@ overdue items come first, then by date. The dashboard decides where each kind li
 * `te_vuelve` (Sebastián): the capital the forecast says he must put up and the day it is back, plus the cobros
   still expected for the cases whose supplier orders are unpaid;
 * `emitir_factura` (Tatiana): won cases with no factura yet, on their assumed delivery day;
-* `iva` (Tatiana): giros to the SII already overdue, and the next one;
+* `iva` (Tatiana): the SII's real giros (`crm.tax_giro`: balance, due date) and, for the periods not yet
+  declared, the overdue IVA estimates and the next one;
 * `cobrar` (Tatiana): client cobros already overdue.
 """
 
@@ -57,10 +58,13 @@ def quien_hace_que(today: date, orders: list[dict[str, Any]], moves: list[dict[s
               w["expected_delivery_on"] or w["won_on"] + timedelta(days=DEFAULT_DELIVERY_GAP_DAYS), today,
               w["case_id"], estimated=w["expected_delivery_on"] is None)
         for w in won])
-    giros = sorted((m for m in moves if m["kind"] == "iva"), key=lambda m: m["date"])
-    due = [m for m in giros if m["overdue"]] + [m for m in giros if not m["overdue"]][:1]
-    iva = _sorted([_item("iva", m["label"], m["amount_clp"], date.fromisoformat(m["date"]), today, None, m["estimated"])
-                   for m in due])
+    ivas = sorted((m for m in moves if m["kind"] == "iva"), key=lambda m: m["date"])
+    # Every real giro (the SII's folio) is listed; of the estimates, the overdue ones and the next one.
+    giros = [m for m in ivas if m.get("folio")]
+    estimates = [m for m in ivas if not m.get("folio")]
+    due = giros + [m for m in estimates if m["overdue"]] + [m for m in estimates if not m["overdue"]][:1]
+    iva = _sorted([_item("iva", m["label"], m["amount_clp"], date.fromisoformat(m["date"]), today, None, m["estimated"],
+                         detail=f"giro del SII · folio {m['folio']}" if m.get("folio") else None) for m in due])
     cobrar = _sorted([
         _item("cobrar", m["label"], m["amount_clp"], date.fromisoformat(m["date"]), today, m["case_id"])
         for m in moves if m["direction"] == "entra" and m["overdue"]])

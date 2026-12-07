@@ -53,6 +53,18 @@ def test_tatiana_gets_facturas_to_emit_overdue_giros_plus_the_next_one_and_overd
     assert [i["amount_clp"] for i in out["cobrar"]] == [400]
 
 
+def test_real_giros_are_all_listed_with_their_folio_next_to_the_overdue_and_next_estimates() -> None:
+    moves = [
+        {**_mv("2026-11-20", 123_456, "sale", "iva", None, overdue=True), "folio": 900301},
+        {**_mv("2026-12-20", 80_000, "sale", "iva", None), "folio": 900302},
+        _mv("2027-01-20", 70, "sale", "iva", None, estimated=True),
+        _mv("2027-02-20", 90, "sale", "iva", None, estimated=True),
+    ]
+    out = quien_hace_que(TODAY, [], moves, [], CAP)["tatiana"]["iva"]
+    assert [(i["amount_clp"], i["overdue"], i["detail"]) for i in out] == [
+        (123_456, True, "giro del SII · folio 900301"), (80_000, False, "giro del SII · folio 900302"), (70, False, None)]
+
+
 def test_empty_inputs_give_empty_lists() -> None:
     out = quien_hace_que(TODAY, [], [], [], {"amount": 0, "needed_by": None, "low_on": None, "recovers_on": None})
     assert out["sebastian"]["transferir_total"] == 0 and out["sebastian"]["transferir_desde"] is None

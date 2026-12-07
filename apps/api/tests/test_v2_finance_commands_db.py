@@ -17,8 +17,10 @@ import pytest
 from origenlab_api.v2.commands import CommandRefused, request_digest
 from origenlab_api.v2.finance.commands import (
     ALLOCATE_PURCHASE,
+    IMPORT_SII_GIROS,
     REMOVE_PURCHASE_ALLOCATION,
     AllocatePurchaseBody,
+    ImportSiiGirosBody,
     RemovePurchaseAllocationBody,
     RECORD_TAX_PERIOD,
     REMOVE_EXPENSE,
@@ -72,6 +74,9 @@ def world(db):
     _owner(db, "alter table crm.purchase_document disable trigger purchase_document_never_deleted")
     _owner(db, "delete from crm.purchase_document")
     _owner(db, "alter table crm.purchase_document enable trigger purchase_document_never_deleted")
+    _owner(db, "alter table crm.tax_giro disable trigger tax_giro_never_deleted")
+    _owner(db, "delete from crm.tax_giro")
+    _owner(db, "alter table crm.tax_giro enable trigger tax_giro_never_deleted")
     _owner(db, "delete from crm.tax_period")
     _owner(db, "delete from crm.supplier_order")
     _owner(db, "delete from crm.expense")
@@ -594,6 +599,62 @@ def test_a_purchase_document_is_allocated_replaced_and_removed_and_the_importaci
     assert (twice.value.status_code, twice.value.code) == (409, "purchase_allocation_removed")
     out = {e["id"]: e for e in read_importaciones(_reads(world))["envios"]}[din]
     assert [c["title"] for c in out["cases"]] == ["Balanza B"]
+
+
+def _giro(folio, balance=100_000, period="2026-10", due_on="2026-11-20"):
+    return {"folio": folio, "period": period, "form": 29, "issued_on": "2026-11-02", "due_on": due_on,
+            "balance": balance}
+
+
+@needs_db
+def test_the_sii_giros_are_upserted_closed_when_unlisted_and_an_older_read_is_refused(world) -> None:
+    def post(read_on, *giros):
+        return _run(world, IMPORT_SII_GIROS, ImportSiiGirosBody(read_on=read_on, giros=list(giros), note="lectura de prueba"))
+
+    def rows():
+        return _owner(world["db"], "select folio, balance, status, first_seen_on, last_seen_on, closed_seen_on "
+                                   "from crm.tax_giro order by folio")
+
+    first = post(date(2026, 11, 10), _giro(900101), _giro(900102, 50_000, "2026-09", "2026-10-20"))
+    assert (first["recorded"], first["updated"], first["closed"]) == (2, 0, [])
+    assert rows()[0] == (900101, 100_000, "vigente", date(2026, 11, 10), date(2026, 11, 10), None)
+
+    # The same list again changes nothing but last_seen_on and writes no event.
+    again = post(date(2026, 11, 11), _giro(900101), _giro(900102, 50_000, "2026-09", "2026-10-20"))
+    assert (again["recorded"], again["updated"], again["event_ids"]) == (0, 0, [])
+    assert rows()[0][3:5] == (date(2026, 11, 10), date(2026, 11, 11))
+
+    # 900102 left the list (paid or annulled): it is closed, not deleted; 900101's balance changed: updated.
+    third = post(date(2026, 11, 12), _giro(900101, 90_000))
+    assert (third["updated"], third["closed"]) == (1, [900102])
+    got = {r[0]: r for r in rows()}
+    assert got[900101][1:3] == (90_000, "vigente") and got[900102][2] == "cerrado" and got[900102][5] == date(2026, 11, 12)
+    kinds = [e[0] for e in _owner(world["db"], "select event_type from crm.domain_event where aggregate_kind = 'tax_giro'")]
+    assert sorted(kinds) == ["tax_giro.closed", "tax_giro.recorded", "tax_giro.recorded", "tax_giro.recorded"]
+
+    with pytest.raises(CommandRefused) as older:
+        post(date(2026, 11, 11), _giro(900101))
+    assert (older.value.status_code, older.value.code) == (409, "giros_read_older")
+    assert {r[0]: r[1:3] for r in rows()}[900101] == (90_000, "vigente")
+
+    # An empty list is valid: everything vigente closes. Repeating the same day is accepted.
+    last = post(date(2026, 11, 13))
+    assert (last["closed"], last["recorded"]) == ([900101], 0)
+    assert all(r[2] == "cerrado" for r in rows())
+    post(date(2026, 11, 13))
+
+    # A giro seen again after closing is vigente again.
+    assert post(date(2026, 11, 14), _giro(900101, 90_000))["updated"] == 1
+    assert {r[0]: r[2] for r in rows()}[900101] == "vigente"
+
+    with pytest.raises(CommandRefused) as repeated:
+        validated_finance(IMPORT_SII_GIROS, ImportSiiGirosBody(
+            read_on=date(2026, 11, 15), giros=[_giro(900103), _giro(900103)], note="x"))
+    assert repeated.value.code == "giro_folio_repeated"
+    with pytest.raises(CommandRefused) as bad_period:
+        validated_finance(IMPORT_SII_GIROS, ImportSiiGirosBody(
+            read_on=date(2026, 11, 15), giros=[_giro(900104, period="0000-01")], note="x"))
+    assert bad_period.value.code == "giro_period_invalid"
 
 
 @needs_db
