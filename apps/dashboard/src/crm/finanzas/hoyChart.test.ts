@@ -5,12 +5,17 @@ import { clp, dueChip, millions, shortDate } from "./hoyFormat";
 const cell = (days: number, saldo: number) => ({ days, until: "2027-01-01", entra: 0, sale: 0, saldo });
 
 describe("«Hoy» helpers", () => {
-  it("words the cash headline from the 30/60/90 cells", () => {
-    const m = (n: number) => millions(n, true);
-    expect(cashHeadline([cell(30, -3_000_000), cell(60, 2_000_000), cell(90, 2_000_000)], m)).toContain("faltan ≈ $3,00 M. A los 60 días se da vuelta a +$2,00 M");
-    expect(cashHeadline([cell(30, -1), cell(60, -1), cell(90, -1)], m)).toContain("sigue faltando");
-    expect(cashHeadline([cell(30, 5_000_000), cell(60, 1), cell(90, -2_000_000)], m)).toContain("A los 90 días faltan");
-    expect(cashHeadline([cell(30, 5_000_000), cell(60, 1), cell(90, 2)], m)).toMatch(/^En 30 días sobran/);
+  it("words the cash headline as the money Sebastián puts in and when it comes back", () => {
+    const m = (n: number) => millions(n);
+    const d = (iso: string) => shortDate(iso);
+    const low = (amount_clp: number, on: string, recovers_on: string | null) => ({ amount_clp, on, day: 3, recovers_on });
+    expect(cashHeadline(low(-3_000_000, "2026-12-12", "2027-01-03"), cell(90, 2_000_000), "2026-12-07", m, d))
+      .toBe("Sebastián tiene que poner ≈ $3,00\u00a0M antes del 12 dic. Vuelve a cero hacia el 3 ene.");
+    expect(cashHeadline(low(-3_000_000, "2026-12-12", null), cell(90, -1_000_000), "2026-12-07", m, d))
+      .toBe("Sebastián tiene que poner ≈ $3,00\u00a0M antes del 12 dic, y a los 90 días todavía tiene ≈ $1,00\u00a0M puestos.");
+    expect(cashHeadline(low(-500_000, "2026-12-07", "2026-12-20"), cell(90, 1), "2026-12-07", m, d)).toMatch(/^Sebastián tiene que poner ≈ \$0,50\u00a0M hoy\. Vuelve/);
+    expect(cashHeadline(low(0, "2026-12-07", null), cell(90, 2_000_000), "2026-12-07", m, d))
+      .toBe("Sebastián no tiene que poner plata en los próximos 90 días: el saldo no baja de cero. A los 90 días quedan libres ≈ $2,00\u00a0M.");
   });
 
   it("gives the axis round gridlines that always include zero", () => {

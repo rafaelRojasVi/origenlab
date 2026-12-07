@@ -19,9 +19,13 @@ const DATA: HoyData = {
   sources: [{ key: "sii", connected: true, read_at: "2026-12-07T02:38:00Z" }, { key: "banco", connected: false, read_at: null }, { key: "dhl", connected: false, read_at: null }],
   money: {
     series, cells: [30, 60, 90].map((days) => ({ days, until: "2027-01-06", entra: 2_000_000, sale: 2_300_000, saldo: -300_000 })),
-    low: { amount_clp: -300_000, on: "2026-12-07", day: 0 }, events: [{ date: "2026-12-10", label: "Cliente Ficticio · factura 5", amount_clp: 900_000, estimated: true, kind: "factura" }],
+    low: { amount_clp: -300_000, on: "2026-12-07", day: 0, recovers_on: "2026-12-20" }, events: [{ date: "2026-12-10", label: "Cliente Ficticio · factura 5", amount_clp: 900_000, estimated: true, kind: "factura" }],
     meta: { month: "2026-12-01", meta_net: 6_000_000, ganado_net: 3_000_000, facturado_net: 1_000_000, sin_facturar_net: 2_000_000, pct: 50,
       sales: [{ case_id: "g1", label: "Instituto Ficticio · Balanza", net: 3_000_000, facturado_net: 1_000_000 }], ganado_sin_facturar_total_net: 2_500_000, en_negociacion_net: 9_000_000, en_negociacion_count: 3 },
+    ganancia: { ganancia_net: 520_000, venta_net: 1_500_000, pct: 35, real_net: 380_000, estimado_net: 140_000,
+      rows: [{ case_id: "g1", label: "Instituto Ficticio · Balanza", venta_net: 1_000_000, costo_net: 600_000, ganancia_net: 380_000, kind: "real" },
+        { case_id: "g2", label: "Laboratorio Ficticio · Kit", venta_net: 500_000, costo_net: 350_000, ganancia_net: 140_000, kind: "estimado" }],
+      sin_costo: [{ case_id: "g3", label: "Cliente Ficticio · Equipo", venta_net: 300_000 }] },
   },
   sebastian: {
     transferir: [{ id: "o1", supplier: "Proveedor Ficticio", ordered_on: "2026-12-02", amount_clp: 1_500_000, overdue_days: 5, source: "pedido_pdf", sin_venta: false,
@@ -68,6 +72,16 @@ describe("Finanzas «Hoy»", () => {
     // A factura is owed in full.
     expect(within(tat).getAllByText("$ 2.400.000")).toHaveLength(2); // the «le deben» total and the factura itself
     expect(screen.getByText("tareas")).toBeInTheDocument();
+    // The cash panel reads as Sebastián's money put in, not as a loss.
+    expect(screen.getByText("¿Cuánto tiene que poner Sebastián y cuándo le vuelve?", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("Sebastián tiene que poner ≈ $0,30 M hoy. Vuelve a cero hacia el 20 dic.")).toBeInTheDocument();
+    expect(screen.queryByText(/falta plata|Faltan ≈/i)).toBeNull();
+    // «Ganancia del mes»: the headline, the real/estimated split in words and the sale with no cost left out.
+    const gan = screen.getByRole("region", { name: /Ganancia del mes/ });
+    expect(within(gan).getByText("≈ $ 520.000")).toBeInTheDocument();
+    expect(within(gan).getByText("(35 % de lo vendido con costo conocido)")).toBeInTheDocument();
+    expect(gan).toHaveTextContent("$ 380.000 con costo real · $ 140.000 con costo estimado");
+    expect(gan).toHaveTextContent("1 venta sin costo, no entra en la suma.");
     expect(screen.getByText("Banco · sin conectar")).toBeInTheDocument();
     expect(screen.getByText("No se sabe la ganancia real")).toBeInTheDocument();
   });

@@ -6,7 +6,7 @@ import pytest
 
 from datetime import date, datetime, timezone
 
-from origenlab_api.v2.finance.hoy import compose_hoy, goal, series_and_cells
+from origenlab_api.v2.finance.hoy import compose_hoy, ganancia_mes, goal, series_and_cells
 from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
 
 TODAY = date(2026, 12, 7)
@@ -102,7 +102,7 @@ def test_cash_line_is_cumulative_with_confirmed_kept_apart_and_overdue_counted_t
     cell30, cell60, _ = out["cells"]
     assert (cell30["entra"], cell30["sale"], cell30["saldo"]) == (3_310_000, 400_000, 2_910_000)
     assert cell60["until"] == "2027-02-05" and cell60["saldo"] == cell60["entra"] - cell60["sale"]
-    assert out["low"] == {"amount_clp": 510_000, "on": "2026-12-10", "day": 3}
+    assert out["low"] == {"amount_clp": 510_000, "on": "2026-12-10", "day": 3, "recovers_on": None}
     assert [e["amount_clp"] for e in out["events"]][:2] == [910_000, -400_000]
 
 
@@ -237,6 +237,46 @@ def test_a_partly_invoiced_case_keeps_its_remainder_everywhere_and_a_fully_invoi
     row = next(s for s in meta["sales"] if s["case_id"] == a)
     assert (row["net"], row["facturado_net"]) == (1_000_000, 500_000)
     assert meta["ganado_net"] == meta["facturado_net"] + meta["sin_facturar_net"]
+    gan = out["money"]["ganancia"]
+    assert gan["ganancia_net"] == sum(r["ganancia_net"] for r in gan["rows"]) == gan["real_net"] + gan["estimado_net"]
+    # Won this month with no supplier order, purchase or quote cost: listed apart, not in the profit sum.
+    ganancia = out["money"]["ganancia"]
+    assert {a, b, c} <= {x["case_id"] for x in ganancia["sin_costo"]} and ganancia["rows"] == [] and ganancia["ganancia_net"] == 0
     # No «anticipo expected with no factura» for a case whose advance already has its factura.
     assert not [d for d in out["tatiana"]["le_deben"] if d["case_id"] == a and d["falta_factura"]]
     assert [d["amount_clp"] for d in out["tatiana"]["le_deben"] if d["case_id"] == a] == [595_000]
+
+
+def _ficha(case, org, title, neto, cost_kind, cost_neto, ganancia):
+    return {"case_id": case, "org_name": org, "title": title, "sale": {"neto": neto, "iva": 0, "total": neto},
+            "cost": {"kind": cost_kind, "neto": cost_neto}, "ganancia_real": ganancia}
+
+
+def test_ganancia_del_mes_is_the_sum_of_the_fichas_of_the_month_split_real_and_estimated() -> None:
+    month = [{"opportunity_id": c} for c in ("g1", "g2", "g3", "g4")]
+    fichas = [
+        _ficha("g1", "Instituto Ficticio", "Balanza", 1_000_000, "real", 600_000, 380_000),
+        _ficha("g2", "Laboratorio Ficticio", "Kit", 500_000, "estimado", 350_000, 140_000),
+        _ficha("g3", None, "Sin costo todavía", 300_000, "sin_costo", None, None),
+        _ficha("old", None, "Won in an earlier month", 9_000_000, "real", 1, 8_999_999),
+    ]
+    g = ganancia_mes(month, fichas)
+    assert [r["case_id"] for r in g["rows"]] == ["g1", "g2"]  # the earlier month and the case with no ficha are out
+    assert g["ganancia_net"] == sum(r["ganancia_net"] for r in g["rows"]) == 520_000
+    assert (g["real_net"], g["estimado_net"]) == (380_000, 140_000) and g["real_net"] + g["estimado_net"] == g["ganancia_net"]
+    assert (g["venta_net"], g["pct"]) == (1_500_000, 35)  # 520 000 of 1 500 000, rounded
+    # No cost at all (real or estimated): listed apart, not in the sum or in the percentage.
+    assert g["sin_costo"] == [{"case_id": "g3", "label": "Sin costo todavía", "venta_net": 300_000}]
+
+
+def test_ganancia_del_mes_with_nothing_sold_is_zero_not_a_division_by_zero() -> None:
+    g = ganancia_mes([], [])
+    assert (g["ganancia_net"], g["pct"], g["rows"], g["sin_costo"]) == (0, 0, [], [])
+
+
+def test_the_cash_line_says_when_the_balance_comes_back_to_zero() -> None:
+    back = series_and_cells(TODAY, [_mv("2026-12-09", 700_000, "sale", "pedido_proveedor"), _mv("2026-12-20", 900_000)])["low"]
+    assert back == {"amount_clp": -700_000, "on": "2026-12-09", "day": 2, "recovers_on": "2026-12-20"}
+    never = series_and_cells(TODAY, [_mv("2026-12-09", 700_000, "sale", "pedido_proveedor")])["low"]
+    assert never["recovers_on"] is None and never["amount_clp"] == -700_000
+    assert series_and_cells(TODAY, [_mv("2026-12-09", 5)])["low"]["recovers_on"] is None  # never below zero

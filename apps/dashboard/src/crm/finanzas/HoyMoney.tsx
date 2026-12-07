@@ -1,6 +1,7 @@
 /** «Resumen de plata»: the 90-day cash line with its 30/60/90 cells, and the month's goal. */
 import { crmHash } from "../crmRoute";
 import { Badge } from "../ui";
+import { GananciaTile } from "./HoyGanancia";
 import { CashChart } from "./CashChart";
 import { GoalBar } from "./GoalBar";
 import { cashHeadline } from "./hoyChart";
@@ -24,9 +25,9 @@ function Cell({ c, max, year }: { c: HoyData["money"]["cells"][number]; max: num
           </div>
         ))}
       </div>
-      <p className={`mt-2 text-[15px] font-bold tracking-tight ${short ? "text-bad" : "text-good"}`}>
+      <p className={`mt-2 text-[15px] font-bold tracking-tight ${short ? "text-warn" : "text-good"}`}>
         <span aria-hidden="true">{short ? "▼ " : "▲ "}</span>{clp(c.saldo)}
-        <small className="block text-[11.5px] font-semibold tracking-normal">{short ? "Faltan" : "Sobran"} ≈ {millions(Math.abs(c.saldo))}</small>
+        <small className="block text-[11.5px] font-semibold tracking-normal">{short ? "Sebastián tiene puestos" : "Quedan libres"} ≈ {millions(Math.abs(c.saldo))}</small>
       </p>
     </div>
   );
@@ -36,12 +37,12 @@ export function CashPanel({ money, today }: { money: HoyData["money"]; today: st
   const { cells, low, series, events } = money;
   const year = Number(today.slice(0, 4));
   const max = Math.max(...cells.flatMap((c) => [c.entra, c.sale]), 1);
-  const headline = cashHeadline(cells, (n) => millions(n, true));
+  const headline = cashHeadline(low, cells[2], today, millions, (d) => shortDate(d));
   const alt = `Saldo de caja acumulado a 90 días. ${headline} Estimado.`;
   return (
     <section className={SECTION} aria-labelledby="hoy-cash">
       <div className="px-[18px] pt-4">
-        <p className={KICKER}>¿Cuánta plata hay y habrá? <span className="rounded-full border border-dashed border-warn/60 bg-warn-bg px-2 text-[11.5px] font-medium normal-case leading-[18px] tracking-normal text-warn">≈ Estimado</span><Badge glyph={false}>Con IVA</Badge></p>
+        <p className={KICKER}>¿Cuánto tiene que poner Sebastián y cuándo le vuelve? <span className="rounded-full border border-dashed border-warn/60 bg-warn-bg px-2 text-[11.5px] font-medium normal-case leading-[18px] tracking-normal text-warn">≈ Estimado</span><Badge glyph={false}>Con IVA</Badge></p>
         <h2 id="hoy-cash" className="mt-1 text-lg font-bold leading-snug tracking-tight text-ink">{headline}</h2>
       </div>
       <CashChart series={series} low={low} label={alt} />
@@ -50,8 +51,9 @@ export function CashPanel({ money, today }: { money: HoyData["money"]; today: st
         <span><i className="mr-1.5 inline-block h-0 w-4 border-t border-dotted border-ink-muted align-middle" />Sólo lo confirmado</span>
       </p>
       {low.amount_clp < 0 ? (
-        <p className="mx-[18px] mt-2 rounded-lg border border-line-strong bg-bad-bg px-3 py-2 text-[12.5px] text-ink">
-          <b className="text-bad">Punto más bajo: {millions(low.amount_clp)} hacia el {shortDate(low.on)}.</b> Es lo que Sebastián tiene que cubrir antes de que entre la plata.
+        <p className="mx-[18px] mt-2 rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-[12.5px] text-ink">
+          <b className="text-warn">Lo máximo que Sebastián tiene puesto: ≈ {millions(-low.amount_clp)} {low.on === today ? "hoy" : `hacia el ${shortDate(low.on)}`}.</b>{" "}
+          Es plata suya invertida en las compras: le vuelve con lo que paguen los clientes{low.recovers_on ? `, hacia el ${shortDate(low.recovers_on)}` : ""}.
         </p>
       ) : null}
       <div className="mt-2.5 grid min-[521px]:grid-cols-3 border-t border-line">
@@ -112,6 +114,7 @@ export function GoalPanel({ money }: { money: HoyData["money"] }) {
           </li>
         ))}
       </ul>
+      <GananciaTile g={money.ganancia} />
       <p className="px-[18px] pt-2 text-xs text-ink-muted">Ganado sin facturar de todos los meses: <b className="text-ink">{clp(g.ganado_sin_facturar_total_net)}</b></p>
       <div className="mx-[18px] mb-4 mt-3.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-lg border border-dashed border-line-strong px-3 py-2 text-[12.5px] text-ink-muted">
         <span><b className="font-semibold">En negociación (posible)</b> · no se suma a lo ganado</span>

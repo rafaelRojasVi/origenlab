@@ -10,8 +10,9 @@ Shape (amounts whole CLP with IVA, except the goal, which is net):
 * `sources` — SII (last read = newest import-sii-purchases / import-invoices / import-sii-giros command), banco
   and DHL (never connected);
 * `money` — `series` (91 daily points: `balance`, and `confirmed` without the estimated movements), `cells`
-  (30/60/90: entra, sale, saldo), `low` (the lowest point), `events` (the movements behind the line) and `meta`
-  (the month's goal: ganado = facturado + sin_facturar, per-sale rows, negociación apart);
+  (30/60/90: entra, sale, saldo), `low` (the lowest point and `recovers_on`, the first later day at 0 or more),
+  `events` (the movements behind the line), `meta` (the month's goal: ganado = facturado + sin_facturar,
+  per-sale rows, negociación apart) and `ganancia` (the month's profit from the fichas, `ganancia_mes`);
 * `sebastian` — unpaid supplier orders grouped by (supplier, order day), each with its `parts` (the orders to
   mark paid) and a `source`; `transferir_total` is their exact sum; `capital` is flagged estimated;
 * `tatiana` — `giros` (the SII's, else the estimated IVA) with `giros_total`; `le_deben` (open facturas and the
@@ -107,9 +108,11 @@ def series_and_cells(today: date, moves: list[dict[str, Any]]) -> dict[str, Any]
         sale = sum(m["amount_clp"] for when, s, m in effective if s < 0 and when <= until)
         cells.append({"days": h, "until": until.isoformat(), "entra": entra, "sale": sale, "saldo": entra - sale})
     low = min(points, key=lambda p: (p["balance"], p["day"]))
+    back = next((p["date"] for p in points if p["day"] > low["day"] and p["balance"] >= 0), None) if low["balance"] < 0 else None
     events = [{"date": when.isoformat(), "label": m["label"], "amount_clp": s * m["amount_clp"], "estimated": m["estimated"],
                "kind": m["kind"]} for when, s, m in effective if when <= today + timedelta(days=HORIZON_DAYS)]
-    return {"series": points, "cells": cells, "low": {"amount_clp": low["balance"], "on": low["date"], "day": low["day"]},
+    return {"series": points, "cells": cells,
+            "low": {"amount_clp": low["balance"], "on": low["date"], "day": low["day"], "recovers_on": back},
             "events": sorted(events, key=lambda e: (e["date"], e["label"]))}
 
 
@@ -125,6 +128,36 @@ def goal(meta: dict[str, Any], ganado_mes: list[dict[str, Any]], facturado: dict
             "sin_facturar_net": ganado - fact, "pct": round(ganado / target * 100) if target > 0 else 0, "sales": sales,
             "ganado_sin_facturar_total_net": int(meta["ganado_sin_facturar_net"]),
             "en_negociacion_net": int(meta["en_negociacion_net"]), "en_negociacion_count": int(meta["en_negociacion_count"])}
+
+
+def ganancia_mes(ganado_mes: list[dict[str, Any]], fichas: list[dict[str, Any]]) -> dict[str, Any]:
+    """«Ganancia del mes»: the fichas (`venta.ficha`) of the cases won this month, summed; no second profit formula.
+
+    Per sale: `venta_net` (the ficha's sale neto), `costo_net` (its cost neto) and `ganancia_net` (its
+    `ganancia_real`: sale minus cost minus the renta reserve). The cost is `real` when the case has supplier
+    orders or purchase documents, `estimado` when it is the quote's own estimate. A sale with neither is listed
+    in `sin_costo` and is NOT in the sum. `ganancia_net` is the exact sum of `rows`, split in `real_net` +
+    `estimado_net`; `pct` is that over the `venta_net` of the rows (what was sold with a known cost)."""
+    month = {g["opportunity_id"] for g in ganado_mes}
+    rows: list[dict[str, Any]] = []
+    sin_costo: list[dict[str, Any]] = []
+    for f in fichas:
+        if f["case_id"] not in month or f["sale"] is None:
+            continue
+        label = _label(f["org_name"], f["title"])
+        if f["cost"]["kind"] == "sin_costo" or f["ganancia_real"] is None:
+            sin_costo.append({"case_id": f["case_id"], "label": label, "venta_net": int(f["sale"]["neto"])})
+        else:
+            rows.append({"case_id": f["case_id"], "label": label, "venta_net": int(f["sale"]["neto"]),
+                         "costo_net": int(f["cost"]["neto"]), "ganancia_net": int(f["ganancia_real"]), "kind": f["cost"]["kind"]})
+    rows.sort(key=lambda r: (-r["venta_net"], r["label"]))
+    sin_costo.sort(key=lambda r: (-r["venta_net"], r["label"]))
+    sold = sum(r["venta_net"] for r in rows)
+    total = sum(r["ganancia_net"] for r in rows)
+    return {"ganancia_net": total, "venta_net": sold, "pct": round(total / sold * 100) if sold > 0 else 0,
+            "real_net": sum(r["ganancia_net"] for r in rows if r["kind"] == "real"),
+            "estimado_net": sum(r["ganancia_net"] for r in rows if r["kind"] != "real"),
+            "rows": rows, "sin_costo": sin_costo}
 
 
 def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]) -> dict[str, Any]:
@@ -179,7 +212,8 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
 
 def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]], orders: list[dict[str, Any]],
                 meta: dict[str, Any], ganado_mes: list[dict[str, Any]], facturado: dict[str, int],
-                sii_read_at: datetime | None, facts: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+                sii_read_at: datetime | None, facts: dict[str, list[dict[str, Any]]],
+                fichas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     capital = pronostico(today, moves)["capital"]
     seb = sebastian(today, orders, capital)
     tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"])
@@ -189,7 +223,8 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
         "sources": [{"key": "sii", "connected": read_at is not None, "read_at": read_at},
                     {"key": "banco", "connected": False, "read_at": None},
                     {"key": "dhl", "connected": False, "read_at": None}],
-        "money": {**series_and_cells(today, moves), "meta": goal(meta, ganado_mes, facturado)},
+        "money": {**series_and_cells(today, moves), "meta": goal(meta, ganado_mes, facturado),
+                  "ganancia": ganancia_mes(ganado_mes, fichas or [])},
         "sebastian": seb, "tatiana": tat,
         "contador": {**contador(today, {**facts, "moves": moves, "giros": data["giros"], "orders": [
             {"supplier": o["supplier_name"], "ordered_on": o["ordered_on"], "amount_clp": int(o["amount_clp"]),
@@ -221,4 +256,4 @@ def read_hoy(repo: Any) -> dict[str, Any]:
              "fichas": [{"label": _label(f["org_name"], f["title"]), "ganancia_real": f["ganancia_real"], "cost_kind": f["cost"]["kind"]}
                         for f in fichas]}
     return compose_hoy(today, data=data, moves=moves, orders=orders, meta=resumen["meta"], ganado_mes=resumen["ganado_mes"],
-                       facturado=facturado, sii_read_at=sii_read_at, facts=facts)
+                       facturado=facturado, sii_read_at=sii_read_at, facts=facts, fichas=fichas)
