@@ -235,6 +235,33 @@ export const fetchFinancePronostico = () =>
 export const fetchFinanceCalendario = () =>
   fetchJsonGet<CalendarioData>(operatorApiUrl("/v2/workspace/finance/calendario"));
 
+/** One line of «Quién hace qué» (`GET /v2/workspace/finance/quien-hace-que`); overdue ones come first. */
+export interface QuienItem {
+  kind: "transferir" | "te_vuelve" | "emitir_factura" | "iva" | "cobrar";
+  label: string;
+  detail: string | null;
+  amount_clp: number;
+  date: string;
+  overdue: boolean;
+  estimated: boolean;
+  case_id: string | null;
+}
+
+export interface QuienHaceQueData {
+  today: string;
+  sebastian: {
+    transferir: QuienItem[];
+    transferir_total: number;
+    transferir_desde: string | null;
+    capital: PronosticoData["capital"];
+    te_vuelve: QuienItem[];
+  };
+  tatiana: { emitir_factura: QuienItem[]; iva: QuienItem[]; cobrar: QuienItem[] };
+}
+
+export const fetchFinanceQuienHaceQue = () =>
+  fetchJsonGet<QuienHaceQueData>(operatorApiUrl("/v2/workspace/finance/quien-hace-que"));
+
 /** One month of `GET /v2/workspace/finance/iva` (CLP). `recorded` is what the owner typed of the F29. */
 export interface TaxPeriodRecord {
   vat_debit: number | null;

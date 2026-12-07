@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capitalHeadline, dayLabel, groupByWeek, weekLabel, weekStart } from "./calendarioWeeks";
+import { capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, monthGrid, monthSummary, shiftMonth, weekLabel, weekStart } from "./calendarioWeeks";
 import type { CalendarMovement } from "./financeApi";
 
 // Every value is invented; the repository is public.
@@ -44,5 +44,46 @@ describe("capitalHeadline", () => {
   it("says so when it does not come back, or when no capital is needed", () => {
     expect(capitalHeadline({ amount: 5, needed_by: "2026-12-10", recovers_on: null }, money)).toContain("no le vuelve");
     expect(capitalHeadline({ amount: 0, needed_by: null, recovers_on: null }, money)).toContain("no necesita");
+  });
+});
+
+describe("month view", () => {
+  it("covers December 2026 in Monday-first weeks, marks today and sums each day", () => {
+    const weeks = monthGrid([
+      mv({ date: "2026-12-07", amount_clp: 1000 }),
+      mv({ date: "2026-12-07", amount_clp: 400, direction: "sale", kind: "pedido_proveedor" }),
+    ], "2026-12", "2026-12-09");
+    expect(weeks).toHaveLength(5);
+    expect(weeks[0]![0]!.date).toBe("2026-11-30");
+    expect(weeks[0]![0]!.inMonth).toBe(false);
+    expect(weeks[4]![6]!.date).toBe("2027-01-03");
+    const mon = weeks[1]![0]!;
+    expect([mon.date, mon.entra, mon.sale, mon.items.length]).toEqual(["2026-12-07", 1000, 400, 2]);
+    expect(weeks.flat().filter((d) => d.today).map((d) => d.date)).toEqual(["2026-12-09"]);
+  });
+
+  it("totals the month: IVA apart from supplier payments, saldo = entra - sale - IVA", () => {
+    const s = monthSummary([
+      mv({ amount_clp: 1000 }),
+      mv({ amount_clp: 300, direction: "sale", kind: "pedido_proveedor" }),
+      mv({ amount_clp: 100, direction: "sale", kind: "iva" }),
+      mv({ date: "2027-01-05", amount_clp: 999 }),
+    ], "2026-12");
+    expect(s).toEqual({ entra: 1000, sale: 300, iva: 100, saldo: 600 });
+  });
+
+  it("moves across the year end", () => {
+    expect(shiftMonth("2026-12", 1)).toBe("2027-01");
+    expect(shiftMonth("2026-01", -1)).toBe("2025-12");
+  });
+
+  it("names the type and who acts, and shortens the amounts", () => {
+    expect(chipTone(mv({ kind: "iva", direction: "sale" }))).toBe("iva");
+    expect(chipTone(mv({ kind: "pedido_proveedor", direction: "sale" }))).toBe("sale");
+    expect(chipActor(mv({ kind: "pedido_proveedor", direction: "sale" }))).toBe("Seba transfiere");
+    expect(chipActor(mv({ kind: "iva", direction: "sale" }))).toBe("Tati paga IVA");
+    expect(chipActor(mv({ kind: "factura", estimated: true }))).toBe("Tati emite, cliente paga");
+    expect(chipActor(mv({ kind: "anticipo" }))).toBe("Cliente paga anticipo");
+    expect([clpShort(1_250_000), clpShort(350_400), clpShort(900)]).toEqual(["$1,3 M", "$350 mil", "$900"]);
   });
 });

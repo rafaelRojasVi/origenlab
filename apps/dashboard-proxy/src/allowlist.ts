@@ -118,6 +118,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/importaciones$/,
   // «OCs» (2026-12-06): each won case with its client OC and supplier-order documents, read-only.
   /^\/v2\/workspace\/finance\/ocs$/,
+  // «Quién hace qué» (2026-12-06): what Sebastián transfers and what Tatiana emits, pays and chases, read-only.
+  /^\/v2\/workspace\/finance\/quien-hace-que$/,
   /^\/v2\/workspace\/finance\/ventas$/,
   // «Reparto del mes»: the month's cash split, read-only, `?month=YYYY-MM` the only query.
   /^\/v2\/workspace\/finance\/reparto$/,

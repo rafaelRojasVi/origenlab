@@ -22,6 +22,7 @@ import {
   type IvaMonth,
 } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
+import { QuienHaceQue } from "./QuienHaceQue";
 import { ImportacionesSection } from "./FinanzasImportaciones";
 import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
 import { repartoHeadline } from "./repartoHeadline";
@@ -317,6 +318,7 @@ export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
         <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
         <FinanzasTabs active="fin-contabilidad" navigate={navigate} />
       </div>
+      <QuienHaceQue navigate={navigate} />
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el IVA">
         {(data) => (
           <>

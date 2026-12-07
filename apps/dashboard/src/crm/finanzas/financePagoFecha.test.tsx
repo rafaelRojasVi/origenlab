@@ -29,6 +29,7 @@ function stub() {
     }
     if (path === "/v2/workspace/finance/resumen") return json(RESUMEN);
     if (path === "/v2/workspace/finance/supplier-orders") return json({ items: [ORDER], in_flight_total: 0, in_flight_count: 0 });
+    if (path === "/v2/workspace/finance/quien-hace-que") return Promise.resolve(new Response("{}", { status: 404 }));
     return json({});
   }));
   return posts;

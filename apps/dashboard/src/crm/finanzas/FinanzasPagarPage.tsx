@@ -16,6 +16,7 @@ import { FinanzasGastosPage } from "./FinanzasGastosPage";
 import { FinanzasPorPagarPage } from "./FinanzasPorPagarPage";
 import { fetchFinanceResumen, upsertSupplierOrder, type PedidoEstimado } from "./financeApi";
 import { FinanzasTabs } from "./FinanzasTabs";
+import { QuienHaceQue } from "./QuienHaceQue";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 type Pane = "pedidos" | "gastos";
@@ -156,6 +157,7 @@ export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
         <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
         <FinanzasTabs active="fin-pagar" navigate={navigate} />
       </div>
+      <QuienHaceQue navigate={navigate} />
 
       {/* Pedidos estimados strip — shown only on Pedidos pane and when there's data */}
       {pane === "pedidos" && (

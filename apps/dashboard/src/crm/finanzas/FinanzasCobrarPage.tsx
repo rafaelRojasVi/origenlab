@@ -8,6 +8,7 @@ import { useState } from "react";
 import { type CrmSection } from "../crmRoute";
 import { PagosPage } from "../pagos/PagosPage";
 import { FinanzasTabs } from "./FinanzasTabs";
+import { QuienHaceQue } from "./QuienHaceQue";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -61,6 +62,7 @@ export function FinanzasCobrarPage({ navigate }: { navigate: Navigate }) {
         </div>
         <FinanzasTabs active="fin-cobrar" navigate={navigate} />
       </div>
+      <QuienHaceQue navigate={navigate} />
       {showHelp && <ComoCobraAntesPanel />}
       <PagosPage navigate={navigate} />
     </div>

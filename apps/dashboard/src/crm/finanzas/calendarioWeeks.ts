@@ -73,3 +73,73 @@ export function capitalHeadline(
 export function monthLabel(ym: string): string {
   return new Date(`${ym}-01T00:00:00Z`).toLocaleDateString("es-CL", { month: "long", year: "numeric", timeZone: "UTC" });
 }
+
+// ── month view ────────────────────────────────────────────────────────────────
+
+export interface GridDay {
+  date: string;
+  inMonth: boolean;
+  today: boolean;
+  items: CalendarMovement[];
+  /** What comes in and what goes out that day (IVA counts as going out). */
+  entra: number;
+  sale: number;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Weeks (Monday first) that cover the month `ym` («2026-12»), each day with its movements and totals. */
+export function monthGrid(movements: CalendarMovement[], ym: string, today: string): GridDay[][] {
+  const byDay = new Map<string, CalendarMovement[]>();
+  for (const m of movements) byDay.set(m.date, [...(byDay.get(m.date) ?? []), m]);
+  const first = Date.parse(`${weekStart(`${ym}-01`)}T00:00:00Z`);
+  const [y, mo] = ym.split("-").map(Number) as [number, number];
+  const end = Date.UTC(y, mo, 0); // last day of the month
+  const weeks: GridDay[][] = [];
+  for (let start = first; start <= end; start += 7 * DAY_MS) {
+    weeks.push(Array.from({ length: 7 }, (_, i) => {
+      const date = iso(start + i * DAY_MS);
+      const items = byDay.get(date) ?? [];
+      const sum = (dir: CalendarMovement["direction"]) => items.filter((m) => m.direction === dir).reduce((a, m) => a + m.amount_clp, 0);
+      return { date, inMonth: date.startsWith(ym), today: date === today, items, entra: sum("entra"), sale: sum("sale") };
+    }));
+  }
+  return weeks;
+}
+
+/** The month's strip: what comes in, what goes out to suppliers, the IVA, and the balance of the three. */
+export function monthSummary(movements: CalendarMovement[], ym: string): { entra: number; sale: number; iva: number; saldo: number } {
+  let entra = 0, sale = 0, iva = 0;
+  for (const m of movements) {
+    if (!m.date.startsWith(ym)) continue;
+    if (m.direction === "entra") entra += m.amount_clp;
+    else if (m.kind === "iva") iva += m.amount_clp;
+    else sale += m.amount_clp;
+  }
+  return { entra, sale, iva, saldo: entra - sale - iva };
+}
+
+/** «2026-12» moved by `delta` months. */
+export function shiftMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 7);
+}
+
+export type ChipTone = "entra" | "sale" | "iva";
+export const chipTone = (m: CalendarMovement): ChipTone => (m.kind === "iva" ? "iva" : m.direction === "entra" ? "entra" : "sale");
+
+/** Who acts on a movement: the client pays, Seba transfers, Tati pays the IVA (or issues the factura first). */
+export function chipActor(m: CalendarMovement): string {
+  if (m.kind === "iva") return "Tati paga IVA";
+  if (m.direction === "sale") return "Seba transfiere";
+  if (m.estimated && (m.kind === "factura" || m.kind === "saldo")) return "Tati emite, cliente paga";
+  return m.kind === "anticipo" ? "Cliente paga anticipo" : m.kind === "saldo" ? "Cliente paga saldo" : "Cliente paga";
+}
+
+/** «$1,2 M», «$350 mil», «$900». */
+export function clpShort(n: number): string {
+  const a = Math.abs(n);
+  if (a >= 1_000_000) return `$${(a / 1_000_000).toFixed(1).replace(".", ",")} M`;
+  if (a >= 1000) return `$${Math.round(a / 1000)} mil`;
+  return `$${a}`;
+}
