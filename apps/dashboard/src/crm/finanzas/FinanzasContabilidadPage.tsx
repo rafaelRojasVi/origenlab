@@ -22,8 +22,7 @@ import {
   type IvaGiro,
   type IvaMonth,
 } from "./financeApi";
-import { FinanzasTabs } from "./FinanzasTabs";
-import { QuienHaceQue } from "./QuienHaceQue";
+import { FinanzasHeader } from "./FinanzasTabs";
 import { ImportacionesSection } from "./FinanzasImportaciones";
 import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
 import { repartoHeadline } from "./repartoHeadline";
@@ -343,11 +342,7 @@ export function FinanzasContabilidadPage({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceIva);
   return (
     <div className="flex flex-col gap-3.5 pb-10">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
-        <FinanzasTabs active="fin-contabilidad" navigate={navigate} />
-      </div>
-      <QuienHaceQue navigate={navigate} />
+      <FinanzasHeader active="fin-impuestos" navigate={navigate} />
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el IVA">
         {(data) => (
           <>

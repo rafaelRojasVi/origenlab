@@ -22,8 +22,6 @@ import {
   type CalendarMovement,
   type PronosticoData,
 } from "./financeApi";
-import { FinanzasTabs } from "./FinanzasTabs";
-import { QuienHaceQue } from "./QuienHaceQue";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -289,11 +287,6 @@ export function FinanzasCalendarioPage({ navigate }: { navigate: Navigate }) {
   const [forecast] = useResource(fetchFinancePronostico);
   return (
     <div className="flex flex-col gap-3.5 pb-10">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-[17px] font-semibold tracking-tight">Finanzas</h1>
-        <FinanzasTabs active="fin-calendario" navigate={navigate} />
-      </div>
-      <QuienHaceQue navigate={navigate} />
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el calendario">
         {(data) => <CalendarioBody data={data} forecast={forecast.kind === "ready" ? forecast.data : null} navigate={navigate} />}
       </ResourceGate>

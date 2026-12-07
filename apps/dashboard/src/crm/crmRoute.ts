@@ -13,15 +13,19 @@ export type CrmSection =
   | "cotizador"
   | "licitaciones"
   | "prospectos"
-  // ── Finanzas v3 tabs ─────────────────────────────────────────────────────
+  // ── Finanzas: Hoy · Ventas · Impuestos · Movimientos (+ the ficha of one sale) ─
+  | "fin-hoy"
+  | "fin-ventas"
+  | "fin-impuestos"
+  | "fin-movimientos"
+  | "fin-venta"
+  // ── Finanzas before 2026-12-07 (kept for hash compat; they redirect, see FINANZAS_LEGACY_REDIRECT) ─
   | "fin-resumen"
   | "fin-cobrar"
   | "fin-pagar"
   | "fin-calendario"
   | "fin-contabilidad"
   | "fin-ocs"
-  | "fin-venta"
-  // ── Finanzas legacy (kept for hash compat; CrmApp redirects to v3) ───────
   | "pagos"
   | "fin-mes"
   | "fin-por-pagar"
@@ -56,15 +60,18 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "prospectos", label: "Prospectos" },
   { id: "marketing", label: "Campañas" },
   { id: "licitaciones", label: "Licitaciones" },
-  // Finanzas v3
+  { id: "fin-hoy", label: "Hoy" },
+  { id: "fin-ventas", label: "Ventas" },
+  { id: "fin-impuestos", label: "Impuestos" },
+  { id: "fin-movimientos", label: "Movimientos" },
+  { id: "fin-venta", label: "Ficha de la venta" },
+  // Legacy finanzas (hidden from nav, kept for hash compat; each redirects)
   { id: "fin-resumen", label: "Resumen" },
   { id: "fin-cobrar", label: "Cobrar" },
   { id: "fin-pagar", label: "Pagar" },
   { id: "fin-calendario", label: "Calendario" },
   { id: "fin-contabilidad", label: "Contabilidad" },
   { id: "fin-ocs", label: "OCs" },
-  { id: "fin-venta", label: "Ficha de la venta" },
-  // Legacy finanzas (hidden from nav, kept for hash compat)
   { id: "fin-mes", label: "Mes" },
   { id: "pagos", label: "Por cobrar" },
   { id: "fin-por-pagar", label: "Por pagar y pedidos" },
@@ -99,14 +106,18 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   prospectos: "ventas/listas",
   marketing: "ventas/listas/campanas",
   licitaciones: "ventas/licitaciones",
-  // Finanzas v3
+  "fin-hoy": "finanzas/hoy",
+  "fin-ventas": "finanzas/ventas",
+  "fin-impuestos": "finanzas/impuestos",
+  "fin-movimientos": "finanzas/movimientos",
+  "fin-venta": "finanzas/venta",
+  // Finanzas before 2026-12-07
   "fin-resumen": "finanzas/resumen",
   "fin-cobrar": "finanzas/cobrar",
   "fin-pagar": "finanzas/pagar",
   "fin-calendario": "finanzas/calendario",
   "fin-contabilidad": "finanzas/contabilidad",
   "fin-ocs": "finanzas/ocs",
-  "fin-venta": "finanzas/venta",
   // Finanzas legacy (old hashes still parseable)
   "fin-mes": "finanzas/mes",
   pagos: "finanzas/por-cobrar",
@@ -125,19 +136,34 @@ export const SECTION_PATH: Record<CrmSection, string> = {
 export const AREA_HOME: Record<AreaKey, CrmSection> = {
   hoy: "resumen",
   ventas: "oportunidades",
-  finanzas: "fin-resumen",
+  finanzas: "fin-hoy",
   catalogo: "catalogo",
   ajustes: "datos",
 };
 
-/** Legacy finanzas sections that redirect to their v3 equivalents. */
+/** The sub-views of «Movimientos»: `#/finanzas/movimientos[/cobrar|/pagar]`; the calendar is the default. */
+export type MovimientosPane = "calendario" | "cobrar" | "pagar";
+const MOVIMIENTOS_PANES: ReadonlySet<string> = new Set<MovimientosPane>(["calendario", "cobrar", "pagar"]);
+
+/** Old Finanzas pages and the tab each one lives in now (spec 2026-12-07: resumen→hoy, ocs→ventas, contabilidad→impuestos, calendario/cobrar/pagar→movimientos). */
 export const FINANZAS_LEGACY_REDIRECT: Partial<Record<CrmSection, CrmSection>> = {
-  "fin-mes": "fin-resumen",
-  "fin-socios": "fin-resumen",
-  pagos: "fin-cobrar",
-  "fin-financiamiento": "fin-cobrar",
-  "fin-por-pagar": "fin-pagar",
-  "fin-gastos": "fin-pagar",
+  "fin-resumen": "fin-hoy",
+  "fin-mes": "fin-hoy",
+  "fin-socios": "fin-hoy",
+  "fin-ocs": "fin-ventas",
+  "fin-contabilidad": "fin-impuestos",
+  "fin-calendario": "fin-movimientos",
+  "fin-cobrar": "fin-movimientos",
+  pagos: "fin-movimientos",
+  "fin-financiamiento": "fin-movimientos",
+  "fin-pagar": "fin-movimientos",
+  "fin-por-pagar": "fin-movimientos",
+  "fin-gastos": "fin-movimientos",
+};
+/** The «Movimientos» sub-view an old page redirects to (the others have none). */
+export const FINANZAS_LEGACY_PANE: Partial<Record<CrmSection, MovimientosPane>> = {
+  "fin-cobrar": "cobrar", pagos: "cobrar", "fin-financiamiento": "cobrar",
+  "fin-pagar": "pagar", "fin-por-pagar": "pagar", "fin-gastos": "pagar",
 };
 
 export function areaOf(section: CrmSection): AreaKey {
@@ -209,13 +235,14 @@ export interface CrmRoute {
   /** Only for «Datos» reached through an old Proveedores / Archivo Drive link. */
   tab?: DatosTab;
   /** Only for the Cotizador: a fixed pane instead of the list or a quote. */
-  pane?: CotizadorPane;
+  pane?: CotizadorPane | MovimientosPane;
 }
 
 /** The page a section opens with what follows its path: a «Datos» tab, a Cotizador pane, or an id. */
 function routeOf(section: CrmSection, rest: string[]): CrmRoute {
   const next = rest[0] ?? "";
   if (section === "datos" && DATOS_TABS.has(next)) return { section, id: null, tab: next as DatosTab };
+  if (section === "fin-movimientos" && MOVIMIENTOS_PANES.has(next)) return { section, id: null, pane: next as MovimientosPane };
   if (section === "cotizador" && COTIZADOR_PANES.has(next)) return { section, id: null, pane: next as CotizadorPane };
   // «Catálogo web» names a model of the public site by its slug: `#/catalogo/web/up400st`.
   if (section === "catalogo-web") return { section, id: next && WEB_MODEL_ID.test(next) ? next : null };
