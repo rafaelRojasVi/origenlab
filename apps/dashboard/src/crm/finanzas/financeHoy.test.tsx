@@ -79,7 +79,7 @@ describe("Finanzas «Hoy»", () => {
     // «Ganancia del mes»: the headline, the real/estimated split in words and the sale with no cost left out.
     const gan = screen.getByRole("region", { name: /Ganancia del mes/ });
     expect(within(gan).getByText("≈ $ 520.000")).toBeInTheDocument();
-    expect(within(gan).getByText("(35 % de lo vendido)")).toBeInTheDocument();
+    expect(within(gan).getByText("(35 % de lo vendido con costo conocido)")).toBeInTheDocument();
     expect(gan).toHaveTextContent("$ 380.000 con costo real · $ 140.000 con costo estimado");
     expect(gan).toHaveTextContent("1 venta sin costo, no entra en la suma.");
     expect(screen.getByText("Banco · sin conectar")).toBeInTheDocument();

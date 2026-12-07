@@ -17,7 +17,7 @@ export function GananciaTile({ g }: { g: HoyData["money"]["ganancia"] }) {
       <p id="hoy-ganancia" className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="text-[13px] font-semibold text-ink">Ganancia del mes</span>
         <b className={`text-[20px] font-bold leading-none tracking-tight tabular-nums ${g.ganancia_net < 0 ? "text-bad" : "text-ink"}`}>{approx}{clp(g.ganancia_net)}</b>
-        {g.rows.length ? <span className="text-xs text-ink-muted">({g.pct} % de lo vendido)</span> : null}
+        {g.rows.length ? <span className="text-xs text-ink-muted">({g.pct} % de lo vendido{g.sin_costo.length ? " con costo conocido" : ""})</span> : null}
       </p>
       {g.rows.length ? (
         <>
