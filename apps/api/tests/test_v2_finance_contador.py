@@ -1,0 +1,108 @@
+"""«Revisión del contador»: one test per rule (`v2/finance/contador.py`). Invented data."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from origenlab_api.v2.finance.contador import contador
+
+TODAY = date(2026, 12, 7)
+EMPTY: dict[str, list] = {"won": [], "giros": [], "purchases": [], "moves": [], "orders": [], "fichas": [], "invoices": []}
+
+
+def _run(**facts):
+    return contador(TODAY, {**EMPTY, **facts})
+
+
+def _rule(out, rule):
+    return next((f for f in out["findings"] if f["rule"] == rule), None)
+
+
+def test_a_clean_book_passes_all_nine_controls() -> None:
+    out = _run()
+    assert out["controls"] == 9 and out["findings"] == [] and len(out["passed"]) == 9
+
+
+def test_won_sales_without_cost() -> None:
+    won = [{"case_id": "a", "label": "Instituto Ficticio · Balanza", "has_cost": False, "has_oc": True},
+           {"case_id": "b", "label": "Otro", "has_cost": True, "has_oc": True}]
+    f = _rule(_run(won=won), "ventas_sin_costo")
+    assert (f["severity"], f["count"], f["amount_clp"], f["labels"]) == ("grave", 1, None, ["Instituto Ficticio · Balanza"])
+    assert "1 de 2" in f["why"]
+
+
+def test_giros_due_before_today_are_overdue_and_a_giro_due_today_is_not() -> None:
+    giros = [{"folio": 1, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 200_000},
+             {"folio": 2, "period": date(2026, 11, 1), "due_on": TODAY, "balance": 99}]
+    f = _rule(_run(giros=giros), "giros_vencidos")
+    assert (f["severity"], f["count"], f["amount_clp"]) == ("grave", 1, 200_000)
+
+
+def test_goods_purchases_without_sale_or_allocation() -> None:
+    purchases = [
+        {"label": "Proveedor Ficticio · 10", "classification": "mercaderia", "total": 119_000, "case_id": None, "has_allocation": False},
+        {"label": "asignada", "classification": "mercaderia", "total": 5, "case_id": None, "has_allocation": True},
+        {"label": "con caso", "classification": "mercaderia", "total": 5, "case_id": "c", "has_allocation": False},
+        {"label": "flete", "classification": "flete", "total": 5, "case_id": None, "has_allocation": False},
+    ]
+    f = _rule(_run(purchases=purchases), "compras_sin_asignar")
+    assert (f["severity"], f["count"], f["amount_clp"]) == ("alto", 1, 119_000)
+
+
+def test_overdue_facturas_ignore_estimates_and_payments_out() -> None:
+    def mv(kind="factura", overdue=True, estimated=False, direction="entra", amount=500, invoice_id="i"):
+        m = {"label": f"{kind}", "amount_clp": amount, "direction": direction, "kind": kind, "overdue": overdue, "estimated": estimated}
+        return {**m, "invoice_id": invoice_id} if invoice_id else m
+    # An advance expected for a won case with no factura yet is not an issued factura (no invoice_id).
+    moves = [mv(amount=520), mv(amount=330), mv(overdue=False), mv(estimated=True), mv(direction="sale"), mv("iva", direction="sale"),
+             mv("anticipo", amount=950, invoice_id=None)]
+    f = _rule(_run(moves=moves), "facturas_vencidas")
+    assert (f["severity"], f["count"], f["amount_clp"]) == ("alto", 2, 850)
+
+
+def test_won_sales_without_a_stored_client_oc() -> None:
+    won = [{"case_id": "a", "label": "Sin OC", "has_cost": True, "has_oc": False},
+           {"case_id": "b", "label": "Con OC", "has_cost": True, "has_oc": True}]
+    f = _rule(_run(won=won), "ventas_sin_oc")
+    assert (f["severity"], f["count"], f["labels"]) == ("medio", 1, ["Sin OC"])
+
+
+def test_unpaid_supplier_orders_with_no_case() -> None:
+    orders = [{"supplier": "Proveedor Ficticio", "ordered_on": date(2026, 12, 1), "amount_clp": 480_000, "paid_on": None, "case_id": None},
+              {"supplier": "Pagado", "ordered_on": date(2026, 12, 1), "amount_clp": 5, "paid_on": date(2026, 12, 2), "case_id": None},
+              {"supplier": "Con caso", "ordered_on": date(2026, 12, 1), "amount_clp": 5, "paid_on": None, "case_id": "c"}]
+    f = _rule(_run(orders=orders), "pedidos_sin_venta")
+    assert (f["severity"], f["count"], f["amount_clp"]) == ("medio", 1, 480_000)
+
+
+def test_sales_with_negative_real_profit_only_when_the_cost_is_real() -> None:
+    fichas = [{"label": "Pierde", "ganancia_real": -40_000, "cost_kind": "real"},
+              {"label": "Estimado", "ganancia_real": -9, "cost_kind": "estimado"},
+              {"label": "Gana", "ganancia_real": 10, "cost_kind": "real"},
+              {"label": "Sin costo", "ganancia_real": None, "cost_kind": "sin_costo"}]
+    f = _rule(_run(fichas=fichas), "ventas_ganancia_negativa")
+    assert (f["severity"], f["count"], f["amount_clp"], f["labels"]) == ("grave", 1, -40_000, ["Pierde"])
+
+
+def test_sii_facturas_not_linked_to_a_sale() -> None:
+    invoices = [{"label": "Cliente Ficticio · 30", "doc_type": 33, "total": 1_190_000, "case_id": None},
+                {"label": "nota", "doc_type": 61, "total": 5, "case_id": None},
+                {"label": "unida", "doc_type": 33, "total": 5, "case_id": "c"}]
+    f = _rule(_run(invoices=invoices), "facturas_sin_venta")
+    assert (f["severity"], f["count"], f["amount_clp"]) == ("alto", 1, 1_190_000)
+
+
+def test_an_order_paid_twice_counts_the_extra_payment_once_per_repeat() -> None:
+    def o(paid, amount=400_000, supplier="Proveedor Ficticio"):
+        return {"supplier": supplier, "ordered_on": date(2026, 12, 1), "amount_clp": amount, "paid_on": paid, "case_id": "c"}
+    orders = [o(date(2026, 12, 2)), o(date(2026, 12, 3)), o(date(2026, 12, 2), amount=7), o(None)]
+    f = _rule(_run(orders=orders), "pedido_pagado_dos_veces")
+    assert (f["severity"], f["count"], f["amount_clp"]) == ("grave", 1, 400_000)
+
+
+def test_findings_are_ordered_by_severity_then_money_and_the_passed_list_shrinks() -> None:
+    won = [{"case_id": "a", "label": "X", "has_cost": False, "has_oc": False}]
+    giros = [{"folio": 1, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 5}]
+    out = _run(won=won, giros=giros)
+    assert [f["rule"] for f in out["findings"]] == ["giros_vencidos", "ventas_sin_costo", "ventas_sin_oc"]
+    assert out["controls"] == 9 and len(out["passed"]) == 6

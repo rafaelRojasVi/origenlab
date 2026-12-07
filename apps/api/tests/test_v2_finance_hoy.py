@@ -1,0 +1,242 @@
+"""«Hoy» composition (`v2/finance/hoy.py`): every headline is the exact sum of its items. Invented data."""
+
+from __future__ import annotations
+
+import pytest
+
+from datetime import date, datetime, timezone
+
+from origenlab_api.v2.finance.hoy import compose_hoy, goal, series_and_cells
+from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
+
+TODAY = date(2026, 12, 7)
+
+
+def _mv(when, amount, direction="entra", kind="factura", estimated=False, **extra):
+    return {"date": when, "amount_clp": amount, "direction": direction, "kind": kind, "label": f"mov {when}",
+            "case_id": None, "estimated": estimated, "overdue": date.fromisoformat(when) < TODAY, **extra}
+
+
+def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None):
+    return {"order_id": oid, "version": 1, "supplier_name": supplier, "ordered_on": ordered_on, "paid_on": paid,
+            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "expected_arrival_on": None,
+            "received_on": None, "notes": None, "case_id": case, "quote_id": None, "title": f"Caso {oid}",
+            "org_name": "Instituto Ficticio", "has_pdf": pdf}
+
+
+DATA = {"giros": [{"folio": 900301, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 210_000},
+                  {"folio": 900302, "period": date(2026, 10, 1), "due_on": date(2026, 11, 20), "balance": 540_000}],
+        "giro_cutoff": date(2026, 10, 1),
+        "won": [{"case_id": "w1", "title": "Balanza", "org_name": "Instituto Ficticio", "won_on": date(2026, 12, 2),
+                 "amount": 1_800_000, "payment_terms": "anticipo_50_entrega", "expected_delivery_on": None},
+                {"case_id": "w2", "title": "Tubos", "org_name": None, "won_on": date(2026, 12, 3), "amount": 100,
+                 "payment_terms": None, "expected_delivery_on": None}]}
+META = {"mes": "2026-12-01", "meta_net": 6_000_000, "ganado_sin_facturar_net": 750_000, "en_negociacion_net": 9_000_000,
+        "en_negociacion_count": 2}
+GANADO = [{"opportunity_id": "g1", "title": "Equipo A", "org_name": "Cliente Ficticio", "net": 4_000_000},
+          {"opportunity_id": "g2", "title": "Equipo B", "org_name": None, "net": 1_000_000}]
+FACTS = {"won": [], "purchases": [], "invoices": [], "fichas": []}
+
+
+def _compose(orders, moves, **over):
+    kw = {"data": DATA, "moves": moves, "orders": orders, "meta": META, "ganado_mes": GANADO,
+          "facturado": {"g1": 2_500_000, "g2": 9_999_999}, "sii_read_at": datetime(2026, 12, 6, 23, 38, tzinfo=timezone.utc),
+          "facts": FACTS, **over}
+    return compose_hoy(TODAY, **kw)
+
+
+MOVES = [
+    _mv("2026-11-30", 910_000, invoice_id="i1", invoice_version=3),
+    _mv("2026-12-20", 2_400_000, invoice_id="i2", invoice_version=1),
+    _mv("2026-12-10", 400_000, "sale", "pedido_proveedor", case_id="c1"),
+    _mv("2027-01-15", 1_000_000, estimated=True),
+]
+
+
+def test_sebastian_groups_the_same_order_and_the_headline_is_the_sum_of_the_items() -> None:
+    orders = [_order("o1", "Proveedor Ficticio", date(2026, 12, 2), 3_100_000, case="c1"),
+              _order("o2", "Proveedor Ficticio", date(2026, 12, 2), 900_000, case="c2"),
+              _order("o3", "Otro Proveedor Ficticio", date(2026, 12, 8), 640_000, case=None, pdf=False),
+              _order("o4", "Ya pagado", date(2026, 12, 1), 5, paid=date(2026, 12, 2))]
+    seb = _compose(orders, MOVES)["sebastian"]
+    assert [(i["supplier"], len(i["parts"]), i["amount_clp"], i["source"]) for i in seb["transferir"]] == [
+        ("Proveedor Ficticio", 2, 4_000_000, "pedido_pdf"), ("Otro Proveedor Ficticio", 1, 640_000, "anotado_a_mano")]
+    assert seb["transferir"][0]["overdue_days"] == 5 and seb["transferir"][1]["sin_venta"]
+    assert seb["transferir_total"] == sum(i["amount_clp"] for i in seb["transferir"]) == 4_640_000
+    assert all(sum(p["amount_clp"] for p in i["parts"]) == i["amount_clp"] for i in seb["transferir"])
+    assert seb["capital"]["estimated"] is True
+
+
+def test_one_order_without_its_pdf_makes_the_group_hand_written() -> None:
+    orders = [_order("o1", "P", date(2026, 12, 2), 10), _order("o2", "P", date(2026, 12, 2), 20, pdf=False)]
+    assert _compose(orders, MOVES)["sebastian"]["transferir"][0]["source"] == "anotado_a_mano"
+
+
+def test_tatiana_lists_the_sii_giros_and_what_is_owed_to_her_in_full() -> None:
+    tat = _compose([], MOVES)["tatiana"]
+    assert [g["folio"] for g in tat["giros"]] == [900301, 900302] and not any(g["estimated"] for g in tat["giros"])
+    assert tat["giros"][0]["overdue_days"] == 78
+    assert tat["giros_total"] == sum(g["amount_clp"] for g in tat["giros"]) == 750_000
+    # Open facturas in full, then the advance expected for the won case with advance terms (half of its total, no factura).
+    assert [(d["kind"], d["amount_clp"], d["source"]) for d in tat["le_deben"]] == [
+        ("factura", 910_000, "sii"), ("anticipo", 900_000, "oc"), ("factura", 2_400_000, "sii")]
+    assert tat["le_deben_total"] == sum(d["amount_clp"] for d in tat["le_deben"]) == 4_210_000
+    assert tat["le_deben"][1]["falta_factura"] and tat["le_deben"][0]["invoice_version"] == 3
+    assert tat["por_emitir_count"] == 2
+
+
+def test_with_no_giro_ever_read_the_iva_estimates_stand_in_flagged_estimated() -> None:
+    moves = [_mv("2026-11-20", 50, "sale", "iva", True), _mv("2026-12-20", 70, "sale", "iva", True), _mv("2027-01-20", 90, "sale", "iva", True)]
+    tat = _compose([], moves, data={**DATA, "giros": [], "giro_cutoff": None})["tatiana"]
+    assert [(g["amount_clp"], g["estimated"]) for g in tat["giros"]] == [(50, True), (70, True)]
+    assert tat["next_f29"] == {"date": "2026-12-20", "amount_clp": 70, "estimated": True}
+
+
+def test_cash_line_is_cumulative_with_confirmed_kept_apart_and_overdue_counted_today() -> None:
+    out = series_and_cells(TODAY, MOVES)
+    s = out["series"]
+    assert len(s) == 91 and s[0]["date"] == "2026-12-07"
+    assert s[0]["balance"] == 910_000  # the overdue factura counts on today
+    assert s[3]["balance"] == 510_000 and s[13]["balance"] == 2_910_000  # 10 Dec out, 20 Dec in
+    assert s[-1]["balance"] == s[-1]["confirmed"] + 1_000_000  # the estimated movement is 1 Jan+... inside 90 days
+    cell30, cell60, _ = out["cells"]
+    assert (cell30["entra"], cell30["sale"], cell30["saldo"]) == (3_310_000, 400_000, 2_910_000)
+    assert cell60["until"] == "2027-02-05" and cell60["saldo"] == cell60["entra"] - cell60["sale"]
+    assert out["low"] == {"amount_clp": 510_000, "on": "2026-12-10", "day": 3}
+    assert [e["amount_clp"] for e in out["events"]][:2] == [910_000, -400_000]
+
+
+def test_goal_is_facturado_plus_sin_facturar_and_the_rows_add_up() -> None:
+    g = goal(META, GANADO, {"g1": 2_500_000, "g2": 9_999_999})
+    assert g["ganado_net"] == sum(s["net"] for s in g["sales"]) == 5_000_000
+    assert g["facturado_net"] + g["sin_facturar_net"] == g["ganado_net"]
+    assert [s["facturado_net"] for s in g["sales"]] == [2_500_000, 1_000_000]  # never more than the sale's net
+    assert (g["pct"], g["en_negociacion_net"]) == (83, 9_000_000)
+
+
+def test_sources_say_what_is_connected_and_the_contador_carries_the_read_time() -> None:
+    out = _compose([], MOVES)
+    assert [(s["key"], s["connected"]) for s in out["sources"]] == [("sii", True), ("banco", False), ("dhl", False)]
+    assert out["contador"]["checked_at"] == out["sources"][0]["read_at"] and out["contador"]["controls"] == 9
+    assert _compose([], MOVES, sii_read_at=None)["sources"][0]["connected"] is False
+    assert out["pending_count"] == 0 + 2 + 3
+
+
+@pytest.fixture(scope="module")
+def db():
+    yield from build_disposable_database()
+
+
+@needs_db
+def test_the_loaders_run_against_postgres_and_the_headlines_match_the_items(db) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.hoy import read_hoy
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    owner = psycopg.connect(db, autocommit=True)
+    cur = owner.cursor()
+    cur.execute("set role origenlab_owner")
+    cur.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                "(gen_random_uuid(), 'hoy-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') returning id")
+    [(operator_id,)] = cur.fetchall()
+    cur.execute("insert into crm.opportunity (title, stage, payment_terms, owner_operator_id) values "
+                "('Caso hoy ficticio', 'lead', 'anticipo_50_factura_30', %s) returning id", (operator_id,))
+    [(case_id,)] = cur.fetchall()
+    cur.execute("insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, "
+                "total_amount, opportunity_id, case_link) values (33, 987101, '2026-12-01', '76000000-1', "
+                "'CLIENTE FICTICIO SPA', 2000000, 380000, 2380000, %s, 'operator')", (case_id,))
+    cur.execute("insert into crm.supplier_order (supplier_name, ordered_on, amount_original, currency, amount_clp) values "
+                "('Proveedor Ficticio HOY', '2026-12-02', 400000, 'CLP', 400000), "
+                "('Proveedor Ficticio HOY', '2026-12-02', 100000, 'CLP', 100000)")
+    cur.execute("insert into platform.command_receipt (operator_id, idempotency_key, command_name, request_digest, status, "
+                "response_status, completed_at) values (%s, 'hoy-test-key', 'import_sii_giros', repeat('a', 64), 'completed', 200, now())",
+                (operator_id,))
+    out = read_hoy(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY))
+    mine = [i for i in out["sebastian"]["transferir"] if i["supplier"] == "Proveedor Ficticio HOY"]
+    assert len(mine) == 1 and mine[0]["amount_clp"] == 500_000 and len(mine[0]["parts"]) == 2 and mine[0]["sin_venta"]
+    seb, tat = out["sebastian"], out["tatiana"]
+    assert seb["transferir_total"] == sum(i["amount_clp"] for i in seb["transferir"])
+    assert tat["le_deben_total"] == sum(d["amount_clp"] for d in tat["le_deben"])
+    # The advance factura is owed in full (regression: it showed half).
+    assert [d["amount_clp"] for d in tat["le_deben"] if d["label"].startswith("CLIENTE FICTICIO")] == [2_380_000]
+    assert len(out["money"]["series"]) == 91 and out["contador"]["controls"] == 9
+    meta = out["money"]["meta"]
+    assert meta["ganado_net"] == meta["facturado_net"] + meta["sin_facturar_net"]
+    assert any(f["rule"] == "pedidos_sin_venta" for f in out["contador"]["findings"])
+    # An empty giros snapshot (a completed `import_sii_giros`, no giro row) means «Al día», not «no snapshot».
+    assert tat["giros"] == [] and tat["giros_total"] == 0
+    assert out["sources"][0]["connected"] is True and out["contador"]["checked_at"] == out["sources"][0]["read_at"]
+
+
+@needs_db
+def test_a_partly_invoiced_case_keeps_its_remainder_everywhere_and_a_fully_invoiced_one_has_none(db) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.calendario import all_movements, _load
+    from origenlab_api.v2.finance.hoy import read_hoy
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.venta import read_venta
+
+    owner = psycopg.connect(db, autocommit=True)
+    cur = owner.cursor()
+    cur.execute("set session_replication_role = replica")  # the stage walk is not under test
+    cur.execute("set role origenlab_owner")
+    cur.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                "(gen_random_uuid(), 'resto-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') returning id")
+    [(operator_id,)] = cur.fetchall()
+    cur.execute("insert into crm.organization (kind, name, confirmation) values ('customer', 'Instituto Resto Ficticio', 'confirmed') returning id")
+    [(org_id,)] = cur.fetchall()
+
+    def won(tag: str, net: int, terms: str | None) -> str:
+        cur.execute("insert into crm.opportunity (title, stage, payment_terms, owner_operator_id, organization_id) values (%s, 'quoting', %s, %s, %s) returning id",
+                    (f"Caso resto {tag}", terms, operator_id, org_id))
+        [(case_id,)] = cur.fetchall()
+        cur.execute("insert into crm.quote (opportunity_id, quote_number, number_origin) values (%s, %s, 'printed_historical') returning id",
+                    (case_id, f"0991{tag}-26"))
+        [(quote_id,)] = cur.fetchall()
+        cur.execute("insert into evidence.source_record (kind, dedupe_key, payload, review_status) values "
+                    "('gmail_message', %s, '{}'::jsonb, 'pending') returning id", (f"gmail_message:resto-{tag}",))
+        [(mail_id,)] = cur.fetchall()
+        cur.execute("insert into crm.quote_revision (quote_id, revision_no, status, origin, pdf_sha256, sent_at, origin_source_record_id, "
+                    "quote_currency, tax_rate, tax_base) values (%s, 1, 'sent', 'historical_import', %s, now(), %s, 'CLP', 0.19, %s)",
+                    (quote_id, "b" * 64, mail_id, net))
+        cur.execute("update crm.opportunity set stage = 'won', closed_at = '2026-12-01 15:00+00', won_quote_id = %s, won_revision_no = 1 "
+                    "where id = %s", (quote_id, case_id))
+        return str(case_id)
+
+    def doc(case_id: str, doc_type: int, folio: int, net: int) -> None:
+        cur.execute("insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, total_amount, "
+                    "opportunity_id, case_link) values (%s, %s, '2026-12-02', '76000000-1', 'CLIENTE RESTO SPA', %s, %s, %s, %s, 'operator')",
+                    (doc_type, folio, net, round(net * 0.19), round(net * 1.19), case_id))
+
+    a = won("a", 1_000_000, "anticipo_50_factura_30")   # total 1.190.000: only the 50 % advance is invoiced
+    doc(a, 33, 987301, 500_000)
+    b = won("b", 200_000, None)                           # invoiced in full
+    doc(b, 33, 987302, 200_000)
+    c = won("c", 200_000, None)                           # invoiced, then annulled by a nota de crédito
+    doc(c, 33, 987303, 200_000)
+    doc(c, 61, 987304, 200_000)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY)
+    _, data = _load(repo)
+    rest = {w["case_id"]: (w["amount"], w["invoiced"]) for w in data["won"]}
+    assert rest == {a: (595_000, 595_000), c: (238_000, 0)}  # b is not listed; the credit note gives c back
+    moves, _ = all_movements(TODAY, data, 400)
+    mine = [(m["kind"], m["amount_clp"], m["estimated"]) for m in moves if m["case_id"] == a]
+    assert sorted(mine) == [("factura", 595_000, False), ("saldo", 595_000, True)]  # the factura in full + the remainder once
+    assert [(m["kind"], m["amount_clp"], m["estimated"]) for m in moves if m["case_id"] == b] == [("factura", 238_000, False)]  # no remainder
+    # Calendario and Pronóstico read the same movements.
+    assert ("saldo", 595_000) in [(m["kind"], m["amount_clp"]) for m in repo.calendario()["movements"] if m["case_id"] == a]
+    assert repo.pronostico()["months"]
+    # The ficha agrees: the sale's cobro timeline carries the remainder too.
+    assert [s["amount"] for s in read_venta(repo, a)["timeline"] if s["kind"] == "cobro_esperado"] == [595_000, 595_000]
+    out = read_hoy(repo)
+    # Hoy: «ganado sin facturar» is won minus invoiced (net), not zero, and the per-sale rows add up.
+    meta = out["money"]["meta"]
+    assert meta["ganado_sin_facturar_total_net"] == 500_000 + 200_000
+    row = next(s for s in meta["sales"] if s["case_id"] == a)
+    assert (row["net"], row["facturado_net"]) == (1_000_000, 500_000)
+    assert meta["ganado_net"] == meta["facturado_net"] + meta["sin_facturar_net"]
+    # No «anticipo expected with no factura» for a case whose advance already has its factura.
+    assert not [d for d in out["tatiana"]["le_deben"] if d["case_id"] == a and d["falta_factura"]]
+    assert [d["amount_clp"] for d in out["tatiana"]["le_deben"] if d["case_id"] == a] == [595_000]

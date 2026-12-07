@@ -37,7 +37,7 @@ from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.ocs import read_ocs
-from origenlab_api.v2.finance.quien import read_quien_hace_que
+from origenlab_api.v2.finance.hoy import read_hoy
 from origenlab_api.v2.finance.venta import read_ventas
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.invoices.reads import InvoiceReadRepository
@@ -86,7 +86,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/iva$",
         r"^\/v2\/workspace\/finance\/importaciones$",
         r"^\/v2\/workspace\/finance\/ocs$",
-        r"^\/v2\/workspace\/finance\/quien-hace-que$",
+        r"^\/v2\/workspace\/finance\/hoy$",
         r"^\/v2\/workspace\/finance\/ventas$",
         r"^\/v2\/workspace\/finance\/reparto$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
@@ -326,8 +326,8 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
         lambda c, d: read_ocs(FinanceReadRepository(c, d)),
     ),
     (
-        "GET /v2/workspace/finance/quien-hace-que",
-        lambda c, d: read_quien_hace_que(FinanceReadRepository(c, d)),
+        "GET /v2/workspace/finance/hoy",
+        lambda c, d: read_hoy(FinanceReadRepository(c, d)),
     ),
     (
         "GET /v2/workspace/finance/ventas",

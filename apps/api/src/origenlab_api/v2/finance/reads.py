@@ -269,17 +269,22 @@ with
      where month = mb.month_start
      limit 1
   ),
-  -- all won cases (no month filter — intentional: shows the full uninvoiced backlog) with no factura
+  -- all won cases (no month filter — intentional: shows the full uninvoiced backlog): what is still to invoice,
+  -- net = the won revision's net minus what the case's documents already invoice (notas de crédito subtract), so a
+  -- case with only its advance invoiced still counts its remainder; a case invoiced in full counts nothing.
   ganado_sin_facturar as (
-    select coalesce(sum(
-      case when qr.quote_currency = 'CLP' then coalesce(qr.tax_base, 0) else 0 end
-    ), 0) as net_total,
-    count(*) as count
-    from crm.opportunity o
-    join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
-    cross join month_bounds mb
-    where o.stage = 'won'
-      and not exists (select 1 from crm.invoice inv where inv.opportunity_id = o.id and inv.doc_type in (33, 34))
+    select coalesce(sum(r.rest), 0) as net_total, count(*) as count
+    from (
+      select greatest(
+        case when qr.quote_currency = 'CLP' then coalesce(qr.tax_base, 0) else 0 end
+        - coalesce((select sum(case inv.doc_type when 61 then -inv.net_amount else inv.net_amount end)
+                      from crm.invoice inv
+                     where inv.opportunity_id = o.id and inv.doc_type in (33, 34, 56, 61)), 0), 0) as rest
+      from crm.opportunity o
+      join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
+      where o.stage = 'won'
+    ) r
+    where r.rest > 10
   ),
   -- negotiating cases (quoting+negotiating stage): latest CLP revision
   en_negociacion as (
