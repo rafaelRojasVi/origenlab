@@ -134,7 +134,7 @@ function DayCell({ day, selected, onSelect }: { day: GridDay; selected: boolean;
       onClick={onSelect}
       aria-label={label}
       aria-pressed={selected}
-      className={`flex h-full min-h-[104px] w-full flex-col gap-1 rounded-md border p-1.5 text-left transition-colors hover:bg-sunken focus-visible:outline-2 focus-visible:outline-accent ${selected ? "border-accent bg-sunken" : "border-transparent"}`}
+      className={`flex h-full min-h-[84px] w-full flex-col gap-1 rounded-md border p-1.5 text-left transition-colors hover:bg-sunken focus-visible:outline-2 focus-visible:outline-accent ${selected ? "border-accent bg-sunken" : "border-transparent"}`}
     >
       <span className={`inline-flex h-5 min-w-5 items-center justify-center self-start rounded-full px-1 text-xs font-semibold tabular-nums ${day.today ? "bg-accent text-on-solid" : "text-ink-muted"}`}>
         {Number(day.date.slice(8))}
@@ -152,7 +152,7 @@ function MonthGrid({ weeks, selected, onSelect }: { weeks: GridDay[][]; selected
   return (
     <table className="w-full table-fixed border-separate border-spacing-1 rounded-xl border border-line bg-raised p-1">
       <thead>
-        <tr>{WEEKDAYS.map((d) => <th key={d} scope="col" className="pb-1 text-xs font-medium capitalize text-ink-muted">{d}</th>)}</tr>
+        <tr>{WEEKDAYS.map((d) => <th key={d} scope="col" className="pb-1 pl-2 text-left text-xs font-medium capitalize text-ink-muted">{d}</th>)}</tr>
       </thead>
       <tbody>
         {weeks.map((w) => (
@@ -160,7 +160,7 @@ function MonthGrid({ weeks, selected, onSelect }: { weeks: GridDay[][]; selected
             {w.map((d) => (
               <td key={d.date} className={`align-top ${d.inMonth ? "" : "opacity-40"}`}>
                 {d.inMonth ? <DayCell day={d} selected={selected === d.date} onSelect={() => onSelect(d.date)} /> : (
-                  <span className="block min-h-[104px] p-1.5 text-xs text-ink-faint" aria-hidden="true">{Number(d.date.slice(8))}</span>
+                  <span className="block min-h-[84px] p-1.5 text-xs text-ink-faint" aria-hidden="true">{Number(d.date.slice(8))}</span>
                 )}
               </td>
             ))}
@@ -218,7 +218,7 @@ type View = "mes" | "lista";
 function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; forecast: PronosticoData | null; navigate: Navigate }) {
   const [ym, setYm] = useState(data.today.slice(0, 7));
   const [view, setView] = useState<View>("mes");
-  const [picked, setPicked] = useState<string | null>(data.today);
+  const [picked, setPicked] = useState<string | null>(null);
   const { overdue, overdueNet, weeks } = groupByWeek(data.movements);
   const day = picked?.startsWith(ym) ? picked : null;
   const dayItems = day ? data.movements.filter((m) => m.date === day) : [];
@@ -229,10 +229,10 @@ function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; fo
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-1.5">
           <button type="button" className={nav} aria-label="Mes anterior" onClick={() => go(-1)}>‹</button>
-          <h2 className="min-w-36 text-center text-[15px] font-semibold capitalize" aria-live="polite">{monthLabel(ym)}</h2>
+          <h2 className="block min-w-40 text-center text-[15px] font-semibold first-letter:uppercase" aria-live="polite">{monthLabel(ym)}</h2>
           <button type="button" className={nav} aria-label="Mes siguiente" onClick={() => go(1)}>›</button>
           {ym !== data.today.slice(0, 7) ? (
-            <button type="button" className="ml-1 text-xs font-semibold text-accent underline-offset-2 hover:underline" onClick={() => { setYm(data.today.slice(0, 7)); setPicked(data.today); }}>Hoy</button>
+            <button type="button" className="ml-1 text-xs font-semibold text-accent underline-offset-2 hover:underline" onClick={() => { setYm(data.today.slice(0, 7)); setPicked(null); }}>Hoy</button>
           ) : null}
         </div>
         <div className="hidden sm:block">
