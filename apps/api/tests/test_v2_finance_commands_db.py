@@ -651,6 +651,10 @@ def test_the_sii_giros_are_upserted_closed_when_unlisted_and_an_older_read_is_re
         validated_finance(IMPORT_SII_GIROS, ImportSiiGirosBody(
             read_on=date(2026, 11, 15), giros=[_giro(900103), _giro(900103)], note="x"))
     assert repeated.value.code == "giro_folio_repeated"
+    with pytest.raises(CommandRefused) as bad_period:
+        validated_finance(IMPORT_SII_GIROS, ImportSiiGirosBody(
+            read_on=date(2026, 11, 15), giros=[_giro(900104, period="0000-01")], note="x"))
+    assert bad_period.value.code == "giro_period_invalid"
 
 
 @needs_db

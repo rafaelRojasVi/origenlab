@@ -277,9 +277,12 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         folios = [g.folio for g in body.giros]
         if len(set(folios)) != len(folios):
             raise CommandRefused(422, "giro_folio_repeated", "a folio may appear once in the list")
-        fields.update({"read_on": body.read_on, "giros": [
-            {"folio": g.folio, "period": date.fromisoformat(g.period + "-01"), "form": g.form,
-             "issued_on": g.issued_on, "due_on": g.due_on, "balance": g.balance} for g in body.giros]})
+        try:
+            giros = [{"folio": g.folio, "period": date.fromisoformat(g.period + "-01"), "form": g.form,
+                      "issued_on": g.issued_on, "due_on": g.due_on, "balance": g.balance} for g in body.giros]
+        except ValueError as exc:  # e.g. year 0000 passes the pattern but is no date
+            raise CommandRefused(422, "giro_period_invalid", "period must be a real month, YYYY-MM") from exc
+        fields.update({"read_on": body.read_on, "giros": giros})
 
     elif isinstance(body, RecordTaxPeriodBody):
         if body.source not in (None, "estimado", "f29"):
