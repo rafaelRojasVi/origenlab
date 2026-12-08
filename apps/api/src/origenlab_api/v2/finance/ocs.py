@@ -63,22 +63,30 @@ def _short(iso: str) -> str:
 
 
 def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], orders: list[dict[str, Any]],
-             invoices: list[dict[str, Any]], sale_total: int | None, cobrado: int) -> dict[str, Any]:
+             invoices: list[dict[str, Any]], sale_total: int | None, cobrado: int,
+             purchases: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The seven step states of one won sale, from plain inputs (no database, no clock). Each state is `hecho`,
     `parcial`, `siguiente` or `pendiente`; `falta` is the one next thing, `terminada` says the sale is fully collected.
 
     1 OC recibida: hecho with a live client OC document, else pendiente.
-    2 Pedido al proveedor: hecho with at least one `crm.supplier_order` row; parcial with only a supplier-order PDF; else pendiente.
-    3 Pagado por Sebastián: hecho when every order has `paid_on`, parcial when some do, else pendiente (no orders: pendiente).
-    4 Llegó: the same with `received_on`.
+    2 Pedido al proveedor: hecho with at least one `crm.supplier_order` row, or with `purchases` (the ficha's cost lines that come
+      from SII purchase documents, linked to the case or allocated to it: «compra en el SII», dated by the earliest document);
+      parcial with only a supplier-order PDF; else pendiente.
+    3 Pagado por Sebastián: hecho when every order has `paid_on`, parcial when some do, else pendiente. With no order rows
+      there are no dates to read: pendiente, «sin dato».
+    4 Llegó: the same with `received_on`. With no order rows and the sale fully invoiced it is hecho, «entregado: ya se facturó
+      completo» (inferred, said so in the note); with no order rows and not fully invoiced it is «sin dato».
     5 Facturado: hecho when the facturas add up to the sale total (within `INVOICE_TOLERANCE`; with no known total, any factura),
       parcial when they add up to less (an advance), else pendiente.
     6 Cobrado: hecho when what was collected reaches the sale total (the invoiced total when the sale has none), parcial
       when something was collected, else pendiente.
     7 Repartido: nothing records a reparto per sale (`reparto.py` is cash-basis by month), so it is always pendiente, «sin dato».
 
-    The first step 1-6 that is not hecho is the one to work on: it becomes `siguiente` when pendiente, stays `parcial`
-    otherwise, and `falta` names it. Step 7 is never `siguiente`. A sale is terminada when step 6 is hecho."""
+    A step flagged `sin_dato` is never `siguiente` nor the `falta`, and never keeps a sale out of terminada. The first other
+    step 1-6 that is not hecho is the one to work on: it becomes `siguiente` when pendiente, stays `parcial` otherwise, and
+    `falta` names it (so a later hecho or parcial step makes the earlier «sin dato» ones irrelevant). Step 7 is never
+    `siguiente`. A sale is terminada when step 6 is hecho."""
+    purchases = purchases or []
     paid = [o for o in orders if o.get("paid_on")]
     got = [o for o in orders if o.get("received_on")]
     invoiced = sum(int(i["total_amount"]) for i in invoices)
@@ -87,7 +95,10 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
     last = lambda xs, k: max((x[k] for x in xs), default=None)  # noqa: E731
 
     def step(i: int, state: str, note: str = "", on: Any = None) -> dict[str, Any]:
-        return {"key": STEPS[i][0], "label": STEPS[i][1], "state": state, "note": note, "date": _day(on)}
+        return {"key": STEPS[i][0], "label": STEPS[i][1], "state": state, "note": note, "date": _day(on), "sin_dato": note == "sin dato"}
+
+    full = bool(invoices) and invoiced >= (sale_total or 0) - INVOICE_TOLERANCE
+    bought = first([p for p in purchases if p.get("issued_on")], "issued_on")
 
     unpaid = [o for o in orders if not o.get("paid_on")]
     waiting = [o for o in orders if not o.get("received_on")]
@@ -95,15 +106,17 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
     steps = [
         step(0, "hecho", "", first(oc_docs, "attached_at")) if oc_docs else step(0, "pendiente", "sin OC guardada"),
         (step(1, "hecho", (f"{len(orders)} pedidos" if len(orders) > 1 else f"Pedido a {orders[0]['supplier_name']}"), first(orders, "ordered_on"))
-         if orders else step(1, "parcial", "PDF guardado, falta registrar el pedido") if so_docs else step(1, "pendiente", "sin pedido registrado")),
+         if orders else step(1, "hecho", "compra en el SII", bought) if purchases
+         else step(1, "parcial", "PDF guardado, falta registrar el pedido") if so_docs else step(1, "pendiente", "sin pedido registrado")),
         (step(2, "hecho", "", last(paid, "paid_on")) if orders and not unpaid
          else step(2, "parcial", f"{len(paid)} de {len(orders)} pagados" + (f" · falta {_amount(unpaid[0])}" if len(unpaid) == 1 else ""), last(paid, "paid_on")) if paid
-         else step(2, "pendiente", f"falta {_amount(unpaid[0])}" if len(unpaid) == 1 else "")),
+         else step(2, "pendiente", (f"falta {_amount(unpaid[0])}" if len(unpaid) == 1 else "") if orders else "sin dato")),
         (step(3, "hecho", "", last(got, "received_on")) if orders and not waiting
          else step(3, "parcial", f"{len(got)} de {len(orders)} llegaron", last(got, "received_on")) if got
-         else step(3, "pendiente", f"se espera ~{_short(_day(eta))}" if eta else "")),
+         else step(3, "hecho", "entregado: ya se facturó completo") if not orders and full
+         else step(3, "pendiente", (f"se espera ~{_short(_day(eta))}" if eta else "") if orders else "sin dato")),
         (step(4, "hecho", f"{len(invoices)} factura{'s' if len(invoices) > 1 else ''}", first(invoices, "issued_on"))
-         if invoices and invoiced >= (sale_total or 0) - INVOICE_TOLERANCE
+         if full
          else step(4, "parcial", f"${_es(invoiced)} de ${_es(sale_total)}", first(invoices, "issued_on")) if invoices
          else step(4, "pendiente")),
         (step(5, "hecho", f"${_es(cobrado)}", last([i for i in invoices if i.get("paid_on")], "paid_on"))
@@ -112,7 +125,7 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
          else step(5, "pendiente")),
         step(6, "pendiente", "sin dato"),
     ]
-    todo = next((i for i in range(6) if steps[i]["state"] != "hecho"), None)
+    todo = next((i for i in range(6) if steps[i]["state"] != "hecho" and not steps[i]["sin_dato"]), None)
     falta = None
     if todo is not None:
         if steps[todo]["state"] == "pendiente":
@@ -150,6 +163,7 @@ def read_ocs(repo: Any) -> dict[str, Any]:
         f = by_ficha.get(cid)
         total = f["sale"]["total"] if f and f["sale"] else None
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
-        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, []))))
+        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, [])),
+                         [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")]))
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None})
     return {"items": items}

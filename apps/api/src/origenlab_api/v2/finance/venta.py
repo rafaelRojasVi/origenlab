@@ -112,6 +112,7 @@ def _doc_line(d: dict[str, Any], has_order: bool) -> dict[str, Any]:
     return {"supplier": d["supplier_name"], "currency": "CLP", "total": neto + iva, "neto": neto, "iva": iva,
             "paid_on": None, "received_on": None, "share": float(share),
             "kind": {"importacion": "din", "flete": "flete"}.get(d.get("classification") or "", "compra"),
+            "issued_on": d["issued_on"].isoformat() if d.get("issued_on") else None,
             "source": f"{d['supplier_name']} {label} folio {d['folio']}{pct}{note}" if d.get("folio") else f"{d['supplier_name']} {label}{pct}{note}"}
 
 
@@ -246,14 +247,14 @@ select opportunity_id::text as case_id, supplier_name, currency, amount_original
   from crm.supplier_order where opportunity_id::text = any(%(ids)s) order by ordered_on
 """
 _DOCS_SQL = """
-select d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable
+select d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable, d.issued_on
   from crm.purchase_document d
  where d.opportunity_id::text = any(%(ids)s)
    and not exists (select 1 from crm.purchase_allocation a where a.purchase_document_id = d.id and a.removed_at is null)
 """
 _ALLOCATIONS_SQL = """
 select a.opportunity_id::text as case_id, a.share, d.doc_type, d.supplier_name, d.folio, d.classification,
-       d.net_amount, d.vat_recoverable
+       d.net_amount, d.vat_recoverable, d.issued_on
   from crm.purchase_allocation a join crm.purchase_document d on d.id = a.purchase_document_id
  where a.removed_at is null and a.opportunity_id::text = any(%(ids)s)
  order by d.issued_on, d.folio

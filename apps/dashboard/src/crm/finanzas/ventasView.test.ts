@@ -46,3 +46,11 @@ describe("ventasView", () => {
     expect(profitIsFinal(ficha([], "estimado"), sale({ terminada: true }))).toBe(false);
   });
 });
+
+import { stateWord } from "./ventasView";
+describe("steps without data", () => {
+  it("says «Sin dato» instead of «Pendiente»", () => {
+    expect(stateWord({ ...step("pagado", "pendiente", "sin dato"), sin_dato: true })).toBe("Sin dato");
+    expect(stateWord(step("pagado", "pendiente"))).toBe("Pendiente");
+  });
+});

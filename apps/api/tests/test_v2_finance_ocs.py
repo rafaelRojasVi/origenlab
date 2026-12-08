@@ -106,3 +106,37 @@ def test_unpaid_orders_of_two_suppliers_each_keep_their_own_supplier() -> None:
     orders = [_order(), _order(supplier_name="Otro Proveedor Ficticio", amount_original=200000)]
     p = pipeline(OC, [], orders, [], 119000, 0)
     assert p["falta"]["text"] == "Transferir $100.000 a Proveedor Ficticio + $200.000 a Otro Proveedor Ficticio"
+
+
+# -- sales whose cost is SII purchase documents, with no supplier-order row (invented values) -------------------
+
+BOUGHT = [{"kind": "compra", "issued_on": "2026-09-10"}, {"kind": "flete", "issued_on": "2026-09-05"}]
+
+
+def test_an_allocation_only_sale_that_is_fully_collected_is_terminada_without_falta() -> None:
+    p = pipeline(OC, [], [], [_inv(paid=119000, paid_on=date(2026, 10, 20))], 119000, 119000, BOUGHT)
+    assert p["steps"][1]["state"] == "hecho" and (p["steps"][1]["note"], p["steps"][1]["date"]) == ("compra en el SII", "2026-09-05")
+    assert (p["steps"][2]["state"], p["steps"][2]["note"], p["steps"][2]["sin_dato"]) == ("pendiente", "sin dato", True)
+    assert (p["steps"][3]["state"], p["steps"][3]["note"]) == ("hecho", "entregado: ya se facturó completo")
+    assert p["terminada"] is True and p["falta"] is None
+
+
+def test_an_allocation_only_sale_invoiced_and_unpaid_says_to_collect_and_skips_sin_dato() -> None:
+    p = pipeline(OC, [], [], [_inv(folio=31)], 119000, 0, BOUGHT)
+    assert p["falta"] == {"step": "cobrado", "text": "Cobrar $119.000 de la factura 31", "action": "go_hoy"}
+    assert p["steps"][2]["state"] == "pendiente" and p["steps"][2]["sin_dato"] is True  # never `siguiente`
+    assert [s["state"] for s in p["steps"]].count("siguiente") == 1 and p["steps"][5]["state"] == "siguiente"
+
+
+def test_not_fully_invoiced_without_orders_leaves_arrival_sin_dato_and_the_next_step_is_the_invoice() -> None:
+    p = pipeline(OC, [], [], [_inv(total=59500, paid=59500, paid_on=date(2026, 10, 1))], 119000, 59500, BOUGHT)
+    assert (p["steps"][3]["state"], p["steps"][3]["note"]) == ("pendiente", "sin dato")
+    assert p["falta"]["step"] == "facturado"
+
+
+def test_a_sale_with_an_order_row_keeps_the_strict_rules_even_with_purchase_documents() -> None:
+    p = pipeline(OC, [], [_order()], [_inv()], 119000, 0, BOUGHT)
+    assert p["steps"][1]["note"] == "Pedido a Proveedor Ficticio"
+    assert (p["steps"][2]["state"], p["steps"][2]["sin_dato"]) == ("siguiente", False)
+    assert (p["steps"][3]["state"], p["steps"][3]["note"]) == ("pendiente", "")  # not inferred: an order row says it has not arrived
+    assert p["falta"]["step"] == "pagado" and p["falta"]["action"] == "go_hoy"

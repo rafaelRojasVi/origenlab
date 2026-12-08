@@ -606,7 +606,9 @@ export async function recordTaxPeriod(args: RecordTaxPeriodArgs, idempotencyKey 
 /** `GET /v2/workspace/finance/ocs`: each won case with its live client OC and supplier-order documents. */
 export interface OcDocument { document_id: string; kind: "purchase_order" | "supplier_order"; document_number: string | null; original_filename: string; attached_at: string }
 export type StepState = "hecho" | "parcial" | "siguiente" | "pendiente";
-export interface VentaStep { key: string; label: string; state: StepState; note: string; date: string | null }
+export interface VentaStep { key: string; label: string; state: StepState; note: string; date: string | null;
+  /** The data to read this step from is missing: it is never the next step nor the «Falta». Absent from an older API. */
+  sin_dato?: boolean }
 export interface VentaFalta { step: string; text: string; action: "attach_oc" | "attach_supplier_order" | "go_hoy" | null }
 /** One won sale: its documents, the 7-step pipeline (`finance/ocs.py: pipeline`), the amount and what is left to do. */
 export interface OcCase {

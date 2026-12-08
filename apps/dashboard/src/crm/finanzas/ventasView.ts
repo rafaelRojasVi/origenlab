@@ -10,6 +10,9 @@ export const STATE_VIEW: Record<StepState, { glyph: string; word: string }> = {
   pendiente: { glyph: "○", word: "Pendiente" },
 };
 
+/** The word of a step: «Sin dato» when there is nothing to read it from, else the state's word. */
+export const stateWord = (s: VentaStep): string => (s.sin_dato ? "Sin dato" : STATE_VIEW[s.state].word);
+
 /** The short names that fit under a dot at desktop width. */
 export const SHORT_LABEL: Record<string, string> = {
   oc: "OC", pedido: "Pedido", pagado: "Pagado", llego: "Llegó", facturado: "Facturado", cobrado: "Cobrado", repartido: "Repartido",
