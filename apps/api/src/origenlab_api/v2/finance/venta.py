@@ -187,8 +187,8 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     sale_net = inp["sale_net"]
     out["won_amount"] = {"quoted_net": inp.get("quoted_net"), "oc_net": inp.get("won_net_override"),
                          "case_version": case.get("case_version")}
-    cost = _cost(inp, warnings) if sale_net is not None else {"kind": "sin_costo", "neto": None, "iva": None,
-                                                              "total": None, "lines": []}
+    # The cost needs no sale: a historical-import quote (no currency, no net) with live allocations still has its real lines.
+    cost = _cost(inp, warnings)
     if sale_net is None:
         warnings.append(f"cotización en {inp['quote_currency']}: no se calcula")
         sale = None

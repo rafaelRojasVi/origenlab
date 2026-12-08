@@ -140,3 +140,11 @@ def test_a_sale_with_an_order_row_keeps_the_strict_rules_even_with_purchase_docu
     assert (p["steps"][2]["state"], p["steps"][2]["sin_dato"]) == ("siguiente", False)
     assert (p["steps"][3]["state"], p["steps"][3]["note"]) == ("pendiente", "")  # not inferred: an order row says it has not arrived
     assert p["falta"]["step"] == "pagado" and p["falta"]["action"] == "go_hoy"
+
+
+def test_with_no_known_sale_total_a_sale_is_terminada_only_when_every_factura_is_collected_and_one_exists() -> None:
+    paid = _inv(paid=119000, paid_on=date(2026, 12, 20))
+    assert pipeline(OC, [], [], [], None, 0)["terminada"] is False  # no factura at all
+    unpaid = {**_inv(paid=0), "total_amount": 119000}
+    assert pipeline(OC, [], [], [paid, unpaid], None, 119000)["terminada"] is False  # one factura is still owed
+    assert pipeline(OC, [], [], [paid], None, 119000)["terminada"] is True

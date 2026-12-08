@@ -705,6 +705,7 @@ def test_one_won_amount_goal_calendario_ficha_hoy_and_margin_agree_after_an_over
     from origenlab_api.v2.case_commands import SET_WON_AMOUNT, SetWonAmountBody, validated_case
     from origenlab_api.v2.finance.calendario import _load
     from origenlab_api.v2.finance.hoy import read_hoy
+    from origenlab_api.v2.finance.ocs import read_ocs
     from origenlab_api.v2.finance.reads import FinanceReadRepository
     from origenlab_api.v2.finance.venta import read_venta
 
@@ -752,7 +753,8 @@ def test_one_won_amount_goal_calendario_ficha_hoy_and_margin_agree_after_an_over
         ficha = read_venta(repo, case)
         hoy = read_hoy(repo)
         hoy_row = [s["net"] for s in hoy["money"]["meta"]["sales"] if s["case_id"] == case]
-        return {"calendario": rest, "meta": goal_row, "sale": ficha["sale"], "cost": ficha["cost"],
+        ocs = next(i for i in read_ocs(repo)["items"] if i["opportunity_id"] == case)
+        return {"ocs": (ocs["total_con_iva"], ocs["won_amount"]["oc_net"]), "calendario": rest, "meta": goal_row, "sale": ficha["sale"], "cost": ficha["cost"],
                 "warnings": ficha["warnings"], "won_amount": ficha["won_amount"], "hoy": hoy_row,
                 "gsf": resumen["meta"]["ganado_sin_facturar_net"], "margin": resumen["indicadores"]}
 
@@ -769,6 +771,7 @@ def test_one_won_amount_goal_calendario_ficha_hoy_and_margin_agree_after_an_over
     after = everything()
     # Every reader says 3.000.000 net / 3.570.000 with IVA: the quote's 1.000.000 is nowhere.
     assert after["calendario"] == [3_570_000]
+    assert before["ocs"] == (1_190_000, None) and after["ocs"] == (3_570_000, 3_000_000)  # the Ventas list total and its «Cotizado · OC»
     assert after["meta"] == after["hoy"] == [3_000_000]
     assert after["gsf"] == before["gsf"] + 2_000_000
     assert after["sale"] == {"neto": 3_000_000, "iva": 570_000, "total": 3_570_000}
@@ -892,3 +895,86 @@ def test_goods_that_become_a_gasto_get_an_expense_and_customs_and_credit_notes_a
     with pytest.raises(CommandRefused) as missing:
         _reclassify(world, "00000000-0000-4000-8000-000000000000", "gasto")
     assert missing.value.status_code == 404
+
+
+@needs_db
+def test_a_historical_import_sale_is_a_clp_sale_once_it_has_an_amount_and_is_flagged_until_then(world) -> None:
+    """A won quote written outside the app has no currency and no net: the OC's amount makes it a CLP sale with its real costs."""
+    import psycopg
+
+    from origenlab_api.v2.case_command_repository import V2CaseCommandRepository
+    from origenlab_api.v2.case_commands import SET_WON_AMOUNT, SetWonAmountBody, validated_case
+    from origenlab_api.v2.finance.calendario import _load
+    from origenlab_api.v2.finance.hoy import read_hoy
+    from origenlab_api.v2.finance.ocs import read_ocs
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.venta import read_venta
+
+    db = world["db"]
+    day = date(2027, 4, 15)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: day)
+
+    def historical(title):
+        with psycopg.connect(db, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("set session_replication_role = replica")  # the stage walk is not under test
+            cur.execute("set role origenlab_owner")
+            cur.execute("insert into crm.organization (kind, name, confirmation) values ('company', %s, 'confirmed') returning id::text",
+                        (f"Instituto Histórico {uuid.uuid4().hex[:6]}",))
+            org = cur.fetchone()[0]
+            cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values (%s, 'lead', %s, %s) returning id::text",
+                        (title, world["operator_id"], org))
+            case = cur.fetchone()[0]
+            cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, confirmation, "
+                        "confirmed_by_operator_id) values (%s, %s, 'requesting_institution', current_date, 'confirmed', %s)",
+                        (case, org, world["operator_id"]))
+            cur.execute("insert into crm.quote (opportunity_id, quote_number, number_origin) values (%s, %s, 'printed_historical') returning id::text",
+                        (case, f"0{uuid.uuid4().hex[:5]}-27"))
+            quote = cur.fetchone()[0]
+            cur.execute("insert into evidence.source_record (kind, dedupe_key, payload, review_status) values "
+                        "('gmail_message', %s, '{}'::jsonb, 'pending') returning id", (f"gmail_message:hist-{uuid.uuid4().hex}",))
+            mail = cur.fetchone()[0]
+            cur.execute("insert into crm.quote_revision (quote_id, revision_no, status, origin, pdf_sha256, sent_at, origin_source_record_id) "
+                        "values (%s, 1, 'sent', 'historical_import', %s, now(), %s)", (quote, uuid.uuid4().hex * 2, mail))
+            cur.execute("update crm.opportunity set stage = 'won', closed_at = %s, won_quote_id = %s, won_revision_no = 1 where id = %s",
+                        (datetime(2027, 4, 10, 12, 0, tzinfo=SANTIAGO_NOON), quote, case))
+        return case
+
+    with_amount, without = historical("Venta histórica con monto"), historical("Venta histórica sin monto")
+    doc = _doc(world, next(_FOLIOS), "mercaderia", "2027-04-08", 500_000, 95_000)
+    _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=doc, allocations=[{"opportunity_id": with_amount, "share": 1.0}], note="x"))
+
+    def flagged(rule):
+        return next((f for f in read_hoy(repo)["contador"]["findings"] if f["rule"] == rule), None)
+
+    # No amount yet: no total, flagged, and the allocation already tells the pipeline the purchase was made.
+    items = {i["opportunity_id"]: i for i in read_ocs(repo)["items"]}
+    assert items[without]["total_con_iva"] is None and items[without]["sin_monto"] is True
+    assert items[with_amount]["total_con_iva"] is None and items[with_amount]["sin_monto"] is True
+    assert items[with_amount]["steps"][1]["state"] == "hecho" and items[with_amount]["steps"][1]["note"] == "compra en el SII"
+    sin_monto = flagged("ventas_sin_monto")
+    assert sin_monto["count"] >= 2 and "Venta histórica sin monto" in "".join(sin_monto["labels"] + [str(sin_monto)])
+    assert not [g for g in repo.resumen()["ganado_mes"] if g["opportunity_id"] in (with_amount, without)]
+
+    version = _owner(db, "select version from crm.opportunity where id = %s", with_amount)[0][0]
+    body = SetWonAmountBody(opportunity_id=with_amount, opportunity_version=version, won_net=2_000_000, note="neto facturado")
+    V2CaseCommandRepository(psycopg.connect, runtime_dsn(db)).execute(
+        command_name=SET_WON_AMOUNT, operator=_operator(world), fields=validated_case(SET_WON_AMOUNT, body),
+        idempotency_key=f"pytest-hist-{next(_KEYS)}", digest=request_digest(SET_WON_AMOUNT, body))
+
+    ficha = read_venta(repo, with_amount)
+    assert ficha["sale"] == {"neto": 2_000_000, "iva": 380_000, "total": 2_380_000}
+    assert (ficha["cost"]["kind"], ficha["cost"]["neto"]) == ("real", 500_000)  # real costs only: nothing estimated, nothing scaled
+    assert not any("escaló" in w for w in ficha["warnings"])
+    assert ficha["ganancia_real"] == 1_500_000
+    items = {i["opportunity_id"]: i for i in read_ocs(repo)["items"]}
+    assert (items[with_amount]["total_con_iva"], items[with_amount]["sin_monto"]) == (2_380_000, False)
+    assert items[with_amount]["steps"][1]["note"] == "compra en el SII"
+    assert items[without]["sin_monto"] is True  # the other one still has none
+    assert [g["net"] for g in repo.resumen()["ganado_mes"] if g["opportunity_id"] == with_amount] == [2_000_000]
+    _, data = _load(repo)
+    assert [w["amount"] for w in data["won"] if w["case_id"] == with_amount] == [2_380_000]
+    labels = lambda f: " ".join(f["labels"]) if f else ""  # noqa: E731
+    assert "Venta histórica con monto" not in labels(flagged("ventas_sin_monto"))
+    assert "Venta histórica con monto" not in labels(flagged("ventas_sin_costo"))
+    assert "Venta histórica con monto" not in labels(flagged("facturas_sobre_lo_ganado"))

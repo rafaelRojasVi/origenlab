@@ -618,6 +618,10 @@ export interface OcCase {
   purchase_orders: OcDocument[]; supplier_orders: OcDocument[];
   steps: VentaStep[]; falta: VentaFalta | null; terminada: boolean;
   total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "sin_costo" | null;
+  /** The ficha's «Monto según la OC»: quote net vs the OC's. */
+  won_amount?: VentaFicha["won_amount"] | null;
+  /** A won case with no amount at all (a historical-import quote with no «Monto según la OC» yet). */
+  sin_monto?: boolean;
 }
 export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[] }>(operatorApiUrl("/v2/workspace/finance/ocs"));
 

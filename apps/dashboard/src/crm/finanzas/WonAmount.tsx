@@ -13,7 +13,7 @@ const clp = (n: number) => formatMoney(String(Math.round(n)), "CLP") ?? "—";
 /** «Cotizado $X · OC $Y» when the OC differs from the quote; else the quote's net alone. */
 export function wonAmountLine(w: VentaFicha["won_amount"]): string {
   if (w.oc_net !== null && w.oc_net !== w.quoted_net) return `Cotizado ${w.quoted_net === null ? "—" : clp(w.quoted_net)} · OC ${clp(w.oc_net)}`;
-  return w.quoted_net === null ? "Sin monto cotizado" : `Cotizado ${clp(w.quoted_net)}`;
+  return w.quoted_net === null ? "Sin monto: anota el monto según la OC" : `Cotizado ${clp(w.quoted_net)}`;
 }
 
 /** The «Monto según la OC» note of the «Venta sin IVA» row: the line, «Editar» and the form. */
@@ -25,7 +25,7 @@ export function WonAmount({ f, onDone }: { f: VentaFicha; onDone: () => void }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = useRef(newCaseCommandKey());
-  const w = f.won_amount;
+  const w = f.won_amount ?? { quoted_net: null, oc_net: null, case_version: null };
   const amount = Number(net.replace(/[.\s]/g, "").replace(",", "."));
   const valid = Number.isInteger(amount) && amount > 0 && reason.trim().length > 0;
 
@@ -54,7 +54,7 @@ export function WonAmount({ f, onDone }: { f: VentaFicha; onDone: () => void }) 
 
   return (
     <span className="block" aria-label="Monto según la OC">
-      <span className="block" data-testid="won-amount-line">Monto según la OC: {wonAmountLine(w)}</span>
+      <span className="block" data-testid="won-amount-line">{w.quoted_net === null && w.oc_net === null ? "" : "Monto según la OC: "}{wonAmountLine(w)}</span>
       {may && !open && w.case_version !== null && <span className="mt-1 block"><Button type="button" variant="secondary" onClick={() => { setNet(w.oc_net ? String(w.oc_net) : ""); setOpen(true); }}>Editar</Button></span>}
       {open && (
         <form onSubmit={submit} className="mt-2 flex flex-col gap-2 font-normal" aria-label="Editar monto según la OC">

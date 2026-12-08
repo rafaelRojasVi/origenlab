@@ -18,9 +18,9 @@ def _rule(out, rule):
     return next((f for f in out["findings"] if f["rule"] == rule), None)
 
 
-def test_a_clean_book_passes_all_ten_controls() -> None:
+def test_a_clean_book_passes_all_eleven_controls() -> None:
     out = _run()
-    assert out["controls"] == 10 and out["findings"] == [] and len(out["passed"]) == 10
+    assert out["controls"] == 11 and out["findings"] == [] and len(out["passed"]) == 11
 
 
 def test_won_sales_without_cost() -> None:
@@ -101,6 +101,15 @@ def test_invoiced_net_over_the_won_net_says_the_oc_amount_is_missing() -> None:
     assert _rule(_run(won=[w("justo", 100_000, 100_010)]), "facturas_sobre_lo_ganado") is None  # within the tolerance
 
 
+def test_a_won_case_with_no_amount_is_listed_and_one_with_an_amount_or_no_fact_is_not() -> None:
+    def w(label, **extra):
+        return {"case_id": label, "label": label, "has_cost": True, "has_oc": True, **extra}
+    won = [w("sin monto", won_net=None, invoiced_net=0), w("con monto", won_net=500_000, invoiced_net=0), w("sin dato")]
+    f = _rule(_run(won=won), "ventas_sin_monto")
+    assert (f["severity"], f["count"], f["amount_clp"], f["labels"], f["route"]) == ("medio", 1, None, ["sin monto"], "ventas")
+    assert _rule(_run(won=won[1:]), "ventas_sin_monto") is None
+
+
 def test_an_order_paid_twice_counts_the_extra_payment_once_per_repeat() -> None:
     def o(paid, amount=400_000, supplier="Proveedor Ficticio"):
         return {"supplier": supplier, "ordered_on": date(2026, 12, 1), "amount_clp": amount, "paid_on": paid, "case_id": "c"}
@@ -114,4 +123,4 @@ def test_findings_are_ordered_by_severity_then_money_and_the_passed_list_shrinks
     giros = [{"folio": 1, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 5}]
     out = _run(won=won, giros=giros)
     assert [f["rule"] for f in out["findings"]] == ["giros_vencidos", "ventas_sin_costo", "ventas_sin_oc"]
-    assert out["controls"] == 10 and len(out["passed"]) == 7
+    assert out["controls"] == 11 and len(out["passed"]) == 8

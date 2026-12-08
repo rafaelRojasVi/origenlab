@@ -1,7 +1,7 @@
 """«Revisión del contador»: fixed controls over the finance records, run after every SII read (spec 2026-12-07).
 
 `contador` is the one pure function (no database, no clock besides `today`). It takes plain facts and returns
-`{controls, findings, passed}`: ten controls, each either a finding or in `passed`. A finding is
+`{controls, findings, passed}`: eleven controls, each either a finding or in `passed`. A finding is
 `{rule, severity, title, why, count, amount_clp, route, labels}`; severity is `grave` > `alto` > `medio`, and
 findings are ordered by severity, then by the money involved, then by rule. There is no opinion in it: each rule
 below is a definition, and `test_v2_finance_contador.py` has one test per rule.
@@ -75,6 +75,11 @@ def contador(today: date, facts: dict[str, list[dict[str, Any]]]) -> dict[str, A
     run("ventas_sin_oc", "medio", "Ventas ganadas sin la OC del cliente guardada", "Toda venta ganada tiene su OC guardada",
         "{n} venta(s) no tienen la OC del cliente: sin ella no se prueba lo que pidió ni se factura con respaldo.",
         [(w["label"], None) for w in won if not w["has_oc"]], "ventas")
+
+    run("ventas_sin_monto", "medio", "Ventas ganadas sin monto", "Toda venta ganada tiene su monto",
+        "{n} venta(s) no tienen monto: la cotización no trae el neto en pesos y falta anotar «Monto según la OC». "
+        "Sin él no cuentan en la meta, el calendario ni el reparto.",
+        [(w["label"], None) for w in won if "won_net" in w and w["won_net"] is None], "ventas")
 
     run("facturas_sobre_lo_ganado", "medio", "La factura o la OC no calza con lo ganado", "Lo facturado no supera lo ganado",
         "{n} venta(s) tienen facturado más que lo ganado: probablemente la OC pidió más que la cotización y falta "

@@ -29,6 +29,9 @@ function stub(oc: number | null) {
       return json({ ok: true });
     }
     if (path.includes("/finance/venta/")) return json(FICHA(oc));
+    if (path === "/v2/workspace/finance/ocs") return json({ items: [{
+      opportunity_id: "0b6c1e2a-0000-4000-8000-00000000000a", title: "Balanza", org_name: "Instituto Ficticio", closed_on: "2026-12-01",
+      purchase_orders: [], supplier_orders: [], steps: [], falta: null, terminada: false, total_con_iva: 1_190_000, ganancia_real: null, cost_kind: "estimado" }] });
     return Promise.resolve(new Response("{}", { status: 404 }));
   }));
   return posts;
@@ -76,5 +79,11 @@ describe("«Monto según la OC»", () => {
     fireEvent.click(screen.getByRole("button", { name: "Usar el monto de la cotización" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]?.body).toMatchObject({ won_net: null, note: "error", opportunity_version: 7 });
+  });
+});
+
+describe("«Sin monto»", () => {
+  it("names the gap when the quote has no net and no OC amount is set", () => {
+    expect(wonAmountLine({ quoted_net: null, oc_net: null, case_version: 2 })).toBe("Sin monto: anota el monto según la OC");
   });
 });
