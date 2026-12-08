@@ -22,15 +22,15 @@ function DocLine({ caseId, doc, onError }: { caseId: string; doc: OcDocument; on
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
       <span className="min-w-0 flex-1 basis-40 break-words">{doc.document_number ? `Nº ${doc.document_number} · ` : ""}{doc.original_filename}
-        <span className="ml-2 text-xs text-ink-muted">{fmtDate(doc.attached_at)}</span></span>
+        <span className="block text-xs text-ink-muted">{fmtDate(doc.attached_at)}</span></span>
       <Button onClick={() => void open(false)} className="!h-10 !text-[13px]">Ver<span className="sr-only"> {doc.original_filename}</span></Button>
       <Button onClick={() => void open(true)} className="!h-10 !text-[13px]">Descargar<span className="sr-only"> {doc.original_filename}</span></Button>
     </li>
   );
 }
 
-export function AttachButton({ c, kind, label, ariaLabel, onChanged, onError }: {
-  c: OcCase; kind: "purchase_order" | "supplier_order"; label: string; ariaLabel: string; onChanged: () => void; onError: (m: string | null) => void;
+export function AttachButton({ c, kind, label, ariaLabel, onChanged, onError, variant }: {
+  c: OcCase; kind: "purchase_order" | "supplier_order"; label: string; ariaLabel: string; onChanged: () => void; onError: (m: string | null) => void; variant?: "primary";
 }) {
   const input = useRef<HTMLInputElement>(null);
   const key = useRef(newCaseCommandKey());
@@ -53,7 +53,7 @@ export function AttachButton({ c, kind, label, ariaLabel, onChanged, onError }: 
     <>
       <input ref={input} type="file" accept={ACCEPTED_DOCUMENT_TYPES} className="sr-only" disabled={busy} aria-label={ariaLabel}
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void attach(f); }} />
-      <Button onClick={() => input.current?.click()} disabled={busy} busy={busy} busyLabel="Adjuntando…" className="!h-10 !text-[13px]">{label}</Button>
+      <Button onClick={() => input.current?.click()} disabled={busy} busy={busy} busyLabel="Adjuntando…" variant={variant} className="!h-10 !text-[13px]">{label}</Button>
     </>
   );
 }

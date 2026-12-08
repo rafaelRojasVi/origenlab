@@ -119,9 +119,9 @@ function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
         <p className="min-w-0 flex-1 basis-60 text-sm font-medium">{f.text}</p>
         {f.action === "attach_oc" || f.action === "attach_supplier_order" ? (
           <AttachButton c={c} kind={f.action === "attach_oc" ? "purchase_order" : "supplier_order"} label={f.action === "attach_oc" ? "Adjuntar OC del cliente" : "Adjuntar pedido a proveedor"}
-            ariaLabel={aria} onChanged={onChanged} onError={setError} />
+            ariaLabel={aria} onChanged={onChanged} onError={setError} variant="primary" />
         ) : f.action === "go_hoy" ? (
-          <a href={crmHash("fin-hoy")} className="inline-flex h-10 items-center rounded-md border border-line bg-canvas-raised px-4 text-[13px] font-medium text-ink hover:bg-canvas-sunken">Hacerlo en Hoy</a>
+          <a href={crmHash("fin-hoy")} className="inline-flex h-10 items-center rounded-md bg-brand-700 px-4 text-[13px] font-medium text-white hover:bg-brand-900">Hacerlo en Hoy</a>
         ) : null}
       </div>
       {f.action === "go_hoy" ? <p className="mt-1.5 text-xs text-ink-muted">Transferir y cobrar se marcan desde «Qué hacer hoy».</p> : null}

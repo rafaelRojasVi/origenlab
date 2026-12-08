@@ -8,7 +8,8 @@ const DOT: Record<StepState, string> = {
   siguiente: "border-brand-700 bg-brand-100 text-accent-strong ring-4 ring-brand-100",
   pendiente: "border-line-strong bg-canvas-raised text-ink-faint",
 };
-const LINK: Record<StepState, string> = { hecho: "bg-brand-600", parcial: "bg-brand-600", siguiente: "bg-brand-600", pendiente: "bg-line-strong" };
+/** The line between two dots is teal only up to the last finished step. */
+const link = (before: StepState): string => (before === "hecho" ? "bg-brand-600" : "bg-line-strong");
 
 export function Dot({ state, size = 24 }: { state: StepState; size?: number }) {
   return (
@@ -27,7 +28,7 @@ export function PipelineStrip({ steps }: { steps: VentaStep[] }) {
         {steps.map((s, i) => (
           <li key={s.key} title={`${s.label}: ${STATE_VIEW[s.state].word}`}
             className={`relative flex min-w-0 flex-col items-center gap-1.5 px-0.5 text-center ${s.state === "pendiente" ? "text-ink-muted" : "text-ink"}`}>
-            {i > 0 ? <span aria-hidden="true" className={`absolute left-[-50%] top-[11px] h-0.5 w-full ${LINK[s.state]}`} /> : null}
+            {i > 0 ? <span aria-hidden="true" className={`absolute left-[-50%] top-[11px] h-0.5 w-full ${link(steps[i - 1].state)}`} /> : null}
             <Dot state={s.state} />
             <span className="hidden text-[12px] font-semibold leading-tight sm:block">{SHORT_LABEL[s.key] ?? s.label}</span>
             <span className="sr-only">{s.label}: {STATE_VIEW[s.state].word}</span>
@@ -46,7 +47,7 @@ export function PipelineVertical({ steps }: { steps: VentaStep[] }) {
     <ol className="grid" aria-label="Camino de la venta">
       {steps.map((s, i) => (
         <li key={s.key} className="relative grid grid-cols-[28px_1fr] gap-3 pb-4 last:pb-0">
-          {i < steps.length - 1 ? <span aria-hidden="true" className={`absolute bottom-0 left-[11px] top-[26px] w-0.5 ${LINK[steps[i + 1].state]}`} /> : null}
+          {i < steps.length - 1 ? <span aria-hidden="true" className={`absolute bottom-0 left-[11px] top-[26px] w-0.5 ${link(s.state)}`} /> : null}
           <Dot state={s.state} />
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] font-bold text-ink">
