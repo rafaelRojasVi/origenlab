@@ -395,6 +395,8 @@ export const fetchFinanceIva = () =>
 export interface VentaTimelineStep { date: string; kind: string; label: string; estimated: boolean; amount: number | null }
 export interface VentaCostLine {
   supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null;
+  /** What the line is: pedido, compra, flete, din (customs), est_producto / est_import (the quote's estimate); absent from an older API. */
+  kind?: "pedido" | "compra" | "flete" | "din" | "est_producto" | "est_import";
   /** What the line is, in words («pedido OHAUS 002-26 · US$ 4.022,99 × $1.024,61»); absent from an older API. */
   source?: string;
   /** The dólar used for a foreign order the operator typed no pesos for. */
@@ -603,9 +605,17 @@ export async function recordTaxPeriod(args: RecordTaxPeriodArgs, idempotencyKey 
 
 /** `GET /v2/workspace/finance/ocs`: each won case with its live client OC and supplier-order documents. */
 export interface OcDocument { document_id: string; kind: "purchase_order" | "supplier_order"; document_number: string | null; original_filename: string; attached_at: string }
+export type StepState = "hecho" | "parcial" | "siguiente" | "pendiente";
+export interface VentaStep { key: string; label: string; state: StepState; note: string; date: string | null;
+  /** The data to read this step from is missing: it is never the next step nor the «Falta». Absent from an older API. */
+  sin_dato?: boolean }
+export interface VentaFalta { step: string; text: string; action: "attach_oc" | "attach_supplier_order" | "go_hoy" | null }
+/** One won sale: its documents, the 7-step pipeline (`finance/ocs.py: pipeline`), the amount and what is left to do. */
 export interface OcCase {
   opportunity_id: string; title: string; org_name: string | null; closed_on: string | null;
   purchase_orders: OcDocument[]; supplier_orders: OcDocument[];
+  steps: VentaStep[]; falta: VentaFalta | null; terminada: boolean;
+  total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "sin_costo" | null;
 }
 export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[] }>(operatorApiUrl("/v2/workspace/finance/ocs"));
 

@@ -235,3 +235,6 @@ def test_a_supplier_order_sits_beside_the_client_oc_and_the_ocs_read_groups_them
     item = next(i for i in read_ocs(FinanceReadRepository(psycopg.connect, runtime_dsn(db)))["items"] if i["opportunity_id"] == case_id)
     assert [d["kind"] for d in item["purchase_orders"]] == ["purchase_order"]
     assert [d["kind"] for d in item["supplier_orders"]] == ["supplier_order"]
+    # The same read carries the pipeline: an OC and a supplier PDF, no order row yet (the loaders run against the real schema).
+    assert [x["state"] for x in item["steps"]][:2] == ["hecho", "parcial"] and item["falta"]["step"] == "pedido"
+    assert item["terminada"] is False

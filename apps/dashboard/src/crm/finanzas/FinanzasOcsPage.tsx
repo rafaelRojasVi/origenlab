@@ -1,110 +1,91 @@
 /**
- * «Ventas» (until its own page) — Finanzas › Ventas, the OCs page. One row per won case: the client's purchase order and our order to the supplier,
- * each with «Ver» / «Descargar», and a button to attach the supplier order (PDF, JPG or PNG from the computer).
- * Both are `crm.opportunity_document` rows (kind `purchase_order` / `supplier_order`); the files are opened with
- * the same signed link as the case drawer.
+ * «Ventas» — Finanzas › Ventas: one card per won sale, once, with its 7-step pipeline, the single next thing it needs and the amount.
+ * «En curso» (default) / «Terminadas» (fully collected). The documents, their buttons and the money live in the sale's detail (FinanzasVentaPage).
  */
-import { useRef, useState } from "react";
-import { ACCEPTED_DOCUMENT_TYPES, attachPurchaseOrder, documentRefusalText, fetchCaseDocumentUrl, useMayAttachCaseDocuments } from "../caseDocuments";
-import { keyAfterFailure, newCaseCommandKey } from "../caseCommands";
+import { useState } from "react";
 import { crmHash, type CrmSection } from "../crmRoute";
-import { Badge, Button, ResourceGate, fmtDate } from "../ui";
+import { Badge, ResourceGate, Skeleton } from "../ui";
 import { useResource } from "../useResource";
-import { fetchFinanceOcs, type OcCase, type OcDocument } from "./financeApi";
+import { fetchFinanceOcs, type OcCase } from "./financeApi";
 import { FinanzasHeader } from "./FinanzasTabs";
+import { clp, shortDate } from "./hoyFormat";
+import { PipelineStrip } from "./VentaPipeline";
+import { filterSales, saleName, type VentasFilter } from "./ventasView";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
-function DocLine({ caseId, doc, onError }: { caseId: string; doc: OcDocument; onError: (m: string) => void }) {
-  async function open(download: boolean) {
-    // The tab opens on the click itself (a later window.open would be blocked as a pop-up).
-    const tab = download ? null : window.open("about:blank", "_blank");
-    try {
-      const url = await fetchCaseDocumentUrl(caseId, doc.document_id);
-      if (download) window.location.assign(`${url}${url.includes("?") ? "&" : "?"}download=${encodeURIComponent(doc.original_filename)}`);
-      else if (tab) { tab.opener = null; tab.location.href = url; } else window.location.assign(url);
-    } catch (err) {
-      tab?.close();
-      onError(documentRefusalText(err));
-    }
-  }
+function SaleCard({ c, navigate }: { c: OcCase; navigate: Navigate }) {
+  const href = crmHash("fin-venta", c.opportunity_id);
+  const f = c.falta;
   return (
-    <li className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="min-w-0 truncate">{doc.document_number ? `Nº ${doc.document_number} · ` : ""}{doc.original_filename}</span>
-      <span className="text-xs text-ink-muted">{fmtDate(doc.attached_at)}</span>
-      <Button onClick={() => void open(false)}>Ver</Button>
-      <Button onClick={() => void open(true)}>Descargar</Button>
+    <li>
+      <a href={href} data-testid="sale-card"
+        onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-venta", c.opportunity_id); }}
+        className="block rounded-lg border border-line bg-canvas-raised px-4 py-4 text-ink no-underline transition-[border-color,box-shadow] hover:border-brand-600 hover:shadow-(--tile-shadow-hover) focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 sm:px-[18px]">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-bold leading-snug">{saleName(c)}</h3>
+            <p className="mt-0.5 text-[12.5px] text-ink-muted">{[c.org_name ? c.title : null, c.closed_on ? `ganada ${shortDate(c.closed_on)}` : null].filter(Boolean).join(" · ")}</p>
+            {c.terminada ? <p className="mt-1.5"><Badge tone="good">Terminada</Badge></p> : null}
+          </div>
+          <div className="flex-none text-right">
+            <b className="block text-base tabular-nums tracking-tight">{c.total_con_iva === null ? "-" : clp(c.total_con_iva)}</b>
+            <span className="text-[11.5px] text-ink-faint">con IVA</span>
+          </div>
+        </div>
+        <PipelineStrip steps={c.steps} />
+        <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-line pt-3 text-[13px]">
+          {f ? (
+            <p><span aria-hidden="true" className="mr-1.5 inline-block w-3 text-center font-bold text-warn">!</span><b className="font-semibold">Falta:</b> {f.text}</p>
+          ) : c.terminada ? (
+            <p className="text-ink-muted"><b className="font-semibold text-ink">Cobrada completa.</b> {c.ganancia_real === null ? "Sin costo registrado: no se calcula la ganancia." : `Ganancia ${c.cost_kind === "estimado" ? "estimada" : "real"} ${clp(c.ganancia_real)}.`}</p>
+          ) : <p className="text-ink-muted">Nada pendiente.</p>}
+          <span className="ml-auto text-[12.5px] font-semibold text-accent">Abrir detalle →</span>
+        </div>
+      </a>
     </li>
   );
 }
 
-function CaseRow({ c, onChanged, navigate }: { c: OcCase; onChanged: () => void; navigate: Navigate }) {
-  const mayAttach = useMayAttachCaseDocuments();
-  const input = useRef<HTMLInputElement>(null);
-  const key = useRef(newCaseCommandKey());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function attach(file: File) {
-    setBusy(true);
-    setError(null);
-    try {
-      await attachPurchaseOrder({ kind: "file", file }, { opportunity_id: c.opportunity_id, kind: "supplier_order", note: "Pedido a proveedor adjunto desde Finanzas › OCs" }, key.current);
-      key.current = newCaseCommandKey();
-      onChanged();
-    } catch (err) {
-      key.current = keyAfterFailure(err, key.current);
-      setError(documentRefusalText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const group = (title: string, missing: string, docs: OcDocument[]) => (
-    <div className="flex-1 min-w-[16rem]">
-      <p className="text-[11px] font-medium text-ink-muted">{title}</p>
-      {docs.length === 0 ? <Badge tone="warn">{missing}</Badge> : <ul className="flex flex-col gap-1">{docs.map((d) => <DocLine key={d.document_id} caseId={c.opportunity_id} doc={d} onError={setError} />)}</ul>}
-    </div>
-  );
-
+function Toggle({ value, onChange, counts }: { value: VentasFilter; onChange: (v: VentasFilter) => void; counts: Record<VentasFilter, number> }) {
+  const opts: Array<[VentasFilter, string]> = [["curso", "En curso"], ["terminadas", "Terminadas"]];
   return (
-    <li className="rounded-xl border border-line bg-raised px-4 py-3" data-testid="oc-row">
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[13px] font-bold">{c.title}</h2>
-        <span className="text-xs text-ink-muted">{[c.org_name, c.closed_on ? `ganada ${fmtDate(c.closed_on)}` : null].filter(Boolean).join(" · ")}</span>
-        <a
-          href={crmHash("fin-venta", c.opportunity_id)}
-          onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-venta", c.opportunity_id); }}
-          className="ml-auto text-xs font-semibold text-accent underline-offset-2 hover:underline"
-        >
-          Ver la ficha de la venta
-        </a>
-      </div>
-      <div className="flex flex-wrap gap-4">
-        {group("OC del cliente", "falta OC del cliente", c.purchase_orders)}
-        {group("Pedido a proveedor", "falta pedido a proveedor", c.supplier_orders)}
-      </div>
-      {mayAttach ? (
-        <div className="mt-2">
-          <input ref={input} type="file" accept={ACCEPTED_DOCUMENT_TYPES} className="sr-only" disabled={busy} aria-label={`Archivo del pedido a proveedor de ${c.title}`}
-            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void attach(f); }} />
-          <Button onClick={() => input.current?.click()} disabled={busy} busy={busy} busyLabel="Adjuntando…">Adjuntar pedido a proveedor</Button>
-        </div>
-      ) : null}
-      {error ? <p role="alert" className="mt-1 text-xs text-bad">{error}</p> : null}
-    </li>
+    <div role="group" aria-label="Filtrar ventas" className="inline-flex rounded-lg border border-line bg-canvas-sunken p-0.5">
+      {opts.map(([v, label]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}
+          className={`h-10 rounded-md px-4 text-[13px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 ${value === v ? "bg-canvas-raised text-ink shadow-[0_1px_2px_rgb(28_25_23/0.12)]" : "text-ink-muted hover:text-ink"}`}>
+          {label} <span className="ml-1 tabular-nums text-ink-faint">{counts[v]}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
 export function FinanzasOcsPage({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceOcs);
+  const [filter, setFilter] = useState<VentasFilter>("curso");
   return (
     <div className="flex flex-col gap-3.5 pb-10">
       <FinanzasHeader active="fin-ventas" navigate={navigate} />
-      <ResourceGate state={state} reload={reload} errorTitle="No se pudieron cargar las OCs">
-        {(data) => data.items.length === 0
-          ? <p className="rounded-xl border border-line bg-raised px-4 py-6 text-center text-[13px] text-ink-muted">No hay ventas ganadas.</p>
-          : <ul className="flex flex-col gap-3">{data.items.map((c) => <CaseRow key={c.opportunity_id} c={c} onChanged={reload} navigate={navigate} />)}</ul>}
+      <ResourceGate state={state} reload={reload} skeleton={<Skeleton rows={3} cards />} errorTitle="No se pudieron cargar las ventas">
+        {(data) => {
+          const shown = filterSales(data.items, filter);
+          const counts = { curso: filterSales(data.items, "curso").length, terminadas: filterSales(data.items, "terminadas").length };
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-[17px] font-semibold tracking-tight">Ventas</h2>
+                  <p className="text-[13px] text-ink-muted">Cada venta aparece una sola vez, con su camino de la OC hasta el reparto.</p>
+                </div>
+                <Toggle value={filter} onChange={setFilter} counts={counts} />
+              </div>
+              {data.items.length === 0 ? <p className="rounded-lg border border-line bg-canvas-raised px-4 py-6 text-center text-[13px] text-ink-muted">No hay ventas ganadas.</p>
+                : shown.length === 0 ? <p className="rounded-lg border border-line bg-canvas-raised px-4 py-6 text-center text-[13px] text-ink-muted">{filter === "curso" ? "No hay ventas en curso." : "Todavía no hay ventas terminadas."}</p>
+                : <ul className="grid gap-3">{shown.map((c) => <SaleCard key={c.opportunity_id} c={c} navigate={navigate} />)}</ul>}
+            </>
+          );
+        }}
       </ResourceGate>
     </div>
   );

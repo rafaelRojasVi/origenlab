@@ -1,89 +1,197 @@
 /**
- * «Ficha de la venta» — what one won sale really leaves and who gets what (`finance/venta.py`).
- * Answer first: the profit and the split, then the math, then the IVA, then the dated steps.
+ * «Venta» (detail) — one won sale: what is missing to move it forward, the money of this sale with the source of every figure,
+ * how the profit is shared, the 7-step path and its documents. The money is `finance/venta.py` (the ficha); the steps, the next
+ * thing and the documents come with the sale from `finance/ocs.py`. Nothing is computed here.
  */
-import { type CrmSection } from "../crmRoute";
-import { formatMoney } from "../money";
+import { useState, type ReactNode } from "react";
+import { crmHash, type CrmSection } from "../crmRoute";
 import { Badge, EmptyState, ResourceGate, fmtDate } from "../ui";
 import { useResource } from "../useResource";
-import { fetchFinanceVenta, type VentaFicha } from "./financeApi";
+import { fetchFinanceOcs, fetchFinanceVenta, type OcCase, type VentaFicha } from "./financeApi";
 import { FinanzasHeader } from "./FinanzasTabs";
-import { costKindLabel, ivaLine, ventaHeadline, ventaMath } from "./ventaFicha";
+import { clp } from "./hoyFormat";
+import { PipelineVertical } from "./VentaPipeline";
+import { AttachButton, VentaDocs } from "./VentaDocs";
+import { ivaLine, reservaNote } from "./ventaFicha";
+import { SRC, costSources, costSplit, profitIsFinal, saleName, saleSource, type Source } from "./ventasView";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
-export const clp = (n: number) => formatMoney(String(Math.round(n)), "CLP") ?? "—";
+const Panel = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="rounded-lg border border-line bg-canvas-raised" aria-label={title}>
+    <h3 className="px-[18px] pb-2 pt-4 text-[15px] font-bold text-ink">{title}</h3>
+    <div className="px-[18px] pb-[18px]">{children}</div>
+  </section>
+);
 
-function Ficha({ f }: { f: VentaFicha }) {
+const Chips = ({ sources }: { sources: Source[] }) => (
+  <span className="mt-1 flex flex-wrap gap-1.5">{sources.map((s) => <Badge key={s.text} tone={s.tone}>{s.text}</Badge>)}</span>
+);
+
+function MoneyRow({ label, note, value, sources, total, dashed }: { label: string; note?: ReactNode; value: ReactNode; sources?: Source[]; total?: boolean; dashed?: boolean }) {
   return (
-    <div className="flex flex-col gap-3.5">
-      <div>
-        <h2 className="text-[15px] font-bold">{f.org_name ?? "Sin institución"} · {f.title}</h2>
-        <p className="text-[13px] text-ink-muted">Ganada el {fmtDate(f.closed_on)}</p>
-      </div>
-      <p className="rounded-xl border border-line bg-raised px-4 py-3 text-[18px] font-semibold tracking-tight" data-testid="venta-headline">
-        {ventaHeadline(f, clp)}
-      </p>
-      <section className="rounded-xl border border-line bg-raised px-4 py-3" aria-label="La cuenta">
-        <dl className="flex flex-col gap-1 text-[14px]">
-          {ventaMath(f, clp).map((l) => (
-            <div key={l.label} className={`flex justify-between gap-3 ${l.strong ? "border-t border-line pt-1.5 font-bold" : ""}`}>
-              <dt>{l.label}</dt>
-              <dd>{l.value}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-2 text-[13px]" data-testid="venta-iva">{ivaLine(f, clp)}</p>
-        <p className="mt-1 text-xs text-ink-faint">
-          El IVA no es ganancia. Sebastián recupera lo que pagó a proveedores y se lleva el {Math.round(f.split_pct * 100)} % de la ganancia;
-          Tatiana el resto.
-        </p>
-      </section>
-      <section className="rounded-xl border border-line bg-raised px-4 py-3" aria-label="Costo">
-        <h3 className="mb-1.5 flex items-center gap-2 text-[13px] font-bold">Costo <Badge tone={f.cost.kind === "real" ? "good" : "warn"}>{costKindLabel(f.cost.kind)}</Badge></h3>
-        {f.cost.lines.length === 0 ? <p className="text-[13px] text-ink-muted">Sin costo de proveedor registrado.</p> : (
-          <ul className="flex flex-col gap-1 text-[13px]">
+    <div className={`flex items-start justify-between gap-3 py-2.5 text-[13px] ${total ? "border-t-2 border-ink text-sm font-bold" : "border-t border-line first:border-t-0"}`}>
+      <dt className="min-w-0">
+        {label}
+        {note ? <span className="block text-xs font-normal text-ink-muted">{note}</span> : null}
+        {sources ? <Chips sources={sources} /> : null}
+      </dt>
+      <dd className={`flex-none whitespace-nowrap font-semibold tabular-nums ${dashed ? "border-b border-dashed border-warn italic" : ""}`}>{value}</dd>
+    </div>
+  );
+}
+
+/** «Venta sin IVA». SLOT: the «Monto según la OC» edit (won_net_override) belongs in this row, next to the value; this row only shows the ficha's neto. */
+function VentaSinIvaRow({ f, c }: { f: VentaFicha; c: OcCase }) {
+  return <MoneyRow label="Venta sin IVA" value={f.sale ? clp(f.sale.neto) : "-"} sources={[saleSource(c)]} />;
+}
+
+function LaPlata({ f, c }: { f: VentaFicha; c: OcCase }) {
+  const split = costSplit(f);
+  const final = profitIsFinal(f, c);
+  const freightSources: Source[] = f.cost.lines.some((l) => l.kind === "est_import") ? [SRC.est] : split.hasFreight ? [SRC.sii] : [];
+  return (
+    <Panel title="La plata de esta venta">
+      <dl>
+        <MoneyRow label="Venta con IVA" note={c.steps.find((s) => s.key === "facturado")?.state === "hecho" ? "Factura emitida" : "Total de la OC"} value={f.sale ? clp(f.sale.total) : "-"} sources={[saleSource(c)]} />
+        <VentaSinIvaRow f={f} c={c} />
+        <MoneyRow label="Costo del proveedor" value={f.cost.kind === "sin_costo" ? "Sin pedido" : `− ${clp(split.goods)}`} sources={costSources(f, c)} dashed={f.cost.kind === "estimado"} />
+        <MoneyRow label="Fletes y aduana" value={split.hasFreight ? `− ${clp(split.freight)}` : "Sin dato"} sources={freightSources} dashed={f.cost.kind === "estimado" && split.hasFreight} />
+        <MoneyRow label="Reserva de renta" note={reservaNote(f)} value={`− ${clp(f.renta.reserva)}`} sources={[SRC.mano]} />
+        <MoneyRow total label={`Ganancia ${final ? "final" : "estimada"}`} note={f.ganancia_real === null ? "No se puede calcular: falta el costo del proveedor." : undefined}
+          value={f.ganancia_real === null ? "-" : `${final ? "" : "≈ "}${clp(f.ganancia_real)}`} sources={f.ganancia_real === null ? undefined : [final ? { tone: "good", text: "Final" } : SRC.est]} />
+      </dl>
+      <p className="mt-3 text-[13px]" data-testid="venta-iva">{ivaLine(f, clp)}</p>
+      <p className="mt-1 text-xs text-ink-faint">El IVA no es ganancia. Cobrado {clp(f.cobrado)}{f.por_cobrar !== null ? ` · por cobrar ${clp(Math.max(f.por_cobrar, 0))}` : ""}.</p>
+      {f.cost.lines.length > 0 ? (
+        <details className="mt-3 text-[13px]">
+          <summary className="cursor-pointer font-semibold text-accent">Detalle del costo</summary>
+          <ul className="mt-2 flex flex-col gap-1">
             {f.cost.lines.map((l, i) => (
               <li key={`${l.supplier}-${i}`} className="flex flex-wrap justify-between gap-x-3">
-                <span>{l.source ?? l.supplier}{l.paid_on ? ` · pagado ${fmtDate(l.paid_on)}` : ""}{l.received_on ? ` · llegó ${fmtDate(l.received_on)}` : ""}</span>
-                <span>{clp(l.total)}</span>
+                <span className="min-w-0 break-words">{l.source ?? l.supplier}{l.paid_on ? ` · pagado ${fmtDate(l.paid_on)}` : ""}{l.received_on ? ` · llegó ${fmtDate(l.received_on)}` : ""}</span>
+                <span className="tabular-nums">{clp(l.total)}</span>
               </li>
             ))}
           </ul>
-        )}
-      </section>
-      <section className="rounded-xl border border-line bg-raised px-4 py-3" aria-label="Cobro">
-        <p className="text-[13px]">Cobrado {clp(f.cobrado)}{f.por_cobrar !== null ? ` · por cobrar ${clp(Math.max(f.por_cobrar, 0))}` : ""}</p>
-      </section>
-      <section className="rounded-xl border border-line bg-raised px-4 py-3" aria-label="Línea de tiempo">
-        <h3 className="mb-1.5 text-[13px] font-bold">Línea de tiempo</h3>
-        <ol className="flex flex-col gap-1 text-[13px]" data-testid="venta-timeline">
-          {f.timeline.map((s, i) => (
-            <li key={`${s.date}-${i}`} className={`flex flex-wrap gap-x-3 ${s.estimated ? "text-ink-muted italic" : ""}`}>
-              <span className="w-28 shrink-0">{fmtDate(s.date)}</span>
-              <span>{s.label}{s.amount != null ? ` ${clp(s.amount)}` : ""}{s.estimated ? " (estimado)" : ""}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-      {f.warnings.length > 0 && (
+        </details>
+      ) : null}
+    </Panel>
+  );
+}
+
+function Reparto({ f, c }: { f: VentaFicha; c: OcCase }) {
+  const final = profitIsFinal(f, c);
+  const why = f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
+  return (
+    <Panel title="Reparto de la ganancia">
+      {!f.sebastian || !f.tatiana ? <p className="text-[13px] text-ink-muted">El reparto se calcula cuando estén el pedido y los gastos.</p> : (
+        <>
+          <div className="grid gap-3 min-[520px]:grid-cols-2">
+            <div className="rounded-lg border border-line bg-canvas-sunken px-3.5 py-3">
+              <p className="text-xs font-semibold text-ink-muted">Sebastián recibe</p>
+              <p className="my-0.5 text-xl font-bold tracking-tight tabular-nums">{final ? "" : "≈ "}{clp(f.sebastian.total)}</p>
+              <p className="text-[12.5px] text-ink-muted">Su capital {clp(f.sebastian.capital)}{f.sebastian.capital_puesto < f.sebastian.capital ? ` (ya puesto ${clp(f.sebastian.capital_puesto)})` : ""} + {Math.round(f.split_pct * 100)} % de la ganancia {clp(f.sebastian.mitad)}</p>
+            </div>
+            <div className="rounded-lg border border-line bg-canvas-sunken px-3.5 py-3">
+              <p className="text-xs font-semibold text-ink-muted">Tatiana recibe</p>
+              <p className="my-0.5 text-xl font-bold tracking-tight tabular-nums">{final ? "" : "≈ "}{clp(f.tatiana.mitad)}</p>
+              <p className="text-[12.5px] text-ink-muted">{100 - Math.round(f.split_pct * 100)} % de la ganancia</p>
+            </div>
+          </div>
+          <p className="mt-2.5 text-[12.5px] text-ink-muted">
+            {final ? "Cifras finales: el cliente pagó la venta completa. Si ya se repartió no queda registrado (sin dato)." : `Estimado: ${why}. Se reparte cuando el cliente pague.`}
+          </p>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const f = c.falta;
+  if (!f) return null;
+  const aria = `${f.action === "attach_oc" ? "Archivo de la OC del cliente" : "Archivo del pedido a proveedor"} de ${c.title} (desde «Qué falta»)`;
+  return (
+    <Panel title="Qué falta para avanzar">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 flex-1 basis-60 text-sm font-medium">{f.text}</p>
+        {f.action === "attach_oc" || f.action === "attach_supplier_order" ? (
+          <AttachButton c={c} kind={f.action === "attach_oc" ? "purchase_order" : "supplier_order"} label={f.action === "attach_oc" ? "Adjuntar OC del cliente" : "Adjuntar pedido a proveedor"}
+            ariaLabel={aria} onChanged={onChanged} onError={setError} variant="primary" />
+        ) : f.action === "go_hoy" ? (
+          <a href={crmHash("fin-hoy")} className="inline-flex h-10 items-center rounded-md bg-brand-700 px-4 text-[13px] font-medium text-white hover:bg-brand-900">Hacerlo en Hoy</a>
+        ) : null}
+      </div>
+      {f.action === "go_hoy" ? <p className="mt-1.5 text-xs text-ink-muted">Transferir y cobrar se marcan desde «Qué hacer hoy».</p> : null}
+      {error ? <p role="alert" className="mt-1.5 text-xs text-bad">{error}</p> : null}
+    </Panel>
+  );
+}
+
+function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: () => void; navigate: Navigate }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <a href={crmHash("fin-ventas")} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-ventas"); }}
+        className="inline-flex h-10 w-fit items-center rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-medium text-ink hover:bg-canvas-sunken">← Todas las ventas</a>
+      <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
+        <div className="min-w-0">
+          <h2 className="text-[22px] font-bold leading-tight tracking-tight">{saleName(c)}</h2>
+          <p className="text-[13px] text-ink-muted">{[c.org_name ? c.title : null, c.closed_on ? `ganada el ${fmtDate(c.closed_on)}` : null].filter(Boolean).join(" · ")}</p>
+        </div>
+        {c.terminada ? <Badge tone="good">Terminada</Badge> : <Badge tone="info">En curso</Badge>}
+      </div>
+      <Falta c={c} onChanged={reload} />
+      <div className="grid items-start gap-4 min-[900px]:grid-cols-[1.25fr_1fr]">
+        <div className="grid min-w-0 gap-4">
+          <LaPlata f={f} c={c} />
+          <Reparto f={f} c={c} />
+        </div>
+        <div className="grid min-w-0 gap-4">
+          <Panel title="Camino de la venta"><PipelineVertical steps={c.steps} /></Panel>
+          <Panel title="Documentos"><VentaDocs c={c} onChanged={reload} /></Panel>
+        </div>
+      </div>
+      {f.timeline.length > 0 ? (
+        <details className="rounded-lg border border-line bg-canvas-raised px-[18px] py-3 text-[13px]">
+          <summary className="cursor-pointer font-semibold text-accent">Fechas de la venta</summary>
+          <ol className="mt-2 flex flex-col gap-1" data-testid="venta-timeline">
+            {f.timeline.map((s, i) => (
+              <li key={`${s.date}-${i}`} className={`flex flex-wrap gap-x-3 ${s.estimated ? "italic text-ink-muted" : ""}`}>
+                <span className="w-28 shrink-0">{fmtDate(s.date)}</span>
+                <span>{s.label}{s.amount != null ? ` ${clp(s.amount)}` : ""}{s.estimated ? " (estimado)" : ""}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+      {f.warnings.length > 0 ? (
         <ul className="flex flex-col gap-1 text-[13px] text-warn" aria-label="Avisos" data-testid="venta-warnings">
           {f.warnings.map((w) => <li key={w}>{w}</li>)}
         </ul>
-      )}
+      ) : null}
     </div>
   );
 }
 
 export function FinanzasVentaPage({ id, navigate }: { id: string | null; navigate: Navigate }) {
-  const [state, reload] = useResource(() => (id ? fetchFinanceVenta(id) : Promise.reject(new Error("sin caso"))), [id]);
+  const [ficha, reloadFicha] = useResource(() => (id ? fetchFinanceVenta(id) : Promise.reject(new Error("sin caso"))), [id]);
+  const [sales, reloadSales] = useResource(fetchFinanceOcs);
+  const reload = () => { reloadFicha(); reloadSales(); };
   return (
     <div className="flex flex-col gap-3.5 pb-10">
       <FinanzasHeader active="fin-ventas" navigate={navigate} />
-      <h2 className="text-[17px] font-semibold tracking-tight">Ficha de la venta</h2>
-      {id === null ? <EmptyState title="Falta el caso">Abre la ficha desde una venta ganada.</EmptyState> : (
-        <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar la ficha (¿la venta ya está ganada?)">
-          {(f) => <Ficha f={f} />}
+      {id === null ? <EmptyState title="Falta el caso">Abre la venta desde la lista de Ventas.</EmptyState> : (
+        <ResourceGate state={ficha} reload={reloadFicha} errorTitle="No se pudo cargar la venta (¿ya está ganada?)">
+          {(f) => (
+            <ResourceGate state={sales} reload={reloadSales} errorTitle="No se pudieron cargar los pasos de la venta">
+              {(data) => {
+                const c = data.items.find((x) => x.opportunity_id === id);
+                return c ? <Sale f={f} c={c} reload={reload} navigate={navigate} /> : <EmptyState title="Esta venta no está en la lista">Solo aparecen las ventas ganadas.</EmptyState>;
+              }}
+            </ResourceGate>
+          )}
         </ResourceGate>
       )}
     </div>
