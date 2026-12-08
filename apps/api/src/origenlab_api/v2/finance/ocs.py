@@ -1,14 +1,23 @@
-"""«OCs»: each won case with the client's purchase order and our supplier orders attached to it.
+"""«Ventas»: each won case once, with its documents and the 7-step pipeline OC -> repartido.
 
-`group_ocs` is the pure rule; `read_ocs` loads the won cases and the live `crm.opportunity_document`
-rows of kind `purchase_order` / `supplier_order`. The files are opened through the case-document URL route.
+`group_ocs` is the pure grouping; `pipeline` is the ONE pure rule for the seven step states (see its docstring);
+`read_ocs` loads the won cases, the live `crm.opportunity_document` rows of kind `purchase_order` / `supplier_order`
+and, for the money, the ficha of each case (`venta.py`: no profit formula lives here). The files are opened through
+the case-document URL route.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
-from origenlab_api.v2.finance.venta import _rows
+from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
+from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, _rows
+
+ALL_DAYS = 36500  # every won case, not just the last 90 days: a sale stays here until it is collected
+STEPS = [("oc", "OC recibida"), ("pedido", "Pedido al proveedor"), ("pagado", "Pagado por Sebastián"), ("llego", "Llegó"),
+         ("facturado", "Facturado"), ("cobrado", "Cobrado"), ("repartido", "Repartido")]
+_SYMBOL = {"USD": "US$", "EUR": "€"}
 
 _CASES_SQL = """
 select o.id::text as opportunity_id, o.title, org.name as org_name,
@@ -37,13 +46,110 @@ def group_ocs(cases: list[dict[str, Any]], docs: list[dict[str, Any]]) -> list[d
     return [{**c, **by_case.get(c["opportunity_id"], empty)} for c in cases]
 
 
+def _day(x: Any) -> str | None:
+    return x.isoformat() if isinstance(x, date) else (str(x)[:10] if x else None)
+
+
+def _amount(o: dict[str, Any]) -> str:
+    cur = o["currency"]
+    return f"${_es(o['amount_original'])}" if cur == "CLP" else f"{_SYMBOL.get(cur, cur)} {_es(o['amount_original'], 2)}"
+
+
+_MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def _short(iso: str) -> str:
+    return f"{int(iso[8:10])} {_MONTHS[int(iso[5:7]) - 1]}"
+
+
+def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], orders: list[dict[str, Any]],
+             invoices: list[dict[str, Any]], sale_total: int | None, cobrado: int) -> dict[str, Any]:
+    """The seven step states of one won sale, from plain inputs (no database, no clock). Each state is `hecho`,
+    `parcial`, `siguiente` or `pendiente`; `falta` is the one next thing, `terminada` says the sale is fully collected.
+
+    1 OC recibida: hecho with a live client OC document, else pendiente.
+    2 Pedido al proveedor: hecho with at least one `crm.supplier_order` row; parcial with only a supplier-order PDF; else pendiente.
+    3 Pagado por Sebastián: hecho when every order has `paid_on`, parcial when some do, else pendiente (no orders: pendiente).
+    4 Llegó: the same with `received_on`.
+    5 Facturado: hecho when the facturas add up to the sale total (within `INVOICE_TOLERANCE`; with no known total, any factura),
+      parcial when they add up to less (an advance), else pendiente.
+    6 Cobrado: hecho when what was collected reaches the sale total (the invoiced total when the sale has none), parcial
+      when something was collected, else pendiente.
+    7 Repartido: nothing records a reparto per sale (`reparto.py` is cash-basis by month), so it is always pendiente, «sin dato».
+
+    The first step 1-6 that is not hecho is the one to work on: it becomes `siguiente` when pendiente, stays `parcial`
+    otherwise, and `falta` names it. Step 7 is never `siguiente`. A sale is terminada when step 6 is hecho."""
+    paid = [o for o in orders if o.get("paid_on")]
+    got = [o for o in orders if o.get("received_on")]
+    invoiced = sum(int(i["total_amount"]) for i in invoices)
+    target = sale_total if sale_total else invoiced
+    first = lambda xs, k: min((x[k] for x in xs), default=None)  # noqa: E731
+    last = lambda xs, k: max((x[k] for x in xs), default=None)  # noqa: E731
+
+    def step(i: int, state: str, note: str = "", on: Any = None) -> dict[str, Any]:
+        return {"key": STEPS[i][0], "label": STEPS[i][1], "state": state, "note": note, "date": _day(on)}
+
+    unpaid = [o for o in orders if not o.get("paid_on")]
+    waiting = [o for o in orders if not o.get("received_on")]
+    eta = first([o for o in waiting if o.get("expected_arrival_on")], "expected_arrival_on")
+    steps = [
+        step(0, "hecho", "", first(oc_docs, "attached_at")) if oc_docs else step(0, "pendiente", "sin OC guardada"),
+        (step(1, "hecho", (f"{len(orders)} pedidos" if len(orders) > 1 else f"Pedido a {orders[0]['supplier_name']}"), first(orders, "ordered_on"))
+         if orders else step(1, "parcial", "PDF guardado, falta registrar el pedido") if so_docs else step(1, "pendiente", "sin pedido registrado")),
+        (step(2, "hecho", "", last(paid, "paid_on")) if orders and not unpaid
+         else step(2, "parcial", f"{len(paid)} de {len(orders)} pagados" + (f" · falta {_amount(unpaid[0])}" if len(unpaid) == 1 else ""), last(paid, "paid_on")) if paid
+         else step(2, "pendiente", f"falta {_amount(unpaid[0])}" if len(unpaid) == 1 else "")),
+        (step(3, "hecho", "", last(got, "received_on")) if orders and not waiting
+         else step(3, "parcial", f"{len(got)} de {len(orders)} llegaron", last(got, "received_on")) if got
+         else step(3, "pendiente", f"se espera ~{_short(_day(eta))}" if eta else "")),
+        (step(4, "hecho", f"{len(invoices)} factura{'s' if len(invoices) > 1 else ''}", first(invoices, "issued_on"))
+         if invoices and invoiced >= (sale_total or 0) - INVOICE_TOLERANCE
+         else step(4, "parcial", f"${_es(invoiced)} de ${_es(sale_total)}", first(invoices, "issued_on")) if invoices
+         else step(4, "pendiente")),
+        (step(5, "hecho", f"${_es(cobrado)}", last([i for i in invoices if i.get("paid_on")], "paid_on"))
+         if target > 0 and cobrado >= target - INVOICE_TOLERANCE
+         else step(5, "parcial", f"${_es(cobrado)} de ${_es(target)}") if cobrado > 0
+         else step(5, "pendiente")),
+        step(6, "pendiente", "sin dato"),
+    ]
+    todo = next((i for i in range(6) if steps[i]["state"] != "hecho"), None)
+    falta = None
+    if todo is not None:
+        if steps[todo]["state"] == "pendiente":
+            steps[todo]["state"] = "siguiente"
+        nxt_inv = next((i for i in invoices if int(i["balance"]) > 0), None)
+        text, action = [
+            ("Guardar la OC del cliente", "attach_oc"),
+            ("Registrar el pedido al proveedor" + (" (ya hay un PDF guardado)" if so_docs else " y guardar su PDF"), None if so_docs else "attach_supplier_order"),
+            ("Transferir " + " + ".join(_amount(o) for o in unpaid) + f" a {unpaid[0]['supplier_name']}" if unpaid else "", "go_hoy"),
+            (f"Esperar que llegue el pedido de {waiting[0]['supplier_name']}" if waiting else "", None),
+            ((f"Facturar ${_es((sale_total or 0) - invoiced)}" if sale_total else "Emitir la factura") if sale_total is None or invoiced < sale_total else "", None),
+            (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None),
+        ][todo]
+        falta = {"step": steps[todo]["key"], "text": text, "action": action}
+    return {"steps": steps, "falta": falta, "terminada": steps[5]["state"] == "hecho"}
+
+
 def read_ocs(repo: Any) -> dict[str, Any]:
-    """`GET /v2/workspace/finance/ocs`: every won case, newest first."""
+    """`GET /v2/workspace/finance/ocs`: every won case, newest first, each with its pipeline, amount and documents."""
+    _, fichas = _load(repo, None, False, ALL_DAYS)  # its own read transaction; the loaders below take another
     with repo._read() as cur:
         cur.execute(_CASES_SQL)
         cases = _rows(cur)
         cur.execute(_DOCS_SQL)
         docs = _rows(cur)
-    for c in cases:
+        ids = [c["opportunity_id"] for c in cases]
+        cur.execute(_ORDERS_BY_CASE_SQL, {"ids": ids})
+        orders = _by_case(_rows(cur))
+        cur.execute(_INVOICES_BY_CASE_SQL, {"ids": ids})
+        invoices = _by_case(_rows(cur))
+    by_ficha = {f["case_id"]: f for f in fichas}
+    items = group_ocs(cases, docs)
+    for c in items:
+        cid = c["opportunity_id"]
+        f = by_ficha.get(cid)
+        total = f["sale"]["total"] if f and f["sale"] else None
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
-    return {"items": group_ocs(cases, docs)}
+        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, f["cobrado"] if f else 0))
+        c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None})
+    return {"items": items}

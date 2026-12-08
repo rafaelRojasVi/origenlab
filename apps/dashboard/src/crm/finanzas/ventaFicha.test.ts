@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VentaFicha } from "./financeApi";
-import { cobroLabel, ivaLine, ventaHeadline, ventaMath } from "./ventaFicha";
+import { cobroLabel, ivaLine, reservaNote } from "./ventaFicha";
 
 // Invented figures; the repository is public.
 const clp = (n: number) => `$${n.toLocaleString("es-CL")}`;
@@ -14,24 +14,9 @@ const FICHA: VentaFicha = {
 };
 
 describe("ficha de la venta", () => {
-  it("answers first: profit, Sebastián (capital + half) and Tatiana", () => {
-    expect(ventaHeadline(FICHA, clp)).toBe("Ganancia real $397.500 · a Sebastián $893.750 (capital $695.000 + mitad $198.750) · a Tatiana $198.750");
-  });
-
-  it("says when the profit cannot be computed", () => {
-    expect(ventaHeadline({ ...FICHA, ganancia_real: null, sebastian: null, tatiana: null }, clp)).toBe("Ganancia real: aún no se puede calcular.");
-  });
-
-  it("writes the math as four lines and marks an estimate", () => {
-    expect(ventaMath(FICHA, clp).map((l) => [l.label, l.value])).toEqual([
-      ["Venta neta", "$1.000.000"],
-      ["− Costo neto (costo real)", "$600.000"],
-      ["− Reserva de renta (0,25 % de la venta neta)", "$2.500"],
-      ["= Ganancia real", "$397.500"],
-    ]);
-    const est = ventaMath({ ...FICHA, cost: { ...FICHA.cost, kind: "estimado" }, renta: { rate: null, reserva: 0 } }, clp);
-    expect(est[1].label).toBe("− Costo neto (costo estimado)");
-    expect(est[2].label).toBe("− Reserva de renta (sin tasa PPM registrada)");
+  it("says the reserve rate, or that there is none", () => {
+    expect(reservaNote(FICHA)).toBe("0,25 % de la venta sin IVA");
+    expect(reservaNote({ ...FICHA, renta: { rate: null, reserva: 0 } })).toBe("sin tasa PPM registrada");
   });
 
   it("shows the IVA of the sale and what is owed to be collected", () => {

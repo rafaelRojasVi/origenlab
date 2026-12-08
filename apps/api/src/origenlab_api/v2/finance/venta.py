@@ -91,7 +91,7 @@ def _order_line(o: dict[str, Any], inp: dict[str, Any], warnings: list[str]) -> 
         else:
             source = f"pedido {o['supplier_name']} · {symbol} {_es(Decimal(str(o['amount_original'])), 2)} · pesos pagados ${_es(amount)}"
     return {"supplier": o["supplier_name"], "currency": o["currency"], "total": amount, "neto": net, "iva": iva,
-            "paid_on": o.get("paid_on"), "received_on": o.get("received_on"), "source": source, "fx": fx}
+            "paid_on": o.get("paid_on"), "received_on": o.get("received_on"), "source": source, "fx": fx, "kind": "pedido"}
 
 
 def _doc_line(d: dict[str, Any], has_order: bool) -> dict[str, Any]:
@@ -111,6 +111,7 @@ def _doc_line(d: dict[str, Any], has_order: bool) -> dict[str, Any]:
     pct = f" · {_es(share * 100, 0 if share * 100 == int(share * 100) else 1)} %"
     return {"supplier": d["supplier_name"], "currency": "CLP", "total": neto + iva, "neto": neto, "iva": iva,
             "paid_on": None, "received_on": None, "share": float(share),
+            "kind": {"importacion": "din", "flete": "flete"}.get(d.get("classification") or "", "compra"),
             "source": f"{d['supplier_name']} {label} folio {d['folio']}{pct}{note}" if d.get("folio") else f"{d['supplier_name']} {label}{pct}{note}"}
 
 
@@ -130,10 +131,10 @@ def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
         e = inp["estimate"]
         kind = "estimado"
-        for label, amount in (("Productos (estimado)", e["product_cost"]), ("Gastos de importación (estimado)", e["import_costs"])):
+        for label, line_kind, amount in (("Productos (estimado)", "est_producto", e["product_cost"]), ("Gastos de importación (estimado)", "est_import", e["import_costs"])):
             if amount:
                 lines.append({"supplier": label, "currency": "CLP", "total": int(amount), "neto": int(amount), "iva": 0,
-                              "paid_on": None, "received_on": None, "source": label})
+                              "paid_on": None, "received_on": None, "source": label, "kind": line_kind})
         warnings.append("costo estimado de la cotización: sin IVA de compra, el IVA a pagar es el máximo")
     else:
         warnings.append("sin costo de proveedor: ni pedidos, ni facturas de compra, ni costo completo en la cotización")
@@ -296,11 +297,11 @@ def _by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def _load(repo: Any, case_id: str | None, with_timeline: bool) -> tuple[date, list[dict[str, Any]]]:
-    """The ficha of one won case, or of every case won in the last `LIST_DAYS` days (no timeline)."""
+def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_DAYS) -> tuple[date, list[dict[str, Any]]]:
+    """The ficha of one won case, or of every case won in the last `days` days (default `LIST_DAYS`; no timeline)."""
     with repo._read() as cur:
         today = repo._today(cur)
-        cur.execute(_CASES_SQL, {"id": case_id, "since": today - timedelta(days=LIST_DAYS)})
+        cur.execute(_CASES_SQL, {"id": case_id, "since": today - timedelta(days=days)})
         cases = _rows(cur)
         if not cases:
             return today, []
