@@ -3,7 +3,8 @@
 `ficha` is the one pure rule (no database, no clock); `read_venta` / `read_ventas` are the thin loaders.
 She invoices as a persona natural, so IVA is never profit and the income tax is reserved per sale:
 
-* sale = the won revision's neto (`quotes/economics.py`, CLP quotes only), IVA at the quote's rate;
+* sale = the won neto of `won_amount.py` (the client's OC when `won_net_override` is set, else the won revision's neto,
+  `quotes/economics.py`, CLP quotes only), IVA at the quote's rate; a quote estimate scales with the OC (`won_amount.py`);
 * cost («real») = the case's supplier orders (a CLP order is taken with IVA and netted with / 1.19; a
   foreign-currency order is net with no Chilean IVA, valued at the pesos the operator typed, else at the
   dólar observado of the day it was paid, `catalog.fx_rate`) + its share of each SII purchase document
@@ -28,6 +29,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
+from origenlab_api.v2.finance.won_amount import estimate_factor
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -137,6 +139,8 @@ def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
                 lines.append({"supplier": label, "currency": "CLP", "total": int(amount), "neto": int(amount), "iva": 0,
                               "paid_on": None, "received_on": None, "source": label, "kind": line_kind})
         warnings.append("costo estimado de la cotización: sin IVA de compra, el IVA a pagar es el máximo")
+        if e.get("scaled"):
+            warnings.append("el costo estimado se escaló al monto de la OC: la cotización lo calculó para menos unidades")
     else:
         warnings.append("sin costo de proveedor: ni pedidos, ni facturas de compra, ni costo completo en la cotización")
         return {"kind": "sin_costo", "neto": None, "iva": None, "total": None, "lines": []}
@@ -181,8 +185,10 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"case_id": case["id"], "title": case["title"], "org_name": case["org_name"],
                            "closed_on": inp["closed_on"].isoformat() if inp.get("closed_on") else None}
     sale_net = inp["sale_net"]
-    cost = _cost(inp, warnings) if sale_net is not None else {"kind": "sin_costo", "neto": None, "iva": None,
-                                                              "total": None, "lines": []}
+    out["won_amount"] = {"quoted_net": inp.get("quoted_net"), "oc_net": inp.get("won_net_override"),
+                         "case_version": case.get("case_version")}
+    # The cost needs no sale: a historical-import quote (no currency, no net) with live allocations still has its real lines.
+    cost = _cost(inp, warnings)
     if sale_net is None:
         warnings.append(f"cotización en {inp['quote_currency']}: no se calcula")
         sale = None
@@ -232,7 +238,8 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
 _CASES_SQL = """
 select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as quote_id,
        (o.closed_at at time zone 'America/Santiago')::date as closed_on,
-       qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode
+       qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode,
+       o.won_net_override, o.version as case_version
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
@@ -340,16 +347,22 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
     for c in cases:
         cid = c["id"]
         sale_net = estimate = None
+        override = int(c["won_net_override"]) if c["won_net_override"] else None
+        quoted_net = int(c["tax_base"]) if c["tax_base"] is not None and c["quote_currency"] == "CLP" else None
         if c["quote_currency"] == "CLP":
             e = None
             if c["tax_rate"] is not None and c["expense_allocation_mode"] is not None:
                 e = frozen_economics(c, lines.get(c["revision_id"], []), params)
             if e is not None and e["sale_net_clp"] > 0:
                 sale_net = int(e["sale_net_clp"])
-                estimate = {"coverage": e["cost_coverage"]["state"], "product_cost": int(e["product_cost_clp"]),
-                            "import_costs": int(e["import_costs_clp"])}
-            elif c["tax_base"] is not None:
-                sale_net = int(c["tax_base"])
+                # An OC that sold more than the quote priced scales the per-quoted-quantity estimate (`won_amount.py`).
+                k = estimate_factor(override, quoted_net)
+                estimate = {"coverage": e["cost_coverage"]["state"], "product_cost": _r(e["product_cost_clp"] * k),
+                            "import_costs": _r(e["import_costs_clp"] * k), "scaled": k > 1}
+            elif quoted_net is not None:
+                sale_net = quoted_net
+        if override:
+            sale_net = override
         movements = None
         if cal is not None:
             movements = [m for m in expected_movements(today, *cal) if m["case_id"] == cid]
@@ -360,6 +373,7 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
             "payments": pays.get(cid, []), "ppm_rate": ppm,
             "split_pct": Decimal(split) if split is not None else DEFAULT_SPLIT,
             "oc_on": oc.get(cid), "movements": movements,
+            "quoted_net": quoted_net, "won_net_override": override,
         }))
     return today, out
 

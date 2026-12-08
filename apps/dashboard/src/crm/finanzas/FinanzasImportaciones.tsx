@@ -11,7 +11,7 @@ import type { OpportunityCardData } from "../crmTypes";
 import { formatMoney } from "../money";
 import { Badge, Button, Drawer, ResourceGate, SearchInput, fmtDate, toast } from "../ui";
 import { useResource } from "../useResource";
-import { allocatePurchase, fetchFinanceImportaciones, financeRefusal, type Envio } from "./financeApi";
+import { allocatePurchase, fetchFinanceImportaciones, financeRefusal, reclassifyPurchase, type Envio, type GastoDocument } from "./financeApi";
 import { costLine, defaultShares, estimateLine } from "./importaciones";
 
 const clp = (n: number) => formatMoney(String(Math.round(n)), "CLP") ?? "—";
@@ -115,6 +115,53 @@ function AsignarAVentas({ envio, onDone }: { envio: Envio; onDone: () => void })
   );
 }
 
+/** One reclassification: «No es gasto: es mercadería» (from a gasto) or «Es un gasto» (back). The API refuses a gasto that is assigned to a sale. */
+function ReclassifyButton({ id, to, label, onDone }: { id: string; to: "gasto" | "mercaderia"; label: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const key = useRef(newCaseCommandKey());
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      await reclassifyPurchase({ purchase_document_id: id, classification: to,
+        note: to === "gasto" ? "Corregido en Importaciones: es un gasto." : "Corregido en Importaciones: no es gasto, es mercadería." }, key.current);
+      key.current = newCaseCommandKey();
+      toast(to === "gasto" ? "Ahora es un gasto." : "Ahora es mercadería: ya se puede asignar a una venta.");
+      onDone();
+    } catch (err) {
+      key.current = keyAfterFailure(err, key.current);
+      setError(financeRefusal(err)?.message ?? (err instanceof Error ? err.message : "No se pudo cambiar"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="inline-flex flex-col items-end gap-0.5">
+      <Button type="button" variant="quiet" disabled={busy} busy={busy} busyLabel="Cambiando…" onClick={() => void run()}>{label}</Button>
+      {error && <span role="alert" className="text-xs text-bad">{error}</span>}
+    </span>
+  );
+}
+
+function GastosReclasificables({ docs, may, reload }: { docs: GastoDocument[]; may: boolean; reload: () => void }) {
+  if (docs.length === 0) return null;
+  return (
+    <details className="rounded-lg border border-line px-3 py-2.5">
+      <summary className="cursor-pointer text-[13px] font-semibold">Compras clasificadas como gasto ({docs.length})</summary>
+      <p className="mt-2 text-[13px] text-ink-muted">Si un proveedor de mercadería quedó como gasto, no se puede asignar a una venta. Cámbialo aquí.</p>
+      <ul className="mt-2 flex flex-col gap-1 text-[13px]" data-testid="gasto-docs">
+        {docs.map((d) => (
+          <li key={d.document_id} className="flex flex-wrap items-center justify-between gap-x-3">
+            <span>{d.supplier_name} · folio {d.folio} · {fmtDate(d.issued_on)} · {clp(d.net_amount)} neto</span>
+            {may && <ReclassifyButton id={d.document_id} to="mercaderia" label="No es gasto: es mercadería" onDone={reload} />}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function EnvioCard({ envio, may, reload }: { envio: Envio; may: boolean; reload: () => void }) {
   const [open, setOpen] = useState(false);
   const estimate = estimateLine(envio, clp);
@@ -132,6 +179,8 @@ function EnvioCard({ envio, may, reload }: { envio: Envio; may: boolean; reload:
             <span>{DOC_LABEL[d.classification] ?? d.classification} · {d.supplier_name} · folio {d.folio} · {fmtDate(d.issued_on)}</span>
             <span className="flex items-center gap-2">
               {clp(d.net_amount)} neto
+              {may && (d.classification === "mercaderia" || d.classification === "flete") && d.assigned_share <= 0
+                && <ReclassifyButton id={d.document_id} to="gasto" label="Es un gasto" onDone={reload} />}
               {d.assigned_share <= 0 ? <Badge tone="warn">sin asignar</Badge>
                 : <span className="text-xs text-ink-muted">{d.allocations.map((a) => `${a.title ?? "caso"} ${Math.round(a.share * 1000) / 10} %`).join(" · ")}</span>}
             </span>
@@ -161,6 +210,7 @@ export function ImportacionesSection() {
                   : "Todos los documentos están asignados a una venta."}
             </p>
             <ul className="flex flex-col gap-2.5">{data.envios.map((e) => <EnvioCard key={e.id} envio={e} may={may} reload={reload} />)}</ul>
+            <GastosReclasificables docs={data.gasto_documents ?? []} may={may} reload={reload} />
           </>
         )}
       </ResourceGate>

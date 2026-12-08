@@ -10,6 +10,7 @@ import { fetchFinanceOcs, type OcCase } from "./financeApi";
 import { FinanzasHeader } from "./FinanzasTabs";
 import { clp, shortDate } from "./hoyFormat";
 import { PipelineStrip } from "./VentaPipeline";
+import { wonAmountLine } from "./WonAmount";
 import { filterSales, saleName, type VentasFilter } from "./ventasView";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
@@ -31,6 +32,8 @@ function SaleCard({ c, navigate }: { c: OcCase; navigate: Navigate }) {
           <div className="flex-none text-right">
             <b className="block text-base tabular-nums tracking-tight">{c.total_con_iva === null ? "-" : clp(c.total_con_iva)}</b>
             <span className="text-[11.5px] text-ink-faint">con IVA</span>
+            {c.sin_monto && <span className="mt-0.5 block text-[11.5px] font-semibold text-warn" data-testid="sin-monto-card">Sin monto: anota el monto según la OC</span>}
+            {c.won_amount?.oc_net != null && c.won_amount.oc_net !== c.won_amount.quoted_net && <span className="mt-0.5 block text-[11.5px] text-ink-muted" data-testid="won-amount-card">{wonAmountLine(c.won_amount)}</span>}
           </div>
         </div>
         <PipelineStrip steps={c.steps} />

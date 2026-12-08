@@ -23,7 +23,7 @@ const DATA = { items: [
   { opportunity_id: CASE_A, title: "Balanza Ficticia", org_name: "Instituto Ficticio", closed_on: "2026-12-01",
     purchase_orders: [doc("d1", "purchase_order", "oc.pdf")], supplier_orders: [], steps: STEPS_A, terminada: false,
     falta: { step: "pedido", text: "Registrar el pedido al proveedor y guardar su PDF", action: "attach_supplier_order" },
-    total_con_iva: 119000, ganancia_real: null, cost_kind: "sin_costo" },
+    total_con_iva: 119000, ganancia_real: null, cost_kind: "sin_costo", won_amount: { quoted_net: 40000, oc_net: 100000, case_version: 3 } },
   { opportunity_id: CASE_B, title: "Sonicador Ficticio", org_name: null, closed_on: null, purchase_orders: [], supplier_orders: [doc("d2", "supplier_order", "pedido.pdf")],
     steps: STEPS_B, terminada: true, falta: null, total_con_iva: 238000, ganancia_real: 50000, cost_kind: "real" },
 ] };
@@ -32,6 +32,7 @@ const FICHA_A = {
   sale: { neto: 100000, iva: 19000, total: 119000 }, cost: { kind: "sin_costo", neto: null, iva: null, total: null, lines: [] },
   iva_a_pagar_venta: null, renta: { rate: 0.0025, reserva: 250 }, ganancia_real: null, split_pct: 0.5, sebastian: null, tatiana: null,
   cobrado: 0, por_cobrar: 119000, timeline: [], warnings: ["sin costo de proveedor"],
+  won_amount: { quoted_net: 40000, oc_net: 100000, case_version: 3 },
 };
 
 function stub() {
@@ -67,6 +68,7 @@ describe("«Ventas» list", () => {
     expect(within(card).getByText(/Falta:/)).toBeInTheDocument();
     expect(within(card).getByText(/guardar su PDF/)).toBeInTheDocument();
     expect(within(card).getByText(/119\.000/)).toBeInTheDocument();
+    expect(within(card).getByTestId("won-amount-card")).toHaveTextContent(/Cotizado .*40\.000 · OC .*100\.000/);
     expect(within(card).getByText("OC recibida: Hecho")).toBeInTheDocument();
     expect(within(card).getByText("Pedido al proveedor: Siguiente paso")).toBeInTheDocument();
     expect(within(card).getByText("Repartido: Pendiente")).toBeInTheDocument();
@@ -93,7 +95,7 @@ describe("«Venta» detail", () => {
     for (const h of ["Qué falta para avanzar", "La plata de esta venta", "Reparto de la ganancia", "Camino de la venta", "Documentos"]) expect(screen.getByRole("region", { name: h })).toBeInTheDocument();
     const plata = screen.getByRole("region", { name: "La plata de esta venta" });
     expect(within(plata).getAllByText(/119\.000/).length).toBeGreaterThan(0);
-    expect(within(plata).getByText(/100\.000/)).toBeInTheDocument();
+    expect(within(plata).getAllByText(/100\.000/).length).toBeGreaterThan(0);
     expect(within(plata).getByText("Sin pedido")).toBeInTheDocument();
     expect(within(plata).getAllByText("OC del cliente (PDF)").length).toBe(2);
     expect(within(plata).getByText("Falta")).toBeInTheDocument();

@@ -22,6 +22,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.iva import iva_inputs, iva_months, read_giros
+from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -49,15 +50,15 @@ select i.id::text as invoice_id, i.version as invoice_version, i.folio, i.issued
  order by i.issued_on
 """
 
-# A won case with something still to invoice: the won revision's total with IVA (CLP quotes only; the net is
-# `tax_base`) minus what its documents already invoice (facturas and notas de débito add, notas de crédito
+# A won case with something still to invoice: the won total with IVA (`won_amount.py`: the OC's override, else the won
+# revision's `tax_base`, CLP quotes only) minus what its documents already invoice (facturas and notas de débito add, notas de crédito
 # subtract). `amount` is that remainder, `invoiced` what is already invoiced: a case with no factura has the
 # whole total left, a 50 % advance factura leaves the other half, a case invoiced in full is not listed.
 _WON_SQL = f"""
 select o.id::text as case_id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
        o.payment_terms, o.expected_delivery_on,
-       round(qr.tax_base * (1 + qr.tax_rate)) - coalesce(inv.invoiced, 0) as amount,
+       {won_total_sql()} - coalesce(inv.invoiced, 0) as amount,
        coalesce(inv.invoiced, 0) as invoiced
   from crm.opportunity o
   join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
@@ -65,8 +66,8 @@ select o.id::text as case_id, o.title, org.name as org_name,
   left join lateral (
     select sum(case i.doc_type when 61 then -i.total_amount else i.total_amount end) as invoiced
       from crm.invoice i where i.opportunity_id = o.id and i.doc_type in (33, 34, 56, 61)) inv on true
- where o.stage = 'won' and qr.quote_currency = 'CLP' and qr.tax_base is not null
-   and round(qr.tax_base * (1 + qr.tax_rate)) - coalesce(inv.invoiced, 0) > {INVOICE_TOLERANCE}
+ where o.stage = 'won' and {won_net_sql()} is not null
+   and {won_total_sql()} - coalesce(inv.invoiced, 0) > {INVOICE_TOLERANCE}
 """
 
 _ORDERS_SQL = """
@@ -80,7 +81,7 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, 
 _COST_CASES_SQL = """
 select o.id::text as id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
-       qr.id::text as revision_id, qr.tax_rate, qr.expense_allocation_mode
+       qr.id::text as revision_id, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
   from crm.opportunity o
   join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
   left join crm.organization org on org.id = o.organization_id
@@ -318,10 +319,13 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
         for c in cases:
             e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
                 c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
+            # The estimate is per the quoted quantity: an OC that sold more scales it (`won_amount.py`).
+            k = estimate_factor(c["won_net_override"], c["tax_base"])
             data["cost_cases"].append({
                 "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
                 "coverage": e["cost_coverage"]["state"] if e else "none",
-                "product_cost": e["product_cost_clp"] if e else 0, "import_costs": e["import_costs_clp"] if e else 0})
+                "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
+                "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
         debit, credit, periods = iva_inputs(cur)
         data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
         data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}

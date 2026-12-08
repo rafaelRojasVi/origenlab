@@ -165,5 +165,7 @@ def read_ocs(repo: Any) -> dict[str, Any]:
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
         c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, [])),
                          [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")]))
-        c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None})
+        c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None,
+                  "won_amount": f["won_amount"] if f else None,
+                  "sin_monto": bool(f) and f["sale"] is None})
     return {"items": items}

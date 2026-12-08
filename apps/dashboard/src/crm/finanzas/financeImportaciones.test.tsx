@@ -13,6 +13,7 @@ const CASE_B = "0b6c1e2a-0000-4000-8000-00000000000b";
 
 const DATA: ImportacionesData = {
   today: "2026-12-04", since: "2025-12-01", unassigned_documents: 2,
+  gasto_documents: [{ document_id: "g1", supplier_name: "Maquinaria Ficticia SpA", folio: 701, issued_on: "2026-11-09", net_amount: 500_000, total_amount: 595_000 }],
   envios: [{
     id: "d1", kind: "envio", date: "2026-10-20", goods: 4_000_000, landing: 1_000_000, landing_pct: 25, unassigned: 2, estimate_missing: 0,
     cases: [], comparison: null,
@@ -80,5 +81,24 @@ describe("«Importaciones»", () => {
     expect(posts.map((p) => p.path)).toEqual(["/v2/commands/allocate-purchase", "/v2/commands/allocate-purchase"]);
     expect(posts.map((p) => p.body.purchase_document_id)).toEqual(["d1", "f1"]);
     expect(posts[0]?.body.allocations).toEqual([{ opportunity_id: CASE_A, share: 0.75 }, { opportunity_id: CASE_B, share: 0.25 }]);
+  });
+
+  it("moves a gasto that is goods to mercadería, and a goods row back to gasto, with one command each", async () => {
+    const posts = stub();
+    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><ImportacionesSection /></AuthSessionContext.Provider>);
+    fireEvent.click(await screen.findByText(/Compras clasificadas como gasto \(1\)/));
+    fireEvent.click(await screen.findByRole("button", { name: "No es gasto: es mercadería" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ path: "/v2/commands/reclassify-purchase", body: { purchase_document_id: "g1", classification: "mercaderia" } });
+    expect(String(posts[0]?.body.note)).toMatch(/no es gasto/);
+    fireEvent.click(screen.getAllByRole("button", { name: "Es un gasto" })[0] as HTMLElement);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({ path: "/v2/commands/reclassify-purchase", body: { purchase_document_id: "f1", classification: "gasto" } });
+  });
+
+  it("offers no reclassification on a customs declaration", async () => {
+    stub();
+    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><ImportacionesSection /></AuthSessionContext.Provider>);
+    expect(await screen.findAllByRole("button", { name: "Es un gasto" })).toHaveLength(1); // the flete row only, not the DIN
   });
 });

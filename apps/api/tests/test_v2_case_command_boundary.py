@@ -46,6 +46,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_ORIGIN,
     SET_CASE_FOLLOW_UP,
     SET_CASE_PAYMENT_TERMS,
+    SET_WON_AMOUNT,
     SET_CASE_PAUSE,
     UNDO_CASE_WIN,
     STAGE_TRANSITIONS,
@@ -89,6 +90,8 @@ ROUTES: tuple[tuple[str, str, dict], ...] = (
     ("/v2/commands/set-case-payment-terms", SET_CASE_PAYMENT_TERMS,
      {"opportunity_id": CASE_ID, "opportunity_version": 1, "payment_terms": "anticipo_50_entrega",
       "expected_delivery_on": "2099-02-01", "note": "porque sí"}),
+    ("/v2/commands/set-won-amount", SET_WON_AMOUNT,
+     {"opportunity_id": CASE_ID, "opportunity_version": 1, "won_net": 3000000, "note": "porque sí"}),
     ("/v2/commands/undo-case-win", UNDO_CASE_WIN,
      {"opportunity_id": CASE_ID, "opportunity_version": 1, "note": "porque sí"}),
     ("/v2/commands/create-request-from-forward", CREATE_REQUEST_FROM_FORWARD,
@@ -256,7 +259,7 @@ def _headers(key: str | None = "key-1") -> dict[str, str]:
 def test_every_case_command_has_a_route_and_every_route_a_command() -> None:
     """The vocabulary and the surface are the same list, counted from both ends."""
     assert {command for _, command, _ in ROUTES} == set(CASE_COMMAND_NAMES)
-    assert len(ROUTES) == len(CASE_COMMAND_NAMES) == 17
+    assert len(ROUTES) == len(CASE_COMMAND_NAMES) == 18
 
 
 def test_the_case_router_exposes_nothing_but_post() -> None:

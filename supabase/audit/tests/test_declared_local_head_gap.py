@@ -53,8 +53,8 @@ TENDER_POLICY_COUNTS = {"bidder_profile": 3, "bidder_document": 4, "bid_preparat
                         "notice_review": 3, "prospect_review": 3, "prospect_edit": 3, "prospect_search_run": 5, "todo": 3, "person_name": 4, "invoice": 3, "invoice_payment": 3, "consent": 2,
                         # 20261112100000_slice9_finance_schema.sql
                         "expense": 3, "supplier_order": 3, "monthly_target": 3, "partner_rule": 2,
-                        # 20261205100000_slice9_purchase_register_tax_period.sql
-                        "purchase_document": 2, "tax_period": 3,
+                        # 20261205100000_slice9_purchase_register_tax_period.sql (+1 api update: 20261209100000_slice9_won_amount_reclassify.sql)
+                        "purchase_document": 3, "tax_period": 3,
                         # 20261206100000_slice9_purchase_allocation.sql
                         "purchase_allocation": 3,
                         # 20261208100000_slice9_tax_giro.sql
@@ -120,10 +120,10 @@ def current_head_report():
                         + SLICE6_SELECT_ONLY_TABLES + SLICE6_FULL_TABLES + SLICE7_TABLES + SLICE4_TABLES
                         + TENDER_TABLES),
             "table count: observed 76, expected 33"]),
-        _check("a09", "FAIL", {"policy_count": 260}, [
-            "RLS policy count: observed 260, expected 127",
+        _check("a09", "FAIL", {"policy_count": 261}, [
+            "RLS policy count: observed 261, expected 127",
             "RLS policies: 2 entr(y|ies) in the baseline are absent here: " + REMOVED,
-            "RLS policies: 135 entr(y|ies) are present here and not in the baseline: " + policies]),
+            "RLS policies: 136 entr(y|ies) are present here and not in the baseline: " + policies]),
         _check("a10", "FAIL",
                {"foreign_key_count": 217, "covered_count": 217, "covered_unconditionally": 165},
                ["foreign keys: observed 217, expected 102"]),
@@ -427,9 +427,9 @@ class DeclaredGapTest(unittest.TestCase):
     def test_the_throttle_update_policies_must_really_be_gone(self):
         report = current_head_report()
         a09 = check_of(report, "a09")
-        a09["findings"][2] = a09["findings"][2].replace("135 entr(y|ies)", "137 entr(y|ies)")
+        a09["findings"][2] = a09["findings"][2].replace("136 entr(y|ies)", "138 entr(y|ies)")
         a09["summary"]["policy_count"] = 240
-        self.assert_refused(report, "a09.policy_count: observed 240, expected 260")
+        self.assert_refused(report, "a09.policy_count: observed 240, expected 261")
 
     def test_the_historical_origin_foreign_key_is_declared(self):
         self.assertEqual(99, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))

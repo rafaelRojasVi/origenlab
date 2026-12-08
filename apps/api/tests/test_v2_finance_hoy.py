@@ -117,7 +117,7 @@ def test_goal_is_facturado_plus_sin_facturar_and_the_rows_add_up() -> None:
 def test_sources_say_what_is_connected_and_the_contador_carries_the_read_time() -> None:
     out = _compose([], MOVES)
     assert [(s["key"], s["connected"]) for s in out["sources"]] == [("sii", True), ("banco", False), ("dhl", False)]
-    assert out["contador"]["checked_at"] == out["sources"][0]["read_at"] and out["contador"]["controls"] == 9
+    assert out["contador"]["checked_at"] == out["sources"][0]["read_at"] and out["contador"]["controls"] == 11
     assert _compose([], MOVES, sii_read_at=None)["sources"][0]["connected"] is False
     assert out["pending_count"] == 0 + 2 + 3
 
@@ -160,7 +160,7 @@ def test_the_loaders_run_against_postgres_and_the_headlines_match_the_items(db) 
     assert tat["le_deben_total"] == sum(d["amount_clp"] for d in tat["le_deben"])
     # The advance factura is owed in full (regression: it showed half).
     assert [d["amount_clp"] for d in tat["le_deben"] if d["label"].startswith("CLIENTE FICTICIO")] == [2_380_000]
-    assert len(out["money"]["series"]) == 91 and out["contador"]["controls"] == 9
+    assert len(out["money"]["series"]) == 91 and out["contador"]["controls"] == 11
     meta = out["money"]["meta"]
     assert meta["ganado_net"] == meta["facturado_net"] + meta["sin_facturar_net"]
     assert any(f["rule"] == "pedidos_sin_venta" for f in out["contador"]["findings"])

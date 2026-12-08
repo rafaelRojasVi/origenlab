@@ -12,6 +12,7 @@ import { FinanzasHeader } from "./FinanzasTabs";
 import { clp } from "./hoyFormat";
 import { PipelineVertical } from "./VentaPipeline";
 import { AttachButton, VentaDocs } from "./VentaDocs";
+import { WonAmount } from "./WonAmount";
 import { ivaLine, reservaNote } from "./ventaFicha";
 import { SRC, costSources, costSplit, profitIsFinal, saleName, saleSource, type Source } from "./ventasView";
 
@@ -41,12 +42,12 @@ function MoneyRow({ label, note, value, sources, total, dashed }: { label: strin
   );
 }
 
-/** «Venta sin IVA». SLOT: the «Monto según la OC» edit (won_net_override) belongs in this row, next to the value; this row only shows the ficha's neto. */
-function VentaSinIvaRow({ f, c }: { f: VentaFicha; c: OcCase }) {
-  return <MoneyRow label="Venta sin IVA" value={f.sale ? clp(f.sale.neto) : "-"} sources={[saleSource(c)]} />;
+/** «Venta sin IVA», with «Monto según la OC» (won_net_override): «Cotizado · OC» when they differ, and its edit. */
+function VentaSinIvaRow({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
+  return <MoneyRow label="Venta sin IVA" note={<WonAmount f={f} onDone={reload} />} value={f.sale ? clp(f.sale.neto) : "-"} sources={[saleSource(c)]} />;
 }
 
-function LaPlata({ f, c }: { f: VentaFicha; c: OcCase }) {
+function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
   const split = costSplit(f);
   const final = profitIsFinal(f, c);
   const freightSources: Source[] = f.cost.lines.some((l) => l.kind === "est_import") ? [SRC.est] : split.hasFreight ? [SRC.sii] : [];
@@ -54,7 +55,7 @@ function LaPlata({ f, c }: { f: VentaFicha; c: OcCase }) {
     <Panel title="La plata de esta venta">
       <dl>
         <MoneyRow label="Venta con IVA" note={c.steps.find((s) => s.key === "facturado")?.state === "hecho" ? "Factura emitida" : "Total de la OC"} value={f.sale ? clp(f.sale.total) : "-"} sources={[saleSource(c)]} />
-        <VentaSinIvaRow f={f} c={c} />
+        <VentaSinIvaRow f={f} c={c} reload={reload} />
         <MoneyRow label="Costo del proveedor" value={f.cost.kind === "sin_costo" ? "Sin pedido" : `− ${clp(split.goods)}`} sources={costSources(f, c)} dashed={f.cost.kind === "estimado"} />
         <MoneyRow label="Fletes y aduana" value={split.hasFreight ? `− ${clp(split.freight)}` : "Sin dato"} sources={freightSources} dashed={f.cost.kind === "estimado" && split.hasFreight} />
         <MoneyRow label="Reserva de renta" note={reservaNote(f)} value={`− ${clp(f.renta.reserva)}`} sources={[SRC.mano]} />
@@ -145,7 +146,7 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
       <Falta c={c} onChanged={reload} />
       <div className="grid items-start gap-4 min-[900px]:grid-cols-[1.25fr_1fr]">
         <div className="grid min-w-0 gap-4">
-          <LaPlata f={f} c={c} />
+          <LaPlata f={f} c={c} reload={reload} />
           <Reparto f={f} c={c} />
         </div>
         <div className="grid min-w-0 gap-4">
