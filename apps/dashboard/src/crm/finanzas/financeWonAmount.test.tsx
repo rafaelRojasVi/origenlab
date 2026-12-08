@@ -14,7 +14,8 @@ const FICHA = (oc: number | null): VentaFicha => ({
   sale: { neto: oc ?? 1_000_000, iva: 190_000, total: 1_190_000 },
   cost: { kind: "estimado", neto: 500_000, iva: 0, total: 500_000, lines: [] },
   iva_a_pagar_venta: 0, renta: { rate: null, reserva: 0 }, ganancia_real: 500_000, split_pct: 0.5,
-  sebastian: null, tatiana: null, cobrado: 0, por_cobrar: null, timeline: [], warnings: [],
+  sebastian: null, tatiana: null, cobrado: 0, por_cobrar: null, timeline: [],
+  warnings: oc ? ["el costo estimado se escaló al monto de la OC: la cotización lo calculó para menos unidades"] : [],
   won_amount: { quoted_net: 1_000_000, oc_net: oc, case_version: 7 },
 });
 
@@ -72,6 +73,7 @@ describe("«Monto según la OC»", () => {
     const posts = stub(3_000_000);
     page();
     expect(await screen.findByTestId("won-amount-line")).toHaveTextContent(/OC .*3\.000\.000/);
+    expect(screen.getByTestId("won-amount-scaled")).toHaveTextContent(/se escaló al monto de la OC/);
     fireEvent.click(screen.getByRole("button", { name: "Editar" }));
     fireEvent.change(screen.getByLabelText(/Monto neto de la OC/), { target: { value: "0" } });
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "error" } });

@@ -55,6 +55,7 @@ export function WonAmount({ f, onDone }: { f: VentaFicha; onDone: () => void }) 
   return (
     <span className="block" aria-label="Monto según la OC">
       <span className="block" data-testid="won-amount-line">{w.quoted_net === null && w.oc_net === null ? "" : "Monto según la OC: "}{wonAmountLine(w)}</span>
+      {f.warnings.filter((x) => x.includes("escaló")).map((x) => <span key={x} className="mt-0.5 block text-xs text-warn" data-testid="won-amount-scaled">{x}</span>)}
       {may && !open && w.case_version !== null && <span className="mt-1 block"><Button type="button" variant="secondary" onClick={() => { setNet(w.oc_net ? String(w.oc_net) : ""); setOpen(true); }}>Editar</Button></span>}
       {open && (
         <form onSubmit={submit} className="mt-2 flex flex-col gap-2 font-normal" aria-label="Editar monto según la OC">
