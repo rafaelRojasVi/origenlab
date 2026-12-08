@@ -319,6 +319,8 @@ insert into expected_policies values
     -- 20261205100000: crm.purchase_document — api select/insert only, no worker policy.
     ('crm', 'purchase_document', 'origenlab_api', 'SELECT'),
     ('crm', 'purchase_document', 'origenlab_api', 'INSERT'),
+    -- 20261209100000: crm.purchase_document — api update of classification / expense_id (reclassify-purchase).
+    ('crm', 'purchase_document', 'origenlab_api', 'UPDATE'),
     -- 20261205100000: crm.tax_period — api select/insert/update, no worker policy.
     ('crm', 'tax_period', 'origenlab_api', 'SELECT'),
     ('crm', 'tax_period', 'origenlab_api', 'INSERT'),
@@ -332,7 +334,7 @@ insert into expected_policies values
     ('crm', 'tax_giro', 'origenlab_api', 'INSERT'),
     ('crm', 'tax_giro', 'origenlab_api', 'UPDATE');
 
-select is((select count(*)::int from expected_policies), 260, 'the matrix implies 260 policies');
+select is((select count(*)::int from expected_policies), 261, 'the matrix implies 261 policies');
 
 -- Posture.
 select is(

@@ -92,9 +92,12 @@ UNDO_CASE_WIN = "undo_case_win"
 SET_CASE_FOLLOW_UP = "set_case_follow_up"
 #: «Condición de pago» + «Entrega estimada» of a case, the finance calendar's inputs (`case_payment_terms.py`).
 SET_CASE_PAYMENT_TERMS = "set_case_payment_terms"
+#: «Monto según la OC»: the net a won case sold for when the client's OC differs from the quote (`case_won_amount.py`).
+SET_WON_AMOUNT = "set_won_amount"
 
 CASE_COMMAND_NAMES: tuple[str, ...] = (
     OPEN_COMMERCIAL_CASE,
+    SET_WON_AMOUNT,
     SET_CASE_PAUSE,
     SET_CASE_FOLLOW_UP,
     SET_CASE_PAYMENT_TERMS,
@@ -631,6 +634,17 @@ class SetCasePaymentTermsBody(_CaseBody):
     expected_delivery_on: date | None
 
 
+class SetWonAmountBody(_CaseBody):
+    """Set what a won case sold for, from the client's OC — `crm.opportunity.won_net_override` (net CLP).
+
+    `won_net` null clears it (the won revision's net applies again); it has no default, so a request that
+    leaves it out is a 422. Only a won case has one (409 `case_not_won`); setting what the case already has is
+    refused (409 `won_amount_unchanged`). `note` says why (the OC's number). The quote is never rewritten.
+    """
+
+    won_net: Annotated[int, Field(gt=0, le=1_000_000_000_000)] | None
+
+
 class UndoCaseWinBody(_CaseBody):
     """Take a won case back to the stage its win came from. Admin only; `note` is the reason.
 
@@ -672,6 +686,7 @@ CASE_BODY_BY_COMMAND: dict[str, type[DecisionBody]] = {
     SET_CASE_PAUSE: SetCasePauseBody,
     SET_CASE_FOLLOW_UP: SetCaseFollowUpBody,
     SET_CASE_PAYMENT_TERMS: SetCasePaymentTermsBody,
+    SET_WON_AMOUNT: SetWonAmountBody,
     UNDO_CASE_WIN: UndoCaseWinBody,
 }
 
@@ -798,6 +813,8 @@ def validated_case(command_name: str, body: DecisionBody) -> dict[str, Any]:
     elif isinstance(body, SetCasePaymentTermsBody):
         fields["payment_terms"] = body.payment_terms
         fields["expected_delivery_on"] = body.expected_delivery_on
+    elif isinstance(body, SetWonAmountBody):
+        fields["won_net"] = body.won_net
     elif isinstance(body, SetCasePauseBody):
         fields["paused_until"] = body.paused_until
         fields["pause_reason"] = body.reason.strip() if body.reason else None

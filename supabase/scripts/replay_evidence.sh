@@ -22,7 +22,7 @@ SCHEMAS="crm,comms,outbound,evidence,catalog,procurement,platform"
 
 # The application invariants this evidence must reproduce (docs/DOMAIN.md §7, ARCHITECTURE.md §6.1).
 EXPECT_TABLES=76
-EXPECT_POLICIES=260
+EXPECT_POLICIES=261
 EXPECT_SCHEMAS=7
 EXPECT_ROLES=4
 

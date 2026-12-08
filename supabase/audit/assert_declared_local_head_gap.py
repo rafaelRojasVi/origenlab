@@ -450,7 +450,7 @@ EXPECTED_SUMMARIES = {
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 260,
+        "policy_count": 261,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,
@@ -598,7 +598,8 @@ def main() -> int:
     # (api select/insert/update); and from 20261029100000, four for person_name
     # (api select/insert/update, worker select); and from 20261030100000, three for invoice
     # (api select/insert/update); and from 20261031100000, three for invoice_payment
-    # (api select/insert/update); and from 20261108100000, two for consent (api select/insert).
+    # (api select/insert/update); and from 20261108100000, two for consent (api select/insert); and
+    # from 20261209100000, one api update on purchase_document (the reclassification columns).
     a09_findings = checks["a09"].get("findings") or []
     if len(a09_findings) != 3:
         refuse(f"a09 has unexpected findings: {a09_findings!r}")
@@ -620,8 +621,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "135 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and thirty-five extra policies")
+    if "136 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and thirty-six extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must

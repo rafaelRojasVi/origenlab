@@ -19,7 +19,9 @@ from origenlab_api.v2.finance.commands import (
     ALLOCATE_PURCHASE,
     IMPORT_SII_GIROS,
     REMOVE_PURCHASE_ALLOCATION,
+    RECLASSIFY_PURCHASE,
     AllocatePurchaseBody,
+    ReclassifyPurchaseBody,
     ImportSiiGirosBody,
     RemovePurchaseAllocationBody,
     RECORD_TAX_PERIOD,
@@ -691,3 +693,202 @@ def test_the_ficha_counts_an_allocated_share_of_the_documents_and_a_usd_order_at
     assert (f["cost"]["neto"], f["cost"]["iva"]) == (3_841_000 + 100_000, 285_000 + 19_000)
     assert f["cost"]["lines"][0]["fx"]["kind"] == "dolar_del_dia" and f["cost"]["kind"] == "real"
     assert any("ya cuenta en el pedido" in l["source"] for l in f["cost"]["lines"])
+
+
+# ------------------------------------------------------------------ «Monto según la OC»
+
+@needs_db
+def test_one_won_amount_goal_calendario_ficha_hoy_and_margin_agree_after_an_override(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.case_command_repository import V2CaseCommandRepository
+    from origenlab_api.v2.case_commands import SET_WON_AMOUNT, SetWonAmountBody, validated_case
+    from origenlab_api.v2.finance.calendario import _load
+    from origenlab_api.v2.finance.hoy import read_hoy
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.venta import read_venta
+
+    db = world["db"]
+    day = date(2027, 3, 15)  # a month no other test uses: the month's figures are this case's alone
+    [(org,)] = _owner(db, "insert into crm.organization (kind, name, confirmation) values ('company', "
+                          "'Instituto OC Ficticio', 'confirmed') returning id::text")
+    with psycopg.connect(db) as conn, conn.cursor() as cur:  # one transaction: the institution check is deferred
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                    "('Caso OC ficticio', 'lead', %s, %s) returning id::text", (world["operator_id"], org))
+        case = cur.fetchone()[0]
+        cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                    "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                    "current_date, 'confirmed', %s)", (case, org, world["operator_id"]))
+    [(quote,)] = _owner(db, "insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                        case, f"Q-O{uuid.uuid4().hex[:8]}")
+    [(rev,)] = _owner(db, "insert into crm.quote_revision (quote_id, revision_no, status, quote_currency, price_decimals, "
+                          "tax_rate, expense_allocation_mode) values (%s, 1, 'draft', 'CLP', 0, 0.19, 'principal') "
+                          "returning id::text", quote)
+    snap = ("CLP", date(2027, 3, 1), "manual")
+    # A unit-price quote: one balanza sold at 1.000.000 net, costing 400.000 + 100.000 of freight.
+    _owner(db, "insert into crm.quote_line (quote_revision_id, line_no, line_kind, description, quantity, cost_currency, "
+               "unit_cost, fx_rate, fx_as_of, fx_source, margin_mode, unit_price_qc, line_total_qc, item_type, is_principal) "
+               "values (%s, 1, 'item', 'Balanza ficticia', 1, 'CLP', 400000, 1, %s, 'manual', 'none', 1000000, 1000000, "
+               "'equipment', true)", rev, snap[1])
+    _owner(db, "insert into crm.quote_line (quote_revision_id, line_no, line_kind, description, quantity, cost_currency, "
+               "unit_cost, fx_rate, fx_as_of, fx_source, expense_method) values (%s, 2, 'logistics', 'Flete', 1, 'CLP', "
+               "100000, 1, %s, 'manual', 'manual')", rev, snap[1])
+    _owner(db, "update crm.quote_revision set status = 'approved', approved_at = now(), approved_by_operator_id = %s, "
+               "party_snapshot = '{\"sold_to\": {}}', party_snapshot_version = 1, subtotal = 1000000, discount_total = 0, "
+               "tax_base = 1000000, tax_total = 190000, grand_total = 1190000, totals_computed_at = now() where id = %s",
+           world["operator_id"], rev)
+    for step in ("qualifying", "qualified", "quoting", "negotiating"):
+        _owner(db, "update crm.opportunity set stage = %s where id = %s", step, case)
+    _owner(db, "update crm.opportunity set stage = 'won', closed_at = %s, won_quote_id = %s, won_revision_no = 1 "
+               "where id = %s", datetime(2027, 3, 10, 12, 0, tzinfo=SANTIAGO_NOON), quote, case)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: day)
+
+    def everything():
+        _, data = _load(repo)
+        rest = [w["amount"] for w in data["won"] if w["case_id"] == case]
+        resumen = repo.resumen()
+        goal_row = [g["net"] for g in resumen["ganado_mes"] if g["opportunity_id"] == case]
+        ficha = read_venta(repo, case)
+        hoy = read_hoy(repo)
+        hoy_row = [s["net"] for s in hoy["money"]["meta"]["sales"] if s["case_id"] == case]
+        return {"calendario": rest, "meta": goal_row, "sale": ficha["sale"], "cost": ficha["cost"],
+                "warnings": ficha["warnings"], "won_amount": ficha["won_amount"], "hoy": hoy_row,
+                "gsf": resumen["meta"]["ganado_sin_facturar_net"], "margin": resumen["indicadores"]}
+
+    before = everything()
+    assert (before["calendario"], before["meta"], before["hoy"]) == ([1_190_000], [1_000_000], [1_000_000])
+    assert before["sale"]["neto"] == 1_000_000 and before["cost"]["neto"] == 500_000
+
+    version = _owner(db, "select version from crm.opportunity where id = %s", case)[0][0]
+    cases = V2CaseCommandRepository(psycopg.connect, runtime_dsn(db))
+    body = SetWonAmountBody(opportunity_id=case, opportunity_version=version, won_net=3_000_000, note="la OC pide 3 balanzas")
+    cases.execute(command_name=SET_WON_AMOUNT, operator=_operator(world), fields=validated_case(SET_WON_AMOUNT, body),
+                  idempotency_key=f"pytest-oc-{next(_KEYS)}", digest=request_digest(SET_WON_AMOUNT, body))
+
+    after = everything()
+    # Every reader says 3.000.000 net / 3.570.000 with IVA: the quote's 1.000.000 is nowhere.
+    assert after["calendario"] == [3_570_000]
+    assert after["meta"] == after["hoy"] == [3_000_000]
+    assert after["gsf"] == before["gsf"] + 2_000_000
+    assert after["sale"] == {"neto": 3_000_000, "iva": 570_000, "total": 3_570_000}
+    assert after["won_amount"]["quoted_net"] == 1_000_000 and after["won_amount"]["oc_net"] == 3_000_000
+    # The quote's cost estimate is for ONE balanza: it scales with the OC (×3), flagged estimated, with a warning.
+    assert (after["cost"]["kind"], after["cost"]["neto"]) == ("estimado", 1_500_000)
+    assert any("se escaló al monto de la OC" in w for w in after["warnings"])
+    # The month's margin: sale 3.000.000, cost 1.500.000.
+    ind = after["margin"]
+    assert (ind["margen_mes_known"], ind["margen_mes_subtotal"], ind["margen_mes_costo"], ind["margen_mes_pct"]) == (
+        True, 3_000_000, 1_500_000, 50.0)
+    # Hoy's profit row is the ficha's: 3.000.000 - 1.500.000 - the PPM reserve (none stored: 0).
+    row = next(r for r in read_hoy(repo)["money"]["ganancia"]["rows"] if r["case_id"] == case)
+    assert (row["venta_net"], row["costo_net"], row["ganancia_net"]) == (3_000_000, 1_500_000, 1_500_000)
+    # An invoiced net above the won net is the contador's signal that an override is missing.
+    cleared = SetWonAmountBody(opportunity_id=case, opportunity_version=version + 1, won_net=None, note="era un error")
+    cases.execute(command_name=SET_WON_AMOUNT, operator=_operator(world), fields=validated_case(SET_WON_AMOUNT, cleared),
+                  idempotency_key=f"pytest-oc-{next(_KEYS)}", digest=request_digest(SET_WON_AMOUNT, cleared))
+    assert everything()["calendario"] == [1_190_000]
+    _owner(db, "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, "
+               "total_amount, opportunity_id, case_link) values (33, %s, '2027-03-11', '76000000-1', 'CLIENTE OC SPA', "
+               "3000000, 570000, 3570000, %s, 'operator')", next(_FOLIOS), case)
+    found = [f for f in read_hoy(repo)["contador"]["findings"] if f["rule"] == "facturas_sobre_lo_ganado"]
+    assert found and "Caso OC ficticio" in found[0]["labels"][0] and found[0]["amount_clp"] == 2_000_000
+
+
+# ------------------------------------------------------------------ reclassify a purchase document
+
+def _import_one_document(world, name, folio, net=1_000_000):
+    """One SII document through the real importer (a gasto gets its expense), as the dashboard uploads it."""
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+           "Monto IVA Recuperable;Monto IVA no Recuperable;Monto Total\n"
+           f"1;33;Del Giro;76.543.210-K;{name};{folio};09/11/2026;0;{net};{round(net * 0.19)};0;{round(net * 1.19)}\n").encode()
+    parsed = parse_purchase_register(csv)
+    fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+              "documents": [d.as_fields() for d in parsed.documents], "sha256": "0" * 64, "note": "prueba"}
+    FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"])).execute(
+        command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=fields,
+        idempotency_key=f"pytest-finance-{next(_KEYS)}", digest="d" * 64)
+    [(doc,)] = _owner(world["db"], "select id::text from crm.purchase_document where folio = %s", folio)
+    return doc
+
+
+def _reclassify(world, doc, classification):
+    return _run(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(
+        purchase_document_id=doc, classification=classification, note="es mercadería para reventa"))
+
+
+@needs_db
+def test_a_gasto_that_is_goods_leaves_the_expenses_and_comes_back_without_being_counted_twice(world) -> None:
+    from origenlab_api.v2.finance.importaciones import read_importaciones
+
+    folio = next(_FOLIOS)
+    doc = _import_one_document(world, "Maquinaria Ficticia SpA", folio)  # no keyword: the importer says gasto
+    assert _owner(world["db"], "select classification, expense_id is not null from crm.purchase_document where id = %s", doc) == [("gasto", True)]
+    [(expense_id,)] = _owner(world["db"], "select id::text from crm.expense where external_ref = %s", f"33:76543210-K:{folio}")
+    assert [e["expense_id"] for e in _reads(world).expenses(month="2026-11-01")["items"]] == [expense_id]
+
+    assert doc in [g["document_id"] for g in read_importaciones(_reads(world))["gasto_documents"]]
+    done = _reclassify(world, doc, "mercaderia")
+    assert doc not in [g["document_id"] for g in read_importaciones(_reads(world))["gasto_documents"]]
+    assert (done["classification"], done["previous_classification"], done["expense_id"]) == ("mercaderia", "gasto", None)
+    # Counted once: the expense is out of the month (soft-removed, with the note), the document is goods.
+    assert _reads(world).expenses(month="2026-11-01")["items"] == []
+    assert _owner(world["db"], "select removed_at is not null, remove_reason, version from crm.expense where id = %s", expense_id) == [
+        (True, "es mercadería para reventa", 2)]
+    assert _owner(world["db"], "select classification, expense_id from crm.purchase_document where id = %s", doc) == [("mercaderia", None)]
+    assert [e for e, _ in _events(world, "purchase_document", doc)][-1] == "purchase_document.reclassified"
+    assert [e for e, _ in _events(world, "expense", expense_id)][-1] == "expense.removed"
+    # Goods can be assigned to a sale now.
+    shown = [d for e in read_importaciones(_reads(world))["envios"] for d in e["documents"] if d["document_id"] == doc]
+    assert len(shown) == 1
+
+    for again, code in (("mercaderia", "purchase_classification_unchanged"),):
+        with pytest.raises(CommandRefused) as refused:
+            _reclassify(world, doc, again)
+        assert (refused.value.status_code, refused.value.code) == (409, code)
+    _reclassify(world, doc, "flete")  # goods <-> freight changes no expense
+
+    # With a live allocation it cannot go back to gasto.
+    case = _case(world, "Balanza reclasificada")
+    _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=doc, allocations=[{"opportunity_id": case, "share": 0.5}], note="x"))
+    with pytest.raises(CommandRefused) as assigned:
+        _reclassify(world, doc, "gasto")
+    assert (assigned.value.status_code, assigned.value.code) == (409, "purchase_document_has_allocations")
+    [(alloc,)] = _owner(world["db"], "select id::text from crm.purchase_allocation where purchase_document_id = %s and removed_at is null", doc)
+    _run(world, REMOVE_PURCHASE_ALLOCATION, RemovePurchaseAllocationBody(allocation_id=alloc, reason="error", note="x"))
+
+    back = _reclassify(world, doc, "gasto")
+    assert back["expense_id"] == expense_id  # the same expense is restored, not a second one
+    assert [e["expense_id"] for e in _reads(world).expenses(month="2026-11-01")["items"]] == [expense_id]
+    assert _owner(world["db"], "select count(*) from crm.expense where external_ref = %s", f"33:76543210-K:{folio}") == [(1,)]
+    assert _owner(world["db"], "select removed_at is null, version from crm.expense where id = %s", expense_id) == [(True, 3)]
+
+
+@needs_db
+def test_goods_that_become_a_gasto_get_an_expense_and_customs_and_credit_notes_are_not_reclassifiable(world) -> None:
+    folio = next(_FOLIOS)
+    # A document with no expense on record (a goods import) becomes a gasto: one is created as the importer does.
+    doc = _doc(world, folio, "mercaderia", "2026-11-09", 500_000, 95_000)
+    done = _reclassify(world, doc, "gasto")
+    assert done["classification"] == "gasto" and done["expense_id"]
+    assert _owner(world["db"], "select amount_clp, category, source from crm.expense where id = %s", done["expense_id"]) == [
+        (595_000, "otros", "sii_purchase")]
+
+    din = _doc(world, next(_FOLIOS), "importacion", "2026-10-20", 4_000_000, 760_000)
+    credit = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, "
+                    "net_amount, vat_recoverable, total_amount, classification, source_file_sha256) values (61, '76543210-K', "
+                    "'Proveedor Ficticio SpA', %s, '2026-11-02', 1000, 190, 1190, 'nota_credito', %s) returning id::text",
+                    next(_FOLIOS), "0" * 64)[0][0]
+    for fixed in (din, credit):
+        with pytest.raises(CommandRefused) as refused:
+            _reclassify(world, fixed, "mercaderia")
+        assert (refused.value.status_code, refused.value.code) == (409, "purchase_document_not_reclassifiable")
+    with pytest.raises(CommandRefused) as missing:
+        _reclassify(world, "00000000-0000-4000-8000-000000000000", "gasto")
+    assert missing.value.status_code == 404

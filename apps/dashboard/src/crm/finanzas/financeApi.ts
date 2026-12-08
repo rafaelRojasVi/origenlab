@@ -419,6 +419,8 @@ export interface VentaFicha {
   por_cobrar: number | null;
   timeline: VentaTimelineStep[];
   warnings: string[];
+  /** «Monto según la OC»: the quote's net, the OC's net when it differs (null = the quote's), and the case version to edit at. */
+  won_amount: { quoted_net: number | null; oc_net: number | null; case_version: number | null };
 }
 
 export interface VentasData { today: string; days: number; items: VentaFicha[] }
@@ -480,7 +482,7 @@ async function post(path: string, body: Record<string, unknown> | FormData, idem
       ...(isForm ? {} : { "Content-Type": "application/json" }),
       "Idempotency-Key": idempotencyKey,
     },
-    body: isForm ? body : JSON.stringify({ ...body, note: FINANCE_NOTE }),
+    body: isForm ? body : JSON.stringify({ note: FINANCE_NOTE, ...body }),
   });
   if (!res.ok) {
     notifyIfSessionRefused(res.status);
@@ -639,7 +641,9 @@ export interface Envio {
   estimate_missing: number;
   comparison: { estimated: number | null; real: number; difference: number | null; difference_pct: number | null } | null;
 }
-export interface ImportacionesData { today: string; since: string; envios: Envio[]; unassigned_documents: number }
+/** A purchase document the importer called «gasto»: it can be reclassified as goods. */
+export interface GastoDocument { document_id: string; supplier_name: string; folio: number; issued_on: string; net_amount: number; total_amount: number }
+export interface ImportacionesData { today: string; since: string; envios: Envio[]; unassigned_documents: number; gasto_documents: GastoDocument[] }
 
 export const fetchFinanceImportaciones = () =>
   fetchJsonGet<ImportacionesData>(operatorApiUrl("/v2/workspace/finance/importaciones"));
@@ -657,4 +661,20 @@ export async function removePurchaseAllocation(
   idempotencyKey = newCaseCommandKey(),
 ): Promise<Record<string, unknown>> {
   return post("/v2/commands/remove-purchase-allocation", args as unknown as Record<string, unknown>, idempotencyKey);
+}
+
+/** «Monto según la OC»: the net a won case sold for (`null` clears it). `note` is the operator's reason. */
+export async function setWonAmount(
+  args: { opportunity_id: string; opportunity_version: number; won_net: number | null; note: string },
+  idempotencyKey = newCaseCommandKey(),
+): Promise<Record<string, unknown>> {
+  return post("/v2/commands/set-won-amount", args as unknown as Record<string, unknown>, idempotencyKey);
+}
+
+/** «No es gasto: es mercadería» and the reverse: a purchase document's class. */
+export async function reclassifyPurchase(
+  args: { purchase_document_id: string; classification: "gasto" | "mercaderia" | "flete"; note?: string },
+  idempotencyKey = newCaseCommandKey(),
+): Promise<Record<string, unknown>> {
+  return post("/v2/commands/reclassify-purchase", args as unknown as Record<string, unknown>, idempotencyKey);
 }

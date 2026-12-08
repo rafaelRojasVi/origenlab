@@ -562,6 +562,9 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/remove-purchase-allocation",
       // «Giros del SII» (2026-12-07).
       "/v2/commands/import-sii-giros",
+      // «Monto según la OC» and reclassify a purchase (2026-12-07).
+      "/v2/commands/set-won-amount",
+      "/v2/commands/reclassify-purchase",
       // «Finanzas» commands: expenses, supplier orders, monthly target, partner rule (2026-11-09).
       "/v2/commands/upsert-expense",
       "/v2/commands/remove-expense",
@@ -569,7 +572,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-monthly-target",
       "/v2/commands/set-partner-rule",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(39);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(41);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);

@@ -213,3 +213,13 @@ def test_a_din_without_an_order_is_the_goods_cost_and_says_so() -> None:
     f = ficha(_inp(sale_net=5_000_000, allocations=[din]))
     assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"]) == ("real", 4_000_000, 760_000)
     assert "sin pedido al extranjero" in f["cost"]["lines"][0]["source"]
+
+
+def test_the_cost_estimate_scales_with_an_oc_that_sold_more_than_the_quote_and_says_so() -> None:
+    from origenlab_api.v2.finance.won_amount import estimate_factor
+
+    assert estimate_factor(3_000_000, 1_000_000) == 3 and estimate_factor(None, 1_000_000) == 1
+    assert estimate_factor(500_000, 1_000_000) == 1 and estimate_factor(3_000_000, None) == 1  # never scaled down / unknown
+    f = ficha(_inp(sale_net=3_000_000, estimate={"coverage": "full", "product_cost": 1_200_000, "import_costs": 300_000, "scaled": True}))
+    assert (f["cost"]["kind"], f["cost"]["neto"]) == ("estimado", 1_500_000)
+    assert any("se escaló al monto de la OC" in w for w in f["warnings"])

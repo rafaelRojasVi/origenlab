@@ -1,15 +1,17 @@
 """«Revisión del contador»: fixed controls over the finance records, run after every SII read (spec 2026-12-07).
 
 `contador` is the one pure function (no database, no clock besides `today`). It takes plain facts and returns
-`{controls, findings, passed}`: nine controls, each either a finding or in `passed`. A finding is
+`{controls, findings, passed}`: ten controls, each either a finding or in `passed`. A finding is
 `{rule, severity, title, why, count, amount_clp, route, labels}`; severity is `grave` > `alto` > `medio`, and
 findings are ordered by severity, then by the money involved, then by rule. There is no opinion in it: each rule
 below is a definition, and `test_v2_finance_contador.py` has one test per rule.
 
 Facts (every key a list; amounts whole CLP with IVA):
 
-* `won` — `{case_id, label, has_cost, has_oc}`: every won case; `has_cost` = it has a supplier order, a purchase
-  allocation or a purchase document of its own; `has_oc` = a live client purchase order is stored;
+* `won` — `{case_id, label, has_cost, has_oc, won_net, invoiced_net}`: every won case; `has_cost` = it has a supplier order, a
+  purchase allocation or a purchase document of its own; `has_oc` = a live client purchase order is stored; `won_net` =
+  what it sold for (`won_amount.py`, null when unknown) and `invoiced_net` what its documents invoice, both NET
+  (the one rule that is not with IVA: `facturas_sobre_lo_ganado` reports the net excess);
 * `giros` — the SII giros vigentes `{folio, period, due_on, balance}`;
 * `purchases` — `{label, classification, total, case_id, has_allocation}`: the SII purchase register;
 * `moves` — the dated movements of `calendario.all_movements` (only those of a real factura carry an `invoice_id`);
@@ -23,6 +25,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date
 from typing import Any
+
+from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
 
 SEVERITY_ORDER = {"grave": 0, "alto": 1, "medio": 2}
 MAX_LABELS = 5
@@ -71,6 +75,13 @@ def contador(today: date, facts: dict[str, list[dict[str, Any]]]) -> dict[str, A
     run("ventas_sin_oc", "medio", "Ventas ganadas sin la OC del cliente guardada", "Toda venta ganada tiene su OC guardada",
         "{n} venta(s) no tienen la OC del cliente: sin ella no se prueba lo que pidió ni se factura con respaldo.",
         [(w["label"], None) for w in won if not w["has_oc"]], "ventas")
+
+    run("facturas_sobre_lo_ganado", "medio", "La factura o la OC no calza con lo ganado", "Lo facturado no supera lo ganado",
+        "{n} venta(s) tienen facturado más que lo ganado: probablemente la OC pidió más que la cotización y falta "
+        "anotar «Monto según la OC» en la ficha de la venta.",
+        [(w["label"], int(w["invoiced_net"]) - int(w["won_net"])) for w in won
+         if w.get("won_net") is not None and int(w.get("invoiced_net") or 0) > int(w["won_net"]) + INVOICE_TOLERANCE],
+        "ventas")
 
     run("pedidos_sin_venta", "medio", "Pedidos a proveedor sin venta asignada", "Todo pedido por pagar tiene su venta",
         "{n} pedido(s) por pagar no dicen de qué venta son.",

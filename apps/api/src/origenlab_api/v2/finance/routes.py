@@ -15,6 +15,7 @@
 | `GET /v2/workspace/finance/ocs` | «OCs»: each won case with its live client OC and supplier-order documents |
 | `POST /v2/commands/allocate-purchase` | assign a purchase document to cases (replaces its live allocations) |
 | `POST /v2/commands/remove-purchase-allocation` | take one allocation away (reason required; the row stays) |
+| `POST /v2/commands/reclassify-purchase` | correct a purchase document's class (gasto, mercadería, flete); its expense is removed or restored |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
@@ -44,7 +45,9 @@ from origenlab_api.v2.contact_redaction import ContactRedactingRoute
 from origenlab_api.v2.finance.commands import (
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
+    RECLASSIFY_PURCHASE,
     AllocatePurchaseBody,
+    ReclassifyPurchaseBody,
     ImportSiiGirosBody,
     RemovePurchaseAllocationBody,
     IMPORT_SII_GIROS,
@@ -279,6 +282,18 @@ def remove_purchase_allocation(
 ) -> dict[str, Any]:
     """Take one purchase allocation away: who, when and why are kept."""
     return _run(command_name=REMOVE_PURCHASE_ALLOCATION, body=body, repo=repo, operator=operator,
+                idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/reclassify-purchase")
+def reclassify_purchase(
+    body: ReclassifyPurchaseBody,
+    operator: Deciding,
+    repo: FinanceCommandRepo,
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Correct a purchase document's class; a gasto's expense is removed (never deleted) or restored."""
+    return _run(command_name=RECLASSIFY_PURCHASE, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
 
 

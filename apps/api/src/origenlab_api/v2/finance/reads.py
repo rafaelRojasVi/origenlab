@@ -31,6 +31,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
+from origenlab_api.v2.finance.won_amount import estimate_factor, estimate_factor_sql, won_net_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -241,7 +242,7 @@ left join current_target ct on true
 """
 
 
-_RESUMEN_MES_SQL = """
+_RESUMEN_MES_SQL = f"""
 with
   month_bounds as (
     select
@@ -270,13 +271,13 @@ with
      limit 1
   ),
   -- all won cases (no month filter — intentional: shows the full uninvoiced backlog): what is still to invoice,
-  -- net = the won revision's net minus what the case's documents already invoice (notas de crédito subtract), so a
+  -- net = the won net (`won_amount.py`: the OC's override, else the won revision's net) minus what the case's documents already invoice (notas de crédito subtract), so a
   -- case with only its advance invoiced still counts its remainder; a case invoiced in full counts nothing.
   ganado_sin_facturar as (
     select coalesce(sum(r.rest), 0) as net_total, count(*) as count
     from (
       select greatest(
-        case when qr.quote_currency = 'CLP' then coalesce(qr.tax_base, 0) else 0 end
+        coalesce({won_net_sql()}, 0)
         - coalesce((select sum(case inv.doc_type when 61 then -inv.net_amount else inv.net_amount end)
                       from crm.invoice inv
                      where inv.opportunity_id = o.id and inv.doc_type in (33, 34, 56, 61)), 0), 0) as rest
@@ -316,15 +317,15 @@ from month_bounds mb, vendido v, ganado_sin_facturar gsf, en_negociacion en
 left join target t on true
 """
 
-# «Ganado del mes» (owner rule 2026-12): the won revision's net (`tax_base`, CLP quotes) of the cases won
+# «Ganado del mes» (owner rule 2026-12): the won net (`won_amount.py`: the OC's override, else the won revision's `tax_base`, CLP quotes) of the cases won
 # this month, Santiago time. The progress toward the month's target; «facturado» stays a separate figure.
-_GANADO_MES_SQL = """
-select o.id::text as opportunity_id, o.title, org.name as org_name, qr.tax_base as net,
+_GANADO_MES_SQL = f"""
+select o.id::text as opportunity_id, o.title, org.name as org_name, {won_net_sql()} as net,
        (o.closed_at at time zone 'America/Santiago')::date::text as closed_on
   from crm.opportunity o
   join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
   left join crm.organization org on org.id = o.organization_id
- where o.stage = 'won' and qr.quote_currency = 'CLP' and qr.tax_base is not null
+ where o.stage = 'won' and {won_net_sql()} is not null
    and (o.closed_at at time zone 'America/Santiago')::date >= date_trunc('month', %(today)s::date)::date
    and (o.closed_at at time zone 'America/Santiago')::date < (date_trunc('month', %(today)s::date) + interval '1 month')::date
  order by o.closed_at desc
@@ -382,7 +383,7 @@ with month_bounds as (
   select date_trunc('month', %(today)s::date)::date as month_start,
          (date_trunc('month', %(today)s::date) + interval '1 month')::date as month_end
 ), won as (
-  select qr.id as revision_id, qr.quote_currency, qr.tax_rate, qr.expense_allocation_mode
+  select qr.id as revision_id, qr.quote_currency, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
     from crm.opportunity o
     join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
     cross join month_bounds mb
@@ -392,7 +393,7 @@ with month_bounds as (
 )
 """
 _WON_REVISIONS_SQL = _WON_REVISIONS_BASE_SQL + """
-select w.revision_id::text as revision_id, w.quote_currency, w.tax_rate, w.expense_allocation_mode
+select w.revision_id::text as revision_id, w.quote_currency, w.tax_rate, w.expense_allocation_mode, w.tax_base, w.won_net_override
   from won w
 """
 _WON_LINES_SQL = _WON_REVISIONS_BASE_SQL + """
@@ -433,7 +434,7 @@ where b.balance > 0
 order by i.issued_on asc
 """
 
-_PEDIDOS_ESTIMADOS_SQL = """
+_PEDIDOS_ESTIMADOS_SQL = f"""
 -- Won cases with no supplier order at all; estimated cost from principal item line
 select
   o.id::text as opportunity_id,
@@ -445,7 +446,7 @@ select
        from crm.quote_line l
       where l.quote_revision_id = qr.id and l.line_kind = 'item'),
     0
-  )::numeric as estimated_cost_clp
+  ) * {estimate_factor_sql()} as estimated_cost_clp
 from crm.opportunity o
 join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
 -- supplier from the first item line's supplier org
@@ -503,8 +504,10 @@ def _margen_mes(revisions: list[dict[str, Any]], lines: list[dict[str, Any]],
         if e is None or e["cost_coverage"]["state"] != "full":
             incomplete += 1
             continue
-        sale += e["sale_net_clp"]
-        cost += e["product_cost_clp"] + e["import_costs_clp"]
+        # What the OC sold, not the quoted unit: the cost estimate scales with it (`won_amount.py`).
+        k = estimate_factor(r["won_net_override"], r["tax_base"])
+        sale += Decimal(r["won_net_override"]) if r["won_net_override"] else e["sale_net_clp"]
+        cost += (e["product_cost_clp"] + e["import_costs_clp"]) * k
     known = bool(revisions) and incomplete == 0 and sale > 0
     return {
         "known": known,

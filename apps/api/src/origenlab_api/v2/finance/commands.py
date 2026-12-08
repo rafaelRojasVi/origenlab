@@ -6,6 +6,7 @@
 | `remove_expense` | an expense taken out of the books, with who, when and why (never deleted) |
 | `allocate_purchase` | the cases a purchase document paid for, each with its share (replaces the document's live allocations) |
 | `remove_purchase_allocation` | one allocation taken away, with a reason (never deleted) |
+| `reclassify_purchase` | a purchase document's class corrected (gasto, mercadería, flete); its expense is removed or restored so it is never counted twice |
 | `import_sii_giros` | the SII giros vigentes of one day, posted by the local robot (upserts them, closes the ones no longer listed) |
 | `record_tax_period` | a month's F29: PPM, total, the day and amount paid (insert or update; `iva.py` reads it) |
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -47,6 +48,7 @@ REMOVE_EXPENSE = "remove_expense"
 RECORD_TAX_PERIOD = "record_tax_period"
 ALLOCATE_PURCHASE = "allocate_purchase"
 REMOVE_PURCHASE_ALLOCATION = "remove_purchase_allocation"
+RECLASSIFY_PURCHASE = "reclassify_purchase"
 IMPORT_SII_GIROS = "import_sii_giros"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
@@ -59,6 +61,7 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     RECORD_TAX_PERIOD,
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
+    RECLASSIFY_PURCHASE,
     IMPORT_SII_GIROS,
 )
 
@@ -123,6 +126,19 @@ class RemovePurchaseAllocationBody(DecisionBody):
 
     allocation_id: str
     reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class ReclassifyPurchaseBody(DecisionBody):
+    """Correct a purchase document's class. `note` says why.
+
+    A `gasto` becomes `mercaderia` or `flete` (its expense is removed, with the note, so it is not counted
+    twice) and back (the expense is restored or created). A customs declaration (`importacion`) and a nota de
+    crédito are not reclassifiable (409). Becoming `gasto` is refused while the document is assigned to a sale
+    (409 `purchase_document_has_allocations`).
+    """
+
+    purchase_document_id: str
+    classification: Literal["gasto", "mercaderia", "flete"]
 
 
 class SiiGiro(BaseModel):
@@ -272,6 +288,10 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, RemovePurchaseAllocationBody):
         fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id")), "reason": body.reason})
+
+    elif isinstance(body, ReclassifyPurchaseBody):
+        fields.update({"purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")),
+                       "classification": body.classification})
 
     elif isinstance(body, ImportSiiGirosBody):
         folios = [g.folio for g in body.giros]

@@ -27,6 +27,7 @@ import { ImportacionesSection } from "./FinanzasImportaciones";
 import { dueLabel, ivaHeadline, monthName } from "./ivaHeadline";
 import { repartoHeadline } from "./repartoHeadline";
 import { costKindLabel, cobroLabel } from "./ventaFicha";
+import { wonAmountLine } from "./WonAmount";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -320,6 +321,7 @@ function Ventas({ navigate }: { navigate: Navigate }) {
                         {f.org_name ?? "Sin institución"}
                       </a>
                       <span className="block text-xs text-ink-muted">{f.title} · {fmtDate(f.closed_on)}</span>
+                      {f.won_amount?.oc_net != null && f.won_amount.oc_net !== f.won_amount.quoted_net && <span className="block text-xs text-ink-muted">{wonAmountLine(f.won_amount)}</span>}
                     </td>
                     <td className="px-2 text-right">{f.sale ? clp(f.sale.total) : "—"}</td>
                     <td className="px-2 text-right font-semibold">{f.ganancia_real === null ? "—" : signed(f.ganancia_real)}</td>

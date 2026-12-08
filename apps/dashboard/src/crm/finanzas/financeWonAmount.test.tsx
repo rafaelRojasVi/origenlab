@@ -1,0 +1,80 @@
+import "@testing-library/jest-dom";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AuthSessionState } from "../../api/authClient";
+import { AuthSessionContext } from "../../context/AuthSessionContext";
+import { clearResourceCache } from "../useResource";
+import type { VentaFicha } from "./financeApi";
+import { FinanzasVentaPage } from "./FinanzasVentaPage";
+import { wonAmountLine } from "./WonAmount";
+
+// Every value below is invented; the repository is public.
+const FICHA = (oc: number | null): VentaFicha => ({
+  case_id: "0b6c1e2a-0000-4000-8000-00000000000a", title: "Balanza", org_name: "Instituto Ficticio", closed_on: "2026-12-01",
+  sale: { neto: oc ?? 1_000_000, iva: 190_000, total: 1_190_000 },
+  cost: { kind: "estimado", neto: 500_000, iva: 0, total: 500_000, lines: [] },
+  iva_a_pagar_venta: 0, renta: { rate: null, reserva: 0 }, ganancia_real: 500_000, split_pct: 0.5,
+  sebastian: null, tatiana: null, cobrado: 0, por_cobrar: null, timeline: [], warnings: [],
+  won_amount: { quoted_net: 1_000_000, oc_net: oc, case_version: 7 },
+});
+
+function stub(oc: number | null) {
+  const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = new URL(url, "http://localhost").pathname;
+    const json = (b: unknown) => Promise.resolve(new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (init?.method === "POST") {
+      posts.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+      return json({ ok: true });
+    }
+    if (path.includes("/finance/venta/")) return json(FICHA(oc));
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  }));
+  return posts;
+}
+
+const session = {
+  kind: "signed_in", method: "google_profile",
+  operator: { operatorId: "op", email: "v@example.cl", displayName: "Ventas", role: "sales" },
+  caseCommandsEnabled: true, crmAuthoringEnabled: true,
+} as AuthSessionState;
+
+const page = () => render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}>
+  <FinanzasVentaPage id="0b6c1e2a-0000-4000-8000-00000000000a" navigate={() => undefined} /></AuthSessionContext.Provider>);
+
+afterEach(() => { vi.unstubAllGlobals(); clearResourceCache(); });
+
+describe("«Monto según la OC»", () => {
+  it("says «Cotizado · OC» only when they differ", () => {
+    expect(wonAmountLine({ quoted_net: 1_000_000, oc_net: 3_000_000, case_version: 1 })).toMatch(/Cotizado .*1\.000\.000 · OC .*3\.000\.000/);
+    expect(wonAmountLine({ quoted_net: 1_000_000, oc_net: null, case_version: 1 })).toMatch(/^Cotizado \$\s?1\.000\.000$/);
+  });
+
+  it("sends the net and the reason at the case version shown", async () => {
+    const posts = stub(null);
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    const save = screen.getByRole("button", { name: "Guardar" });
+    expect(save).toBeDisabled(); // an amount and a reason are both needed
+    fireEvent.change(screen.getByLabelText(/Monto neto de la OC/), { target: { value: "3.000.000" } });
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "la OC pide 3 equipos" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ path: "/v2/commands/set-won-amount", body: {
+      opportunity_id: "0b6c1e2a-0000-4000-8000-00000000000a", opportunity_version: 7, won_net: 3_000_000, note: "la OC pide 3 equipos" } });
+  });
+
+  it("clears the amount with a reason and refuses a zero", async () => {
+    const posts = stub(3_000_000);
+    page();
+    expect(await screen.findByTestId("won-amount-line")).toHaveTextContent(/OC .*3\.000\.000/);
+    fireEvent.click(screen.getByRole("button", { name: "Editar" }));
+    fireEvent.change(screen.getByLabelText(/Monto neto de la OC/), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "error" } });
+    expect(screen.getByRole("button", { name: "Guardar" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Usar el monto de la cotización" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]?.body).toMatchObject({ won_net: null, note: "error", opportunity_version: 7 });
+  });
+});

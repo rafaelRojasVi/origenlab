@@ -32,6 +32,7 @@ from origenlab_api.v2.finance.calendario import (
 )
 from origenlab_api.v2.finance.contador import contador
 from origenlab_api.v2.finance.venta import _load as _load_fichas
+from origenlab_api.v2.finance.won_amount import won_net_sql
 
 HORIZON_DAYS = 90
 #: Movements are loaded further out than the chart so «le deben» holds every open factura.
@@ -50,14 +51,15 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.
   left join crm.organization org on org.id = o.organization_id
  where so.amount_clp is not null and so.amount_clp > 0
 """
-_WON_FACTS_SQL = """
-select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label,
+_WON_FACTS_SQL = f"""
+select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label, {won_net_sql()} as won_net,
        (exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
         or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
         or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id)) as has_cost,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = o.id
                 and d.kind = 'purchase_order' and d.removed_at is null) as has_oc
   from crm.opportunity o left join crm.organization org on org.id = o.organization_id
+  left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
  where o.stage = 'won' order by o.closed_at desc nulls last
 """
 _PURCHASES_SQL = """
@@ -250,6 +252,8 @@ def read_hoy(repo: Any) -> dict[str, Any]:
         invoices = _rows(cur)
         cur.execute(_FACTURADO_SQL)
         facturado = {r["case_id"]: int(r["net"]) for r in _rows(cur)}
+        for w in won:
+            w["invoiced_net"] = facturado.get(w["case_id"], 0)
         cur.execute(_SII_READ_SQL, {"names": list(SII_COMMANDS)})
         sii_read_at = cur.fetchone()[0]
     facts = {"won": won, "purchases": purchases, "invoices": invoices,

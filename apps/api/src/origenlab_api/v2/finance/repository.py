@@ -37,6 +37,7 @@ from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
+    RECLASSIFY_PURCHASE,
     IMPORT_SII_GIROS,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
@@ -46,6 +47,7 @@ from origenlab_api.v2.finance.commands import (
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
 )
+from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.identity import OperatorIdentity
 
 
@@ -497,6 +499,85 @@ class FinanceCommandRepository(CommandTransaction):
             operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_PURCHASE_ALLOCATION, "allocation_id": fields["allocation_id"]}
 
+    def _reclassify_purchase(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """Correct a purchase document's class. Leaving `gasto` removes its expense (soft, with the note); becoming
+        `gasto` restores that expense, or creates it as the import does: the document is counted once."""
+        doc_id, new, note = fields["purchase_document_id"], fields["classification"], fields["note"]
+        cur.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("purchase_allocation:" + doc_id,))
+        cur.execute(
+            "select classification, expense_id::text, doc_type, supplier_rut, supplier_name, folio, issued_on, "
+            "total_amount, opportunity_id is not null from crm.purchase_document where id = %s", (doc_id,))
+        doc = cur.fetchone()
+        if doc is None:
+            raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
+        old, expense_id, doc_type, rut, name, folio, issued_on, total, has_case = doc
+        if old in ("importacion", "nota_credito"):
+            raise CommandRefused(409, "purchase_document_not_reclassifiable",
+                                 "a customs declaration and a nota de crédito keep their class")
+        if old == new:
+            raise CommandRefused(409, "purchase_classification_unchanged", f"this document is already «{new}»")
+        event_ids: list[str] = []
+        if new == "gasto":
+            cur.execute("select 1 from crm.purchase_allocation where purchase_document_id = %s and removed_at is null",
+                        (doc_id,))
+            if cur.fetchone() is not None or has_case:
+                raise CommandRefused(409, "purchase_document_has_allocations",
+                                     "this document is assigned to a sale: take the assignment away before it becomes a gasto")
+            if total <= 0:
+                raise CommandRefused(409, "purchase_document_not_expense", "a document with no amount is not an expense")
+            ref = f"{doc_type}:{rut}:{folio}"
+            cur.execute("select id::text, removed_at is not null from crm.expense "
+                        "where source = 'sii_purchase' and external_ref = %s for update", (ref,))
+            found = cur.fetchone()
+            if found is None:
+                cur.execute(
+                    "insert into crm.expense (month, category, amount_clp, paid_by, notes, source, external_ref, "
+                    "supplier_rut, created_by_operator_id) values (%s, %s, %s, 'empresa', %s, 'sii_purchase', %s, %s, %s) "
+                    "returning id::text",
+                    (issued_on.replace(day=1), classify(name) or "otros", total,
+                     f"{name} · folio {folio} · tipo {doc_type}", ref, rut, operator.operator_id))
+                expense_id = cur.fetchone()[0]
+                event_ids.append(self._append_event(
+                    cur, aggregate_kind="expense", aggregate_id=expense_id, event_type="expense.created",
+                    payload={"source": "sii_purchase", "external_ref": ref, "amount_clp": total,
+                             "reclassified": True, "note": note}, operator=operator, receipt_id=receipt_id))
+            else:
+                expense_id = found[0]
+                if found[1]:
+                    cur.execute(
+                        "update crm.expense set removed_at = null, removed_by_operator_id = null, remove_reason = null, "
+                        "version = version + 1, updated_at = now() where id = %s", (expense_id,))
+                    event_ids.append(self._append_event(
+                        cur, aggregate_kind="expense", aggregate_id=expense_id, event_type="expense.updated",
+                        payload={"restored": True, "note": note}, operator=operator, receipt_id=receipt_id))
+        elif old == "gasto":
+            if expense_id is None:  # an expense of the same SII document that was never linked
+                cur.execute("select id::text from crm.expense where source = 'sii_purchase' and external_ref = %s",
+                            (f"{doc_type}:{rut}:{folio}",))
+                found = cur.fetchone()
+                expense_id = found[0] if found else None
+            if expense_id:
+                cur.execute(
+                    "update crm.expense set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s, "
+                    "version = version + 1, updated_at = now() where id = %s and removed_at is null",
+                    (operator.operator_id, note, expense_id))
+                if cur.rowcount == 1:
+                    event_ids.append(self._append_event(
+                        cur, aggregate_kind="expense", aggregate_id=expense_id, event_type="expense.removed",
+                        payload={"reason": note, "reclassified": True, "note": note},
+                        operator=operator, receipt_id=receipt_id))
+            expense_id = None  # only a gasto has an expense (`purchase_document_expense_only_gasto`)
+        cur.execute("update crm.purchase_document set classification = %s, expense_id = %s where id = %s",
+                    (new, expense_id, doc_id))
+        event_ids.append(self._append_event(
+            cur, aggregate_kind="purchase_document", aggregate_id=doc_id, event_type="purchase_document.reclassified",
+            payload={"previous_classification": old, "classification": new, "note": note},
+            operator=operator, receipt_id=receipt_id))
+        return {"command": RECLASSIFY_PURCHASE, "purchase_document_id": doc_id, "classification": new,
+                "previous_classification": old, "expense_id": expense_id, "event_ids": event_ids}
+
     def _import_sii_giros(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
     ) -> dict[str, Any]:
@@ -552,6 +633,7 @@ class FinanceCommandRepository(CommandTransaction):
         IMPORT_SII_GIROS: _import_sii_giros,
         ALLOCATE_PURCHASE: _allocate_purchase,
         REMOVE_PURCHASE_ALLOCATION: _remove_purchase_allocation,
+        RECLASSIFY_PURCHASE: _reclassify_purchase,
         RECORD_TAX_PERIOD: _record_tax_period,
         IMPORT_SII_PURCHASES: _import_sii_purchases,
         UPSERT_EXPENSE: _upsert_expense,

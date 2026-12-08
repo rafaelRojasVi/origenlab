@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.venta import _LINES_SQL, _rows
+from origenlab_api.v2.finance.won_amount import estimate_factor
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
 
@@ -100,6 +101,13 @@ select id::text as document_id, doc_type, supplier_name, folio, issued_on, class
  where classification in ('importacion', 'flete', 'mercaderia') and issued_on >= %(since)s
  order by issued_on, folio
 """
+# Documents the supplier-name heuristic called «gasto»: listed so a goods supplier it missed can be reclassified.
+_GASTOS_SQL = """
+select id::text as document_id, supplier_name, folio, issued_on, net_amount, total_amount
+  from crm.purchase_document
+ where classification = 'gasto' and doc_type <> 61 and issued_on >= %(since)s
+ order by issued_on desc, folio limit 200
+"""
 _ALLOC_SQL = """
 select a.id::text as allocation_id, a.purchase_document_id::text, a.opportunity_id::text, a.share
   from crm.purchase_allocation a join crm.purchase_document d on d.id = a.purchase_document_id
@@ -107,7 +115,8 @@ select a.id::text as allocation_id, a.purchase_document_id::text, a.opportunity_
 """
 _CASES_SQL = """
 select o.id::text as id, o.title, o.stage, o.won_quote_id::text as quote_id,
-       qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode
+       qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode,
+       o.won_net_override
   from crm.opportunity o
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
  where o.id::text = any(%(ids)s)
@@ -124,6 +133,8 @@ def read_importaciones(repo: Any) -> dict[str, Any]:
         docs = _rows(cur)
         cur.execute(_ALLOC_SQL, p)
         allocations = _rows(cur)
+        cur.execute(_GASTOS_SQL, p)
+        gastos = _rows(cur)
         cases: dict[str, dict[str, Any]] = {}
         ids = sorted({a["opportunity_id"] for a in allocations})
         if ids:
@@ -138,15 +149,20 @@ def read_importaciones(repo: Any) -> dict[str, Any]:
             params = parameters_from(cur.fetchall())
             for r in rows:
                 sale_net = import_costs = None
+                override = int(r["won_net_override"]) if r["won_net_override"] else None
                 if r["quote_currency"] == "CLP":
                     e = None
                     if r["tax_rate"] is not None and r["expense_allocation_mode"] is not None:
                         e = frozen_economics(r, lines.get(r["revision_id"], []), params)
                     if e is not None and e["sale_net_clp"] > 0:
-                        sale_net, import_costs = int(e["sale_net_clp"]), int(e["import_costs_clp"])
+                        # The quote's import-cost estimate is per the quoted quantity: scaled to the OC (`won_amount.py`).
+                        k = estimate_factor(override, r["tax_base"])
+                        sale_net, import_costs = int(e["sale_net_clp"]), int(e["import_costs_clp"] * k)
                     elif r["tax_base"] is not None:
                         sale_net = int(r["tax_base"])
+                if override:
+                    sale_net = override
                 cases[r["id"]] = {"title": r["title"], "stage": r["stage"], "sale_net": sale_net, "import_costs": import_costs}
     envios = build_envios(docs, allocations, cases)
-    return {"today": today.isoformat(), "since": since.isoformat(), "envios": envios,
+    return {"today": today.isoformat(), "since": since.isoformat(), "envios": envios, "gasto_documents": gastos,
             "unassigned_documents": sum(e["unassigned"] for e in envios)}

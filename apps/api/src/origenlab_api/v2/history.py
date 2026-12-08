@@ -23,6 +23,7 @@ COMMAND_LABELS: dict[str, str] = {
     "set_case_origin": "Cambió el origen del caso",
     "set_case_follow_up": "Encargado o próximo contacto",
     "set_case_payment_terms": "Cambió la condición de pago",
+    "set_won_amount": "Fijó el monto según la OC",
     "set_case_pause": "Pausó o retomó el caso",
     "record_case_won": "Marcó ganada",
     "undo_case_win": "Deshizo la ganada",
