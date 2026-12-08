@@ -121,7 +121,7 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
         text, action = [
             ("Guardar la OC del cliente", "attach_oc"),
             ("Registrar el pedido al proveedor" + (" (ya hay un PDF guardado)" if so_docs else " y guardar su PDF"), None if so_docs else "attach_supplier_order"),
-            ("Transferir " + " + ".join(_amount(o) for o in unpaid) + f" a {unpaid[0]['supplier_name']}" if unpaid else "", "go_hoy"),
+            ("Transferir " + " + ".join(f"{_amount(o)} a {o['supplier_name']}" for o in unpaid) if unpaid else "", "go_hoy"),
             (f"Esperar que llegue el pedido de {waiting[0]['supplier_name']}" if waiting else "", None),
             ((f"Facturar ${_es((sale_total or 0) - invoiced)}" if sale_total else "Emitir la factura") if sale_total is None or invoiced < sale_total else "", None),
             (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None),
@@ -150,6 +150,6 @@ def read_ocs(repo: Any) -> dict[str, Any]:
         f = by_ficha.get(cid)
         total = f["sale"]["total"] if f and f["sale"] else None
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
-        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, f["cobrado"] if f else 0))
+        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, []))))
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None})
     return {"items": items}

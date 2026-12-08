@@ -100,3 +100,9 @@ def test_fully_collected_is_terminada_without_falta_and_repartido_stays_unknown(
 def test_with_no_known_sale_total_the_invoices_are_the_target() -> None:
     p = pipeline(OC, [], [], [_inv(paid=119000, paid_on=date(2026, 12, 20))], None, 119000)
     assert (p["steps"][4]["state"], p["steps"][5]["state"], p["terminada"]) == ("hecho", "hecho", True)
+
+
+def test_unpaid_orders_of_two_suppliers_each_keep_their_own_supplier() -> None:
+    orders = [_order(), _order(supplier_name="Otro Proveedor Ficticio", amount_original=200000)]
+    p = pipeline(OC, [], orders, [], 119000, 0)
+    assert p["falta"]["text"] == "Transferir $100.000 a Proveedor Ficticio + $200.000 a Otro Proveedor Ficticio"
