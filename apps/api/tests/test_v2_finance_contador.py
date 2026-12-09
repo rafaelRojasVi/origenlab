@@ -114,9 +114,10 @@ def test_a_big_sale_won_after_the_rule_without_an_advance_is_listed_until_it_is_
     def w(label, net=2_000_000, won_on=date(2026, 12, 8), terms=None, distributed=None):
         return {"case_id": label, "label": label, "has_cost": True, "has_oc": True, "won_net": net, "invoiced_net": 0,
                 "won_on": won_on, "payment_terms": terms, "distributed_on": distributed}
-    won = [w("grande"), w("a 30 días", terms="factura_30"), w("con anticipo", terms="anticipo_50_entrega"),
+    won = [w("grande", terms="factura_30"), w("a 30 días", terms="factura_30"), w("con anticipo", terms="anticipo_50_entrega"),
            w("chica", net=999_999), w("antes de la regla", won_on=date(2026, 12, 6)), w("repartida", distributed=date(2026, 12, 9)),
-           w("justo", net=1_000_000, won_on=date(2026, 12, 7))]
+           w("justo", net=1_000_000, won_on=date(2026, 12, 7), terms="factura_30"),
+           w("sin condición: lleva anticipo")]
     f = _rule(_run(won=won), "ventas_sin_anticipo")
     assert (f["severity"], f["count"], f["amount_clp"], f["route"]) == ("medio", 3, 5_000_000, "ventas")
     assert f["labels"] == ["grande", "a 30 días", "justo"]

@@ -34,7 +34,7 @@ describe("PaymentTermsSelect", () => {
   it("offers the three terms in Spanish with the default selected when the case has none", () => {
     render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><PaymentTermsSelect card={card()} onChanged={vi.fn()} /></AuthSessionContext.Provider>);
     const select = screen.getByRole("combobox", { name: "Condición de pago" });
-    expect(select).toHaveValue("factura_30");
+    expect(select).toHaveValue("anticipo_50_factura_30");
     expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "100 % a 30 días de la factura",
       "50 % anticipo + 50 % a 30 días de la factura",

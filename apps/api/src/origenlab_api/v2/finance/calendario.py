@@ -3,7 +3,7 @@
 `expected_movements` is the one pure rule (no database, no clock): from the open facturas, the won cases
 with no factura yet and the unpaid supplier orders it returns dated movements, CLP with IVA. An open
 factura is always owed in full (one movement for its balance); the payment terms of a case split only
-what has not been invoiced yet. The payment terms of a case (`crm.opportunity.payment_terms`; null = `factura_30`) say when the client pays:
+what has not been invoiced yet. The payment terms of a case (`crm.opportunity.payment_terms`; null = `DEFAULT_PAYMENT_TERMS`, the 50 % advance) say when the client pays:
 
 * `factura_30` — everything 30 days after the factura;
 * `anticipo_50_factura_30` — 50 % when the client's OC arrives (the day the case was won), 50 % 30 days
@@ -21,6 +21,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance.iva import iva_inputs, iva_months, read_giros
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -119,7 +120,7 @@ def expected_movements(
         out.append({**_move(due, int(inv["balance"]), "entra", "factura", label, inv["case_id"], False, today),
                     "invoice_id": inv.get("invoice_id"), "invoice_version": inv.get("invoice_version")})
     for w in won:
-        total, terms = int(w["amount"]), w["payment_terms"] or "factura_30"
+        total, terms = int(w["amount"]), w["payment_terms"] or DEFAULT_PAYMENT_TERMS
         label = f"{w['org_name'] + ' · ' if w['org_name'] else ''}{w['title']}"
         delivery = w["expected_delivery_on"] or w["won_on"] + timedelta(days=DEFAULT_DELIVERY_GAP_DAYS)
         rest, rest_kind = total, "factura"

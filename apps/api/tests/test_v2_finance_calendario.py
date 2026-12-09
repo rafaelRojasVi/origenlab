@@ -19,12 +19,19 @@ from origenlab_api.v2.finance.calendario import (
 TODAY = date(2026, 12, 4)
 
 
+def test_a_won_case_with_no_terms_is_sold_with_the_50_percent_advance() -> None:
+    # Owner 2026-12-09: the 50 % comes with the orden de compra. Null terms are that rule, `factura_30` the exception.
+    moves = _dates(expected_movements(TODAY, [], [_won(terms=None, delivery=date(2026, 12, 20))], []))
+    assert moves == _dates(expected_movements(TODAY, [], [_won("anticipo_50_factura_30", delivery=date(2026, 12, 20))], []))
+    assert ("2026-12-01", 595_000, "anticipo", False) == moves[0][:4]
+
+
 def _inv(issued_on, balance, paid=0, terms=None, delivery=None, won_on=None):
     return {"issued_on": issued_on, "balance": balance, "paid": paid, "payment_terms": terms, "folio": 101,
             "client_name": "Cliente Ficticio", "case_id": "c1", "expected_delivery_on": delivery, "won_on": won_on}
 
 
-def _won(terms=None, delivery=None, won_on=date(2026, 12, 1), amount=1_190_000):
+def _won(terms="factura_30", delivery=None, won_on=date(2026, 12, 1), amount=1_190_000):
     return {"case_id": "c2", "title": "Balanza", "org_name": "Instituto Ficticio", "won_on": won_on, "amount": amount,
             "payment_terms": terms, "expected_delivery_on": delivery}
 

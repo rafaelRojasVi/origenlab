@@ -618,8 +618,11 @@ class SetCasePauseBody(_CaseBody):
 
 FollowUpChannel = Literal["llamada", "correo", "whatsapp"]
 
-#: `crm.opportunity.payment_terms`, as `opportunity_payment_terms_check` spells it; null = `factura_30`.
+#: `crm.opportunity.payment_terms`, as `opportunity_payment_terms_check` spells it; null = `DEFAULT_PAYMENT_TERMS`.
 PaymentTerms = Literal["factura_30", "anticipo_50_factura_30", "anticipo_50_entrega"]
+#: What a case with no stored terms is sold under (owner 2026-12-09: «the 50 % has to come with the orden de compra»;
+#: before, null meant `factura_30`). `factura_30` is now the exception a person records on the case.
+DEFAULT_PAYMENT_TERMS: PaymentTerms = "anticipo_50_factura_30"
 
 
 class SetCasePaymentTermsBody(_CaseBody):

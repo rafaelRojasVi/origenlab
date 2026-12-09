@@ -30,7 +30,7 @@ DATA = {"giros": [{"folio": 900301, "period": date(2026, 8, 1), "due_on": date(2
         "won": [{"case_id": "w1", "title": "Balanza", "org_name": "Instituto Ficticio", "won_on": date(2026, 12, 2),
                  "amount": 1_800_000, "payment_terms": "anticipo_50_entrega", "expected_delivery_on": None},
                 {"case_id": "w2", "title": "Tubos", "org_name": None, "won_on": date(2026, 12, 3), "amount": 100,
-                 "payment_terms": None, "expected_delivery_on": None}]}
+                 "payment_terms": "factura_30", "expected_delivery_on": None}]}
 META = {"mes": "2026-12-01", "meta_net": 6_000_000, "ganado_sin_facturar_net": 750_000, "en_negociacion_net": 9_000_000,
         "en_negociacion_count": 2}
 GANADO = [{"opportunity_id": "g1", "title": "Equipo A", "org_name": "Cliente Ficticio", "net": 4_000_000},
