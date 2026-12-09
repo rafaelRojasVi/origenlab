@@ -7,8 +7,15 @@
 --     Null = not shared out yet. Only a won case has one (`opportunity_distributed_on_won`): taking a win back
 --     clears it. One writer: the `set-case-distributed` command (apps/api, v2/case_distributed.py), which
 --     refuses a sale that is not fully collected or has no real cost; one `opportunity.distributed_set` event
---     per change (who, when, why, previous). The amounts are not stored: the ficha computes them.
+--     per change (who, when, why, previous).
+--   * `crm.opportunity.distributed_sebastian` / `distributed_tatiana` (bigint, nullable): what each partner took
+--     that day, whole CLP, computed by the command from the sale's ficha (never typed). Null unless
+--     `distributed_on` is set (`opportunity_distributed_amounts_with_day`). They keep what was really shared out
+--     when a cost is added to the sale later.
 --     No new grant: origenlab_api already holds table-level update on crm.opportunity.
+--   * `crm.partner_rule.anticipo_min_net` (bigint, default 1000000): the net CLP from which a sale is expected to
+--     be sold with an advance (the contador's `ventas_sin_anticipo` control). Set with the rest of the rule by
+--     `set-partner-rule`; the table is append-only and the API already holds select/insert on it.
 --   * crm.domain_event: the new event type. Full list as left by 20261209100000_slice9_won_amount_reclassify.sql,
 --     plus the new value. The `opportunity` aggregate kind already covers it.
 
@@ -16,10 +23,26 @@ set role origenlab_owner;
 
 alter table crm.opportunity
   add column distributed_on date,
-  add constraint opportunity_distributed_on_won check (distributed_on is null or stage = 'won');
+  add column distributed_sebastian bigint,
+  add column distributed_tatiana bigint,
+  add constraint opportunity_distributed_on_won check (distributed_on is null or stage = 'won'),
+  add constraint opportunity_distributed_amounts_with_day check (
+    distributed_on is not null or (distributed_sebastian is null and distributed_tatiana is null));
 
 comment on column crm.opportunity.distributed_on is
   'The day the profit of a won case was shared out between the partners, marked by hand. Null = not yet. Only a won case has one. Written only by set-case-distributed (2026-12-09).';
+
+comment on column crm.opportunity.distributed_sebastian is
+  'What partner B took when the sale was shared out (capital + share of the profit), whole CLP, from the ficha of that day. Null unless distributed_on is set.';
+comment on column crm.opportunity.distributed_tatiana is
+  'What partner A took when the sale was shared out (share of the profit), whole CLP, from the ficha of that day. Null unless distributed_on is set.';
+
+alter table crm.partner_rule
+  add column anticipo_min_net bigint not null default 1000000,
+  add constraint partner_rule_anticipo_min_net_positive check (anticipo_min_net > 0);
+
+comment on column crm.partner_rule.anticipo_min_net is
+  'Net CLP from which a sale is expected to carry an advance (contador control ventas_sin_anticipo). Owner rule 2026-12-07: 1.000.000.';
 
 alter table crm.domain_event drop constraint domain_event_type_check;
 alter table crm.domain_event add constraint domain_event_type_check check (event_type in (

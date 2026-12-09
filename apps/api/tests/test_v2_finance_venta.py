@@ -223,3 +223,11 @@ def test_the_cost_estimate_scales_with_an_oc_that_sold_more_than_the_quote_and_s
     f = ficha(_inp(sale_net=3_000_000, estimate={"coverage": "full", "product_cost": 1_200_000, "import_costs": 300_000, "scaled": True}))
     assert (f["cost"]["kind"], f["cost"]["neto"]) == ("estimado", 1_500_000)
     assert any("se escaló al monto de la OC" in w for w in f["warnings"])
+
+
+def test_a_shared_out_sale_carries_its_day_and_what_each_partner_took() -> None:
+    assert ficha(_inp())["distributed_on"] is None and ficha(_inp())["distributed"] is None
+    case = {"id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "distributed_on": date(2026, 12, 2),
+            "distributed_sebastian": 845_000, "distributed_tatiana": 250_000}
+    f = ficha(_inp(case=case))
+    assert (f["distributed_on"], f["distributed"]) == ("2026-12-02", {"sebastian": 845_000, "tatiana": 250_000})

@@ -291,7 +291,7 @@ def test_a_monthly_target_is_set_under_its_uuid_aggregate(world) -> None:
 def test_a_partner_rule_takes_the_dashboards_names_and_reads_back_both(world) -> None:
     body = SetPartnerRuleBody.model_validate({
         "valid_from": "2027-01-01", "rule_name": "opcion_d", "arriendo_clp": 300000, "sueldo_tatiana": 100000,
-        "tasa_sebastian": 0.015, "split_pct": 0.5, "note": "nueva regla"})
+        "tasa_sebastian": 0.015, "split_pct": 0.5, "anticipo_min_net": 2_500_000, "note": "nueva regla"})
     out = _run(world, SET_PARTNER_RULE, body)
     [(aggregate_id, salary, rate)] = _owner(world["db"], "select aggregate_id::text, partner_a_salary, partner_b_rate "
                                                          "from crm.partner_rule where id = %s", out["rule_id"])
@@ -300,6 +300,12 @@ def test_a_partner_rule_takes_the_dashboards_names_and_reads_back_both(world) ->
     rule = _reads(world).settings()["partner_rule"]
     assert (rule["partner_a_salary"], rule["partner_b_rate"]) == (100000, 0.015)
     assert (rule["sueldo_tatiana"], rule["tasa_sebastian"]) == (100000, 0.015)  # the dashboard's names
+    assert rule["anticipo_min_net"] == 2_500_000  # the advance threshold of the contador, set with the rule
+    assert SetPartnerRuleBody.model_validate({"valid_from": "2027-01-01", "rule_name": "actual_50_50", "arriendo_clp": 1,
+                                              "note": "x"}).anticipo_min_net == 1_000_000  # left out: the owner's rule
+    with pytest.raises(ValueError):
+        SetPartnerRuleBody.model_validate({"valid_from": "2027-01-01", "rule_name": "actual_50_50", "arriendo_clp": 1,
+                                           "anticipo_min_net": 0, "note": "x"})
     with pytest.raises(ValueError):  # the rent is an input: no default amount
         SetPartnerRuleBody.model_validate({"valid_from": "2027-01-01", "rule_name": "actual_50_50", "note": "x"})
 

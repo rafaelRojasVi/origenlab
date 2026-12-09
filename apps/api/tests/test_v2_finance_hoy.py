@@ -95,6 +95,10 @@ def test_each_cobro_says_how_much_iva_to_set_aside_as_its_share_of_the_sale() ->
     moves = [_mv("2026-12-20", 595_000, invoice_id="i2", invoice_version=1, case_id="w1")]
     tat = tatiana(TODAY, [], None, moves, [], [f])
     assert [(d["amount_clp"], d["apartar_iva"]) for d in tat["le_deben"]] == [(595_000, 50_000)]
+    # A sale won over 90 days ago is not among the fichas of the month's profit, yet its cobro gets the figure.
+    out = _compose([], moves, fichas=[], iva_fichas=[f], anticipo_min_net=5_000_000)
+    assert [d["apartar_iva"] for d in out["tatiana"]["le_deben"] if d["kind"] == "factura"] == [50_000]
+    assert out["money"]["ganancia"]["venta_net"] == 0
 
 
 def test_with_no_giro_ever_read_the_iva_estimates_stand_in_flagged_estimated() -> None:

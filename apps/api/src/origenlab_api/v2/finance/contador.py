@@ -31,7 +31,7 @@ from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
 
 # Owner rule of 2026-12-07: a sale of $1.000.000 net or more is sold with a 50 % advance. It only warns: the cash
 # forecast keeps the terms agreed with the client. Sales won before the rule are not judged by it.
-# shortcut: the amount and the day are constants, not editable in Ajustes; move them to `crm.partner_rule` if they change.
+# The amount is `crm.partner_rule.anticipo_min_net` (Ajustes › regla de socios); this is its value with no rule row.
 ANTICIPO_MIN_NET = 1_000_000
 ANTICIPO_FROM = date(2026, 12, 7)
 
@@ -46,7 +46,7 @@ def _finding(rule: str, severity: str, title: str, why: str, items: list[tuple[s
             "labels": [label for label, _ in items[:MAX_LABELS]]}
 
 
-def contador(today: date, facts: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+def contador(today: date, facts: dict[str, list[dict[str, Any]]], anticipo_min_net: int = ANTICIPO_MIN_NET) -> dict[str, Any]:
     found: list[dict[str, Any]] = []
     passed: list[str] = []
 
@@ -88,11 +88,12 @@ def contador(today: date, facts: dict[str, list[dict[str, Any]]]) -> dict[str, A
         "Sin él no cuentan en la meta, el calendario ni el reparto.",
         [(w["label"], None) for w in won if "won_net" in w and w["won_net"] is None], "ventas")
 
-    run("ventas_sin_anticipo", "medio", "Ventas de $1.000.000 o más sin anticipo", "Toda venta grande se vendió con anticipo",
-        "{n} venta(s) de $1.000.000 neto o más no tienen anticipo en su condición de pago. La regla es pedir 50 % de "
+    desde = "$" + f"{anticipo_min_net:,}".replace(",", ".")
+    run("ventas_sin_anticipo", "medio", f"Ventas de {desde} o más sin anticipo", "Toda venta grande se vendió con anticipo",
+        "{n} venta(s) de " + desde + " neto o más no tienen anticipo en su condición de pago. La regla es pedir 50 % de "
         "anticipo, para que Sebastián no financie la compra completa.",
         [(w["label"], int(w["won_net"])) for w in won
-         if (w.get("won_net") or 0) >= ANTICIPO_MIN_NET and w.get("won_on") and w["won_on"] >= ANTICIPO_FROM
+         if (w.get("won_net") or 0) >= anticipo_min_net and w.get("won_on") and w["won_on"] >= ANTICIPO_FROM
          and not (w.get("payment_terms") or "").startswith("anticipo") and not w.get("distributed_on")], "ventas")
 
     run("facturas_sobre_lo_ganado", "medio", "La factura o la OC no calza con lo ganado", "Lo facturado no supera lo ganado",

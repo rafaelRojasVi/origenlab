@@ -30,7 +30,7 @@ from typing import Any
 from origenlab_api.v2.finance.calendario import (
     _load, _rows, all_movements, pronostico,
 )
-from origenlab_api.v2.finance.contador import contador
+from origenlab_api.v2.finance.contador import ANTICIPO_MIN_NET, contador
 from origenlab_api.v2.finance.venta import _load as _load_fichas
 from origenlab_api.v2.finance.won_amount import won_net_sql
 
@@ -187,8 +187,7 @@ def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]
 
 def apartar_iva(amount: int, f: dict[str, Any] | None) -> int | None:
     """How much of a cobro to set aside for the IVA: the cobro's share of the sale's «IVA a pagar» (IVA of the sale −
-    IVA of its purchases), the same share `reparto.py` uses. None with no ficha, no amount or nothing to pay.
-    shortcut: only sales won in the last 90 days have a ficha here (`venta.LIST_DAYS`); older cobros show no figure."""
+    IVA of its purchases), the same share `reparto.py` uses. None with no ficha, no amount or nothing to pay."""
     if not f or not f["sale"] or not f["iva_a_pagar_venta"] or f["iva_a_pagar_venta"] <= 0:
         return None
     return round(amount * f["iva_a_pagar_venta"] / f["sale"]["total"])
@@ -228,10 +227,13 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
 def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]], orders: list[dict[str, Any]],
                 meta: dict[str, Any], ganado_mes: list[dict[str, Any]], facturado: dict[str, int],
                 sii_read_at: datetime | None, facts: dict[str, list[dict[str, Any]]],
-                fichas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                fichas: list[dict[str, Any]] | None = None, iva_fichas: list[dict[str, Any]] | None = None,
+                anticipo_min_net: int = ANTICIPO_MIN_NET) -> dict[str, Any]:
+    """`fichas` are the sales of the last 90 days (ganancia del mes); `iva_fichas` add the older sales that still
+    have something to collect, only for «aparta para el IVA» (default: `fichas`)."""
     capital = pronostico(today, moves)["capital"]
     seb = sebastian(today, orders, capital)
-    tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"], fichas)
+    tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"], iva_fichas if iva_fichas is not None else fichas)
     read_at = sii_read_at.isoformat() if sii_read_at else None
     return {
         "today": today.isoformat(),
@@ -243,7 +245,7 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
         "sebastian": seb, "tatiana": tat,
         "contador": {**contador(today, {**facts, "moves": moves, "giros": data["giros"], "orders": [
             {"supplier": o["supplier_name"], "ordered_on": o["ordered_on"], "amount_clp": int(o["amount_clp"]),
-             "paid_on": o["paid_on"], "case_id": o["case_id"]} for o in orders]}), "checked_at": read_at},
+             "paid_on": o["paid_on"], "case_id": o["case_id"]} for o in orders]}, anticipo_min_net), "checked_at": read_at},
         "pending_count": len(seb["transferir"]) + len(tat["giros"]) + len(tat["le_deben"]),
     }
 
@@ -269,8 +271,16 @@ def read_hoy(repo: Any) -> dict[str, Any]:
             w["invoiced_net"] = facturado.get(w["case_id"], 0)
         cur.execute(_SII_READ_SQL, {"names": list(SII_COMMANDS)})
         sii_read_at = cur.fetchone()[0]
+        cur.execute("select anticipo_min_net from crm.partner_rule order by valid_from desc limit 1")
+        anticipo_min_net = int((cur.fetchone() or [ANTICIPO_MIN_NET])[0])
+    # «Aparta para el IVA» needs the ficha of every sale with something to collect, also one won over 90 days ago.
+    iva_fichas = list(fichas)
+    owed = {m["case_id"] for m in moves if "invoice_id" in m} | {w["case_id"] for w in data["won"]}
+    for cid in sorted(owed - {None} - {f["case_id"] for f in fichas}):
+        iva_fichas += _load_fichas(repo, cid, False)[1]
     facts = {"won": won, "purchases": purchases, "invoices": invoices,
              "fichas": [{"label": _label(f["org_name"], f["title"]), "ganancia_real": f["ganancia_real"], "cost_kind": f["cost"]["kind"]}
                         for f in fichas]}
     return compose_hoy(today, data=data, moves=moves, orders=orders, meta=resumen["meta"], ganado_mes=resumen["ganado_mes"],
-                       facturado=facturado, sii_read_at=sii_read_at, facts=facts, fichas=fichas)
+                       facturado=facturado, sii_read_at=sii_read_at, facts=facts, fichas=fichas, iva_fichas=iva_fichas,
+                       anticipo_min_net=anticipo_min_net)

@@ -113,12 +113,21 @@ function Repartida({ f, final, reload }: { f: VentaFicha; final: boolean; reload
       reload();
     }
   }
-  if (f.distributed_on) return (
-    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3" data-testid="repartida">
-      <p className="text-sm"><Badge tone="good">Repartida</Badge> <span className="ml-1">el {fmtDate(f.distributed_on)}. Marcado a mano: el banco no está conectado.</span></p>
-      {may && version !== null ? <Button variant="quiet" disabled={busy} onClick={() => void send(null)}>Deshacer</Button> : null}
-    </div>
-  );
+  if (f.distributed_on) {
+    const d = f.distributed;
+    const took = d && d.sebastian != null && d.tatiana != null ? d : null;
+    const changed = took !== null && f.sebastian !== null && f.tatiana !== null && (took.sebastian !== f.sebastian.total || took.tatiana !== f.tatiana.mitad);
+    return (
+      <div className="mt-3 border-t border-line pt-3" data-testid="repartida">
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm"><Badge tone="good">Repartida</Badge> <span className="ml-1">el {fmtDate(f.distributed_on)}. Marcado a mano: el banco no está conectado.</span></p>
+          {may && version !== null ? <Button variant="quiet" disabled={busy} onClick={() => void send(null)}>Deshacer</Button> : null}
+        </div>
+        {took ? <p className="mt-1 text-[13px] tabular-nums">Sebastián recibió {clp(took.sebastian!)} · Tatiana {clp(took.tatiana!)}</p> : null}
+        {changed ? <p className="mt-1 text-[12.5px] text-warn">El costo de la venta cambió después del reparto: las cifras de arriba ya no son las que se repartieron.</p> : null}
+      </div>
+    );
+  }
   if (!final || !may || version === null) return null;
   return (
     <div className="mt-3 border-t border-line pt-3">

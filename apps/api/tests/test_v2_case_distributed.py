@@ -67,17 +67,22 @@ def test_a_collected_sale_with_its_cost_is_marked_changed_and_taken_back_with_on
     _cost(db, case_id)
     done = _set(db, world, case_id, version, DAY)
     assert (done["distributed_on"], done["opportunity_version"]) == ("2026-12-01", version + 1)
-    assert _one(db, "select distributed_on from crm.opportunity where id = %s", case_id)[0] == DAY
+    # What each partner took comes from the ficha (never from the client) and is stored with the day.
+    stored = _one(db, "select distributed_on, distributed_sebastian, distributed_tatiana from crm.opportunity where id = %s", case_id)
+    assert stored == (DAY, done["sebastian"], done["tatiana"])
+    assert done["sebastian"] >= 595 and done["tatiana"] is not None  # at least his capital: the purchase with IVA
+    seb, tat = done["sebastian"], done["tatiana"]
     with pytest.raises(CommandRefused) as same:
         _set(db, world, case_id, version + 1, DAY, key="pytest-distributed-same")
     assert (same.value.status_code, same.value.code) == (409, "distributed_unchanged")
     done = _set(db, world, case_id, version + 1, None)
-    assert _one(db, "select distributed_on, version from crm.opportunity where id = %s", case_id) == (None, version + 2)
+    assert _one(db, "select distributed_on, distributed_sebastian, distributed_tatiana, version from crm.opportunity "
+                    "where id = %s", case_id) == (None, None, None, version + 2)
     events = _one(db, "select array_agg(payload order by seq) from crm.domain_event "
                       "where aggregate_id = %s and event_type = 'opportunity.distributed_set'", case_id)[0]
     assert events == [
-        {"distributed_on": "2026-12-01", "previous_distributed_on": None, "note": "Reparto de la venta"},
-        {"distributed_on": None, "previous_distributed_on": "2026-12-01", "note": "Reparto de la venta"}]
+        {"distributed_on": "2026-12-01", "previous_distributed_on": None, "sebastian": seb, "tatiana": tat, "note": "Reparto de la venta"},
+        {"distributed_on": None, "previous_distributed_on": "2026-12-01", "sebastian": None, "tatiana": None, "note": "Reparto de la venta"}]
 
 
 def test_a_sale_not_fully_collected_is_refused(db, world) -> None:

@@ -273,13 +273,13 @@ class FinanceCommandRepository(CommandTransaction):
             """
             insert into crm.partner_rule
                 (valid_from, rule_name, arriendo_clp, partner_b_rate, partner_a_salary,
-                 arriendo_pct_empresa, split_pct, notes, set_by_operator_id)
-            values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 arriendo_pct_empresa, split_pct, anticipo_min_net, notes, set_by_operator_id)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             returning id, aggregate_id::text
             """,
             (fields["valid_from"], fields["rule_name"], fields["arriendo_clp"],
              fields["partner_b_rate"], fields["partner_a_salary"],
-             fields["arriendo_pct_empresa"], fields["split_pct"],
+             fields["arriendo_pct_empresa"], fields["split_pct"], fields["anticipo_min_net"],
              fields["rule_notes"], operator.operator_id),
         )
         rule_id, aggregate_id = cur.fetchone()
@@ -292,6 +292,7 @@ class FinanceCommandRepository(CommandTransaction):
                 "valid_from": fields["valid_from"].isoformat(),
                 "rule_name": fields["rule_name"],
                 "split_pct": fields["split_pct"],
+                "anticipo_min_net": fields["anticipo_min_net"],
                 "note": fields["note"],
             },
             operator=operator,

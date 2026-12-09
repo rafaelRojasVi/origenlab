@@ -436,6 +436,7 @@ function ReglaSociosForm({ current, onDone }: { current: FinanceSettings; onDone
   const [tasa, setTasa] = useState(existing?.tasa_sebastian != null ? String(existing.tasa_sebastian * 100) : "");
   const [arrPct, setArrPct] = useState(String((existing?.arriendo_pct_empresa ?? 0.5) * 100));
   const [splitPct, setSplitPct] = useState(String((existing?.split_pct ?? 0.5) * 100));
+  const [anticipo, setAnticipo] = useState(String(existing?.anticipo_min_net ?? 1_000_000));
   const [ruleNotes, setRuleNotes] = useState(existing?.notes ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -461,6 +462,7 @@ function ReglaSociosForm({ current, onDone }: { current: FinanceSettings; onDone
         ...(tasa ? { tasa_sebastian: parseFloat(tasa) / 100 } : {}),
         arriendo_pct_empresa: parseFloat(arrPct) / 100,
         split_pct: parseFloat(splitPct) / 100,
+        ...(parseInt(anticipo, 10) > 0 ? { anticipo_min_net: parseInt(anticipo, 10) } : {}),
         ...(ruleNotes.trim() ? { rule_notes: ruleNotes.trim() } : {}),
       }, keyRef.current);
       toast("Regla de socios actualizada");
@@ -504,6 +506,9 @@ function ReglaSociosForm({ current, onDone }: { current: FinanceSettings; onDone
           </FormField>
           <FormField label="Split % (Tatiana → Sebastián)" htmlFor="rs-split">
             <input id="rs-split" type="number" min="0" max="100" step="1" value={splitPct} onChange={(e) => setSplitPct(e.target.value)} disabled={busy} placeholder="50" className={N} />
+          </FormField>
+          <FormField label="Pedir anticipo desde (CLP neto)" htmlFor="rs-anticipo" hint="El contador avisa cuando una venta de este monto o más se vende sin anticipo.">
+            <input id="rs-anticipo" type="number" min="1" step="1" value={anticipo} onChange={(e) => setAnticipo(e.target.value)} disabled={busy} placeholder="1000000" className={N} />
           </FormField>
         </div>
         <FormField label="Notas" htmlFor="rs-notes">

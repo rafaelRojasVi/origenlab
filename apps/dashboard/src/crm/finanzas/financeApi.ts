@@ -101,6 +101,8 @@ export interface FinanceSettings {
     sueldo_tatiana: number;
     arriendo_pct_empresa: number;
     split_pct: number;
+    /** Net CLP from which a sale is expected to carry an advance (the contador's control). */
+    anticipo_min_net?: number;
     valid_from: string;
     notes: string | null;
   } | null;
@@ -411,6 +413,8 @@ export interface VentaFicha {
   closed_on: string | null;
   /** «Marcar repartida»: the day the profit was shared out, else null. */
   distributed_on?: string | null;
+  /** What each partner took that day, stored by the command; a later cost changes the ficha, not this. */
+  distributed?: { sebastian: number | null; tatiana: number | null } | null;
   sale: { neto: number; iva: number; total: number } | null;
   cost: { kind: "real" | "estimado" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
   iva_a_pagar_venta: number | null;
@@ -580,6 +584,7 @@ export interface SetPartnerRuleArgs {
   sueldo_tatiana?: number;
   arriendo_pct_empresa?: number;
   split_pct?: number;
+  anticipo_min_net?: number;
   rule_notes?: string;
 }
 

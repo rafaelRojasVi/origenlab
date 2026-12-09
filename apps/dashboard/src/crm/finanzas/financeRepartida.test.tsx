@@ -11,6 +11,7 @@ import { FinanzasVentaPage } from "./FinanzasVentaPage";
 const ID = "0b6c1e2a-0000-4000-8000-00000000000a";
 const FICHA = (kind: "real" | "estimado", distributed: string | null): VentaFicha => ({
   case_id: ID, title: "Balanza", org_name: "Instituto Ficticio", closed_on: "2026-12-01", distributed_on: distributed,
+  distributed: distributed ? { sebastian: 800_000, tatiana: 250_000 } : null,
   sale: { neto: 1_000_000, iva: 190_000, total: 1_190_000 },
   cost: { kind, neto: 500_000, iva: 95_000, total: 595_000, lines: [] },
   iva_a_pagar_venta: 95_000, renta: { rate: null, reserva: 0 }, ganancia_real: 500_000, split_pct: 0.5,
@@ -75,7 +76,11 @@ describe("«Marcar repartida»", () => {
   it("shows the day of a shared-out sale and takes it back", async () => {
     const posts = stub("real", "2026-12-02");
     page();
-    expect(await screen.findByTestId("repartida")).toHaveTextContent(/Repartida/);
+    const line = await screen.findByTestId("repartida");
+    expect(line).toHaveTextContent(/Repartida/);
+    // What was stored that day, and a warning: the ficha now says 845.000 for Sebastián, not the 800.000 shared out.
+    expect(line).toHaveTextContent(/Sebastián recibió \$\s?800\.000 · Tatiana \$\s?250\.000/);
+    expect(line).toHaveTextContent(/cambió después del reparto/);
     fireEvent.click(screen.getByRole("button", { name: "Deshacer" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]?.body).toMatchObject({ opportunity_id: ID, opportunity_version: 7, distributed_on: null });

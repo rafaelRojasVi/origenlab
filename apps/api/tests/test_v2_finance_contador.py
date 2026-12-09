@@ -121,6 +121,9 @@ def test_a_big_sale_won_after_the_rule_without_an_advance_is_listed_until_it_is_
     assert (f["severity"], f["count"], f["amount_clp"], f["route"]) == ("medio", 3, 5_000_000, "ventas")
     assert f["labels"] == ["grande", "a 30 días", "justo"]
     assert _rule(_run(won=won[2:6]), "ventas_sin_anticipo") is None
+    # The amount is a setting (Ajustes): at $2.000.000 only the 2.000.000 sales are judged, and the text says so.
+    f = contador(TODAY, {**EMPTY, "won": won}, anticipo_min_net=2_000_000)["findings"][0]
+    assert (f["count"], f["title"]) == (2, "Ventas de $2.000.000 o más sin anticipo") and "$2.000.000 neto" in f["why"]
 
 
 def test_an_order_paid_twice_counts_the_extra_payment_once_per_repeat() -> None:
