@@ -91,7 +91,8 @@ select is(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_order
 -- ── generic partner names ────────────────────────────────────────────────────────────────────
 select columns_are('crm', 'partner_rule', array[
   'id', 'valid_from', 'rule_name', 'arriendo_clp', 'partner_b_rate', 'partner_a_salary', 'arriendo_pct_empresa',
-  'split_pct', 'notes', 'set_by_operator_id', 'created_at', 'aggregate_id'],
+  'split_pct', 'notes', 'set_by_operator_id', 'created_at', 'aggregate_id',
+  'anticipo_min_net'],  -- 20261210100000: the advance threshold, a rule value with no partner's name in it
   'crm.partner_rule carries generic partner columns only');
 select col_hasnt_default('crm', 'partner_rule', 'arriendo_clp', 'the rent has no schema default');
 select col_default_is('crm', 'partner_rule', 'partner_a_salary', '0', 'partner_a_salary defaults to 0');
