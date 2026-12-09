@@ -249,7 +249,9 @@ select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as 
   left join crm.organization org on org.id = o.organization_id
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
  where o.stage = 'won' and (%(id)s::uuid is null or o.id = %(id)s::uuid)
-   and (%(id)s::uuid is not null or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date)
+   and (%(only)s::text[] is null or o.id::text = any(%(only)s))
+   and (%(id)s::uuid is not null or %(only)s::text[] is not null
+        or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date)
  order by o.closed_at desc
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
@@ -310,11 +312,13 @@ def _by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_DAYS) -> tuple[date, list[dict[str, Any]]]:
-    """The ficha of one won case, or of every case won in the last `days` days (default `LIST_DAYS`; no timeline)."""
+def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_DAYS,
+          only: list[str] | None = None) -> tuple[date, list[dict[str, Any]]]:
+    """The ficha of one won case, of the won cases in `only`, or of every case won in the last `days` days
+    (default `LIST_DAYS`; no timeline)."""
     with repo._read() as cur:
         today = repo._today(cur)
-        cur.execute(_CASES_SQL, {"id": case_id, "since": today - timedelta(days=days)})
+        cur.execute(_CASES_SQL, {"id": case_id, "only": only, "since": today - timedelta(days=days)})
         cases = _rows(cur)
         if not cases:
             return today, []

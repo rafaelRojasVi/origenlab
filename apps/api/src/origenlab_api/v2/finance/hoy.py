@@ -251,7 +251,12 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
 
 
 def read_hoy(repo: Any) -> dict[str, Any]:
-    """`GET /v2/workspace/finance/hoy`."""
+    """`GET /v2/workspace/finance/hoy`: one connection for all the loaders."""
+    with repo.one_connection():
+        return _read_hoy(repo)
+
+
+def _read_hoy(repo: Any) -> dict[str, Any]:
     today, data = _load(repo)
     moves, _skipped = all_movements(today, data, LOAD_DAYS)
     resumen = repo.resumen()
@@ -274,10 +279,9 @@ def read_hoy(repo: Any) -> dict[str, Any]:
         cur.execute("select anticipo_min_net from crm.partner_rule order by valid_from desc limit 1")
         anticipo_min_net = int((cur.fetchone() or [ANTICIPO_MIN_NET])[0])
     # «Aparta para el IVA» needs the ficha of every sale with something to collect, also one won over 90 days ago.
-    iva_fichas = list(fichas)
     owed = {m["case_id"] for m in moves if "invoice_id" in m} | {w["case_id"] for w in data["won"]}
-    for cid in sorted(owed - {None} - {f["case_id"] for f in fichas}):
-        iva_fichas += _load_fichas(repo, cid, False)[1]
+    older = sorted(owed - {None} - {f["case_id"] for f in fichas})
+    iva_fichas = fichas + (_load_fichas(repo, None, False, only=older)[1] if older else [])
     facts = {"won": won, "purchases": purchases, "invoices": invoices,
              "fichas": [{"label": _label(f["org_name"], f["title"]), "ganancia_real": f["ganancia_real"], "cost_kind": f["cost"]["kind"]}
                         for f in fichas]}

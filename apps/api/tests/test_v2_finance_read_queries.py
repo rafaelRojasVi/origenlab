@@ -1,0 +1,87 @@
+"""Finanzas reads cost one database round trip per statement: «Hoy» and «Ventas» must not grow with the won cases. Invented data."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import psycopg
+import pytest
+
+from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
+
+TODAY = date(2026, 12, 7)
+
+
+@pytest.fixture(scope="module")
+def db():
+    yield from build_disposable_database()
+
+
+class _Counting(psycopg.Cursor):
+    statements = 0
+
+    def execute(self, *a, **kw):
+        type(self).statements += 1
+        return super().execute(*a, **kw)
+
+
+def _count(dsn: str, read) -> tuple[int, int]:
+    """(statements, connections) one read executes."""
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    connects = [0]
+
+    def connect(*a, **kw):
+        connects[0] += 1
+        return psycopg.connect(*a, cursor_factory=_Counting, **kw)
+
+    _Counting.statements = 0
+    read(FinanceReadRepository(connect, dsn, clock=lambda: TODAY))
+    return _Counting.statements, connects[0]
+
+
+def _add_old_owed_cases(db: str, first_folio: int, n: int) -> None:
+    """`n` cases won long ago whose factura is still unpaid: «le deben» needs each one's ficha."""
+    owner = psycopg.connect(db, autocommit=True)
+    cur = owner.cursor()
+    cur.execute("set session_replication_role = replica")
+    cur.execute("set role origenlab_owner")
+    cur.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                "(gen_random_uuid(), 'q-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') returning id")
+    [(operator_id,)] = cur.fetchall()
+    cur.execute("insert into crm.organization (kind, name, confirmation) values ('customer', 'Instituto Fila Ficticio', 'confirmed') returning id")
+    [(org_id,)] = cur.fetchall()
+    for i in range(n):
+        folio = first_folio + i
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values (%s, 'quoting', %s, %s) returning id",
+                    (f"Caso viejo {folio}", operator_id, org_id))
+        [(case_id,)] = cur.fetchall()
+        cur.execute("insert into crm.quote (opportunity_id, quote_number, number_origin) values (%s, %s, 'printed_historical') returning id",
+                    (case_id, f"0{folio}-26"))
+        [(quote_id,)] = cur.fetchall()
+        cur.execute("insert into evidence.source_record (kind, dedupe_key, payload, review_status) values "
+                    "('gmail_message', %s, '{}'::jsonb, 'pending') returning id", (f"gmail_message:fila-{folio}",))
+        [(mail_id,)] = cur.fetchall()
+        cur.execute("insert into crm.quote_revision (quote_id, revision_no, status, origin, pdf_sha256, sent_at, origin_source_record_id, "
+                    "quote_currency, tax_rate, tax_base) values (%s, 1, 'sent', 'historical_import', %s, now(), %s, 'CLP', 0.19, 100000)",
+                    (quote_id, "b" * 64, mail_id))
+        cur.execute("update crm.opportunity set stage = 'won', closed_at = '2026-05-01 15:00+00', won_quote_id = %s, won_revision_no = 1 "
+                    "where id = %s", (quote_id, case_id))
+        cur.execute("insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, total_amount, "
+                    "opportunity_id, case_link) values (33, %s, '2026-05-02', '76000000-1', 'CLIENTE FICTICIO SPA', 100000, 19000, 119000, %s, 'operator')",
+                    (folio, case_id))
+
+
+@needs_db
+def test_hoy_and_ventas_statements_do_not_grow_with_the_won_cases(db) -> None:
+    from origenlab_api.v2.finance.hoy import read_hoy
+    from origenlab_api.v2.finance.ocs import read_ocs
+
+    dsn = runtime_dsn(db)
+    _add_old_owed_cases(db, 987401, 2)
+    hoy2, ocs2 = _count(dsn, read_hoy), _count(dsn, read_ocs)
+    _add_old_owed_cases(db, 987501, 4)
+    hoy6, ocs6 = _count(dsn, read_hoy), _count(dsn, read_ocs)
+    msg = f"(statements, connections) with 2 and 6 old cases: hoy {hoy2} {hoy6}, ocs {ocs2} {ocs6}"
+    assert hoy6 == hoy2 and ocs6 == ocs2, msg
+    assert hoy6[1] == 1 and ocs6[1] == 1, msg  # one connection per request
