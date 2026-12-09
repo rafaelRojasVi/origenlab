@@ -640,6 +640,21 @@ def test_the_sii_giros_are_upserted_closed_when_unlisted_and_an_older_read_is_re
     kinds = [e[0] for e in _owner(world["db"], "select event_type from crm.domain_event where aggregate_kind = 'tax_giro'")]
     assert sorted(kinds) == ["tax_giro.closed", "tax_giro.recorded", "tax_giro.recorded", "tax_giro.recorded"]
 
+    # The convenio: omitted keeps what is stored, text sets it (trimmed, one event), "" clears it (one event).
+    def convenio():
+        return _owner(world["db"], "select convenio from crm.tax_giro where folio = 900101")[0][0]
+
+    def events():
+        return len(_owner(world["db"], "select 1 from crm.domain_event where aggregate_kind = 'tax_giro'"))
+
+    assert convenio() is None
+    before = events()
+    assert post(date(2026, 11, 12), _giro(900101, 90_000) | {"convenio": " 300001, 300002 "})["updated"] == 1
+    assert (convenio(), events()) == ("300001, 300002", before + 1)
+    assert post(date(2026, 11, 12), _giro(900101, 90_000))["event_ids"] == [] and convenio() == "300001, 300002"
+    assert post(date(2026, 11, 12), _giro(900101, 90_000) | {"convenio": ""})["updated"] == 1
+    assert (convenio(), events()) == (None, before + 2)
+
     with pytest.raises(CommandRefused) as older:
         post(date(2026, 11, 11), _giro(900101))
     assert (older.value.status_code, older.value.code) == (409, "giros_read_older")

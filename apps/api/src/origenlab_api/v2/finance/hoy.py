@@ -200,11 +200,13 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
     if giro_cutoff is not None:  # the SII is the truth: only its giros
         giro_items = [{"folio": g["folio"], "label": f"Giro IVA · {g['period']:%Y-%m}", "period": g["period"].isoformat(),
                        "amount_clp": int(g["balance"]), "due_on": g["due_on"].isoformat(),
-                       "overdue_days": _days_over(today, g["due_on"]), "estimated": False} for g in giros]
+                       "overdue_days": _days_over(today, g["due_on"]), "estimated": False,
+                       "convenio": g.get("convenio")} for g in giros]
     else:  # no giro ever imported: the IVA estimates (the overdue ones and the next), flagged
         shown = [m for m in ivas if m["overdue"]] + [m for m in ivas if not m["overdue"]][:1]
         giro_items = [{"folio": None, "label": m["label"], "period": None, "amount_clp": m["amount_clp"], "due_on": m["date"],
-                       "overdue_days": _days_over(today, date.fromisoformat(m["date"])), "estimated": True} for m in shown]
+                       "overdue_days": _days_over(today, date.fromisoformat(m["date"])), "estimated": True,
+                       "convenio": None} for m in shown]
     giro_items.sort(key=lambda g: (g["due_on"], g["label"]))
     deben = [{"kind": "factura", "invoice_id": m["invoice_id"], "invoice_version": m["invoice_version"], "label": m["label"],
               "amount_clp": m["amount_clp"], "due_on": m["date"], "overdue_days": _days_over(today, date.fromisoformat(m["date"])),
@@ -218,7 +220,8 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
         d["apartar_iva"] = apartar_iva(d["amount_clp"], by_case.get(d["case_id"]))
     deben.sort(key=lambda d: (d["due_on"], d["label"]))
     upcoming = [m for m in ivas if not m["overdue"]]
-    return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items),
+    return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items if not g["convenio"]),
+            "giros_convenio_total": sum(g["amount_clp"] for g in giro_items if g["convenio"]),
             "le_deben": deben, "le_deben_total": sum(d["amount_clp"] for d in deben),
             "por_emitir_count": len(won),
             "next_f29": {"date": upcoming[0]["date"], "amount_clp": upcoming[0]["amount_clp"], "estimated": upcoming[0]["estimated"]}
@@ -247,7 +250,7 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
         "contador": {**contador(today, {**facts, "moves": moves, "giros": data["giros"], "orders": [
             {"supplier": o["supplier_name"], "ordered_on": o["ordered_on"], "amount_clp": int(o["amount_clp"]),
              "paid_on": o["paid_on"], "case_id": o["case_id"]} for o in orders]}, anticipo_min_net), "checked_at": read_at},
-        "pending_count": len(seb["transferir"]) + len(tat["giros"]) + len(tat["le_deben"]),
+        "pending_count": len(seb["transferir"]) + sum(1 for g in tat["giros"] if not g["convenio"]) + len(tat["le_deben"]),
     }
 
 

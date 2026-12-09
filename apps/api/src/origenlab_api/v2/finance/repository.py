@@ -594,28 +594,31 @@ class FinanceCommandRepository(CommandTransaction):
         recorded = updated = 0
         event_ids: list[str] = []
         for g in giros:
-            cur.execute("select id::text, status, period, form, issued_on, due_on, balance from crm.tax_giro "
+            cur.execute("select id::text, status, period, form, issued_on, due_on, balance, convenio from crm.tax_giro "
                         "where folio = %s", (g["folio"],))
             row = cur.fetchone()
+            # None = the read does not know: keep the stored one; "" = not in a plan.
+            new_convenio = (g["convenio"] or None) if g["convenio"] is not None else (row[7] if row else None)
             if row is None:
                 cur.execute(
-                    "insert into crm.tax_giro (folio, period, form, issued_on, due_on, balance, first_seen_on, "
-                    "last_seen_on) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
-                    (g["folio"], *(g[c] for c in cols), read_on, read_on))
+                    "insert into crm.tax_giro (folio, period, form, issued_on, due_on, balance, convenio, first_seen_on, "
+                    "last_seen_on) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
+                    (g["folio"], *(g[c] for c in cols), new_convenio, read_on, read_on))
                 giro_id, recorded = cur.fetchone()[0], recorded + 1
             else:
                 giro_id = row[0]
                 cur.execute(
                     "update crm.tax_giro set period = %s, form = %s, issued_on = %s, due_on = %s, balance = %s, "
-                    "status = 'vigente', closed_seen_on = null, last_seen_on = %s where id = %s",
-                    (*(g[c] for c in cols), read_on, giro_id))
-                if row[1] == "vigente" and tuple(row[2:]) == tuple(g[c] for c in cols):
+                    "convenio = %s, status = 'vigente', closed_seen_on = null, last_seen_on = %s where id = %s",
+                    (*(g[c] for c in cols), new_convenio, read_on, giro_id))
+                if row[1] == "vigente" and tuple(row[2:7]) == tuple(g[c] for c in cols) and row[7] == new_convenio:
                     continue  # the same giro seen again: only last_seen_on moved, no event
                 updated += 1
             event_ids.append(self._append_event(
                 cur, aggregate_kind="tax_giro", aggregate_id=giro_id, event_type="tax_giro.recorded",
                 payload={"folio": g["folio"], "period": g["period"].isoformat(), "due_on": g["due_on"].isoformat(),
-                         "balance": g["balance"], "read_on": read_on.isoformat(), "note": fields["note"]},
+                         "balance": g["balance"], "convenio": new_convenio, "read_on": read_on.isoformat(),
+                         "note": fields["note"]},
                 operator=operator, receipt_id=receipt_id))
         cur.execute(
             "update crm.tax_giro set status = 'cerrado', closed_seen_on = %s "

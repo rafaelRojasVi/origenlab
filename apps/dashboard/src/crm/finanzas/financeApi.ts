@@ -271,6 +271,7 @@ export interface HoyGiro {
   due_on: string;
   overdue_days: number;
   estimated: boolean;
+  convenio: string | null;
 }
 export interface HoyDeben {
   kind: "factura" | "anticipo";
@@ -335,6 +336,7 @@ export interface HoyData {
   tatiana: {
     giros: HoyGiro[];
     giros_total: number;
+    giros_convenio_total: number;
     le_deben: HoyDeben[];
     le_deben_total: number;
     por_emitir_count: number;
