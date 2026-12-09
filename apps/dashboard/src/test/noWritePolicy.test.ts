@@ -157,7 +157,8 @@ describe("dashboard read-only policy", () => {
   const FINANCE_API_PATHS = ["/v2/commands/upsert-expense", "/v2/commands/remove-expense", "/v2/commands/upsert-supplier-order",
     "/v2/commands/set-monthly-target", "/v2/commands/set-partner-rule", "/v2/commands/import-sii-purchases",
     "/v2/commands/record-tax-period", "/v2/commands/allocate-purchase", "/v2/commands/remove-purchase-allocation",
-    "/v2/commands/set-won-amount", "/v2/commands/reclassify-purchase"];
+    "/v2/commands/set-won-amount", "/v2/commands/reclassify-purchase",
+    "/v2/commands/set-case-distributed"];
   // «Catálogo web» (shown to admins only; the API lets any writing role through): webPublishApi.ts's one POST commits a model sheet to the site's repository
   // and starts its deployment; the API checks the schema and the role. Two GETs read a sheet and the
   // deployment's status. It writes no commercial record and sends nothing to anyone.

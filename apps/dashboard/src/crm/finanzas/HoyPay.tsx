@@ -13,7 +13,7 @@ export function Chip({ c }: { c: ActChip }) {
   return <Badge tone={c.tone}>{c.text}</Badge>;
 }
 
-export function PayForm({ verb, busy, onConfirm, onCancel }: { verb: string; busy: boolean; onConfirm: (day: string) => void; onCancel: () => void }) {
+export function PayForm({ verb, busy, onConfirm, onCancel, label = "Fecha de pago" }: { verb: string; busy: boolean; onConfirm: (day: string) => void; onCancel: () => void; label?: string }) {
   const id = useId();
   const today = santiagoToday();
   const [day, setDay] = useState(today);
@@ -24,7 +24,7 @@ export function PayForm({ verb, busy, onConfirm, onCancel }: { verb: string; bus
       onSubmit={(e) => { e.preventDefault(); if (valid) onConfirm(day); }}
     >
       <div className="min-w-0">
-        <label htmlFor={id} className="block text-xs font-medium text-ink">Fecha de pago</label>
+        <label htmlFor={id} className="block text-xs font-medium text-ink">{label}</label>
         <input
           id={id} type="date" autoFocus value={day} max={today} required disabled={busy} aria-invalid={!valid || undefined}
           onChange={(e) => setDay(e.target.value)}

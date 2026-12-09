@@ -232,6 +232,8 @@ class SetPartnerRuleBody(DecisionBody):
         "partner_a_salary", LEGACY_PARTNER_A_SALARY))] = 0
     arriendo_pct_empresa: Annotated[float, Field(ge=0, le=1)] = 0.0
     split_pct: Annotated[float, Field(ge=0, le=1)] = 0.5
+    #: Net CLP from which a sale is expected to carry an advance (the contador's `ventas_sin_anticipo`).
+    anticipo_min_net: Annotated[int, Field(gt=0, le=1_000_000_000_000)] = 1_000_000
     rule_notes: str | None = None
 
 
@@ -370,6 +372,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "partner_a_salary": body.partner_a_salary,
             "arriendo_pct_empresa": body.arriendo_pct_empresa,
             "split_pct": body.split_pct,
+            "anticipo_min_net": body.anticipo_min_net,
             "rule_notes": (body.rule_notes or "").strip() or None,
         })
 

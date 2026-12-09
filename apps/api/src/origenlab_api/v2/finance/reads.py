@@ -213,7 +213,7 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on::tex
 _SETTINGS_SQL = """
 with active_rule as (
   select rule_name, arriendo_clp, partner_b_rate, partner_a_salary,
-         arriendo_pct_empresa, split_pct, valid_from::text, notes
+         arriendo_pct_empresa, split_pct, anticipo_min_net, valid_from::text, notes
     from crm.partner_rule
    order by valid_from desc
    limit 1
@@ -234,6 +234,7 @@ select
   ar.partner_a_salary,
   ar.arriendo_pct_empresa,
   ar.split_pct,
+  ar.anticipo_min_net,
   ar.valid_from,
   ar.notes as rule_notes
 from (select 1 as _) x
@@ -656,6 +657,7 @@ class FinanceReadRepository:
                 LEGACY_PARTNER_A_SALARY: row["partner_a_salary"],
                 "arriendo_pct_empresa": float(row["arriendo_pct_empresa"]) if row["arriendo_pct_empresa"] is not None else None,
                 "split_pct": float(row["split_pct"]) if row["split_pct"] is not None else None,
+                "anticipo_min_net": row["anticipo_min_net"],
                 "valid_from": row["valid_from"],
                 "notes": row["rule_notes"],
             } if row["rule_name"] is not None else None,

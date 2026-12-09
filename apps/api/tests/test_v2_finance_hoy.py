@@ -6,7 +6,7 @@ import pytest
 
 from datetime import date, datetime, timezone
 
-from origenlab_api.v2.finance.hoy import compose_hoy, ganancia_mes, goal, series_and_cells
+from origenlab_api.v2.finance.hoy import apartar_iva, compose_hoy, ganancia_mes, goal, series_and_cells, tatiana
 from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
 
 TODAY = date(2026, 12, 7)
@@ -83,6 +83,22 @@ def test_tatiana_lists_the_sii_giros_and_what_is_owed_to_her_in_full() -> None:
     assert tat["le_deben_total"] == sum(d["amount_clp"] for d in tat["le_deben"]) == 4_210_000
     assert tat["le_deben"][1]["falta_factura"] and tat["le_deben"][0]["invoice_version"] == 3
     assert tat["por_emitir_count"] == 2
+    assert [d["apartar_iva"] for d in tat["le_deben"]] == [None, None, None]  # no ficha: no figure, never a guess
+
+
+def test_each_cobro_says_how_much_iva_to_set_aside_as_its_share_of_the_sale() -> None:
+    # Sale 1.190.000 with IVA whose «IVA a pagar» is 100.000: half of it collected sets aside half of that IVA.
+    f = {"case_id": "w1", "sale": {"neto": 1_000_000, "iva": 190_000, "total": 1_190_000}, "iva_a_pagar_venta": 100_000}
+    assert apartar_iva(595_000, f) == 50_000 and apartar_iva(1_190_000, f) == 100_000
+    assert apartar_iva(595_000, {**f, "iva_a_pagar_venta": -5}) is None  # more IVA bought than sold: nothing to set aside
+    assert apartar_iva(595_000, {**f, "sale": None, "iva_a_pagar_venta": None}) is None and apartar_iva(595_000, None) is None
+    moves = [_mv("2026-12-20", 595_000, invoice_id="i2", invoice_version=1, case_id="w1")]
+    tat = tatiana(TODAY, [], None, moves, [], [f])
+    assert [(d["amount_clp"], d["apartar_iva"]) for d in tat["le_deben"]] == [(595_000, 50_000)]
+    # A sale won over 90 days ago is not among the fichas of the month's profit, yet its cobro gets the figure.
+    out = _compose([], moves, fichas=[], iva_fichas=[f], anticipo_min_net=5_000_000)
+    assert [d["apartar_iva"] for d in out["tatiana"]["le_deben"] if d["kind"] == "factura"] == [50_000]
+    assert out["money"]["ganancia"]["venta_net"] == 0
 
 
 def test_with_no_giro_ever_read_the_iva_estimates_stand_in_flagged_estimated() -> None:
@@ -117,7 +133,7 @@ def test_goal_is_facturado_plus_sin_facturar_and_the_rows_add_up() -> None:
 def test_sources_say_what_is_connected_and_the_contador_carries_the_read_time() -> None:
     out = _compose([], MOVES)
     assert [(s["key"], s["connected"]) for s in out["sources"]] == [("sii", True), ("banco", False), ("dhl", False)]
-    assert out["contador"]["checked_at"] == out["sources"][0]["read_at"] and out["contador"]["controls"] == 11
+    assert out["contador"]["checked_at"] == out["sources"][0]["read_at"] and out["contador"]["controls"] == 12
     assert _compose([], MOVES, sii_read_at=None)["sources"][0]["connected"] is False
     assert out["pending_count"] == 0 + 2 + 3
 
@@ -160,7 +176,7 @@ def test_the_loaders_run_against_postgres_and_the_headlines_match_the_items(db) 
     assert tat["le_deben_total"] == sum(d["amount_clp"] for d in tat["le_deben"])
     # The advance factura is owed in full (regression: it showed half).
     assert [d["amount_clp"] for d in tat["le_deben"] if d["label"].startswith("CLIENTE FICTICIO")] == [2_380_000]
-    assert len(out["money"]["series"]) == 91 and out["contador"]["controls"] == 11
+    assert len(out["money"]["series"]) == 91 and out["contador"]["controls"] == 12
     meta = out["money"]["meta"]
     assert meta["ganado_net"] == meta["facturado_net"] + meta["sin_facturar_net"]
     assert any(f["rule"] == "pedidos_sin_venta" for f in out["contador"]["findings"])

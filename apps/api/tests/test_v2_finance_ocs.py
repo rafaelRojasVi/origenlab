@@ -90,11 +90,24 @@ def test_invoiced_not_collected_says_which_invoice_to_collect() -> None:
     assert p["falta"]["text"] == "Cobrar $119.000 de la factura 12" and p["falta"]["action"] == "go_hoy"
 
 
-def test_fully_collected_is_terminada_without_falta_and_repartido_stays_unknown() -> None:
+def test_fully_collected_is_terminada_and_the_next_thing_is_to_share_it_out() -> None:
     done = _order(paid_on=date(2026, 12, 3), received_on=date(2026, 12, 9))
-    p = pipeline(OC, [], [done], [_inv(paid=119000, paid_on=date(2026, 12, 20))], 119000, 119000)
-    assert _states(p) == ["hecho"] * 6 + ["pendiente"]
-    assert p["steps"][6]["note"] == "sin dato" and p["falta"] is None and p["terminada"] is True
+    args = (OC, [], [done], [_inv(paid=119000, paid_on=date(2026, 12, 20))], 119000, 119000)
+    p = pipeline(*args)
+    assert _states(p) == ["hecho"] * 6 + ["siguiente"] and p["terminada"] is True
+    assert p["falta"] == {"step": "repartido", "text": "Marcar la venta repartida", "action": "mark_distributed"}
+    # With an estimated cost the reparto would be a guess: the cost comes first, and there is no button.
+    p = pipeline(*args, cost_real=False)
+    assert (p["falta"]["step"], p["falta"]["action"]) == ("repartido", None) and "costo real" in p["falta"]["text"]
+    # Marked «repartida»: the step is done on its day and nothing is left.
+    p = pipeline(*args, distributed_on=date(2026, 12, 22))
+    assert _states(p) == ["hecho"] * 7 and p["steps"][6]["date"] == "2026-12-22" and p["falta"] is None
+
+
+def test_a_sale_not_collected_never_asks_for_the_reparto() -> None:
+    done = _order(paid_on=date(2026, 12, 3), received_on=date(2026, 12, 9))
+    p = pipeline(OC, [], [done], [_inv(folio=12)], 119000, 0)
+    assert p["steps"][6]["state"] == "pendiente" and not p["steps"][6]["sin_dato"] and p["falta"]["step"] == "cobrado"
 
 
 def test_with_no_known_sale_total_the_invoices_are_the_target() -> None:
@@ -113,12 +126,12 @@ def test_unpaid_orders_of_two_suppliers_each_keep_their_own_supplier() -> None:
 BOUGHT = [{"kind": "compra", "issued_on": "2026-09-10"}, {"kind": "flete", "issued_on": "2026-09-05"}]
 
 
-def test_an_allocation_only_sale_that_is_fully_collected_is_terminada_without_falta() -> None:
+def test_an_allocation_only_sale_that_is_fully_collected_is_terminada_and_only_the_reparto_is_left() -> None:
     p = pipeline(OC, [], [], [_inv(paid=119000, paid_on=date(2026, 10, 20))], 119000, 119000, BOUGHT)
     assert p["steps"][1]["state"] == "hecho" and (p["steps"][1]["note"], p["steps"][1]["date"]) == ("compra en el SII", "2026-09-05")
     assert (p["steps"][2]["state"], p["steps"][2]["note"], p["steps"][2]["sin_dato"]) == ("pendiente", "sin dato", True)
     assert (p["steps"][3]["state"], p["steps"][3]["note"]) == ("hecho", "entregado: ya se facturó completo")
-    assert p["terminada"] is True and p["falta"] is None
+    assert p["terminada"] is True and p["falta"]["step"] == "repartido"
 
 
 def test_an_allocation_only_sale_invoiced_and_unpaid_says_to_collect_and_skips_sin_dato() -> None:

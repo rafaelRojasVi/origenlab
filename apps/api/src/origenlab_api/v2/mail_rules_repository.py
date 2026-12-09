@@ -1242,11 +1242,15 @@ class MailRulesRepository(V2CaseCommandRepository):
         """`won`/`lost` back to the stage it came from — the one exception the stage guard knows
         (migration 20261005120000). The won pair and the close facts are cleared with it."""
         case_id = as_uuid(fields["opportunity_id"], "opportunity_id")
-        cur.execute("select stage, version from crm.opportunity where id = %s for update", (case_id,))
+        cur.execute("select stage, version, distributed_on from crm.opportunity where id = %s for update", (case_id,))
         row = cur.fetchone()
         if row is None:
             raise CommandRefused(404, "case_not_found", "no such commercial case")
-        stage, version = row
+        stage, version, distributed_on = row
+        # A person marked this sale «repartida» after the rule won it: that record is not erased by an undo.
+        if distributed_on is not None:
+            raise CommandRefused(409, "stage_correction_refused",
+                                 "this sale is marked as shared out; take the reparto back first")
         if stage not in ("won", "lost"):
             raise CommandRefused(409, "case_not_correctable",
                                  f"the case is at '{stage}'; only a won or lost stage is corrected back")

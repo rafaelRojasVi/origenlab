@@ -158,7 +158,8 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
               : [{ tone: due.tone, text: due.text }, { tone: "plain", text: `SII · ${read}` }];
             return (
               <ActRow key={key(d)} rank={i + 1} title={d.label}
-                why={d.falta_factura ? "Anticipo del 50 %: todavía no existe la factura." : `${d.overdue_days > 0 ? "Venció" : "Pago esperado"} el ${shortDate(d.due_on)}. Se debe completa.`}
+                why={(d.falta_factura ? "Anticipo del 50 %: todavía no existe la factura." : `${d.overdue_days > 0 ? "Venció" : "Pago esperado"} el ${shortDate(d.due_on)}. Se debe completa.`)
+                  + (d.apartar_iva ? ` Cuando pague, aparta ≈ ${clp(d.apartar_iva)} para el IVA.` : "")}
                 chips={chips} amount={d.amount_clp}
                 link={d.case_id ? <LinkButton href={crmHash("fin-venta", d.case_id)} onClick={() => navigate("fin-venta", d.case_id)}>Ver la venta</LinkButton> : null}
                 action={d.falta_factura

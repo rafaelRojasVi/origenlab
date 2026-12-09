@@ -94,10 +94,13 @@ SET_CASE_FOLLOW_UP = "set_case_follow_up"
 SET_CASE_PAYMENT_TERMS = "set_case_payment_terms"
 #: «Monto según la OC»: the net a won case sold for when the client's OC differs from the quote (`case_won_amount.py`).
 SET_WON_AMOUNT = "set_won_amount"
+#: «Marcar repartida»: the day a won sale's profit was shared out, or null to take it back (`case_distributed.py`).
+SET_CASE_DISTRIBUTED = "set_case_distributed"
 
 CASE_COMMAND_NAMES: tuple[str, ...] = (
     OPEN_COMMERCIAL_CASE,
     SET_WON_AMOUNT,
+    SET_CASE_DISTRIBUTED,
     SET_CASE_PAUSE,
     SET_CASE_FOLLOW_UP,
     SET_CASE_PAYMENT_TERMS,
@@ -645,6 +648,19 @@ class SetWonAmountBody(_CaseBody):
     won_net: Annotated[int, Field(gt=0, le=1_000_000_000_000)] | None
 
 
+class SetCaseDistributedBody(_CaseBody):
+    """«Marcar repartida»: the day the profit of a won sale was shared out — `crm.opportunity.distributed_on`.
+
+    `distributed_on` null takes it back; it has no default, so a request that leaves it out is a 422. Only a won
+    case (409 `case_not_won`) the client has paid in full (409 `sale_not_collected`) with a cost on record
+    (409 `sale_without_cost`); not a future day (422 `distributed_on_in_future`); the value must change
+    (409 `distributed_unchanged`).
+    """
+
+    note: Annotated[str, Field(min_length=1, max_length=2000)] = "Reparto de la venta"
+    distributed_on: date | None
+
+
 class UndoCaseWinBody(_CaseBody):
     """Take a won case back to the stage its win came from. Admin only; `note` is the reason.
 
@@ -687,6 +703,7 @@ CASE_BODY_BY_COMMAND: dict[str, type[DecisionBody]] = {
     SET_CASE_FOLLOW_UP: SetCaseFollowUpBody,
     SET_CASE_PAYMENT_TERMS: SetCasePaymentTermsBody,
     SET_WON_AMOUNT: SetWonAmountBody,
+    SET_CASE_DISTRIBUTED: SetCaseDistributedBody,
     UNDO_CASE_WIN: UndoCaseWinBody,
 }
 
@@ -815,6 +832,8 @@ def validated_case(command_name: str, body: DecisionBody) -> dict[str, Any]:
         fields["expected_delivery_on"] = body.expected_delivery_on
     elif isinstance(body, SetWonAmountBody):
         fields["won_net"] = body.won_net
+    elif isinstance(body, SetCaseDistributedBody):
+        fields["distributed_on"] = body.distributed_on
     elif isinstance(body, SetCasePauseBody):
         fields["paused_until"] = body.paused_until
         fields["pause_reason"] = body.reason.strip() if body.reason else None
