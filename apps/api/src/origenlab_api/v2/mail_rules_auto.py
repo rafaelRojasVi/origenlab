@@ -15,7 +15,8 @@ applies, and **which** rules may apply without a person pressing «Aplicar»:
 | R15 | yes | an institution a rule created «por confirmar», once a quote to it stood 3 days (owner 2026-10-19) |
 | R16 | yes | contacto@ sent the PDF of a Cotizador quote already approved on that email's case: sent + «Enviada» (owner 2026-10-21) |
 | R23 | yes | that quote went out from a case the Cotizador opened beside the recipient's open request: the request closes as a duplicate («Quitar» reopens it; owner 2026-11-22) |
-| R5, R6, R10 | no | terminal win/loss actions and a PDF-named new institution still wait for an admin |
+| R5 | yes | a purchase order that names one case's live quote: link + won; only the plan's own `auto` verdict, its doubts stay proposals (owner 2026-12-09: an order sat unapplied five days; «Quitar» reopens the case) |
+| R6, R10 | no | the «otro proveedor» loss and a PDF-named new institution still wait for an admin |
 
 **Kill flags.** R14 and R15 each have their own deploy setting
 (`ORIGENLAB_V2_AUTO_RULE_R14_ENABLED`, `ORIGENLAB_V2_AUTO_RULE_R15_ENABLED`, default **false**):
@@ -58,11 +59,12 @@ from origenlab_api.v2.people_rules import action_key
 
 logger = logging.getLogger(__name__)
 
-#: Safe intake/link rules the timer applies (R11, forwarded requests: owner 2026-10-14). Terminal actions (R5/R6) and recipient-domain
-#: creation (R3/R4) still wait for an admin. R19 is terminal too, but runs by itself (owner 2026-10-29: the AI read the
+#: Safe intake/link rules the timer applies (R11, forwarded requests: owner 2026-10-14). The terminal loss (R6) and recipient-domain
+#: creation (R10) still wait for an admin. R5 (a purchase order wins the case) runs by itself since 2026-12-09: held for a
+#: person, one sat unapplied for five days and the sale was missing from Finanzas. R19 is terminal too, but runs by itself (owner 2026-10-29: the AI read the
 #: client's «no» in the body; «Quitar» reopens the case); R18 changes nothing in the CRM. R21 adds who writes on an open
 #: case as one of its people (owner 2026-11-11); «Quitar» ends that participant.
-AUTOMATIC_RULES: frozenset[str] = frozenset({"R1", "R2", "R3", "R4", "R7", "R9", "R11", "R12", "R13", "R14", "R15",
+AUTOMATIC_RULES: frozenset[str] = frozenset({"R1", "R2", "R3", "R4", "R5", "R7", "R9", "R11", "R12", "R13", "R14", "R15",
                                              "R16", "R17", "R18", "R19", "R21", "R22", "R23"})
 #: Rules with their own kill flag in settings (`v2_auto_rule_<id>_enabled`).
 FLAGGED_RULES: tuple[str, ...] = ("R14", "R15")

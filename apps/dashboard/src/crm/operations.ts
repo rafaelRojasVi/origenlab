@@ -187,7 +187,7 @@ export const RULE_GUIDE: Record<string, RuleGuide> = {
   R5: {
     cuando: "Llega una orden de compra en el hilo de un caso con una cotización vigente.",
     hace: "Vincula el correo y marca el caso como ganado.",
-    automatica: false,
+    automatica: true,
     ejemplo: "«Envío OC 4500012345» en el hilo de la cotización → caso ganado.",
   },
   R6: {
