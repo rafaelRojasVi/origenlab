@@ -462,7 +462,7 @@ function ReglaSociosForm({ current, onDone }: { current: FinanceSettings; onDone
         ...(tasa ? { tasa_sebastian: parseFloat(tasa) / 100 } : {}),
         arriendo_pct_empresa: parseFloat(arrPct) / 100,
         split_pct: parseFloat(splitPct) / 100,
-        ...(parseInt(anticipo, 10) > 0 ? { anticipo_min_net: parseInt(anticipo, 10) } : {}),
+        ...(Number.isSafeInteger(Number(anticipo)) && Number(anticipo) > 0 ? { anticipo_min_net: Number(anticipo) } : {}),
         ...(ruleNotes.trim() ? { rule_notes: ruleNotes.trim() } : {}),
       }, keyRef.current);
       toast("Regla de socios actualizada");

@@ -641,6 +641,25 @@ def test_a_stage_a_person_set_afterwards_is_not_corrected_and_the_refusal_is_a_4
     assert _one(db, "select stage from crm.opportunity where id = %s", r3["case_id"])[0] == "lost"
 
 
+def test_a_rule_made_win_marked_as_shared_out_is_not_undone(db, world) -> None:
+    from origenlab_api.v2.commands import CommandRefused
+
+    repo = _repo(db)
+    case_id = _apply_only(db, world, world["e_known"])["case_id"]
+    with _owner(db) as conn:
+        order = _mail(conn, thread=world["t1"], direction_hint=None, sender=f"compras@{world['client_domain']}",
+                      recipients="contacto@origenlab.cl", subject="Orden de compra", documents=[_doc("OC 4500123.pdf")])
+    r5 = _apply_only(db, world, order)
+    with _owner(db) as conn:  # a person marked the sale «repartida» afterwards
+        conn.execute("update crm.opportunity set distributed_on = '2026-12-01', distributed_sebastian = 700, "
+                     "distributed_tatiana = 300 where id = %s", (case_id,))
+    with pytest.raises(CommandRefused) as refused:
+        repo.undo(_operator(world["admin"]), r5["command_receipt_id"], "deshacer")
+    assert (refused.value.status_code, refused.value.code) == (409, "stage_correction_refused")
+    assert _one(db, "select stage, distributed_on::text, distributed_sebastian from crm.opportunity where id = %s",
+                case_id) == ("won", "2026-12-01", 700)
+
+
 # ─────────────────────────────────────────────── the automatic run (mail_rules_auto.py) ──
 #
 # One test, last in this module: the switch is one row-set for the whole database, so its
