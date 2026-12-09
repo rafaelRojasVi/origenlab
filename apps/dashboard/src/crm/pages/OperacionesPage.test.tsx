@@ -110,7 +110,8 @@ describe("Operaciones", () => {
     expect(screen.getByTestId("rule-R1")).toHaveTextContent("Automática");
     expect(screen.getByTestId("rule-R19")).toHaveTextContent("Automática");
     expect(screen.getByTestId("rule-R23")).toHaveTextContent("Automática");
-    expect(screen.getByTestId("rule-R5")).toHaveTextContent("Con «Aplicar»");
+    expect(screen.getByTestId("rule-R5")).toHaveTextContent("Automática");
+    expect(screen.getByTestId("rule-R6")).toHaveTextContent("Con «Aplicar»");
     expect(screen.getByTestId("rule-R1")).toHaveTextContent("hoy: 1");
   });
 
