@@ -3,11 +3,13 @@
  * how the profit is shared, the 7-step path and its documents. The money is `finance/venta.py` (the ficha); the steps, the next
  * thing and the documents come with the sale from `finance/ocs.py`. Nothing is computed here.
  */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { crmHash, type CrmSection } from "../crmRoute";
-import { Badge, EmptyState, ResourceGate, fmtDate } from "../ui";
+import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../caseCommands";
+import { Badge, Button, EmptyState, ResourceGate, fmtDate, toast } from "../ui";
 import { useResource } from "../useResource";
-import { fetchFinanceOcs, fetchFinanceVenta, type OcCase, type VentaFicha } from "./financeApi";
+import { fetchFinanceOcs, fetchFinanceVenta, financeRefusal, setCaseDistributed, type OcCase, type VentaFicha } from "./financeApi";
+import { PayForm } from "./HoyPay";
 import { FinanzasHeader } from "./FinanzasTabs";
 import { clp } from "./hoyFormat";
 import { PipelineVertical } from "./VentaPipeline";
@@ -81,7 +83,52 @@ function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
   );
 }
 
-function Reparto({ f, c }: { f: VentaFicha; c: OcCase }) {
+const REFUSED: Record<string, string> = {
+  sale_not_collected: "El cliente todavía no paga toda la venta.",
+  sale_without_cost: "Falta registrar el costo real de la venta.",
+  distributed_on_in_future: "La fecha no puede ser futura.",
+  case_version_conflict: "Alguien cambió esta venta recién; se recargó. Vuelve a intentarlo.",
+};
+
+/** «Marcar repartida»: the day the profit was shared out, by hand. Only a sale collected in full with a real cost; it can be undone. */
+function Repartida({ f, final, reload }: { f: VentaFicha; final: boolean; reload: () => void }) {
+  const may = useMayRunCaseCommands();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const key = useRef(newCaseCommandKey());
+  const version = f.won_amount?.case_version ?? null;
+  async function send(day: string | null) {
+    if (version === null) return;
+    setBusy(true);
+    try {
+      await setCaseDistributed({ opportunity_id: f.case_id, opportunity_version: version, distributed_on: day }, key.current);
+      key.current = newCaseCommandKey();
+      toast(day ? "Venta marcada como repartida." : "La venta vuelve a estar sin repartir.", "good");
+      setOpen(false);
+    } catch (err) {
+      key.current = keyAfterFailure(err, key.current);
+      toast(REFUSED[financeRefusal(err)?.code ?? ""] ?? "No se pudo guardar. Revisa la conexión y vuelve a intentar.", "bad");
+    } finally {
+      setBusy(false);
+      reload();
+    }
+  }
+  if (f.distributed_on) return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3" data-testid="repartida">
+      <p className="text-sm"><Badge tone="good">Repartida</Badge> <span className="ml-1">el {fmtDate(f.distributed_on)}. Marcado a mano: el banco no está conectado.</span></p>
+      {may && version !== null ? <Button variant="quiet" disabled={busy} onClick={() => void send(null)}>Deshacer</Button> : null}
+    </div>
+  );
+  if (!final || !may || version === null) return null;
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      {open ? <PayForm verb="Marcar repartida" label="Fecha del reparto" busy={busy} onConfirm={(day) => void send(day)} onCancel={() => setOpen(false)} />
+        : <Button variant="primary" onClick={() => setOpen(true)}>Marcar repartida</Button>}
+    </div>
+  );
+}
+
+function Reparto({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
   const final = profitIsFinal(f, c);
   const why = f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
   return (
@@ -101,8 +148,9 @@ function Reparto({ f, c }: { f: VentaFicha; c: OcCase }) {
             </div>
           </div>
           <p className="mt-2.5 text-[12.5px] text-ink-muted">
-            {final ? "Cifras finales: el cliente pagó la venta completa. Si ya se repartió no queda registrado (sin dato)." : `Estimado: ${why}. Se reparte cuando el cliente pague.`}
+            {final ? "Cifras finales: el cliente pagó la venta completa." : `Estimado: ${why}. Se reparte cuando el cliente pague.`}
           </p>
+          <Repartida f={f} final={final} reload={reload} />
         </>
       )}
     </Panel>
@@ -126,6 +174,7 @@ function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
         ) : null}
       </div>
       {f.action === "go_hoy" ? <p className="mt-1.5 text-xs text-ink-muted">Transferir y cobrar se marcan desde «Qué hacer hoy».</p> : null}
+      {f.action === "mark_distributed" ? <p className="mt-1.5 text-xs text-ink-muted">Cuando Sebastián y Tatiana se repartan la plata, márcalo abajo, en «Reparto de la ganancia».</p> : null}
       {error ? <p role="alert" className="mt-1.5 text-xs text-bad">{error}</p> : null}
     </Panel>
   );
@@ -147,7 +196,7 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
       <div className="grid items-start gap-4 min-[900px]:grid-cols-[1.25fr_1fr]">
         <div className="grid min-w-0 gap-4">
           <LaPlata f={f} c={c} reload={reload} />
-          <Reparto f={f} c={c} />
+          <Reparto f={f} c={c} reload={reload} />
         </div>
         <div className="grid min-w-0 gap-4">
           <Panel title="Camino de la venta"><PipelineVertical steps={c.steps} /></Panel>

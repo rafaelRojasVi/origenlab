@@ -1,17 +1,18 @@
 """«Revisión del contador»: fixed controls over the finance records, run after every SII read (spec 2026-12-07).
 
 `contador` is the one pure function (no database, no clock besides `today`). It takes plain facts and returns
-`{controls, findings, passed}`: eleven controls, each either a finding or in `passed`. A finding is
+`{controls, findings, passed}`: twelve controls, each either a finding or in `passed`. A finding is
 `{rule, severity, title, why, count, amount_clp, route, labels}`; severity is `grave` > `alto` > `medio`, and
 findings are ordered by severity, then by the money involved, then by rule. There is no opinion in it: each rule
 below is a definition, and `test_v2_finance_contador.py` has one test per rule.
 
 Facts (every key a list; amounts whole CLP with IVA):
 
-* `won` — `{case_id, label, has_cost, has_oc, won_net, invoiced_net}`: every won case; `has_cost` = it has a supplier order, a
+* `won` — `{case_id, label, has_cost, has_oc, won_net, invoiced_net, won_on, payment_terms, distributed_on}`: every won case; `has_cost` = it has a supplier order, a
   purchase allocation or a purchase document of its own; `has_oc` = a live client purchase order is stored; `won_net` =
   what it sold for (`won_amount.py`, null when unknown) and `invoiced_net` what its documents invoice, both NET
-  (the one rule that is not with IVA: `facturas_sobre_lo_ganado` reports the net excess);
+  (the one rule that is not with IVA: `facturas_sobre_lo_ganado` reports the net excess); `won_on`, `payment_terms` and
+  `distributed_on` feed `ventas_sin_anticipo`;
 * `giros` — the SII giros vigentes `{folio, period, due_on, balance}`;
 * `purchases` — `{label, classification, total, case_id, has_allocation}`: the SII purchase register;
 * `moves` — the dated movements of `calendario.all_movements` (only those of a real factura carry an `invoice_id`);
@@ -27,6 +28,12 @@ from datetime import date
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
+
+# Owner rule of 2026-12-07: a sale of $1.000.000 net or more is sold with a 50 % advance. It only warns: the cash
+# forecast keeps the terms agreed with the client. Sales won before the rule are not judged by it.
+# shortcut: the amount and the day are constants, not editable in Ajustes; move them to `crm.partner_rule` if they change.
+ANTICIPO_MIN_NET = 1_000_000
+ANTICIPO_FROM = date(2026, 12, 7)
 
 SEVERITY_ORDER = {"grave": 0, "alto": 1, "medio": 2}
 MAX_LABELS = 5
@@ -80,6 +87,13 @@ def contador(today: date, facts: dict[str, list[dict[str, Any]]]) -> dict[str, A
         "{n} venta(s) no tienen monto: la cotización no trae el neto en pesos y falta anotar «Monto según la OC». "
         "Sin él no cuentan en la meta, el calendario ni el reparto.",
         [(w["label"], None) for w in won if "won_net" in w and w["won_net"] is None], "ventas")
+
+    run("ventas_sin_anticipo", "medio", "Ventas de $1.000.000 o más sin anticipo", "Toda venta grande se vendió con anticipo",
+        "{n} venta(s) de $1.000.000 neto o más no tienen anticipo en su condición de pago. La regla es pedir 50 % de "
+        "anticipo, para que Sebastián no financie la compra completa.",
+        [(w["label"], int(w["won_net"])) for w in won
+         if (w.get("won_net") or 0) >= ANTICIPO_MIN_NET and w.get("won_on") and w["won_on"] >= ANTICIPO_FROM
+         and not (w.get("payment_terms") or "").startswith("anticipo") and not w.get("distributed_on")], "ventas")
 
     run("facturas_sobre_lo_ganado", "medio", "La factura o la OC no calza con lo ganado", "Lo facturado no supera lo ganado",
         "{n} venta(s) tienen facturado más que lo ganado: probablemente la OC pidió más que la cotización y falta "

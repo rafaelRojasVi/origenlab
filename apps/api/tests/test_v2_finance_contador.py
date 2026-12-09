@@ -18,9 +18,9 @@ def _rule(out, rule):
     return next((f for f in out["findings"] if f["rule"] == rule), None)
 
 
-def test_a_clean_book_passes_all_eleven_controls() -> None:
+def test_a_clean_book_passes_all_twelve_controls() -> None:
     out = _run()
-    assert out["controls"] == 11 and out["findings"] == [] and len(out["passed"]) == 11
+    assert out["controls"] == 12 and out["findings"] == [] and len(out["passed"]) == 12
 
 
 def test_won_sales_without_cost() -> None:
@@ -110,6 +110,19 @@ def test_a_won_case_with_no_amount_is_listed_and_one_with_an_amount_or_no_fact_i
     assert _rule(_run(won=won[1:]), "ventas_sin_monto") is None
 
 
+def test_a_big_sale_won_after_the_rule_without_an_advance_is_listed_until_it_is_shared_out() -> None:
+    def w(label, net=2_000_000, won_on=date(2026, 12, 8), terms=None, distributed=None):
+        return {"case_id": label, "label": label, "has_cost": True, "has_oc": True, "won_net": net, "invoiced_net": 0,
+                "won_on": won_on, "payment_terms": terms, "distributed_on": distributed}
+    won = [w("grande"), w("a 30 días", terms="factura_30"), w("con anticipo", terms="anticipo_50_entrega"),
+           w("chica", net=999_999), w("antes de la regla", won_on=date(2026, 12, 6)), w("repartida", distributed=date(2026, 12, 9)),
+           w("justo", net=1_000_000, won_on=date(2026, 12, 7))]
+    f = _rule(_run(won=won), "ventas_sin_anticipo")
+    assert (f["severity"], f["count"], f["amount_clp"], f["route"]) == ("medio", 3, 5_000_000, "ventas")
+    assert f["labels"] == ["grande", "a 30 días", "justo"]
+    assert _rule(_run(won=won[2:6]), "ventas_sin_anticipo") is None
+
+
 def test_an_order_paid_twice_counts_the_extra_payment_once_per_repeat() -> None:
     def o(paid, amount=400_000, supplier="Proveedor Ficticio"):
         return {"supplier": supplier, "ordered_on": date(2026, 12, 1), "amount_clp": amount, "paid_on": paid, "case_id": "c"}
@@ -123,4 +136,4 @@ def test_findings_are_ordered_by_severity_then_money_and_the_passed_list_shrinks
     giros = [{"folio": 1, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 5}]
     out = _run(won=won, giros=giros)
     assert [f["rule"] for f in out["findings"]] == ["giros_vencidos", "ventas_sin_costo", "ventas_sin_oc"]
-    assert out["controls"] == 11 and len(out["passed"]) == 8
+    assert out["controls"] == 12 and len(out["passed"]) == 9

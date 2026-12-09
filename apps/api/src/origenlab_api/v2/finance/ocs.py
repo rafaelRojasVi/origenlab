@@ -21,7 +21,7 @@ _SYMBOL = {"USD": "US$", "EUR": "€"}
 
 _CASES_SQL = """
 select o.id::text as opportunity_id, o.title, org.name as org_name,
-       (o.closed_at at time zone 'America/Santiago')::date as closed_on
+       (o.closed_at at time zone 'America/Santiago')::date as closed_on, o.distributed_on, o.version as case_version
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won'
@@ -64,7 +64,7 @@ def _short(iso: str) -> str:
 
 def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], orders: list[dict[str, Any]],
              invoices: list[dict[str, Any]], sale_total: int | None, cobrado: int,
-             purchases: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+             purchases: list[dict[str, Any]] | None = None, distributed_on: Any = None, cost_real: bool = True) -> dict[str, Any]:
     """The seven step states of one won sale, from plain inputs (no database, no clock). Each state is `hecho`,
     `parcial`, `siguiente` or `pendiente`; `falta` is the one next thing, `terminada` says the sale is fully collected.
 
@@ -80,12 +80,14 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
       parcial when they add up to less (an advance), else pendiente.
     6 Cobrado: hecho when what was collected reaches the sale total (the invoiced total when the sale has none), parcial
       when something was collected, else pendiente.
-    7 Repartido: nothing records a reparto per sale (`reparto.py` is cash-basis by month), so it is always pendiente, «sin dato».
+    7 Repartido: hecho, dated, when the sale has `distributed_on` («Marcar repartida», `case_distributed.py`); else pendiente.
 
     A step flagged `sin_dato` is never `siguiente` nor the `falta`, and never keeps a sale out of terminada. The first other
     step 1-6 that is not hecho is the one to work on: it becomes `siguiente` when pendiente, stays `parcial` otherwise, and
-    `falta` names it (so a later hecho or parcial step makes the earlier «sin dato» ones irrelevant). Step 7 is never
-    `siguiente`. A sale is terminada when step 6 is hecho."""
+    `falta` names it (so a later hecho or parcial step makes the earlier «sin dato» ones irrelevant). Step 7 is the
+    `siguiente` only once step 6 is hecho: `falta` is then «Marcar la venta repartida» (action `mark_distributed`), or, when
+    `cost_real` is false, registering the real cost first (no action: the reparto would be an estimate). A sale is terminada
+    when step 6 is hecho (the client paid it all); the reparto is the partners' own last step."""
     purchases = purchases or []
     paid = [o for o in orders if o.get("paid_on")]
     got = [o for o in orders if o.get("received_on")]
@@ -123,7 +125,7 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
          if target > 0 and cobrado >= target - INVOICE_TOLERANCE
          else step(5, "parcial", f"${_es(cobrado)} de ${_es(target)}") if cobrado > 0
          else step(5, "pendiente")),
-        step(6, "pendiente", "sin dato"),
+        step(6, "hecho", "", distributed_on) if distributed_on else step(6, "pendiente"),
     ]
     todo = next((i for i in range(6) if steps[i]["state"] != "hecho" and not steps[i]["sin_dato"]), None)
     falta = None
@@ -140,6 +142,10 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
             (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None),
         ][todo]
         falta = {"step": steps[todo]["key"], "text": text, "action": action}
+    if falta is None and steps[5]["state"] == "hecho" and not distributed_on:
+        steps[6]["state"] = "siguiente"
+        falta = ({"step": "repartido", "text": "Marcar la venta repartida", "action": "mark_distributed"} if cost_real else
+                 {"step": "repartido", "text": "Registrar el costo real de la venta para poder repartirla", "action": None})
     return {"steps": steps, "falta": falta, "terminada": steps[5]["state"] == "hecho"}
 
 
@@ -164,7 +170,9 @@ def read_ocs(repo: Any) -> dict[str, Any]:
         total = f["sale"]["total"] if f and f["sale"] else None
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
         c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, [])),
-                         [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")]))
+                         [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")],
+                         c["distributed_on"], bool(f) and f["cost"]["kind"] == "real"))
+        c["distributed_on"] = _day(c["distributed_on"])
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None,
                   "won_amount": f["won_amount"] if f else None,
                   "sin_monto": bool(f) and f["sale"] is None})

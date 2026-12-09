@@ -53,6 +53,7 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.
 """
 _WON_FACTS_SQL = f"""
 select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label, {won_net_sql()} as won_net,
+       (o.closed_at at time zone 'America/Santiago')::date as won_on, o.payment_terms, o.distributed_on,
        (exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
         or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
         or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id)) as has_cost,
@@ -184,8 +185,17 @@ def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]
             "capital": {**capital, "estimated": True}}
 
 
+def apartar_iva(amount: int, f: dict[str, Any] | None) -> int | None:
+    """How much of a cobro to set aside for the IVA: the cobro's share of the sale's «IVA a pagar» (IVA of the sale −
+    IVA of its purchases), the same share `reparto.py` uses. None with no ficha, no amount or nothing to pay.
+    shortcut: only sales won in the last 90 days have a ficha here (`venta.LIST_DAYS`); older cobros show no figure."""
+    if not f or not f["sale"] or not f["iva_a_pagar_venta"] or f["iva_a_pagar_venta"] <= 0:
+        return None
+    return round(amount * f["iva_a_pagar_venta"] / f["sale"]["total"])
+
+
 def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, moves: list[dict[str, Any]],
-            won: list[dict[str, Any]]) -> dict[str, Any]:
+            won: list[dict[str, Any]], fichas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     ivas = sorted((m for m in moves if m["kind"] == "iva" and not m.get("folio")), key=lambda m: m["date"])
     if giro_cutoff is not None:  # the SII is the truth: only its giros
         giro_items = [{"folio": g["folio"], "label": f"Giro IVA · {g['period']:%Y-%m}", "period": g["period"].isoformat(),
@@ -203,6 +213,9 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
                "amount_clp": int(w["amount"]) // 2, "due_on": w["won_on"].isoformat(), "overdue_days": _days_over(today, w["won_on"]),
                "case_id": w["case_id"], "source": "oc", "falta_factura": True}
               for w in won if (w["payment_terms"] or "").startswith("anticipo_50") and not w.get("invoiced")]
+    by_case = {f["case_id"]: f for f in fichas or []}
+    for d in deben:
+        d["apartar_iva"] = apartar_iva(d["amount_clp"], by_case.get(d["case_id"]))
     deben.sort(key=lambda d: (d["due_on"], d["label"]))
     upcoming = [m for m in ivas if not m["overdue"]]
     return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items),
@@ -218,7 +231,7 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
                 fichas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     capital = pronostico(today, moves)["capital"]
     seb = sebastian(today, orders, capital)
-    tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"])
+    tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"], fichas)
     read_at = sii_read_at.isoformat() if sii_read_at else None
     return {
         "today": today.isoformat(),

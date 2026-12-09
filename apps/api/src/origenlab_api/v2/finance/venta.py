@@ -183,7 +183,9 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     warnings: list[str] = []
     case = inp["case"]
     out: dict[str, Any] = {"case_id": case["id"], "title": case["title"], "org_name": case["org_name"],
-                           "closed_on": inp["closed_on"].isoformat() if inp.get("closed_on") else None}
+                           "closed_on": inp["closed_on"].isoformat() if inp.get("closed_on") else None,
+                           # «Marcar repartida» (`case_distributed.py`): the day the profit was shared out, else None.
+                           "distributed_on": case["distributed_on"].isoformat() if case.get("distributed_on") else None}
     sale_net = inp["sale_net"]
     out["won_amount"] = {"quoted_net": inp.get("quoted_net"), "oc_net": inp.get("won_net_override"),
                          "case_version": case.get("case_version")}
@@ -239,7 +241,7 @@ _CASES_SQL = """
 select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as quote_id,
        (o.closed_at at time zone 'America/Santiago')::date as closed_on,
        qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode,
-       o.won_net_override, o.version as case_version
+       o.won_net_override, o.version as case_version, o.distributed_on
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no

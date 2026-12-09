@@ -281,6 +281,8 @@ export interface HoyDeben {
   case_id: string | null;
   source: "sii" | "oc";
   falta_factura: boolean;
+  /** How much of this cobro to set aside for the IVA (its share of the sale's IVA a pagar); null when unknown. */
+  apartar_iva?: number | null;
 }
 export interface HoyFinding {
   rule: string;
@@ -407,6 +409,8 @@ export interface VentaFicha {
   title: string;
   org_name: string | null;
   closed_on: string | null;
+  /** «Marcar repartida»: the day the profit was shared out, else null. */
+  distributed_on?: string | null;
   sale: { neto: number; iva: number; total: number } | null;
   cost: { kind: "real" | "estimado" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
   iva_a_pagar_venta: number | null;
@@ -611,12 +615,14 @@ export type StepState = "hecho" | "parcial" | "siguiente" | "pendiente";
 export interface VentaStep { key: string; label: string; state: StepState; note: string; date: string | null;
   /** The data to read this step from is missing: it is never the next step nor the «Falta». Absent from an older API. */
   sin_dato?: boolean }
-export interface VentaFalta { step: string; text: string; action: "attach_oc" | "attach_supplier_order" | "go_hoy" | null }
+export interface VentaFalta { step: string; text: string; action: "attach_oc" | "attach_supplier_order" | "go_hoy" | "mark_distributed" | null }
 /** One won sale: its documents, the 7-step pipeline (`finance/ocs.py: pipeline`), the amount and what is left to do. */
 export interface OcCase {
   opportunity_id: string; title: string; org_name: string | null; closed_on: string | null;
   purchase_orders: OcDocument[]; supplier_orders: OcDocument[];
   steps: VentaStep[]; falta: VentaFalta | null; terminada: boolean;
+  /** «Marcar repartida»: the day the profit was shared out, else null. */
+  distributed_on?: string | null;
   total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "sin_costo" | null;
   /** The ficha's «Monto según la OC»: quote net vs the OC's. */
   won_amount?: VentaFicha["won_amount"] | null;
@@ -673,6 +679,14 @@ export async function setWonAmount(
   idempotencyKey = newCaseCommandKey(),
 ): Promise<Record<string, unknown>> {
   return post("/v2/commands/set-won-amount", args as unknown as Record<string, unknown>, idempotencyKey);
+}
+
+/** «Marcar repartida»: the day a won sale's profit was shared out; null takes it back. */
+export async function setCaseDistributed(
+  args: { opportunity_id: string; opportunity_version: number; distributed_on: string | null },
+  idempotencyKey = newCaseCommandKey(),
+): Promise<Record<string, unknown>> {
+  return post("/v2/commands/set-case-distributed", args as unknown as Record<string, unknown>, idempotencyKey);
 }
 
 /** «No es gasto: es mercadería» and the reverse: a purchase document's class. */

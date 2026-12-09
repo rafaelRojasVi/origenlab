@@ -14,6 +14,7 @@
 | `POST /v2/commands/set-case-follow-up` | The case's encargado (an operator or none) and next channel (`llamada`, `correo`, `whatsapp` or none) |
 | `POST /v2/commands/set-case-payment-terms` | the case's payment terms and estimated delivery day (finance calendar) |
 | `POST /v2/commands/set-won-amount` | the net a won case sold for, from the client's OC (null clears it) |
+| `POST /v2/commands/set-case-distributed` | «Marcar repartida»: the day a won sale's profit was shared out (null takes it back) |
 | `POST /v2/commands/set-case-pause` | «En pausa hasta…» (a day and a reason) or its end (both null); cancels the case's legacy «Retomar» task |
 | `POST /v2/commands/set-case-origin` | the channel this case came from, set or corrected (null clears it) |
 
@@ -68,6 +69,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_PAYMENT_TERMS,
     SET_CASE_PAUSE,
     SET_WON_AMOUNT,
+    SET_CASE_DISTRIBUTED,
     UNDO_CASE_WIN,
     AddCaseOrganizationBody,
     AdvanceCaseStageBody,
@@ -86,6 +88,7 @@ from origenlab_api.v2.case_commands import (
     SetCasePaymentTermsBody,
     SetCasePauseBody,
     SetWonAmountBody,
+    SetCaseDistributedBody,
     UndoCaseWinBody,
     validated_case,
 )
@@ -467,6 +470,28 @@ def set_won_amount(
     """
     return _run(
         command_name=SET_WON_AMOUNT,
+        body=body,
+        repo=repo,
+        operator=operator,
+        idempotency_key=idempotency_key,
+    )
+
+
+@case_command_router.post("/set-case-distributed")
+def set_case_distributed(
+    body: SetCaseDistributedBody,
+    operator: Deciding,
+    repo: V2CaseCommandRepository = Depends(get_case_command_repository),
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Set `distributed_on` (null takes it back) as the day the won sale's profit was shared out. The case
+    version shown must be current (409 `case_version_conflict`); the case must exist (404), be won (409
+    `case_not_won`), fully collected (409 `sale_not_collected`) and have a cost on record (409
+    `sale_without_cost`); the value must change (409 `distributed_unchanged`). Writes one
+    `opportunity.distributed_set` event.
+    """
+    return _run(
+        command_name=SET_CASE_DISTRIBUTED,
         body=body,
         repo=repo,
         operator=operator,
