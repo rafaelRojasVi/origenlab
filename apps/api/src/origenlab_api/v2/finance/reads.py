@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -520,6 +521,9 @@ def _margen_mes(revisions: list[dict[str, Any]], lines: list[dict[str, Any]],
     }
 
 
+_shared_cursor: ContextVar[Any] = ContextVar("finance_shared_cursor", default=None)
+
+
 class FinanceReadRepository:
     def __init__(self, connect: Any, dsn: str, statement_timeout_ms: int = 30_000,
                  clock: Callable[[], date] | None = None) -> None:
@@ -536,7 +540,21 @@ class FinanceReadRepository:
         return cur.fetchone()[0]
 
     @contextmanager
+    def one_connection(self) -> Iterator[None]:
+        """Inside it every `_read` of this request (this thread) reuses one connection: a read endpoint that
+        composes several loaders pays one connect, not one each."""
+        with self._read() as cur:
+            token = _shared_cursor.set(cur)
+            try:
+                yield
+            finally:
+                _shared_cursor.reset(token)
+
+    @contextmanager
     def _read(self) -> Iterator[Any]:
+        if (shared := _shared_cursor.get()) is not None:
+            yield shared
+            return
         with self._connect(self._dsn, autocommit=False) as conn:
             with conn.cursor() as cur:
                 cur.execute("set transaction read only")

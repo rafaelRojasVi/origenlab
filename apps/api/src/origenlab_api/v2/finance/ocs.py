@@ -151,7 +151,12 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
 
 def read_ocs(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/ocs`: every won case, newest first, each with its pipeline, amount and documents."""
-    _, fichas = _load(repo, None, False, ALL_DAYS)  # its own read transaction; the loaders below take another
+    with repo.one_connection():
+        return _read_ocs(repo)
+
+
+def _read_ocs(repo: Any) -> dict[str, Any]:
+    _, fichas = _load(repo, None, False, ALL_DAYS)
     with repo._read() as cur:
         cur.execute(_CASES_SQL)
         cases = _rows(cur)
