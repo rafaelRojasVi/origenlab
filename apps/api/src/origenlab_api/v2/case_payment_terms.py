@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from origenlab_api.v2.case_commands import SET_CASE_PAYMENT_TERMS
+from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS, SET_CASE_PAYMENT_TERMS
 from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.identity import OperatorIdentity
 
@@ -32,8 +32,8 @@ def set_case_payment_terms(
     terms = fields["payment_terms"]
     delivery = fields["expected_delivery_on"]
     delivery_text = delivery.isoformat() if delivery is not None else None
-    # A null stored term means the default rule, so choosing `factura_30` on a case that has none is no change.
-    if (terms, delivery_text) == (previous_terms or "factura_30", previous_delivery):
+    # A null stored term means the default rule, so choosing the default on a case that has none is no change.
+    if (terms, delivery_text) == (previous_terms or DEFAULT_PAYMENT_TERMS, previous_delivery):
         raise CommandRefused(409, "case_payment_terms_unchanged", "this case already has those payment terms and delivery day")
     cur.execute(
         """

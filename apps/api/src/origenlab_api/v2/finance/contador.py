@@ -27,6 +27,7 @@ from collections import defaultdict
 from datetime import date
 from typing import Any
 
+from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
 
 # Owner rule of 2026-12-07: a sale of $1.000.000 net or more is sold with a 50 % advance. It only warns: the cash
@@ -94,7 +95,7 @@ def contador(today: date, facts: dict[str, list[dict[str, Any]]], anticipo_min_n
         "anticipo, para que Sebastián no financie la compra completa.",
         [(w["label"], int(w["won_net"])) for w in won
          if (w.get("won_net") or 0) >= anticipo_min_net and w.get("won_on") and w["won_on"] >= ANTICIPO_FROM
-         and not (w.get("payment_terms") or "").startswith("anticipo") and not w.get("distributed_on")], "ventas")
+         and not (w.get("payment_terms") or DEFAULT_PAYMENT_TERMS).startswith("anticipo") and not w.get("distributed_on")], "ventas")
 
     run("facturas_sobre_lo_ganado", "medio", "La factura o la OC no calza con lo ganado", "Lo facturado no supera lo ganado",
         "{n} venta(s) tienen facturado más que lo ganado: probablemente la OC pidió más que la cotización y falta "

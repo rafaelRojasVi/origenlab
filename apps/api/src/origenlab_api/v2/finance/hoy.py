@@ -27,6 +27,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance.calendario import (
     _load, _rows, all_movements, pronostico,
 )
@@ -211,7 +212,7 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
     deben += [{"kind": "anticipo", "invoice_id": None, "invoice_version": None, "label": _label(w["org_name"], w["title"]),
                "amount_clp": int(w["amount"]) // 2, "due_on": w["won_on"].isoformat(), "overdue_days": _days_over(today, w["won_on"]),
                "case_id": w["case_id"], "source": "oc", "falta_factura": True}
-              for w in won if (w["payment_terms"] or "").startswith("anticipo_50") and not w.get("invoiced")]
+              for w in won if (w["payment_terms"] or DEFAULT_PAYMENT_TERMS).startswith("anticipo_50") and not w.get("invoiced")]
     by_case = {f["case_id"]: f for f in fichas or []}
     for d in deben:
         d["apartar_iva"] = apartar_iva(d["amount_clp"], by_case.get(d["case_id"]))
