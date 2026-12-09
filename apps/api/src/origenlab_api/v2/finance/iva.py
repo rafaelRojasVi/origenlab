@@ -34,7 +34,7 @@ select period, vat_debit, vat_credit, carried_credit, ppm_rate::float8 as ppm_ra
   from crm.tax_period
 """
 _GIROS_SQL = """
-select folio, period, form, issued_on, due_on, balance, status from crm.tax_giro order by due_on, folio
+select folio, period, form, issued_on, due_on, balance, status, convenio from crm.tax_giro order by due_on, folio
 """
 
 
@@ -135,7 +135,8 @@ def read_iva(repo: Any) -> dict[str, Any]:
     return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods),
             "giros": [{"folio": g["folio"], "period": g["period"].strftime("%Y-%m"), "form": g["form"],
                        "issued_on": g["issued_on"].isoformat(), "due_on": g["due_on"].isoformat(),
-                       "balance": int(g["balance"]), "overdue": g["due_on"] < today} for g in giros]}
+                       "balance": int(g["balance"]), "overdue": g["due_on"] < today,
+                       "convenio": g["convenio"]} for g in giros]}
 
 
 def _json_row(row: dict[str, Any]) -> dict[str, Any]:

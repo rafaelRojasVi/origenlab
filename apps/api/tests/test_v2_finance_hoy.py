@@ -67,6 +67,15 @@ def test_sebastian_groups_the_same_order_and_the_headline_is_the_sum_of_the_item
     assert seb["capital"]["estimated"] is True
 
 
+def test_a_giro_in_a_convenio_is_listed_but_not_owed_today() -> None:
+    giros = [*DATA["giros"], {"folio": 900303, "period": date(2026, 9, 1), "due_on": date(2026, 10, 20), "balance": 300_000,
+                              "convenio": "300001, 300002"}]
+    tat = tatiana(TODAY, giros, DATA["giro_cutoff"], MOVES, [])
+    assert [g["folio"] for g in tat["giros"]] == [900301, 900303, 900302]
+    assert [g["convenio"] for g in tat["giros"]] == [None, "300001, 300002", None]
+    assert (tat["giros_total"], tat["giros_convenio_total"]) == (750_000, 300_000)
+
+
 def test_one_order_without_its_pdf_makes_the_group_hand_written() -> None:
     orders = [_order("o1", "P", date(2026, 12, 2), 10), _order("o2", "P", date(2026, 12, 2), 20, pdf=False)]
     assert _compose(orders, MOVES)["sebastian"]["transferir"][0]["source"] == "anotado_a_mano"

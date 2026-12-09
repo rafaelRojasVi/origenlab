@@ -150,6 +150,8 @@ class SiiGiro(BaseModel):
     issued_on: date
     due_on: date
     balance: Annotated[int, Field(gt=0)]
+    # None = this read does not know (keep what is stored); "" = not in a plan; text = the TGR convenio resolution(s).
+    convenio: Annotated[str, Field(max_length=120)] | None = None
 
 
 class ImportSiiGirosBody(DecisionBody):
@@ -301,7 +303,8 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             raise CommandRefused(422, "giro_folio_repeated", "a folio may appear once in the list")
         try:
             giros = [{"folio": g.folio, "period": date.fromisoformat(g.period + "-01"), "form": g.form,
-                      "issued_on": g.issued_on, "due_on": g.due_on, "balance": g.balance} for g in body.giros]
+                      "issued_on": g.issued_on, "due_on": g.due_on, "balance": g.balance,
+                      "convenio": None if g.convenio is None else g.convenio.strip()} for g in body.giros]
         except ValueError as exc:  # e.g. year 0000 passes the pattern but is no date
             raise CommandRefused(422, "giro_period_invalid", "period must be a real month, YYYY-MM") from exc
         fields.update({"read_on": body.read_on, "giros": giros})

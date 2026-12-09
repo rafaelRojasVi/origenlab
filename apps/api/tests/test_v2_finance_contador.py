@@ -38,6 +38,14 @@ def test_giros_due_before_today_are_overdue_and_a_giro_due_today_is_not() -> Non
     assert (f["severity"], f["count"], f["amount_clp"]) == ("grave", 1, 200_000)
 
 
+def test_a_giro_in_a_convenio_is_not_overdue() -> None:
+    giros = [{"folio": 1, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 200_000, "convenio": "300001"},
+             {"folio": 2, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 5, "convenio": None}]
+    f = _rule(_run(giros=giros), "giros_vencidos")
+    assert (f["count"], f["amount_clp"], f["labels"]) == (1, 5, ["Giro folio 2 · 2026-08"])
+    assert not [x for x in _run(giros=giros[:1])["findings"] if x["rule"] == "giros_vencidos"]
+
+
 def test_goods_purchases_without_sale_or_allocation() -> None:
     purchases = [
         {"label": "Proveedor Ficticio · 10", "classification": "mercaderia", "total": 119_000, "case_id": None, "has_allocation": False},

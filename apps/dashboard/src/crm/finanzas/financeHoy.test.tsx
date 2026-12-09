@@ -33,7 +33,9 @@ const DATA: HoyData = {
     transferir_total: 1_500_000, capital: { amount: 300_000, needed_by: "2026-12-07", low_on: "2026-12-07", recovers_on: null, estimated: true },
   },
   tatiana: {
-    giros: [{ folio: 700001, label: "Giro IVA · 2026-10", period: "2026-10-01", amount_clp: 260_000, due_on: "2026-11-20", overdue_days: 17, estimated: false }], giros_total: 260_000,
+    giros: [{ folio: 700001, label: "Giro IVA · 2026-10", period: "2026-10-01", amount_clp: 260_000, due_on: "2026-11-20", overdue_days: 17, estimated: false, convenio: null },
+      { folio: 700002, label: "Giro IVA · 2026-09", period: "2026-09-01", amount_clp: 500_000, due_on: "2026-10-20", overdue_days: 48, estimated: false, convenio: "300001, 300002" }],
+    giros_total: 260_000, giros_convenio_total: 500_000,
     le_deben: [{ kind: "factura", invoice_id: "inv-1", invoice_version: 3, label: "Instituto Ficticio · factura 41", amount_clp: 2_400_000, due_on: "2026-12-30", overdue_days: 0, case_id: "case-o1", source: "sii", falta_factura: false }],
     le_deben_total: 2_400_000, por_emitir_count: 2, next_f29: { date: "2026-12-20", amount_clp: 400_000, estimated: true },
   },
@@ -113,6 +115,16 @@ describe("Finanzas «Hoy»", () => {
     const giro = screen.getByRole("link", { name: /Pagar giro/ });
     expect(giro).toHaveAttribute("target", "_blank");
     expect(giro).toHaveAttribute("rel", expect.stringContaining("noopener"));
+  });
+
+  it("a giro in a convenio de pago has no alarm and no «Pagar giro»; the amount to pay leaves it out", async () => {
+    stub();
+    renderPage();
+    const tat = await screen.findByRole("article", { name: /Tatiana/ });
+    expect(within(tat).getByText("En convenio de pago (res. 300001, 300002) · se paga en cuotas en la TGR")).toBeInTheDocument();
+    expect(within(tat).getByText("Además $ 500.000 en convenio de pago")).toBeInTheDocument();
+    expect(within(tat).getAllByRole("link", { name: /Pagar giro/ })).toHaveLength(1);
+    expect(within(tat).getAllByText(/Vencido hace/)).toHaveLength(1);
   });
 
   it("a finding opens the tab that fixes it", async () => {

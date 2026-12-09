@@ -100,6 +100,12 @@ export function SebastianColumn({ data, today, navigate, reload }: { data: HoyDa
 }
 
 function giroRow(g: HoyGiro, i: number, read: string): ReactNode {
+  if (g.convenio) {
+    return (
+      <ActRow key={g.folio ?? g.label} rank={i + 1} title={g.label} why={`En convenio de pago (res. ${g.convenio}) · se paga en cuotas en la TGR`}
+        chips={[{ tone: "plain", text: `Folio ${g.folio}` }, { tone: "plain", text: `SII · ${read}` }]} amount={g.amount_clp} action={null} />
+    );
+  }
   const chips: ActChip[] = [
     g.overdue_days > 0 ? { tone: "bad", text: `Vencido hace ${plural(g.overdue_days, "día", "días")}` } : { tone: "info", text: `Vence el ${shortDate(g.due_on)}` },
     g.estimated ? { tone: "warn", text: "≈ Estimado (sin giro leído)" } : { tone: "plain", text: `SII · ${read}` },
@@ -133,13 +139,15 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
     }
   }
   const g = data.giros;
-  const overdue = g.filter((x) => x.overdue_days > 0).length;
+  const due = g.filter((x) => !x.convenio);
+  const overdue = due.filter((x) => x.overdue_days > 0).length;
   const estimated = g.some((x) => x.estimated);
   return (
     <Column initial="T" name="Tatiana" role="Factura con su RUT y paga el IVA" kicker="Pagar hoy al SII"
-      big={g.length ? clp(data.giros_total) : "Al día con el SII"} dim={g.length === 0}
-      note={g.length
-        ? `${estimated ? "Estimado: no se ha leído ningún giro del SII." : `${plural(g.length, "giro", "giros")}${overdue ? `, ${overdue} vencido${overdue === 1 ? "" : "s"}` : ""}, leídos del SII ${read}.`} Pueden sumar reajuste e intereses: confirma el monto en el SII.`
+      big={due.length ? clp(data.giros_total) : "Al día con el SII"} dim={due.length === 0}
+      extra={data.giros_convenio_total > 0 ? <p className="mt-1 text-[12.5px] text-ink-muted">Además {clp(data.giros_convenio_total)} en convenio de pago</p> : null}
+      note={due.length
+        ? `${estimated ? "Estimado: no se ha leído ningún giro del SII." : `${plural(due.length, "giro", "giros")}${overdue ? `, ${overdue} vencido${overdue === 1 ? "" : "s"}` : ""}, leídos del SII ${read}.`} Pueden sumar reajuste e intereses: confirma el monto en el SII.`
         : `Sin giros pendientes en la última lectura del SII (${read}).`}
       foot={<Later>Más adelante: {plural(data.por_emitir_count, "factura por emitir", "facturas por emitir")}
         {data.next_f29 ? ` y el próximo F29 (${shortDate(data.next_f29.date)}${data.next_f29.estimated ? ", estimado" : ""}).` : "."}
