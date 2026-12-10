@@ -29,6 +29,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
+from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -325,33 +326,25 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
         ids = [c["id"] for c in cases]
         rev_ids = [c["revision_id"] for c in cases if c["revision_id"]]
 
-        def q(sql: str, **p: Any) -> list[dict[str, Any]]:
-            cur.execute(sql, {"ids": ids, **p})
-            return _rows(cur)
-
-        cur.execute(_LINES_SQL, {"ids": rev_ids})
-        lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in _rows(cur)])
-        cur.execute(PARAMETERS_SQL)
-        params = parameters_from(cur.fetchall())
-        orders, docs, allocs, invs, pays = (_by_case(q(s)) for s in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL, _PAYMENTS_SQL))
+        # The statements below need only the cases just read: one round trip for all of them.
+        queries = [(sql, {"ids": ids}) for sql in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL,
+                                                   _PAYMENTS_SQL, _OC_SQL)]
+        queries += [(_LINES_SQL, {"ids": rev_ids}), (PARAMETERS_SQL, None), (_PPM_SQL, None), (_SPLIT_SQL, None)]
+        if with_timeline:
+            queries += [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None)]
+        orders, docs, allocs, invs, pays, oc_rows, line_rows, param_rows, ppm_rows, split_rows, *timeline = run_batch(cur, queries)
+        orders, docs, allocs, invs, pays = (_by_case(r) for r in (orders, docs, allocs, invs, pays))
+        lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in line_rows])
+        params = parameters_from([tuple(r.values()) for r in param_rows])
         fx: dict[str, dict[date, Decimal]] = {}
         if any(o["currency"] != "CLP" and o["amount_clp"] is None for os_ in orders.values() for o in os_):
             cur.execute(_FX_SQL)
             for r in _rows(cur):
                 fx.setdefault(r["currency"], {})[r["rate_date"]] = Decimal(r["clp_per_unit"])
-        oc = {r["case_id"]: r["oc_on"] for r in q(_OC_SQL)}
-        cur.execute(_PPM_SQL)
-        ppm = (cur.fetchone() or [None])[0]
-        cur.execute(_SPLIT_SQL)
-        split = (cur.fetchone() or [None])[0]
-        cal: tuple[list, list, list] | None = None
-        if with_timeline:
-            cur.execute(_INVOICES_SQL)
-            a = _rows(cur)
-            cur.execute(_WON_SQL)
-            b = _rows(cur)
-            cur.execute(_ORDERS_SQL)
-            cal = (a, b, _rows(cur))
+        oc = {r["case_id"]: r["oc_on"] for r in oc_rows}
+        ppm = ppm_rows[0]["ppm_rate"] if ppm_rows else None
+        split = split_rows[0]["split_pct"] if split_rows else None
+        cal: tuple[list, list, list] | None = tuple(timeline) if with_timeline else None  # type: ignore[assignment]
     out = []
     for c in cases:
         cid = c["id"]

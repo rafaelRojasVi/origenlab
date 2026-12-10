@@ -85,3 +85,37 @@ def test_hoy_and_ventas_statements_do_not_grow_with_the_won_cases(db) -> None:
     msg = f"(statements, connections) with 2 and 6 old cases: hoy {hoy2} {hoy6}, ocs {ocs2} {ocs6}"
     assert hoy6 == hoy2 and ocs6 == ocs2, msg
     assert hoy6[1] == 1 and ocs6[1] == 1, msg  # one connection per request
+
+
+@needs_db
+def test_reparto_loads_every_paid_case_at_once_on_one_connection(db) -> None:
+    from origenlab_api.v2.finance.reparto import read_reparto
+
+    dsn = runtime_dsn(db)
+    owner = psycopg.connect(db, autocommit=True)
+    owner.execute("set role origenlab_owner")
+    paid = "update crm.invoice set paid_on = '2026-05-10' where folio between %s and %s"
+    _add_old_owed_cases(db, 987601, 2)
+    owner.execute(paid, (987601, 987602))
+    two = _count(dsn, lambda repo: read_reparto(repo, "2026-05"))
+    _add_old_owed_cases(db, 987701, 4)
+    owner.execute(paid, (987701, 987704))
+    six = _count(dsn, lambda repo: read_reparto(repo, "2026-05"))
+    assert six == two and six[1] == 1, f"(statements, connections) with 2 and 6 paid cases: {two} {six}"
+
+
+@needs_db
+def test_read_only_batch_is_one_round_trip_read_only_and_leaves_the_connection_clean(db) -> None:
+    from origenlab_api.v2.connection_pool import read_only_batch
+
+    with psycopg.connect(runtime_dsn(db)) as conn:
+        [(names, rows)] = read_only_batch(conn, 5000, [("select %s::int as n, current_setting('transaction_read_only') as ro", (7,))])
+        assert (names, rows) == (["n", "ro"], [(7, "on")])
+        assert conn.autocommit is False and conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            read_only_batch(conn, 5000, [("create temp table t_nope (x int)", None)])
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            read_only_batch(conn, 50, [("select pg_sleep(1)", None)])
+        assert conn.autocommit is False and conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        conn.execute("select 1")  # still usable, and a normal transaction again
+        assert conn.execute("show transaction_read_only").fetchone() == ("off",)

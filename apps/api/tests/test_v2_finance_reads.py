@@ -6,6 +6,7 @@ Decimal amount by a float weight. These tests feed `mes()` Decimal rows through 
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -154,8 +155,16 @@ class FakeCursor:
 
 
 class FakeConn:
+    closed = False
+    autocommit = False
+
     def cursor(self) -> FakeCursor:
-        return FakeCursor()
+        cur = FakeCursor()
+        cur.connection = self
+        return cur
+
+    def pipeline(self) -> Any:
+        return nullcontext()
 
     def rollback(self) -> None:
         return None

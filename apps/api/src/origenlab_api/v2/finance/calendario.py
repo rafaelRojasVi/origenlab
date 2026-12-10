@@ -22,7 +22,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance.iva import iva_inputs, iva_months, read_giros
+from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_inputs, iva_inputs_from, iva_months, read_giros
+from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -303,19 +304,18 @@ def _rows(cur: Any) -> list[dict[str, Any]]:
 def _load(repo: Any) -> tuple[date, dict[str, Any]]:
     with repo._read() as cur:
         today = repo._today(cur)
-        data: dict[str, Any] = {}
-        for key, sql in (("invoices", _INVOICES_SQL), ("won", _WON_SQL), ("orders", _ORDERS_SQL)):
-            cur.execute(sql)
-            data[key] = _rows(cur)
-        cur.execute(_COST_CASES_SQL, {"since": today - timedelta(days=COST_LOOKBACK_DAYS)})
-        cases = _rows(cur)
+        # The statements below need only `today`: one round trip for all of them (the lines wait for the cases).
+        since = {"since": today - timedelta(days=COST_LOOKBACK_DAYS)}
+        (invoices, won, orders, cases, param_rows, *iva_giros) = run_batch(cur, [
+            (_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_COST_CASES_SQL, since), (PARAMETERS_SQL, None),
+            *IVA_QUERIES, *GIROS_QUERIES])
+        data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders}
         lines: dict[str, list[dict[str, Any]]] = {}
         if cases:
             cur.execute(_LINES_SQL, {"ids": [c["revision_id"] for c in cases]})
             for r in _rows(cur):
                 lines.setdefault(str(r["quote_revision_id"]), []).append(r)
-        cur.execute(PARAMETERS_SQL)
-        params = parameters_from(cur.fetchall())
+        params = parameters_from([tuple(r.values()) for r in param_rows])
         data["cost_cases"] = []
         for c in cases:
             e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
@@ -327,10 +327,10 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
                 "coverage": e["cost_coverage"]["state"] if e else "none",
                 "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
                 "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
-        debit, credit, periods = iva_inputs(cur)
+        debit, credit, periods = iva_inputs_from(*iva_giros[:3])
         data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
         data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
-        data["giros"], data["giro_cutoff"] = read_giros(cur)
+        data["giros"], data["giro_cutoff"] = giros_from(*iva_giros[3:])
     return today, data
 
 

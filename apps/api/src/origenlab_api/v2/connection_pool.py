@@ -26,9 +26,12 @@ from __future__ import annotations
 import threading
 import time
 import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg_pool
+from psycopg.pq import TransactionStatus
 
 from origenlab_api.query_counter import CountingCursor
 
@@ -152,3 +155,49 @@ class V2ConnectionPool:
                     self._pool.open(wait=False)
                     self._opened = True
         return self._pool.connection()
+
+
+@contextmanager
+def read_only_transaction(conn: Any, statement_timeout_ms: int) -> Iterator[Any]:
+    """Yield a cursor in `begin read only` + `set local statement_timeout`, rolled back on exit.
+
+    One round trip to open it: psycopg sends its own BEGIN as a separate round trip (even inside a pipeline), so
+    autocommit is switched on, a client-side flag with no I/O, only to open the transaction by hand together
+    with the setting, and switched off again before the connection goes back to the pool.
+    """
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"begin read only; set local statement_timeout = {int(statement_timeout_ms)}")
+            try:
+                yield cur
+            finally:
+                conn.rollback()
+    finally:
+        if not conn.closed:
+            conn.autocommit = False
+
+
+def read_only_batch(conn: Any, statement_timeout_ms: int, queries: list[tuple[str, Any]]) -> list[tuple[list[str], list[Any]]]:
+    """`begin read only`, the timeout, every query and `rollback`, sent as one pipeline: ONE round trip in all.
+
+    Returns `(column names, rows)` per query. Use it for a read whose statements are known up front;
+    `read_only_transaction` is the one for a read that decides its next statement from the last result.
+    """
+    conn.autocommit = True
+    try:
+        cursors = []
+        try:
+            with conn.pipeline():
+                conn.execute("begin read only")
+                conn.execute(f"set local statement_timeout = {int(statement_timeout_ms)}")
+                cursors = [conn.execute(sql, params) for sql, params in queries]
+                conn.execute("rollback")
+        except BaseException:
+            if not conn.closed and conn.info.transaction_status != TransactionStatus.IDLE:
+                conn.rollback()
+            raise
+        return [([d.name for d in c.description], c.fetchall()) for c in cursors]
+    finally:
+        if not conn.closed:
+            conn.autocommit = False

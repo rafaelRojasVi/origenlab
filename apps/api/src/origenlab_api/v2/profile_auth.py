@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Iterator
 
+from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
 from origenlab_api.v2.profile_pin import NEW_PIN_RE, PinChallenge, PinHasher
 
 #: Roles that may use the dashboard at all (`docs/OPERATIONS.md` §2).
@@ -188,15 +189,8 @@ class ProfileAuthRepository:
     @contextmanager
     def _read(self) -> Iterator[Any]:
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                # Pipeline both setup statements: 1 RTT instead of 2.
-                with conn.pipeline():
-                    cur.execute("set transaction read only")
-                    cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     @contextmanager
     def _write(self) -> Iterator[Any]:
@@ -255,8 +249,9 @@ class ProfileAuthRepository:
         if pid is None:
             return None, None, None
         oid = parse_uuid(operator_id) if operator_id is not None else None
-        with self._read() as cur:
-            cur.execute(
+        # Every request runs this: the whole read-only transaction is one round trip.
+        with self._connect(self._dsn, autocommit=False) as conn:
+            [(_, rows)] = read_only_batch(conn, self._statement_timeout_ms, [(
                 """
                 select a.id::text, a.email_norm, a.provider_subject, a.status, a.version,
                        a.provider_issuer,
@@ -272,9 +267,8 @@ class ProfileAuthRepository:
                     on s.token_hash = %s and s.principal_id = a.id
                  where a.id = %s::uuid
                 """,
-                (oid, token_hash, pid),
-            )
-            row = cur.fetchone()
+                (oid, token_hash, pid))])
+        row = rows[0] if rows else None
         if row is None:
             return None, None, None
         principal = PrincipalRecord(*row[:6])

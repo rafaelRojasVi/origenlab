@@ -12,6 +12,7 @@ from datetime import date
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
+from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, _rows
 
 ALL_DAYS = 36500  # every won case, not just the last 90 days: a sale stays here until it is collected
@@ -158,15 +159,9 @@ def read_ocs(repo: Any) -> dict[str, Any]:
 def _read_ocs(repo: Any) -> dict[str, Any]:
     _, fichas = _load(repo, None, False, ALL_DAYS)
     with repo._read() as cur:
-        cur.execute(_CASES_SQL)
-        cases = _rows(cur)
-        cur.execute(_DOCS_SQL)
-        docs = _rows(cur)
+        cases, docs = run_batch(cur, [(_CASES_SQL, None), (_DOCS_SQL, None)])
         ids = [c["opportunity_id"] for c in cases]
-        cur.execute(_ORDERS_BY_CASE_SQL, {"ids": ids})
-        orders = _by_case(_rows(cur))
-        cur.execute(_INVOICES_BY_CASE_SQL, {"ids": ids})
-        invoices = _by_case(_rows(cur))
+        orders, invoices = (_by_case(r) for r in run_batch(cur, [(_ORDERS_BY_CASE_SQL, {"ids": ids}), (_INVOICES_BY_CASE_SQL, {"ids": ids})]))
     by_ficha = {f["case_id"]: f for f in fichas}
     items = group_ocs(cases, docs)
     for c in items:
