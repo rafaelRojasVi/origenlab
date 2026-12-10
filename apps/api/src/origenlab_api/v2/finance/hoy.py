@@ -29,7 +29,7 @@ from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance.calendario import (
-    _load, _rows, all_movements, pronostico,
+    HAS_COST_SQL, _load, _rows, all_movements, pronostico,
 )
 from origenlab_api.v2.finance.contador import ANTICIPO_MIN_NET, contador
 from origenlab_api.v2.finance.venta import _load as _load_fichas
@@ -55,9 +55,7 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.
 _WON_FACTS_SQL = f"""
 select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label, {won_net_sql()} as won_net,
        (o.closed_at at time zone 'America/Santiago')::date as won_on, o.payment_terms, o.distributed_on,
-       (exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
-        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
-        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id)) as has_cost,
+       {HAS_COST_SQL} as has_cost,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = o.id
                 and d.kind = 'purchase_order' and d.removed_at is null) as has_oc
   from crm.opportunity o left join crm.organization org on org.id = o.organization_id

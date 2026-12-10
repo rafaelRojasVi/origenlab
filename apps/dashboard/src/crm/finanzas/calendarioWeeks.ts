@@ -119,6 +119,18 @@ export function monthSummary(movements: CalendarMovement[], ym: string): { entra
   return { entra, sale, iva, saldo: entra - sale - iva };
 }
 
+/**
+ * The header of month `ym`. The current month is the server's «Pronóstico» row, where what is overdue counts on today, so
+ * header and forecast show the same figures (`includesOverdue` says so); any other month is summed from its own movements.
+ */
+export function headerFor(
+  movements: CalendarMovement[], ym: string, today: string, months: { month: string; entra: number; sale_proveedores: number; iva: number; saldo: number }[] | undefined,
+): { entra: number; sale: number; iva: number; saldo: number; includesOverdue: boolean } {
+  const row = ym === today.slice(0, 7) ? months?.find((m) => m.month === ym) : undefined;
+  if (!row) return { ...monthSummary(movements, ym), includesOverdue: false };
+  return { entra: row.entra, sale: row.sale_proveedores, iva: row.iva, saldo: row.saldo, includesOverdue: movements.some((m) => m.overdue) };
+}
+
 /** «2026-12» moved by `delta` months. */
 export function shiftMonth(ym: string, delta: number): string {
   const [y, m] = ym.split("-").map(Number) as [number, number];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, monthGrid, monthSummary, shiftMonth, weekLabel, weekStart } from "./calendarioWeeks";
+import { capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, headerFor, monthGrid, monthSummary, shiftMonth, weekLabel, weekStart } from "./calendarioWeeks";
 import type { CalendarMovement } from "./financeApi";
 
 // Every value is invented; the repository is public.
@@ -70,6 +70,14 @@ describe("month view", () => {
       mv({ date: "2027-01-05", amount_clp: 999 }),
     ], "2026-12");
     expect(s).toEqual({ entra: 1000, sale: 300, iva: 100, saldo: 600 });
+  });
+
+  it("the current month's header is the forecast row (overdue counted), other months sum their own movements", () => {
+    const moves = [mv({ date: "2026-11-24", amount_clp: 700, overdue: true }), mv({ amount_clp: 1000 })];
+    const row = { month: "2026-12", entra: 1700, sale_proveedores: 0, iva: 0, saldo: 1700 };
+    expect(headerFor(moves, "2026-12", "2026-12-09", [row])).toEqual({ entra: 1700, sale: 0, iva: 0, saldo: 1700, includesOverdue: true });
+    expect(headerFor(moves, "2026-11", "2026-12-09", [row]).includesOverdue).toBe(false);
+    expect(headerFor(moves, "2026-12", "2026-12-09", undefined).entra).toBe(1000);
   });
 
   it("moves across the year end", () => {
