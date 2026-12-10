@@ -15,6 +15,7 @@
 | `POST /v2/commands/set-case-payment-terms` | the case's payment terms and estimated delivery day (finance calendar) |
 | `POST /v2/commands/set-won-amount` | the net a won case sold for, from the client's OC (null clears it) |
 | `POST /v2/commands/set-case-distributed` | «Marcar repartida»: the day a won sale's profit was shared out (null takes it back) |
+| `POST /v2/commands/set-case-advance-received` | «Anticipo recibido»: the day and amount (CLP with IVA) of the advance a client paid with the OC (both null takes it back) |
 | `POST /v2/commands/set-case-pause` | «En pausa hasta…» (a day and a reason) or its end (both null); cancels the case's legacy «Retomar» task |
 | `POST /v2/commands/set-case-origin` | the channel this case came from, set or corrected (null clears it) |
 
@@ -70,6 +71,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_PAUSE,
     SET_WON_AMOUNT,
     SET_CASE_DISTRIBUTED,
+    SET_CASE_ADVANCE_RECEIVED,
     UNDO_CASE_WIN,
     AddCaseOrganizationBody,
     AdvanceCaseStageBody,
@@ -89,6 +91,7 @@ from origenlab_api.v2.case_commands import (
     SetCasePauseBody,
     SetWonAmountBody,
     SetCaseDistributedBody,
+    SetCaseAdvanceReceivedBody,
     UndoCaseWinBody,
     validated_case,
 )
@@ -492,6 +495,27 @@ def set_case_distributed(
     """
     return _run(
         command_name=SET_CASE_DISTRIBUTED,
+        body=body,
+        repo=repo,
+        operator=operator,
+        idempotency_key=idempotency_key,
+    )
+
+
+@case_command_router.post("/set-case-advance-received")
+def set_case_advance_received(
+    body: SetCaseAdvanceReceivedBody,
+    operator: Deciding,
+    repo: V2CaseCommandRepository = Depends(get_case_command_repository),
+    idempotency_key: IdempotencyKey = None,
+) -> dict[str, Any]:
+    """Set `advance_received_on` + `advance_received_clp` (both null takes it back) as the advance the client
+    paid with the OC. The case version shown must be current (409 `case_version_conflict`); the case must exist
+    (404) and be won (409 `case_not_won`); the day is not in the future (422 `advance_received_in_future`); the
+    values must change (409 `advance_received_unchanged`). Writes one `opportunity.advance_received_set` event.
+    """
+    return _run(
+        command_name=SET_CASE_ADVANCE_RECEIVED,
         body=body,
         repo=repo,
         operator=operator,

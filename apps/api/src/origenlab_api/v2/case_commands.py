@@ -96,11 +96,14 @@ SET_CASE_PAYMENT_TERMS = "set_case_payment_terms"
 SET_WON_AMOUNT = "set_won_amount"
 #: «Marcar repartida»: the day a won sale's profit was shared out, or null to take it back (`case_distributed.py`).
 SET_CASE_DISTRIBUTED = "set_case_distributed"
+#: «Anticipo recibido»: the advance a client paid with the OC, before any factura (`case_advance_received.py`).
+SET_CASE_ADVANCE_RECEIVED = "set_case_advance_received"
 
 CASE_COMMAND_NAMES: tuple[str, ...] = (
     OPEN_COMMERCIAL_CASE,
     SET_WON_AMOUNT,
     SET_CASE_DISTRIBUTED,
+    SET_CASE_ADVANCE_RECEIVED,
     SET_CASE_PAUSE,
     SET_CASE_FOLLOW_UP,
     SET_CASE_PAYMENT_TERMS,
@@ -664,6 +667,26 @@ class SetCaseDistributedBody(_CaseBody):
     distributed_on: date | None
 
 
+class SetCaseAdvanceReceivedBody(_CaseBody):
+    """«Anticipo recibido»: the advance a client paid with the OC — `crm.opportunity.advance_received_on` and
+    `advance_received_clp` (whole CLP with IVA).
+
+    The client sends both, or both null to take it back; neither has a default, so a request that leaves one out is
+    a 422. Only a won case (409 `case_not_won`); not a future day (422 `advance_received_in_future`); the values must
+    change (409 `advance_received_unchanged`).
+    """
+
+    note: Annotated[str, Field(min_length=1, max_length=2000)] = "Anticipo recibido"
+    advance_received_on: date | None
+    advance_received_clp: Annotated[int, Field(gt=0, le=1_000_000_000_000)] | None
+
+    @model_validator(mode="after")
+    def _both_or_neither(self) -> "SetCaseAdvanceReceivedBody":
+        if (self.advance_received_on is None) != (self.advance_received_clp is None):
+            raise ValueError("an advance is a day and an amount together; to take it back, send both as null")
+        return self
+
+
 class UndoCaseWinBody(_CaseBody):
     """Take a won case back to the stage its win came from. Admin only; `note` is the reason.
 
@@ -707,6 +730,7 @@ CASE_BODY_BY_COMMAND: dict[str, type[DecisionBody]] = {
     SET_CASE_PAYMENT_TERMS: SetCasePaymentTermsBody,
     SET_WON_AMOUNT: SetWonAmountBody,
     SET_CASE_DISTRIBUTED: SetCaseDistributedBody,
+    SET_CASE_ADVANCE_RECEIVED: SetCaseAdvanceReceivedBody,
     UNDO_CASE_WIN: UndoCaseWinBody,
 }
 
@@ -837,6 +861,9 @@ def validated_case(command_name: str, body: DecisionBody) -> dict[str, Any]:
         fields["won_net"] = body.won_net
     elif isinstance(body, SetCaseDistributedBody):
         fields["distributed_on"] = body.distributed_on
+    elif isinstance(body, SetCaseAdvanceReceivedBody):
+        fields["advance_received_on"] = body.advance_received_on
+        fields["advance_received_clp"] = body.advance_received_clp
     elif isinstance(body, SetCasePauseBody):
         fields["paused_until"] = body.paused_until
         fields["pause_reason"] = body.reason.strip() if body.reason else None

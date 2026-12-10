@@ -79,6 +79,7 @@ from origenlab_api.v2.case_commands import (
     SET_CASE_PAYMENT_TERMS,
     SET_WON_AMOUNT,
     SET_CASE_DISTRIBUTED,
+    SET_CASE_ADVANCE_RECEIVED,
     UNDO_CASE_WIN,
     SET_CASE_PAUSE,
     STAGES_REQUIRING_A_REQUESTING_INSTITUTION,
@@ -96,6 +97,7 @@ from origenlab_api.v2.case_follow_up import set_case_follow_up
 from origenlab_api.v2.case_payment_terms import set_case_payment_terms
 from origenlab_api.v2.case_win_undo import undo_case_win
 from origenlab_api.v2.case_won_amount import set_won_amount
+from origenlab_api.v2.case_advance_received import set_case_advance_received
 from origenlab_api.v2.case_distributed import set_case_distributed
 from origenlab_api.v2.case_pause import retire_on_close, set_case_pause
 from origenlab_api.v2.case_won import record_case_won
@@ -1504,6 +1506,7 @@ class V2CaseCommandRepository(CommandTransaction):
         SET_CASE_PAYMENT_TERMS: set_case_payment_terms,
         SET_WON_AMOUNT: set_won_amount,
         SET_CASE_DISTRIBUTED: set_case_distributed,
+        SET_CASE_ADVANCE_RECEIVED: set_case_advance_received,
         # The one writer of a win, shared with the email → cases rules (`case_won.py`).
         RECORD_CASE_WON: record_case_won,
         UNDO_CASE_WIN: undo_case_win,

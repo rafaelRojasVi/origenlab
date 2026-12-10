@@ -70,6 +70,14 @@ def test_a_won_case_with_an_advance_asks_half_at_the_oc_and_the_rest_by_term() -
     assert _dates(moves) == [("2026-12-01", 595_000, "anticipo", False, True), ("2026-12-20", 595_000, "saldo", True, False)]
 
 
+def test_a_received_advance_removes_the_advance_inflow_and_leaves_the_rest() -> None:
+    won = {**_won("anticipo_50_factura_30", delivery=date(2026, 12, 20)),
+           "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}
+    assert _dates(expected_movements(TODAY, [], [won], [])) == [("2027-01-19", 595_000, "saldo", True, False)]
+    # An advance that covers the whole sale leaves nothing to expect.
+    assert expected_movements(TODAY, [], [{**won, "advance_received_clp": 1_190_000}], []) == []
+
+
 def test_a_case_with_only_its_advance_invoiced_still_owes_the_remainder_as_an_estimated_saldo() -> None:
     # `_WON_SQL` hands over the remainder as `amount` and what is invoiced as `invoiced`.
     adv = _inv(date(2026, 12, 4), 595_000, terms="anticipo_50_factura_30")

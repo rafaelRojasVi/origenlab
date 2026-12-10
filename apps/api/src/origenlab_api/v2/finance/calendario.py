@@ -58,7 +58,7 @@ select i.id::text as invoice_id, i.version as invoice_version, i.folio, i.issued
 _WON_SQL = f"""
 select o.id::text as case_id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
-       o.payment_terms, o.expected_delivery_on,
+       o.payment_terms, o.expected_delivery_on, o.advance_received_on, o.advance_received_clp,
        {won_total_sql()} - coalesce(inv.invoiced, 0) as amount,
        coalesce(inv.invoiced, 0) as invoiced
   from crm.opportunity o
@@ -127,13 +127,17 @@ def expected_movements(
         if w.get("invoiced"):
             # Something is already invoiced (the advance): only the remainder is left, all of it «saldo».
             rest_kind = "saldo" if terms.startswith("anticipo_50") else "factura"
+        elif w.get("advance_received_clp"):
+            # The advance is already in the bank: no «Anticipo 50 %» inflow, only what is left of the sale.
+            rest, rest_kind = max(total - int(w["advance_received_clp"]), 0), "saldo"
         elif terms.startswith("anticipo_50"):
             half = total // 2
             out.append(_move(w["won_on"], half, "entra", "anticipo", label, w["case_id"], False, today))
             rest, rest_kind = total - half, "saldo"
         # The factura is assumed on the delivery day; the client pays PAYMENT_GAP_DAYS later, or on delivery.
         pay_on = delivery if terms == "anticipo_50_entrega" else delivery + timedelta(days=PAYMENT_GAP_DAYS)
-        out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
+        if rest > INVOICE_TOLERANCE:
+            out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
     for o in orders:
         out.append(_move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
                          f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today))
