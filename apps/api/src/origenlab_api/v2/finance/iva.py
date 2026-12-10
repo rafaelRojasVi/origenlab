@@ -18,6 +18,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from origenlab_api.v2.finance.reads import run_batch
+
 _DEBIT_SQL = """
 select date_trunc('month', issued_on)::date as month,
        sum(case doc_type when 61 then -vat_amount else vat_amount end)::bigint as amount
@@ -54,6 +56,9 @@ def covered_through(read_on: date) -> date:
     return month
 
 
+GIROS_QUERIES = [(_GIROS_SQL, None), (_GIROS_READ_SQL, None)]
+
+
 def read_giros(cur: Any) -> tuple[list[dict[str, Any]], date | None]:
     """The giros vigentes (what the SII says is owed) and the newest period the SII, not the estimate, is the truth for.
 
@@ -61,11 +66,12 @@ def read_giros(cur: Any) -> tuple[list[dict[str, Any]], date | None]:
     giro row exists: an empty list is a valid read («nothing owed»). The newest period is then the later of the
     newest giro period and the last period already due on the day of the read. `None` when no giros read ever
     happened and no giro is stored: callers then behave exactly as before giros existed."""
-    cur.execute(_GIROS_SQL)
-    names = [d.name for d in cur.description]
-    rows = [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
-    cur.execute(_GIROS_READ_SQL)
-    read_on = cur.fetchone()[0]
+    return giros_from(*run_batch(cur, GIROS_QUERIES))
+
+
+def giros_from(rows: list[dict[str, Any]], read_rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], date | None]:
+    """`read_giros` over the results of `GIROS_QUERIES`."""
+    read_on = next(iter(read_rows[0].values()))
     newest = max((r["period"] for r in rows), default=None)
     if read_on is not None:
         newest = max(newest, covered_through(read_on)) if newest else covered_through(read_on)
@@ -112,26 +118,28 @@ def iva_months(
     return rows
 
 
+IVA_QUERIES = [(_DEBIT_SQL, None), (_CREDIT_SQL, None), (_PERIODS_SQL, None)]
+
+
 def iva_inputs(cur: Any) -> tuple[dict[date, int], dict[date, int], dict[date, dict[str, Any]]]:
     """The débito, crédito and recorded periods by month, read with `cur`."""
-    def rows() -> list[dict[str, Any]]:
-        names = [d.name for d in cur.description]
-        return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+    return iva_inputs_from(*run_batch(cur, IVA_QUERIES))
 
-    cur.execute(_DEBIT_SQL)
-    debit = {r["month"]: int(r["amount"]) for r in rows()}
-    cur.execute(_CREDIT_SQL)
-    credit = {r["month"]: int(r["amount"]) for r in rows()}
-    cur.execute(_PERIODS_SQL)
-    return debit, credit, {r["period"]: _json_row(r) for r in rows()}
+
+def iva_inputs_from(debit_rows: list[dict[str, Any]], credit_rows: list[dict[str, Any]],
+                    period_rows: list[dict[str, Any]]) -> tuple[dict[date, int], dict[date, int], dict[date, dict[str, Any]]]:
+    """`iva_inputs` over the results of `IVA_QUERIES`."""
+    return ({r["month"]: int(r["amount"]) for r in debit_rows}, {r["month"]: int(r["amount"]) for r in credit_rows},
+            {r["period"]: _json_row(r) for r in period_rows})
 
 
 def read_iva(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/iva`: the three sources through `iva_months`."""
     with repo._read() as cur:
         today = repo._today(cur)
-        debit, credit, periods = iva_inputs(cur)
-        giros, _ = read_giros(cur)
+        *iva_rows, giros_rows, giros_read = run_batch(cur, [*IVA_QUERIES, *GIROS_QUERIES])
+        debit, credit, periods = iva_inputs_from(*iva_rows)
+        giros, _ = giros_from(giros_rows, giros_read)
     return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods),
             "giros": [{"folio": g["folio"], "period": g["period"].strftime("%Y-%m"), "form": g["form"],
                        "issued_on": g["issued_on"].isoformat(), "due_on": g["due_on"].isoformat(),
