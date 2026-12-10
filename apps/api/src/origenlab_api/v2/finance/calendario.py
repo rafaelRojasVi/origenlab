@@ -78,8 +78,14 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, 
 """
 
 
-# Won cases whose supplier is not on record yet: no supplier order, no linked purchase document.
-_COST_CASES_SQL = """
+# A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
+# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
+HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
+        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id))"""
+
+# Won cases whose supplier is not on record yet: no supplier order, no linked or allocated purchase document.
+_COST_CASES_SQL = f"""
 select o.id::text as id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
        qr.id::text as revision_id, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
@@ -88,8 +94,7 @@ select o.id::text as id, o.title, org.name as org_name,
   left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won' and qr.quote_currency = 'CLP'
    and (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date
-   and not exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
-   and not exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id)
+   and not {HAS_COST_SQL}
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
 
@@ -207,7 +212,7 @@ def iva_movements(
     out: list[dict[str, Any]] = [
         {**_move(g["due_on"], int(g["balance"]), "sale", "iva",
                  f"Giro SII folio {g['folio']} · período {g['period'].strftime('%Y-%m')}", None, False, today),
-         "folio": g["folio"]} for g in giros or []]
+         "folio": g["folio"]} for g in giros or [] if not g.get("convenio")]  # a plan's instalments are unknown: no pay-today
     carry = 0
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
@@ -355,7 +360,8 @@ def read_calendario(repo: Any) -> dict[str, Any]:
     today, data = _load(repo)
     moves, skipped = all_movements(today, data, HORIZON_DAYS)
     return {"today": today.isoformat(), "horizon_days": HORIZON_DAYS, "movements": moves, "totals": totals(moves),
-            "costs_without_coverage": skipped}
+            # The month rows of «Pronóstico» (overdue counted on today): the month header reads the same numbers.
+            "months": pronostico(today, moves)["months"], "costs_without_coverage": skipped}
 
 
 def read_pronostico(repo: Any) -> dict[str, Any]:

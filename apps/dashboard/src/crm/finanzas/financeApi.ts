@@ -209,6 +209,8 @@ export interface CalendarioData {
   horizon_days: number;
   movements: CalendarMovement[];
   totals: { entra: number; sale: number; entra_atrasado: number; sale_atrasado: number; iva: number };
+  /** The «Pronóstico» month rows (overdue counted in the current month): the month header reads them, so both agree. */
+  months?: PronosticoMonth[];
   /** Won cases left out of the estimated costs because a quote line has no cost. */
   costs_without_coverage: number;
 }

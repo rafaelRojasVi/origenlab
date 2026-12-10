@@ -12,7 +12,7 @@ import { formatMoney } from "../money";
 import { ResourceGate, Segmented } from "../ui";
 import { useResource } from "../useResource";
 import {
-  capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, monthGrid, monthLabel, monthSummary, shiftMonth,
+  capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, headerFor, monthGrid, monthLabel, shiftMonth,
   weekLabel, type ChipTone, type GridDay,
 } from "./calendarioWeeks";
 import {
@@ -21,6 +21,7 @@ import {
   type CalendarioData,
   type CalendarMovement,
   type PronosticoData,
+  type PronosticoMonth,
 } from "./financeApi";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
@@ -86,8 +87,8 @@ function Chip({ m }: { m: CalendarMovement }) {
   );
 }
 
-function Strip({ ym, movements }: { ym: string; movements: CalendarMovement[] }) {
-  const s = monthSummary(movements, ym);
+function Strip({ ym, movements, today, months }: { ym: string; movements: CalendarMovement[]; today: string; months?: PronosticoMonth[] }) {
+  const s = headerFor(movements, ym, today, months);
   const items = [
     { label: "Entra", value: clp(s.entra), bar: "border-good" },
     { label: "Sale a proveedores", value: clp(s.sale), bar: "border-info" },
@@ -95,14 +96,17 @@ function Strip({ ym, movements }: { ym: string; movements: CalendarMovement[] })
     { label: "Saldo del mes", value: signed(s.saldo), bar: "border-line-strong", bad: s.saldo < 0 },
   ];
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-line bg-raised px-4 py-3 sm:grid-cols-4" aria-label={`Resumen de ${monthLabel(ym)}`}>
-      {items.map((i) => (
-        <div key={i.label} className={`border-l-[3px] pl-3 ${i.bar}`}>
-          <dt className="text-xs text-ink-muted">{i.label}</dt>
-          <dd className={`text-[17px] font-semibold tabular-nums tracking-tight ${i.bad ? "text-bad" : ""}`}>{i.value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-line bg-raised px-4 py-3 sm:grid-cols-4" aria-label={`Resumen de ${monthLabel(ym)}`}>
+        {items.map((i) => (
+          <div key={i.label} className={`border-l-[3px] pl-3 ${i.bar}`}>
+            <dt className="text-xs text-ink-muted">{i.label}</dt>
+            <dd className={`text-[17px] font-semibold tabular-nums tracking-tight ${i.bad ? "text-bad" : ""}`}>{i.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {s.includesOverdue ? <p className="mt-1 text-xs text-ink-faint" data-testid="strip-overdue">Incluye lo atrasado, igual que el pronóstico.</p> : null}
+    </div>
   );
 }
 
@@ -237,7 +241,7 @@ function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; fo
           <Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "mes", label: "Mes" }, { value: "lista", label: "Lista" }]} />
         </div>
       </div>
-      <Strip ym={ym} movements={data.movements} />
+      <Strip ym={ym} movements={data.movements} today={data.today} months={data.months} />
       <p className="text-xs text-ink-faint">Montos con IVA. El saldo es entra menos sale menos IVA. Próximos {data.horizon_days} días y lo atrasado.</p>
       {data.movements.length === 0 ? (
         <p className="rounded-xl border border-line bg-raised px-4 py-6 text-center text-[13px] text-ink-muted">

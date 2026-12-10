@@ -149,8 +149,57 @@ def test_the_three_statements_run_and_feed_the_rule(db) -> None:
         ("2026-12-31", "factura", 119, True)]
     assert any(m["direction"] == "sale" and m["amount_clp"] == 400000 for m in mine)
     assert out["totals"]["sale"] >= 400000
+    assert [r["month"] for r in out["months"]][:2] == ["2026-12", "2027-01"]  # the forecast rows the month header reads
     forecast = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY).pronostico()
     assert [r["month"] for r in forecast["months"]] == ["2026-12", "2027-01", "2027-02", "2027-03"]
+
+
+@needs_db
+def test_a_case_with_a_purchase_allocated_to_it_has_a_real_cost_so_no_estimate(db) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.calendario import HAS_COST_SQL
+
+    with psycopg.connect(db, autocommit=True) as owner:
+        cur = owner.cursor()
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                    "(gen_random_uuid(), 'alloc-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') "
+                    "returning id")
+        [(operator_id,)] = cur.fetchall()
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id) values ('Caso con compra asignada', 'lead', %s) "
+                    "returning id", (operator_id,))
+        [(case_id,)] = cur.fetchall()
+        cur.execute("insert into crm.purchase_document (id, doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, "
+                    "vat_recoverable, total_amount, classification, source_file_sha256) values (gen_random_uuid(), 33, "
+                    "'76543210-K', 'Proveedor Ficticio SpA', 4401, '2026-11-10', 500, 95, 595, 'mercaderia', repeat('1', 64)) returning id")
+        [(doc_id,)] = cur.fetchall()
+        has_cost = f"select {HAS_COST_SQL} from crm.opportunity o where o.id = %s"
+        cur.execute(has_cost, (case_id,))
+        assert cur.fetchone()[0] is False
+        cur.execute("insert into crm.purchase_allocation (purchase_document_id, opportunity_id, share, allocated_by_operator_id) "
+                    "values (%s, %s, 1, %s) returning id", (doc_id, case_id, operator_id))
+        [(alloc_id,)] = cur.fetchall()
+        cur.execute(has_cost, (case_id,))
+        assert cur.fetchone()[0] is True
+        cur.execute("update crm.purchase_allocation set removed_at = now(), removed_by_operator_id = %s, remove_reason = 'error' "
+                    "where id = %s", (operator_id, alloc_id))
+        cur.execute(has_cost, (case_id,))
+        assert cur.fetchone()[0] is False  # a removed allocation is no cost
+
+
+def test_a_giro_in_a_convenio_makes_no_pay_today_movement() -> None:
+    plain = _giro(900301, 210_000, date(2026, 10, 1), date(2026, 11, 20))
+    plan = {**_giro(900302, 540_000, date(2026, 9, 1), date(2026, 10, 20)), "convenio": "300001"}
+    moves = iva_movements(TODAY, [], [], [], set(), 120, giros=[plain, plan], giro_cutoff=date(2026, 10, 1))
+    assert [m["folio"] for m in moves] == [900301]
+
+
+def test_the_month_rows_of_the_calendar_are_the_forecast_rows_overdue_counted_on_today() -> None:
+    old = _inv(TODAY - timedelta(days=40), 1_000)  # overdue: due 10 days before today
+    moves = expected_movements(TODAY, [old], [], [])
+    current = pronostico(TODAY, moves)["months"][0]
+    assert current["month"] == TODAY.strftime("%Y-%m") and current["entra"] == 1_000
 
 
 def test_an_invoiced_factura_with_delivery_terms_is_owed_in_full_on_delivery() -> None:
