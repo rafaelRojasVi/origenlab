@@ -17,7 +17,7 @@ alter table crm.opportunity
   add column advance_received_clp bigint,
   add constraint opportunity_advance_received_both check (
     (advance_received_on is null and advance_received_clp is null)
-    or (advance_received_on is not null and advance_received_clp > 0)),
+    or (advance_received_on is not null and advance_received_clp is not null and advance_received_clp > 0)),
   add constraint opportunity_advance_received_won check (advance_received_on is null or stage = 'won');
 
 comment on column crm.opportunity.advance_received_on is
