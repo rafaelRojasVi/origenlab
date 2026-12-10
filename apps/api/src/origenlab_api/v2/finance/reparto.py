@@ -26,6 +26,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _load, _r, _rows
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 
@@ -120,19 +121,14 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
 
 def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/reparto?month=YYYY-MM` (default: the current Santiago month)."""
-    with repo._read() as cur:
-        month = month or repo._today(cur).isoformat()[:7]
-        start, end = month_bounds(month)
-        cur.execute(_PAYMENTS_SQL, {"start": start, "end": end})
-        payments = _rows(cur)
-        cur.execute(_EXPENSES_SQL, {"start": start})
-        expenses = _rows(cur)
-        cur.execute(_RULE_SQL)
-        row = cur.fetchone()
-    rule = {"arriendo_pct_empresa": row[0], "split_pct": row[1]} if row else None
-    fichas: dict[str, dict[str, Any]] = {}
-    for cid in {p["case_id"] for p in payments if p["case_id"]}:
-        found = _load(repo, cid, False)[1]
-        if found:
-            fichas[cid] = found[0]
-    return reparto(month, payments, fichas, expenses, rule)
+    with repo.one_connection():
+        with repo._read() as cur:
+            month = month or repo._today(cur).isoformat()[:7]
+            start, end = month_bounds(month)
+            payments, expenses, rule_rows = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}),
+                                                           (_EXPENSES_SQL, {"start": start}), (_RULE_SQL, None)])
+        rule = rule_rows[0] if rule_rows else None
+        ids = sorted({p["case_id"] for p in payments if p["case_id"]})
+        # One load for every case paid in the month (not one per case): `_load` batches its own reads.
+        fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
+        return reparto(month, payments, fichas, expenses, rule)
