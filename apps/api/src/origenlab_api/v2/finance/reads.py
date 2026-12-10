@@ -31,6 +31,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
+from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
 from origenlab_api.v2.finance.won_amount import estimate_factor, estimate_factor_sql, won_net_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -521,7 +522,28 @@ def _margen_mes(revisions: list[dict[str, Any]], lines: list[dict[str, Any]],
     }
 
 
+def run_batch(cur: Any, queries: list[tuple[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Run independent read statements in ONE round trip (a psycopg pipeline); one list of dict rows per query.
+
+    Same transaction and settings as `cur`. For statements that need none of each other's results."""
+    conn = cur.connection
+    with conn.pipeline():
+        cursors = []
+        for sql, params in queries:
+            c = conn.cursor()
+            c.execute(sql, params)
+            cursors.append(c)
+        out = []
+        for c in cursors:
+            rows = c.fetchall()  # fetching syncs the pipeline; `description` exists only after it
+            names = [d.name for d in c.description]
+            out.append([dict(zip(names, r, strict=True)) for r in rows])
+    return out
+
+
 _shared_cursor: ContextVar[Any] = ContextVar("finance_shared_cursor", default=None)
+# The database's day, asked once per `one_connection` (one request), not once per loader.
+_shared_today: ContextVar[list[date] | None] = ContextVar("finance_shared_today", default=None)
 
 
 class FinanceReadRepository:
@@ -536,19 +558,25 @@ class FinanceReadRepository:
         """The Santiago day: the injected clock's, else the database's."""
         if self._clock is not None:
             return self._clock()
+        if (known := _shared_today.get()):
+            return known[0]
         cur.execute("select (now() at time zone 'America/Santiago')::date")
-        return cur.fetchone()[0]
+        day = cur.fetchone()[0]
+        if (box := _shared_today.get()) is not None:
+            box.append(day)
+        return day
 
     @contextmanager
     def one_connection(self) -> Iterator[None]:
         """Inside it every `_read` of this request (this thread) reuses one connection: a read endpoint that
         composes several loaders pays one connect, not one each."""
         with self._read() as cur:
-            token = _shared_cursor.set(cur)
+            token, day_token = _shared_cursor.set(cur), _shared_today.set([])
             try:
                 yield
             finally:
                 _shared_cursor.reset(token)
+                _shared_today.reset(day_token)
 
     @contextmanager
     def _read(self) -> Iterator[Any]:
@@ -556,13 +584,16 @@ class FinanceReadRepository:
             yield shared
             return
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
+
+    def _batch(self, queries: list[tuple[str, Any]]) -> list[list[dict[str, Any]]]:
+        """Statements known up front, as dict rows, in ONE round trip for the whole transaction."""
+        if (shared := _shared_cursor.get()) is not None:
+            return run_batch(shared, queries)
+        with self._connect(self._dsn, autocommit=False) as conn:
+            results = read_only_batch(conn, self._statement_timeout_ms, queries)
+        return [[dict(zip(names, r, strict=True)) for r in rows] for names, rows in results]
 
     def mes(self) -> dict[str, Any]:
         """The 5 KPI cards for the Mes view plus pipeline ponderado by stage."""
@@ -640,10 +671,7 @@ class FinanceReadRepository:
 
     def supplier_orders(self, opportunity_id: str | None = None) -> dict[str, Any]:
         """Supplier orders, optionally filtered to one case."""
-        with self._read() as cur:
-            cur.execute(_SUPPLIER_ORDERS_SQL, {"opportunity_id": opportunity_id})
-            names = [d.name for d in cur.description]
-            rows = [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+        [rows] = self._batch([(_SUPPLIER_ORDERS_SQL, {"opportunity_id": opportunity_id})])
         in_flight = [r for r in rows if r["received_on"] is None]
         return {
             "items": rows,
@@ -653,10 +681,7 @@ class FinanceReadRepository:
 
     def settings(self) -> dict[str, Any]:
         """Active monthly target and partner rule."""
-        with self._read() as cur:
-            cur.execute(_SETTINGS_SQL, {"default_target": _DEFAULT_TARGET_NET})
-            names = [d.name for d in cur.description]
-            row = dict(zip(names, cur.fetchone(), strict=True))
+        [[row]] = self._batch([(_SETTINGS_SQL, {"default_target": _DEFAULT_TARGET_NET})])
         partner_b_rate = float(row["partner_b_rate"]) if row["partner_b_rate"] is not None else None
         return {
             "monthly_target": {
@@ -685,46 +710,22 @@ class FinanceReadRepository:
         """Resumen v3: caja 30/60/90, meta 3-layer, indicadores, cobrar_hoy, pedidos_estimados."""
         with self._read() as cur:
             today = {"today": self._today(cur)}
-            # 1. Meta section: vendido, ganado_sin_facturar, en_negociacion, meta
-            cur.execute(_RESUMEN_MES_SQL, {"default_target": _DEFAULT_TARGET_NET, **today})
-            names = [d.name for d in cur.description]
-            mes_row = dict(zip(names, cur.fetchone(), strict=True))
-
-            cur.execute(_GANADO_MES_SQL, today)
-            gm_names = [d.name for d in cur.description]
-            ganado_mes = [dict(zip(gm_names, r, strict=True)) for r in cur.fetchall()]
-
-            # 2. Indicadores: avg payment days, slow payers
-            cur.execute(_INDICADORES_SQL, today)
-            names2 = [d.name for d in cur.description]
-            ind_row = dict(zip(names2, cur.fetchone(), strict=True))
-
-            # 2b. «Margen del mes»: the month's won revisions, their lines, the parameters
-            cur.execute(_WON_REVISIONS_SQL, today)
-            won_names = [d.name for d in cur.description]
-            won_revisions = [dict(zip(won_names, r, strict=True)) for r in cur.fetchall()]
-            cur.execute(_WON_LINES_SQL, today)
-            line_names = [d.name for d in cur.description]
-            won_lines = [dict(zip(line_names, r, strict=True)) for r in cur.fetchall()]
-            cur.execute(PARAMETERS_SQL)
-            params = parameters_from(cur.fetchall())
-
-            # 3. Open invoices (for caja calculation + cobrar_hoy)
-            cur.execute(_OPEN_INVOICES_SQL, today)
-            inv_names = [d.name for d in cur.description]
-            open_invs = [dict(zip(inv_names, r, strict=True)) for r in cur.fetchall()]
-
-            # 4. Supplier orders in-flight (for caja sale side)
-            cur.execute(_SUPPLIER_ORDERS_SQL, {"opportunity_id": None})
-            so_names = [d.name for d in cur.description]
-            so_rows = [dict(zip(so_names, r, strict=True)) for r in cur.fetchall()]
-
-            # 5. Pedidos estimados (won cases without supplier order)
-            cur.execute(_PEDIDOS_ESTIMADOS_SQL)
-            ped_names = [d.name for d in cur.description]
-            ped_rows = [dict(zip(ped_names, r, strict=True)) for r in cur.fetchall()]
-
-            # 6. Current-month expenses (for the caja sale-side: committed operational spend)
+            # Everything but the expenses needs only `today`: one round trip for all of it.
+            (mes_rows, ganado_mes, ind_rows, won_revisions, won_lines, param_rows, open_invs, so_rows,
+             ped_rows) = run_batch(cur, [
+                (_RESUMEN_MES_SQL, {"default_target": _DEFAULT_TARGET_NET, **today}),  # vendido, meta, negociación
+                (_GANADO_MES_SQL, today),
+                (_INDICADORES_SQL, today),  # avg payment days, slow payers
+                (_WON_REVISIONS_SQL, today),  # «Margen del mes»: the month's won revisions, their lines, the parameters
+                (_WON_LINES_SQL, today),
+                (PARAMETERS_SQL, None),
+                (_OPEN_INVOICES_SQL, today),  # for the caja and cobrar_hoy
+                (_SUPPLIER_ORDERS_SQL, {"opportunity_id": None}),  # in-flight, for the caja sale side
+                (_PEDIDOS_ESTIMADOS_SQL, None),  # won cases without a supplier order
+            ])
+            mes_row, ind_row = mes_rows[0], ind_rows[0]
+            params = parameters_from([tuple(r.values()) for r in param_rows])
+            # Current-month expenses (the caja sale side: committed operational spend); needs the month just read.
             cur.execute(_EXPENSES_SQL, {"month": mes_row["mes"]})
             exp_names = [d.name for d in cur.description]
             exp_rows = [dict(zip(exp_names, r, strict=True)) for r in cur.fetchall()]

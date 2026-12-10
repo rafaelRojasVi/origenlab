@@ -254,8 +254,14 @@ class _CountingConn:
     def __init__(self) -> None:
         self._cur = _CountingCursor()
         self.rolled_back = False
+        self.closed = False
+        self.autocommit = False
 
     def cursor(self) -> _CountingCursor:
+        return self._cur
+
+    def execute(self, sql: str, params: Any = None) -> _CountingCursor:
+        self._cur.execute(sql, params)
         return self._cur
 
     def rollback(self) -> None:
@@ -355,8 +361,9 @@ def test_pipeline_statement_count_is_at_most_twenty_one() -> None:
     assert result["calls"] == []
 
 
-def test_operator_session_statement_count_is_at_most_three() -> None:
-    """operator_session() runs at most 3 SQL statements: setup (≤2) + 1 query."""
+def test_operator_session_statement_count_is_at_most_four() -> None:
+    """operator_session() runs at most 4 SQL statements, all in one pipeline (one round trip):
+    begin read only, the timeout, the one query, rollback."""
     from origenlab_api.v2.auth_session_store import AuthSessionStore
 
     conn = _CountingConn()
@@ -365,8 +372,8 @@ def test_operator_session_statement_count_is_at_most_three() -> None:
     store = AuthSessionStore(connect=_fake_connect_factory(conn), dsn="unused")
     result = store.operator_session(b"fake-hash")
     assert result is None
-    assert len(conn.statements) <= 3, (
-        f"operator_session() used {len(conn.statements)} statements; expected ≤ 3. "
+    assert len(conn.statements) <= 4, (
+        f"operator_session() used {len(conn.statements)} statements; expected ≤ 4. "
         f"Statements: {conn.statements}"
     )
 
