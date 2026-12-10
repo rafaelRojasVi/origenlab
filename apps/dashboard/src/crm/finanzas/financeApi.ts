@@ -287,6 +287,13 @@ export interface HoyDeben {
   /** How much of this cobro to set aside for the IVA (its share of the sale's IVA a pagar); null when unknown. */
   apartar_iva?: number | null;
 }
+/** An advance already in the bank whose factura does not exist yet: a to-do, not a debt (not in `le_deben_total`). */
+export interface HoyAnticipoRecibido {
+  case_id: string;
+  label: string;
+  amount_clp: number;
+  received_on: string;
+}
 export interface HoyFinding {
   rule: string;
   severity: "grave" | "alto" | "medio";
@@ -339,6 +346,7 @@ export interface HoyData {
     giros_convenio_total: number;
     le_deben: HoyDeben[];
     le_deben_total: number;
+    anticipos_recibidos?: HoyAnticipoRecibido[];
     por_emitir_count: number;
     next_f29: { date: string; amount_clp: number; estimated: boolean } | null;
   };
@@ -427,6 +435,8 @@ export interface VentaFicha {
   tatiana: { mitad: number } | null;
   cobrado: number;
   por_cobrar: number | null;
+  /** «Anticipo recibido»: the advance paid with the OC before any factura (`set-case-advance-received`); null = none. */
+  advance_received?: { on: string; clp: number } | null;
   timeline: VentaTimelineStep[];
   warnings: string[];
   /** «Monto según la OC»: the quote's net, the OC's net when it differs (null = the quote's), and the case version to edit at. */
@@ -694,6 +704,14 @@ export async function setCaseDistributed(
   idempotencyKey = newCaseCommandKey(),
 ): Promise<Record<string, unknown>> {
   return post("/v2/commands/set-case-distributed", args as unknown as Record<string, unknown>, idempotencyKey);
+}
+
+/** «Anticipo recibido»: the day and amount (CLP with IVA) of the advance a client paid with the OC; both null takes it back. */
+export async function setCaseAdvanceReceived(
+  args: { opportunity_id: string; opportunity_version: number; advance_received_on: string | null; advance_received_clp: number | null },
+  idempotencyKey = newCaseCommandKey(),
+): Promise<Record<string, unknown>> {
+  return post("/v2/commands/set-case-advance-received", args as unknown as Record<string, unknown>, idempotencyKey);
 }
 
 /** «No es gasto: es mercadería» and the reverse: a purchase document's class. */

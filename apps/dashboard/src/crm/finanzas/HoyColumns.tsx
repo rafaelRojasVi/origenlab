@@ -178,6 +178,20 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
           })}
         </ol>
       )}
+      {(data.anticipos_recibidos ?? []).length > 0 && (
+        <>
+          <div className="border-t border-line px-[18px] pb-1.5 pt-3.5 text-xs font-bold uppercase tracking-wider text-ink-muted">Anticipo recibido, falta emitir la factura</div>
+          <ol className="pb-1" data-testid="anticipos-recibidos">
+            {(data.anticipos_recibidos ?? []).map((a, i) => (
+              <ActRow key={a.case_id} rank={i + 1} title={a.label}
+                why={`El cliente pagó el anticipo el ${shortDate(a.received_on)}. Falta la factura; no se suma a lo que le deben.`}
+                chips={[{ tone: "good", text: "Anticipo recibido" }, { tone: "miss", text: "Falta emitir factura" }]} amount={a.amount_clp}
+                link={<LinkButton href={crmHash("fin-venta", a.case_id)} onClick={() => navigate("fin-venta", a.case_id)}>Ver la venta</LinkButton>}
+                action={<span className="inline-flex h-10 items-center rounded-md border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-muted">Emitir factura</span>} />
+            ))}
+          </ol>
+        </>
+      )}
     </Column>
   );
 }

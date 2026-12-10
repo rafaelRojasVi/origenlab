@@ -127,6 +127,18 @@ describe("Finanzas «Hoy»", () => {
     expect(within(tat).getAllByText(/Vencido hace/)).toHaveLength(1);
   });
 
+  it("an advance already received is listed apart, asks for the factura and is not in the owed total", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({
+      ...DATA, tatiana: { ...DATA.tatiana, anticipos_recibidos: [{ case_id: "case-o2", label: "Laboratorio Ficticio · Kit", amount_clp: 595_000, received_on: "2026-12-03" }] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } }))));
+    renderPage();
+    const list = await screen.findByTestId("anticipos-recibidos");
+    expect(list).toHaveTextContent("Laboratorio Ficticio · Kit");
+    expect(list).toHaveTextContent("Emitir factura");
+    expect(screen.getByText("Anticipo recibido, falta emitir la factura")).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: /Tatiana/ })).getAllByText("$ 2.400.000")).toHaveLength(2); // total unchanged
+  });
+
   it("a finding opens the tab that fixes it", async () => {
     stub();
     const navigate = vi.fn();

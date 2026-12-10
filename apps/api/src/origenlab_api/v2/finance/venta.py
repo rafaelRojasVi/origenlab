@@ -217,7 +217,9 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
     invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
-    cobrado = sum(int(i["paid"]) for i in inp["invoices"])
+    paid = sum(int(i["paid"]) for i in inp["invoices"])
+    advance = int(case.get("advance_received_clp") or 0)
+    cobrado = max(paid, advance)  # the advance is also paid on its own factura once issued: take the larger, never the sum
     if not inp["invoices"]:
         warnings.append("faltan facturas: aún no hay factura de esta venta")
         por_cobrar = sale["total"] if sale else None
@@ -226,6 +228,8 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         if sale is not None and invoiced < sale["total"] - INVOICE_TOLERANCE:
             warnings.append("faltan facturas: lo facturado es menos que el total de la venta")
             por_cobrar += sale["total"] - invoiced
+    if advance > paid and sale is not None:
+        por_cobrar = max(sale["total"] - cobrado, 0)
     out.update({
         "sale": sale, "cost": cost,
         "iva_a_pagar_venta": None if sale is None or cost["iva"] is None else sale["iva"] - cost["iva"],
@@ -233,6 +237,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         "ganancia_real": ganancia, "split_pct": float(inp["split_pct"]),
         "sebastian": split and split["sebastian"], "tatiana": split and split["tatiana"],
         "cobrado": cobrado, "por_cobrar": por_cobrar,
+        "advance_received": {"on": case["advance_received_on"].isoformat(), "clp": advance} if advance else None,
         "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],
         "warnings": warnings,
     })
@@ -245,7 +250,8 @@ _CASES_SQL = """
 select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as quote_id,
        (o.closed_at at time zone 'America/Santiago')::date as closed_on,
        qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode,
-       o.won_net_override, o.version as case_version, o.distributed_on, o.distributed_sebastian, o.distributed_tatiana
+       o.won_net_override, o.version as case_version, o.distributed_on, o.distributed_sebastian, o.distributed_tatiana,
+       o.advance_received_on, o.advance_received_clp
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no

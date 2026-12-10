@@ -14,6 +14,7 @@ import { FinanzasHeader } from "./FinanzasTabs";
 import { clp } from "./hoyFormat";
 import { PipelineVertical } from "./VentaPipeline";
 import { AttachButton, VentaDocs } from "./VentaDocs";
+import { AdvanceReceived } from "./AdvanceReceived";
 import { WonAmount } from "./WonAmount";
 import { ivaLine, reservaNote } from "./ventaFicha";
 import { SRC, costSources, costSplit, profitIsFinal, saleName, saleSource, type Source } from "./ventasView";
@@ -66,6 +67,7 @@ function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
       </dl>
       <p className="mt-3 text-[13px]" data-testid="venta-iva">{ivaLine(f, clp)}</p>
       <p className="mt-1 text-xs text-ink-faint">El IVA no es ganancia. Cobrado {clp(f.cobrado)}{f.por_cobrar !== null ? ` · por cobrar ${clp(Math.max(f.por_cobrar, 0))}` : ""}.</p>
+      <AdvanceReceived f={f} onDone={reload} />
       {f.cost.lines.length > 0 ? (
         <details className="mt-3 text-[13px]">
           <summary className="cursor-pointer font-semibold text-accent">Detalle del costo</summary>

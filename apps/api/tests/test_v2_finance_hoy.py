@@ -81,6 +81,17 @@ def test_one_order_without_its_pdf_makes_the_group_hand_written() -> None:
     assert _compose(orders, MOVES)["sebastian"]["transferir"][0]["source"] == "anotado_a_mano"
 
 
+def test_a_received_advance_is_not_owed_but_asks_for_its_factura() -> None:
+    won = [{**DATA["won"][0], "advance_received_on": date(2026, 12, 4), "advance_received_clp": 900_000}, DATA["won"][1]]
+    out = _compose([], MOVES, data={**DATA, "won": won})
+    tat = out["tatiana"]
+    assert [d["kind"] for d in tat["le_deben"]] == ["factura", "factura"]
+    assert tat["le_deben_total"] == 910_000 + 2_400_000
+    assert tat["anticipos_recibidos"] == [{"case_id": "w1", "label": "Instituto Ficticio · Balanza",
+                                           "amount_clp": 900_000, "received_on": "2026-12-04"}]
+    assert out["pending_count"] == _compose([], MOVES)["pending_count"]  # one anticipo owed leaves, one factura to issue arrives
+
+
 def test_tatiana_lists_the_sii_giros_and_what_is_owed_to_her_in_full() -> None:
     tat = _compose([], MOVES)["tatiana"]
     assert [g["folio"] for g in tat["giros"]] == [900301, 900302] and not any(g["estimated"] for g in tat["giros"])

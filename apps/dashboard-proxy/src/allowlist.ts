@@ -452,6 +452,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/set-won-amount$/,
   // «Marcar repartida» (2026-12-09): the day a won sale's profit was shared out, or null to take it back.
   /^\/v2\/commands\/set-case-distributed$/,
+  // «Anticipo recibido» (2026-12-10): the day and amount of the advance a client paid with the OC, or both null.
+  /^\/v2\/commands\/set-case-advance-received$/,
   /^\/v2\/commands\/reclassify-purchase$/,
   // «Finanzas» commands (`apps/api` v2/finance/routes.py): expenses, supplier orders, monthly target,
   // and partner rule. `upsert-expense` and `upsert-supplier-order` insert or update; `set-monthly-target`

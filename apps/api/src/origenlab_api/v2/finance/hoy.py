@@ -214,7 +214,13 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
     deben += [{"kind": "anticipo", "invoice_id": None, "invoice_version": None, "label": _label(w["org_name"], w["title"]),
                "amount_clp": int(w["amount"]) // 2, "due_on": w["won_on"].isoformat(), "overdue_days": _days_over(today, w["won_on"]),
                "case_id": w["case_id"], "source": "oc", "falta_factura": True}
-              for w in won if (w["payment_terms"] or DEFAULT_PAYMENT_TERMS).startswith("anticipo_50") and not w.get("invoiced")]
+              for w in won if (w["payment_terms"] or DEFAULT_PAYMENT_TERMS).startswith("anticipo_50") and not w.get("invoiced")
+              and not w.get("advance_received_clp")]
+    # Money already in the bank but with no factura yet: a to-do for Tatiana, not a debt (not in `le_deben_total`).
+    recibidos = [{"case_id": w["case_id"], "label": _label(w["org_name"], w["title"]), "amount_clp": int(w["advance_received_clp"]),
+                  "received_on": w["advance_received_on"].isoformat()}
+                 for w in won if w.get("advance_received_clp") and not w.get("invoiced")]
+    recibidos.sort(key=lambda r: (r["received_on"], r["label"]))
     by_case = {f["case_id"]: f for f in fichas or []}
     for d in deben:
         d["apartar_iva"] = apartar_iva(d["amount_clp"], by_case.get(d["case_id"]))
@@ -223,7 +229,7 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
     return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items if not g["convenio"]),
             "giros_convenio_total": sum(g["amount_clp"] for g in giro_items if g["convenio"]),
             "le_deben": deben, "le_deben_total": sum(d["amount_clp"] for d in deben),
-            "por_emitir_count": len(won),
+            "anticipos_recibidos": recibidos, "por_emitir_count": len(won),
             "next_f29": {"date": upcoming[0]["date"], "amount_clp": upcoming[0]["amount_clp"], "estimated": upcoming[0]["estimated"]}
             if upcoming else None}
 
@@ -250,7 +256,7 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
         "contador": {**contador(today, {**facts, "moves": moves, "giros": data["giros"], "orders": [
             {"supplier": o["supplier_name"], "ordered_on": o["ordered_on"], "amount_clp": int(o["amount_clp"]),
              "paid_on": o["paid_on"], "case_id": o["case_id"]} for o in orders]}, anticipo_min_net), "checked_at": read_at},
-        "pending_count": len(seb["transferir"]) + sum(1 for g in tat["giros"] if not g["convenio"]) + len(tat["le_deben"]),
+        "pending_count": len(seb["transferir"]) + sum(1 for g in tat["giros"] if not g["convenio"]) + len(tat["le_deben"]) + len(tat["anticipos_recibidos"]),
     }
 
 

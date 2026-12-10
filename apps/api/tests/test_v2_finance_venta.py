@@ -84,6 +84,19 @@ def test_cobrado_por_cobrar_and_missing_facturas() -> None:
     assert any("lo facturado es menos" in w for w in f["warnings"])
 
 
+def test_a_received_advance_counts_as_cobrado_once_even_when_its_factura_is_paid_later() -> None:
+    case = {"id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio",
+            "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}
+    f = ficha(_inp(case=case, orders=[_order("P", 119_000)]))
+    assert f["cobrado"] == 595_000 and f["por_cobrar"] == 1_190_000 - 595_000
+    assert f["advance_received"] == {"on": "2026-12-02", "clp": 595_000}
+    # Its factura issued and paid: the same money, not counted twice.
+    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 12, 5), "paid_on": date(2026, 12, 6), "total_amount": 595_000,
+           "paid": 595_000, "balance": 0}
+    f = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[inv]))
+    assert f["cobrado"] == 595_000 and f["por_cobrar"] == 595_000
+
+
 def test_timeline_is_dated_in_order_with_estimated_flags() -> None:
     mov = [{"direction": "entra", "date": "2027-01-10", "amount_clp": 1_190_000, "estimated": True}]
     f = ficha(_inp(orders=[_order("P", 119_000, paid_on=date(2026, 11, 22), received_on=date(2026, 12, 2))], movements=mov))

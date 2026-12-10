@@ -45,6 +45,7 @@ def undo_case_win(
            set stage = %s, closed_at = null, close_reason = null,
                won_quote_id = null, won_revision_no = null, won_net_override = null, distributed_on = null,
                distributed_sebastian = null, distributed_tatiana = null,
+               advance_received_on = null, advance_received_clp = null,
                version = version + 1, updated_at = now()
          where id = %s and version = %s
         """,
