@@ -31,6 +31,7 @@ const KIND_LABEL: Record<CalendarMovement["kind"], string> = {
   factura: "Cobro de factura",
   anticipo: "Anticipo 50 %",
   saldo: "Saldo 50 %",
+  en_cuenta: "Ya en la cuenta",
   pedido_proveedor: "Pedido a proveedor",
   costo_estimado: "Pedido por registrar (estimado)",
   iva: "IVA al SII",

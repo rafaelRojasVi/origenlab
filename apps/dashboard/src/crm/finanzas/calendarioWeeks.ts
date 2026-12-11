@@ -143,6 +143,7 @@ export const chipTone = (m: CalendarMovement): ChipTone => (m.kind === "iva" ? "
 /** Who acts on a movement: the client pays, Seba transfers, Tati pays the IVA (or issues the factura first). */
 export function chipActor(m: CalendarMovement): string {
   if (m.kind === "iva") return "Tati paga IVA";
+  if (m.kind === "en_cuenta") return "Ya cobrado";
   if (m.direction === "sale") return "Seba transfiere";
   if (m.estimated && (m.kind === "factura" || m.kind === "saldo")) return "Tati emite, cliente paga";
   return m.kind === "anticipo" ? "Cliente paga anticipo" : m.kind === "saldo" ? "Cliente paga saldo" : "Cliente paga";

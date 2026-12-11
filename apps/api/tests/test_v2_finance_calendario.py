@@ -9,6 +9,7 @@ from datetime import date, timedelta
 import pytest
 
 from origenlab_api.v2.finance.calendario import (
+    en_cuenta_movements,
     estimated_costs,
     expected_movements,
     iva_movements,
@@ -76,6 +77,20 @@ def test_a_received_advance_removes_the_advance_inflow_and_leaves_the_rest() -> 
     assert _dates(expected_movements(TODAY, [], [won], [])) == [("2027-01-19", 595_000, "saldo", True, False)]
     # An advance that covers the whole sale leaves nothing to expect.
     assert expected_movements(TODAY, [], [{**won, "advance_received_clp": 1_190_000}], []) == []
+
+
+def test_recording_a_received_advance_does_not_raise_sebastians_capital() -> None:
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20))
+    order = [{"order_id": "o1", "supplier_name": "Proveedor Ficticio", "ordered_on": date(2026, 12, 2), "amount_clp": 800_000,
+              "case_id": won["case_id"]}]
+    before = pronostico(TODAY, expected_movements(TODAY, [], [won], order))["capital"]["amount"]
+    received = {**won, "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}
+    cash = en_cuenta_movements(TODAY, [{"case_id": won["case_id"], "title": "Caso ficticio", "org_name": None,
+                                        "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}])
+    assert [(m["date"], m["kind"], m["direction"], m["overdue"]) for m in cash] == [(TODAY.isoformat(), "en_cuenta", "entra", False)]
+    assert "anticipo recibido el 02/12" in cash[0]["label"] and "invoice_id" not in cash[0]
+    after = pronostico(TODAY, [*expected_movements(TODAY, [], [received], order), *cash])["capital"]["amount"]
+    assert before == after == 800_000 - 595_000
 
 
 def test_a_case_with_only_its_advance_invoiced_still_owes_the_remainder_as_an_estimated_saldo() -> None:

@@ -79,6 +79,18 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, 
 """
 
 
+# Client advances already in the bank («Anticipo recibido») of won sales not yet shared out: cash in hand that
+# the line starts with, so recording a payment never makes Sebastián's figure worse.
+# shortcut: only recorded advances count as cash; paid facturas do not (no sale is marked «repartida» yet and there is
+# no bank balance). Replace with the bank balance once «Movimientos» reads the bank.
+_EN_CUENTA_SQL = """
+select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp
+  from crm.opportunity o
+  left join crm.organization org on org.id = o.organization_id
+ where o.stage = 'won' and o.advance_received_clp is not null and o.distributed_on is null
+"""
+
+
 # A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
 # (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
 HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
@@ -315,10 +327,10 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
         today = repo._today(cur)
         # The statements below need only `today`: one round trip for all of them (the lines wait for the cases).
         since = {"since": today - timedelta(days=COST_LOOKBACK_DAYS)}
-        (invoices, won, orders, cases, param_rows, *iva_giros) = run_batch(cur, [
-            (_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_COST_CASES_SQL, since), (PARAMETERS_SQL, None),
-            *IVA_QUERIES, *GIROS_QUERIES])
-        data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders}
+        (invoices, won, orders, en_cuenta, cases, param_rows, *iva_giros) = run_batch(cur, [
+            (_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_EN_CUENTA_SQL, None), (_COST_CASES_SQL, since),
+            (PARAMETERS_SQL, None), *IVA_QUERIES, *GIROS_QUERIES])
+        data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders, "en_cuenta": en_cuenta}
         lines: dict[str, list[dict[str, Any]]] = {}
         if cases:
             cur.execute(_LINES_SQL, {"ids": [c["revision_id"] for c in cases]})
@@ -343,9 +355,18 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
     return today, data
 
 
+def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each recorded advance of a sale not yet shared out, as money already in the account today."""
+    return [_move(today, int(r["advance_received_clp"]), "entra", "en_cuenta",
+                  f"{r['org_name'] + ' · ' if r['org_name'] else ''}{r['title']} · anticipo recibido el "
+                  f"{r['advance_received_on'].strftime('%d/%m')}", r["case_id"], False, today)
+            for r in rows if int(r["advance_received_clp"]) > 0]
+
+
 def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple[list[dict[str, Any]], int]:
     """The three sources plus the estimated costs and the IVA, by date, and the cases skipped for no full cost."""
     base = expected_movements(today, data["invoices"], data["won"], data["orders"], horizon_days)
+    base += en_cuenta_movements(today, data.get("en_cuenta", []))
     costs, skipped = estimated_costs(today, data["cost_cases"])
     iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days,
                         data["giros"], data["giro_cutoff"])

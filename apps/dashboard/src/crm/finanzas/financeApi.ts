@@ -197,7 +197,7 @@ export interface CalendarMovement {
   date: string;
   amount_clp: number;
   direction: "entra" | "sale";
-  kind: "factura" | "anticipo" | "saldo" | "pedido_proveedor" | "costo_estimado" | "iva";
+  kind: "factura" | "anticipo" | "saldo" | "en_cuenta" | "pedido_proveedor" | "costo_estimado" | "iva";
   label: string;
   case_id: string | null;
   estimated: boolean;
