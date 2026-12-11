@@ -221,6 +221,16 @@ def test_the_din_neto_is_not_added_when_the_case_has_a_supplier_order_but_its_iv
     assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 4976082 · 50 %"
 
 
+def test_a_local_invoice_for_an_order_already_counted_adds_no_cost_but_another_supplier_does() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000)  # 1.000.000 + 190.000 IVA
+    own_invoice = _doc("mercaderia", 1_000_000, 190_000, supplier="PROVEEDOR  UNO s.a.")
+    other = _doc(None, 50_000, 9_500, supplier="Otro Proveedor Ficticio")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[own_invoice, other]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 50_000, 190_000 + 9_500)
+    line = f["cost"]["lines"][1]
+    assert (line["neto"], line["iva"]) == (0, 0) and "ya cuenta en el pedido" in line["source"]
+
+
 def test_a_din_without_an_order_is_the_goods_cost_and_says_so() -> None:
     din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
     f = ficha(_inp(sale_net=5_000_000, allocations=[din]))

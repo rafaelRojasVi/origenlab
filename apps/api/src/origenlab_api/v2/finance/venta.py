@@ -10,7 +10,8 @@ She invoices as a persona natural, so IVA is never profit and the income tax is 
   dólar observado of the day it was paid, `catalog.fx_rate`) + its share of each SII purchase document
   (`crm.purchase_allocation`, or the document's own `opportunity_id` at 100 %): neto × share, IVA × share.
   A customs declaration (DIN) restates the goods already paid by the supplier order: with an order only its
-  IVA counts; without one its neto is the goods cost. Freight and agency documents add their neto.
+  IVA counts; without one its neto is the goods cost. Freight and agency documents add their neto. A local
+  purchase invoice from a supplier the case has a CLP order with adds nothing: it is that order's invoice.
   No orders and no documents: the quote's own estimate when it has a cost on every line («estimado»);
 * reserva de renta = the PPM rate of the latest `crm.tax_period` that has one × the sale's neto;
 * ganancia real = sale neto − cost neto − reserva;
@@ -97,10 +98,16 @@ def _order_line(o: dict[str, Any], inp: dict[str, Any], warnings: list[str]) -> 
             "paid_on": o.get("paid_on"), "received_on": o.get("received_on"), "source": source, "fx": fx, "kind": "pedido"}
 
 
-def _doc_line(d: dict[str, Any], has_order: bool) -> dict[str, Any]:
+def _supplier_key(name: str | None) -> str:
+    # shortcut: matches an order to an SII invoice by supplier name only; use the supplier RUT once orders store one.
+    return " ".join((name or "").casefold().split())
+
+
+def _doc_line(d: dict[str, Any], has_order: bool, ordered_from: frozenset[str] = frozenset()) -> dict[str, Any]:
     """One purchase document's share of a case. A customs declaration (DIN) states the customs value of goods
     that the supplier order already paid abroad: its neto counts only when the case has no order; its IVA
-    is always a purchase IVA (recovered)."""
+    is always a purchase IVA (recovered). A local purchase invoice from a supplier the case already has an
+    order with is that order's invoice: the order (taken with IVA) already holds its neto and IVA."""
     share = Decimal(str(d.get("share", 1)))
     sign = -1 if d["doc_type"] == 61 else 1
     neto, iva = sign * _r(int(d["net_amount"]) * share), sign * _r(int(d["vat_recoverable"]) * share)
@@ -110,6 +117,9 @@ def _doc_line(d: dict[str, Any], has_order: bool) -> dict[str, Any]:
             neto, note = 0, " · valor aduanero: ya cuenta en el pedido"
         else:
             note = " · sin pedido al extranjero: su neto es el costo de la mercadería"
+    elif d.get("classification") in (None, "mercaderia"):
+        if _supplier_key(d.get("supplier_name")) in ordered_from:
+            neto, iva, note = 0, 0, " · factura del pedido: ya cuenta en el pedido"
     label = {"importacion": "DIN", "flete": "flete"}.get(d.get("classification") or "", "compra")
     pct = f" · {_es(share * 100, 0 if share * 100 == int(share * 100) else 1)} %"
     return {"supplier": d["supplier_name"], "currency": "CLP", "total": neto + iva, "neto": neto, "iva": iva,
@@ -128,8 +138,9 @@ def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
         else:
             lines.append(line)
     has_order = bool(lines)
+    ordered_from = frozenset(_supplier_key(o["supplier_name"]) for o in inp["orders"] if o.get("currency") == "CLP")
     # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
-    lines += [_doc_line(d, has_order) for d in [*inp["docs"], *inp.get("allocations", [])]]
+    lines += [_doc_line(d, has_order, ordered_from) for d in [*inp["docs"], *inp.get("allocations", [])]]
     if lines:
         kind = "real"
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
