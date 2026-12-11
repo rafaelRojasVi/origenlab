@@ -117,7 +117,7 @@ def _doc_line(d: dict[str, Any], has_order: bool, ordered_from: frozenset[str] =
             neto, note = 0, " · valor aduanero: ya cuenta en el pedido"
         else:
             note = " · sin pedido al extranjero: su neto es el costo de la mercadería"
-    elif not d.get("classification") or d.get("classification") == "compra":
+    elif d.get("classification") in (None, "mercaderia"):
         if _supplier_key(d.get("supplier_name")) in ordered_from:
             neto, iva, note = 0, 0, " · factura del pedido: ya cuenta en el pedido"
     label = {"importacion": "DIN", "flete": "flete"}.get(d.get("classification") or "", "compra")

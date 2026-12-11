@@ -223,7 +223,7 @@ def test_the_din_neto_is_not_added_when_the_case_has_a_supplier_order_but_its_iv
 
 def test_a_local_invoice_for_an_order_already_counted_adds_no_cost_but_another_supplier_does() -> None:
     order = _order("Proveedor Uno S.A.", 1_190_000)  # 1.000.000 + 190.000 IVA
-    own_invoice = _doc("compra", 1_000_000, 190_000, supplier="PROVEEDOR  UNO s.a.")
+    own_invoice = _doc("mercaderia", 1_000_000, 190_000, supplier="PROVEEDOR  UNO s.a.")
     other = _doc(None, 50_000, 9_500, supplier="Otro Proveedor Ficticio")
     f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[own_invoice, other]))
     assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 50_000, 190_000 + 9_500)
