@@ -53,14 +53,16 @@ function VentaSinIvaRow({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: ()
 function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
   const split = costSplit(f);
   const final = profitIsFinal(f, c);
+  const estImport = f.cost.lines.some((l) => l.kind === "est_import");
   const freightSources: Source[] = f.cost.lines.some((l) => l.kind === "est_import") ? [SRC.est] : split.hasFreight ? [SRC.sii] : [];
   return (
     <Panel title="La plata de esta venta">
       <dl>
         <MoneyRow label="Venta con IVA" note={c.steps.find((s) => s.key === "facturado")?.state === "hecho" ? "Factura emitida" : "Total de la OC"} value={f.sale ? clp(f.sale.total) : "-"} sources={[saleSource(c)]} />
         <VentaSinIvaRow f={f} c={c} reload={reload} />
+        {f.cost.kind === "mixto" ? <p className="mb-1 text-[12px] font-semibold text-warn">Costo mixto: pedido real, importación estimada.</p> : null}
         <MoneyRow label="Costo del proveedor" value={f.cost.kind === "sin_costo" ? "Sin pedido" : `− ${clp(split.goods)}`} sources={costSources(f, c)} dashed={f.cost.kind === "estimado"} />
-        <MoneyRow label="Fletes y aduana" value={split.hasFreight ? `− ${clp(split.freight)}` : "Sin dato"} sources={freightSources} dashed={f.cost.kind === "estimado" && split.hasFreight} />
+        <MoneyRow label={estImport ? "Fletes y aduana (estimado)" : "Fletes y aduana"} value={split.hasFreight ? `− ${clp(split.freight)}` : "Sin dato"} sources={freightSources} dashed={estImport && split.hasFreight} />
         <MoneyRow label="Reserva de renta" note={reservaNote(f)} value={`− ${clp(f.renta.reserva)}`} sources={[SRC.mano]} />
         <MoneyRow total label={`Ganancia ${final ? "final" : "estimada"}`} note={f.ganancia_real === null ? "No se puede calcular: falta el costo del proveedor." : undefined}
           value={f.ganancia_real === null ? "-" : `${final ? "" : "≈ "}${clp(f.ganancia_real)}`} sources={f.ganancia_real === null ? undefined : [final ? { tone: "good", text: "Final" } : SRC.est]} />
@@ -74,7 +76,7 @@ function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
           <ul className="mt-2 flex flex-col gap-1">
             {f.cost.lines.map((l, i) => (
               <li key={`${l.supplier}-${i}`} className="flex flex-wrap justify-between gap-x-3">
-                <span className="min-w-0 break-words">{l.source ?? l.supplier}{l.paid_on ? ` · pagado ${fmtDate(l.paid_on)}` : ""}{l.received_on ? ` · llegó ${fmtDate(l.received_on)}` : ""}</span>
+                <span className="min-w-0 break-words">{l.source ?? l.supplier}{l.kind === "est_import" || l.kind === "est_producto" ? <span className="ml-1.5 rounded-full border border-dashed border-warn/50 px-1.5 text-[11px] text-warn">estimado</span> : null}{l.paid_on ? ` · pagado ${fmtDate(l.paid_on)}` : ""}{l.received_on ? ` · llegó ${fmtDate(l.received_on)}` : ""}</span>
                 <span className="tabular-nums">{clp(l.total)}</span>
               </li>
             ))}
@@ -141,7 +143,7 @@ function Repartida({ f, final, reload }: { f: VentaFicha; final: boolean; reload
 
 function Reparto({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
   const final = profitIsFinal(f, c);
-  const why = f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
+  const why = f.cost.kind === "mixto" ? "falta el costo real de importación" : f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
   return (
     <Panel title="Reparto de la ganancia">
       {!f.sebastian || !f.tatiana ? <p className="text-[13px] text-ink-muted">El reparto se calcula cuando estén el pedido y los gastos.</p> : (

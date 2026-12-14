@@ -432,7 +432,7 @@ export interface VentaFicha {
   /** What each partner took that day, stored by the command; a later cost changes the ficha, not this. */
   distributed?: { sebastian: number | null; tatiana: number | null } | null;
   sale: { neto: number; iva: number; total: number } | null;
-  cost: { kind: "real" | "estimado" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
+  cost: { kind: "real" | "estimado" | "mixto" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
   iva_a_pagar_venta: number | null;
   renta: { rate: number | null; reserva: number };
   ganancia_real: number | null;
@@ -468,7 +468,7 @@ export interface RepartoData {
   split_pct: number;
   sebastian: { capital: number; mitad: number; reembolso: number; total: number };
   tatiana: { mitad: number; reembolso: number; total: number };
-  ventas: Array<{ case_id: string; title: string; org_name: string | null; cost_kind: "real" | "estimado"; entro: number; ganancia: number }>;
+  ventas: Array<{ case_id: string; title: string; org_name: string | null; cost_kind: "real" | "estimado" | "mixto"; entro: number; ganancia: number }>;
   sin_ficha: Array<{ folio: number; case_id: string | null; paid_on: string; amount: number; reason: string }>;
   warnings: string[];
 }
@@ -648,7 +648,7 @@ export interface OcCase {
   steps: VentaStep[]; falta: VentaFalta | null; terminada: boolean;
   /** «Marcar repartida»: the day the profit was shared out, else null. */
   distributed_on?: string | null;
-  total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "sin_costo" | null;
+  total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "mixto" | "sin_costo" | null;
   /** The ficha's «Monto según la OC»: quote net vs the OC's. */
   won_amount?: VentaFicha["won_amount"] | null;
   /** A won case with no amount at all (a historical-import quote with no «Monto según la OC» yet). */
