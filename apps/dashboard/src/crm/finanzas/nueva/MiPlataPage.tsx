@@ -7,7 +7,9 @@ import { useAuthSession } from "../../../context/AuthSessionContext";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { attachDocument, docProblem, openDocument, removeDocument } from "./docsApi";
+import { attachDocument, docProblem, removeDocument } from "./docsApi";
+import { DocViewer } from "./DocViewer";
+import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { fetchGastos } from "./gastosApi";
 import { FinTable, type Col } from "./FinTable";
@@ -43,6 +45,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const [sheet, setSheet] = useState<{ mode: TransferMode; edit?: string } | null>(null);
   const [separar, setSepararId] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{ id: string; docId: string } | null>(null);
   const [removing, setRemoving] = useState<Transfer | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ t: Transfer; d: FinDocument } | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
@@ -108,7 +111,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     </span>
   );
   const rowClass = (t: Transfer) => `${t.status === "quitada" ? "text-ink-faint line-through" : ""} ${pending.has(t.id) ? "opacity-60" : ""}`;
-  const docCell = (t: Transfer) => <DocCell docs={t.documents} onOpen={openDocument} onAttach={t.status === "quitada" ? undefined : (f) => attach(t, f)} disabled={pending.has(t.id)} />;
+  const docCell = (t: Transfer) => <DocCell docs={t.documents} onOpen={(d) => setViewer({ id: t.id, docId: d.id })} onAttach={t.status === "quitada" ? undefined : (f) => attach(t, f)} disabled={pending.has(t.id)} />;
 
   const entregaCols: Col<Transfer>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: <span title="No cuenta las por confirmar ni las quitadas">Total confirmado</span> },
@@ -149,6 +152,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const sheetTransfer = sheet?.edit ? byId(sheet.edit) : null;
   const sepTransfer = byId(separar);
   const detail = byId(detailId);
+  const viewerT = viewer ? byId(viewer.id) : null;
 
   return (
     <>
@@ -216,9 +220,11 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
           onConfirm={() => void confirm(detail)} onSeparar={() => { setSheetError(null); setSepararId(detail.id); }}
           onEdit={() => { setSheetError(null); setSheet({ mode: detail.direction === "in" ? "entrega" : "pago", edit: detail.id }); }}
           onRemove={() => setRemoving(detail)} onRestore={() => void restore(detail)}
-          onAttach={(f) => attach(detail, f)} onRemoveDoc={(d) => setRemovingDoc({ t: detail, d })} onOpenDoc={openDocument} />
+          onAttach={(f) => attach(detail, f)} onRemoveDoc={(d) => setRemovingDoc({ t: detail, d })} onOpenDoc={(d) => { setDetailId(null); setViewer({ id: detail.id, docId: d.id }); }} />
       ) : null}
       {removing ? <ConfirmDialog title={`Quitar ${transferTitle(removing).toLowerCase()}`} lines={["La fila no se borra: queda con quién la quitó y por qué.", "Se puede restaurar después."]} requireReason reasonLabel="Motivo" confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => void remove(removing, r)} /> : null}
+      {viewerT ? <DocViewer title={transferTitle(viewerT)} docs={viewerT.documents} docId={viewer!.docId} busy={pending.has(viewerT.id)} onSelect={(docId) => setViewer({ id: viewerT.id, docId })} onClose={() => setViewer(null)}
+        onAttach={viewerT.status === "quitada" ? undefined : (f) => attach(viewerT, f)} onRemove={(d) => setRemovingDoc({ t: viewerT, d })} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.t, removingDoc.d, r)} /> : null}
     </>
   );
@@ -226,9 +232,11 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
 
 export function MiPlataPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, refreshing, patch] = useResource(fetchMiPlata);
+  const [all, setAll] = useState(false);
   return (
     <div className="pb-10">
-      <NuevaHeader active="plata" navigate={navigate} />
+      <NuevaHeader active="plata" navigate={navigate} onRegistro={() => setAll(true)} />
+      {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} cards /></div>} errorTitle="No se pudo cargar Mi plata">
         {(data) => <Body data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
       </ResourceGate>

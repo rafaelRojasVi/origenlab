@@ -10,7 +10,7 @@ const PAID: Array<{ value: PaidBy; label: string }> = [{ value: "empresa", label
 const money = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
 export const canSetPaidBy = (r: GastoRow) => !!(r.refs.supplier_order_id || r.refs.expense_id);
 
-export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onRemoveDoc, onReview, onCase }: {
+export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase }: {
   r: GastoRow;
   client: string | null;
   review?: GastoReview;
@@ -21,6 +21,7 @@ export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onE
   onRemove?: () => void;
   onAttach: (f: File) => void;
   onOpenDoc: (d: FinDocument) => void;
+  onHistory: () => void;
   onRemoveDoc: (d: FinDocument) => void;
   onReview: (kind: "factura" | "distinta") => void;
   onCase: (id: string) => void;
@@ -29,7 +30,7 @@ export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onE
   const subject = docSubject(r);
   return (
     <Drawer open onClose={onClose} title={r.description ?? r.supplier ?? "Gasto"} subtitle={`${r.date ? fmtDate(r.date) : "sin fecha"} · ${sourceText(r.source)}`} busy={pending}
-      footer={onEdit || onRemove ? <div className="flex gap-2">{onEdit ? <Button onClick={onEdit} disabled={pending}>Editar</Button> : null}{onRemove ? <Button variant="danger" onClick={onRemove} disabled={pending}>Quitar</Button> : null}</div> : undefined}>
+      footer={<div className="flex gap-2"><Button variant="secondary" onClick={onHistory}>Historial</Button><span className="flex-1" />{onEdit ? <Button variant="secondary" onClick={onEdit} disabled={pending}>Editar</Button> : null}{onRemove ? <Button variant="danger" onClick={onRemove} disabled={pending}>Quitar</Button> : null}</div>}>
       <section aria-label="Montos">
         <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-[13px] tabular-nums">
           <dt className="text-ink-muted">Neto</dt><dd>{money(r.neto)}</dd>

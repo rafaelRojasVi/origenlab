@@ -7,7 +7,9 @@ import type { CrmSection } from "../../crmRoute";
 import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { removeExpense, upsertExpense, type UpsertExpenseArgs } from "../financeApi";
-import { attachDocument, docProblem, openDocument, removeDocument } from "./docsApi";
+import { attachDocument, docProblem, removeDocument } from "./docsApi";
+import { DocViewer } from "./DocViewer";
+import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
@@ -41,6 +43,8 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const [sheet, setSheet] = useState<{ edit?: string } | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
+  const [registro, setRegistro] = useState<{ subject?: { kind: string; id: string }; title?: string } | null>(null);
   const [removing, setRemoving] = useState<GastoRow | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: GastoRow; d: FinDocument } | null>(null);
   const rows = data.rows;
@@ -51,6 +55,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
   const sums = paidBySums(shown);
   const open = rows.find((r) => r.id === openId) ?? null;
+  const viewerRow = viewer ? rows.find((r) => r.id === viewer.rowId) ?? null : null;
   const count = (c: Chip) => filterGastos(rows, c, "").length;
   const sinArchivo = rows.filter((r) => r.documents.length === 0 && docSubject(r)).length;
   const reviewOf = (r: GastoRow) => data.reviews?.find((v) => v.order_id === r.refs.supplier_order_id || r.refs.purchase_document_ids.includes(v.purchase_document_id));
@@ -111,7 +116,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
           {(Object.keys(PAID_LABEL) as PaidBy[]).map((p) => <option key={p} value={p}>{PAID_LABEL[p]}</option>)}
         </select>
       </span>) : <span className="text-ink-faint" title="Viene del SII sin pedido ni gasto que guarde quién pagó">falta dato</span> },
-    { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={openDocument} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
+    { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
   ];
   const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["caso", "Compras para un cliente"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
 
@@ -150,9 +155,12 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
       {open && !sheet ? (
         <GastoDetail r={open} client={client(open)} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
-          onAttach={(f) => attach(open, f)} onOpenDoc={openDocument} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
+          onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
           onCase={(id) => navigate("fin-venta", id)} />
       ) : null}
+      {viewerRow ? <DocViewer title={shortName(viewerRow)} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
+        onAttach={docSubject(viewerRow) ? (f) => attach(viewerRow, f) : undefined} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}
+      {registro ? <RegistroPanel subject={registro.subject} title={registro.title} onClose={() => setRegistro(null)} /> : null}
       {removing ? <ConfirmDialog title="Quitar gasto" lines={[shortName(removing), "La fila no se borra: queda con quién la quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => remove(removing, r)} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
     </>
@@ -161,9 +169,11 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
 
 export function GastosPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, refreshing, patch] = useResource(fetchGastos);
+  const [all, setAll] = useState(false);
   return (
     <div className="pb-10">
-      <NuevaHeader active="gastos" navigate={navigate} />
+      <NuevaHeader active="gastos" navigate={navigate} onRegistro={() => setAll(true)} />
+      {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar los gastos">
         {(data) => <Body data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
       </ResourceGate>

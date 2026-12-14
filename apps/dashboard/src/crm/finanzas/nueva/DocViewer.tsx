@@ -1,0 +1,67 @@
+/** The ONE document viewer: the files of one row in a side panel (PDF or image), previous / next, download, attach, remove. */
+import { useEffect, useRef, useState } from "react";
+import { Button, Drawer } from "../../ui";
+import { documentUrl } from "./docsApi";
+import type { FinDocument } from "./plataApi";
+
+const isImage = (d: FinDocument) => d.content_type.startsWith("image/");
+
+export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onRemove, busy }: {
+  title: string;
+  docs: FinDocument[];
+  docId: string;
+  onSelect: (id: string) => void;
+  onClose: () => void;
+  onAttach?: (f: File) => void;
+  onRemove?: (d: FinDocument) => void;
+  busy?: boolean;
+}) {
+  const found = docs.findIndex((d) => d.id === docId);
+  const i = found < 0 ? 0 : found;
+  const d = docs[i];
+  const [link, setLink] = useState<{ id: string; url: string } | { id: string; error: true } | null>(null);
+  const pick = useRef<HTMLInputElement>(null);
+  const id = d?.id;
+  useEffect(() => {
+    if (!id || id.startsWith("tmp-")) return;
+    let live = true;
+    documentUrl(id).then((r) => live && setLink({ id, url: r.url })).catch(() => live && setLink({ id, error: true }));
+    return () => { live = false; };
+  }, [id]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (e.key === "ArrowLeft" && i > 0) onSelect(docs[i - 1].id);
+      if (e.key === "ArrowRight" && i < docs.length - 1) onSelect(docs[i + 1].id);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [i, docs, onSelect]);
+
+  // Last file removed: nothing left to show.
+  useEffect(() => { if (docs.length === 0) onClose(); }, [docs.length, onClose]);
+  if (!d) return null;
+  const ready = link && link.id === d.id ? link : null;
+  const nav = "h-9 w-9 rounded-md border border-line text-[16px] hover:bg-canvas-sunken disabled:opacity-40";
+  return (
+    <Drawer open onClose={onClose} width="wide" busy={busy} title={d.filename} subtitle={`${title} · ${d.kind} · archivo ${i + 1} de ${docs.length}`}
+      footer={
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" aria-label="Archivo anterior" className={nav} disabled={i === 0} onClick={() => onSelect(docs[i - 1].id)}>←</button>
+          <button type="button" aria-label="Archivo siguiente" className={nav} disabled={i >= docs.length - 1} onClick={() => onSelect(docs[i + 1].id)}>→</button>
+          {ready && "url" in ready ? <a href={ready.url} download={d.filename} className="inline-flex h-9 items-center rounded-md border border-line px-3 text-[13px] font-semibold hover:bg-canvas-sunken">Descargar</a> : null}
+          <span className="flex-1" />
+          {onAttach ? <><Button variant="secondary" onClick={() => pick.current?.click()} disabled={busy}>+ Adjuntar otro</Button>
+            <input ref={pick} type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} /></> : null}
+          {onRemove ? <Button variant="danger" onClick={() => onRemove(d)} disabled={busy}>Quitar</Button> : null}
+        </div>
+      }>
+      <div className="-m-5 h-[calc(100%+2.5rem)] min-h-[60vh] bg-canvas-sunken">
+        {!ready ? <p role="status" className="p-6 text-[13px] text-ink-muted">{d.id.startsWith("tmp-") ? "Subiendo el archivo…" : "Abriendo el archivo…"}</p>
+          : "error" in ready ? <p role="alert" className="p-6 text-[13px] text-bad">No se pudo abrir el archivo. Prueba de nuevo en un momento.</p>
+          : isImage(d) ? <img src={ready.url} alt={d.filename} className="mx-auto max-h-full max-w-full object-contain" />
+          : <iframe title={d.filename} src={ready.url} className="h-full min-h-[60vh] w-full border-0" />}
+      </div>
+    </Drawer>
+  );
+}

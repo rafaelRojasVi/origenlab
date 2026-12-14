@@ -16,6 +16,7 @@ const TEXT: Record<string, string> = {
   date_in_future: "La fecha no puede ser futura.",
   document_already_attached: "Ese archivo ya está en esta fila.",
   document_already_removed: "Ese archivo ya estaba quitado.",
+  conflict: "Ese archivo ya está adjunto en otra fila. Ábrelo desde allá o sube otro.",
   storage_unavailable: "Aquí no está configurado el almacenamiento de archivos.",
 };
 
