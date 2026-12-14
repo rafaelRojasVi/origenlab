@@ -103,20 +103,17 @@ def _supplier_key(name: str | None) -> str:
     return " ".join((name or "").casefold().split())
 
 
-def _doc_line(d: dict[str, Any], has_order: bool, ordered_from: frozenset[str] = frozenset()) -> dict[str, Any]:
-    """One purchase document's share of a case. A customs declaration (DIN) states the customs value of goods
-    that the supplier order already paid abroad: its neto counts only when the case has no order; its IVA
-    is always a purchase IVA (recovered). A local purchase invoice from a supplier the case already has an
+def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """One purchase document's share of a case. A customs declaration (DIN) states CIF (goods + freight +
+    insurance) + duty: its whole neto is the cost, and the foreign order's goods are inside it (`_cost` zeroes
+    that order line); its IVA is a purchase IVA (recovered). A local purchase invoice from a supplier the case already has an
     order with is that order's invoice: the order (taken with IVA) already holds its neto and IVA."""
     share = Decimal(str(d.get("share", 1)))
     sign = -1 if d["doc_type"] == 61 else 1
     neto, iva = sign * _r(int(d["net_amount"]) * share), sign * _r(int(d["vat_recoverable"]) * share)
     note = ""
     if d.get("classification") == "importacion":
-        if has_order:
-            neto, note = 0, " · valor aduanero: ya cuenta en el pedido"
-        else:
-            note = " · sin pedido al extranjero: su neto es el costo de la mercadería"
+        note = " · valor aduanero (mercadería, flete, seguro y arancel)"
     elif d.get("classification") in (None, "mercaderia"):
         if _supplier_key(d.get("supplier_name")) in ordered_from:
             neto, iva, note = 0, 0, " · factura del pedido: ya cuenta en el pedido"
@@ -137,10 +134,15 @@ def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
             warnings.append(f"el pedido a {o['supplier_name']} no tiene monto en pesos; no se cuenta")
         else:
             lines.append(line)
-    has_order = bool(lines)
+    docs = [*inp["docs"], *inp.get("allocations", [])]
+    if any(d.get("classification") == "importacion" for d in docs):
+        # The DIN's neto (CIF + duty) already holds the foreign order's goods: count them once, in the DIN.
+        for line in lines:
+            if line["currency"] != "CLP":
+                line.update(total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
     ordered_from = frozenset(_supplier_key(o["supplier_name"]) for o in inp["orders"] if o.get("currency") == "CLP")
     # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
-    lines += [_doc_line(d, has_order, ordered_from) for d in [*inp["docs"], *inp.get("allocations", [])]]
+    lines += [_doc_line(d, ordered_from) for d in docs]
     if lines:
         kind = "real"
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":

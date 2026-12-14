@@ -210,15 +210,23 @@ def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, suppli
             "net_amount": net, "vat_recoverable": iva, "share": Decimal(share)}
 
 
-def test_the_din_neto_is_not_added_when_the_case_has_a_supplier_order_but_its_iva_is() -> None:
+def test_the_din_neto_is_the_cost_and_the_foreign_order_goods_are_not_added_on_top() -> None:
+    # Customs neto = CIF (goods + freight + insurance) + duty, so with a DIN the foreign order's goods are inside it:
+    # neither double counted nor zeroed (the DIN used to be set to 0, dropping freight, insurance and duty).
     din = _doc("importacion", 4_000_000, 760_000, "0.5", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
     flete = _doc("flete", 100_000, 19_000, "0.5")
     f = ficha(_inp(sale_net=3_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din, flete]))
-    # order 960.200 net + DIN neto 0 + flete 50.000; IVA = 380.000 (DIN) + 9.500 (flete)
-    assert (f["cost"]["neto"], f["cost"]["iva"]) == (960_200 + 50_000, 389_500)
-    din_line = f["cost"]["lines"][1]
-    assert din_line["neto"] == 0 and din_line["iva"] == 380_000 and "ya cuenta en el pedido" in din_line["source"]
+    # DIN neto 2.000.000 (half) + flete 50.000; the order's 960.200 is inside the DIN; IVA = 380.000 (DIN) + 9.500 (flete)
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (2_000_000 + 50_000, 389_500)
+    order_line, din_line = f["cost"]["lines"][0], f["cost"]["lines"][1]
+    assert order_line["neto"] == 0 and "ya cuenta en el valor aduanero" in order_line["source"]
+    assert din_line["neto"] == 2_000_000 and din_line["iva"] == 380_000
     assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 4976082 · 50 %"
+
+
+def test_an_order_with_no_din_yet_stays_the_cost() -> None:
+    f = ficha(_inp(sale_net=3_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX))
+    assert f["cost"]["neto"] == 960_200
 
 
 def test_a_local_invoice_for_an_order_already_counted_adds_no_cost_but_another_supplier_does() -> None:
@@ -235,7 +243,7 @@ def test_a_din_without_an_order_is_the_goods_cost_and_says_so() -> None:
     din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
     f = ficha(_inp(sale_net=5_000_000, allocations=[din]))
     assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"]) == ("real", 4_000_000, 760_000)
-    assert "sin pedido al extranjero" in f["cost"]["lines"][0]["source"]
+    assert "valor aduanero" in f["cost"]["lines"][0]["source"]
 
 
 def test_the_cost_estimate_scales_with_an_oc_that_sold_more_than_the_quote_and_says_so() -> None:
