@@ -107,6 +107,8 @@ EXPECTED_EXTRA_TABLES = {
     "finance_document",
     # 20261215110000_slice9_supplier_order_document.sql — DOMAIN.md §8 #84.
     "supplier_order_document",
+    # 20261215140000_slice9_row_payments_order_removal.sql — DOMAIN.md §8 #85.
+    "row_payment",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -453,6 +455,12 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.supplier_order_document.supplier_order_document_removed_by_operator_id_fkey",
     # 20261215120000_slice9_partner_transfer_guards.sql — one, covered by a plain unconditional index: the last editor.
     "crm.partner_transfer.partner_transfer_updated_by_operator_id_fkey",
+    # 20261215140000_slice9_row_payments_order_removal.sql — four: who removed a supplier order; the file, the recorder and the
+    # remover of a row payment.
+    "crm.supplier_order.supplier_order_removed_by_operator_id_fkey",
+    "crm.row_payment.row_payment_finance_document_id_fkey",
+    "crm.row_payment.row_payment_recorded_by_operator_id_fkey",
+    "crm.row_payment.row_payment_removed_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -465,7 +473,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 96
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 100
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY

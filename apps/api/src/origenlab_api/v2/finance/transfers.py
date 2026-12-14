@@ -31,6 +31,10 @@ from origenlab_api.v2.finance.commands import (
     REMOVE_FINANCE_DOCUMENT,
     RESTORE_FINANCE_DOCUMENT,
     SET_PAID_ON,
+    REMOVE_SUPPLIER_ORDER,
+    RESTORE_SUPPLIER_ORDER,
+    ADD_ROW_PAYMENT,
+    REMOVE_ROW_PAYMENT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
     SET_PAID_BY,
@@ -45,6 +49,7 @@ SUBJECT_TABLES = {
     "partner_transfer": "crm.partner_transfer", "expense": "crm.expense", "supplier_order": "crm.supplier_order",
     "purchase_document": "crm.purchase_document", "invoice": "crm.invoice", "tax_giro": "crm.tax_giro",
 }
+_SOFT_REMOVED = ("expense", "supplier_order")  # the subject tables that carry removed_at
 _TARGET_TABLES = {"supplier_order_id": "crm.supplier_order", "purchase_document_id": "crm.purchase_document",
                   "expense_id": "crm.expense", "opportunity_id": "crm.opportunity"}
 _DOCUMENT_COLUMNS = """
@@ -259,14 +264,14 @@ class TransferCommands:
     def _set_paid_by(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         kind = fields["subject_kind"]
         table = SUBJECT_TABLES[kind]
-        removed = ", removed_at" if kind == "expense" else ", null::timestamptz as removed_at"
+        removed = ", removed_at" if kind in _SOFT_REMOVED else ", null::timestamptz as removed_at"
         cur.execute(f"select version, paid_by{removed} from {table} where id = %s for update", (fields["subject_id"],))
         row = cur.fetchone()
         if row is None:
             raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
         version, before, removed_at = row
         if removed_at is not None:
-            raise CommandRefused(409, "expense_removed", "this expense was removed")
+            raise CommandRefused(409, f"{kind}_removed", f"this {kind.replace('_', ' ')} was removed")
         if int(version) != fields["expected_version"]:
             raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
         cur.execute(f"update {table} set paid_by = %s, version = version + 1, updated_at = now() where id = %s returning version",
@@ -283,14 +288,14 @@ class TransferCommands:
     def _set_paid_on(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         kind = fields["subject_kind"]
         table = SUBJECT_TABLES[kind]
-        removed = ", removed_at" if kind == "expense" else ", null::timestamptz as removed_at"
+        removed = ", removed_at" if kind in _SOFT_REMOVED else ", null::timestamptz as removed_at"
         cur.execute(f"select version, paid_on{removed} from {table} where id = %s for update", (fields["subject_id"],))
         row = cur.fetchone()
         if row is None:
             raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
         version, before, removed_at = row
         if removed_at is not None:
-            raise CommandRefused(409, "expense_removed", "this expense was removed")
+            raise CommandRefused(409, f"{kind}_removed", f"this {kind.replace('_', ' ')} was removed")
         if int(version) != fields["expected_version"]:
             raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
         self._not_in_future(cur, fields["paid_on"])
@@ -304,6 +309,112 @@ class TransferCommands:
                      "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
         return {"command": SET_PAID_ON, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
                 "paid_on": fields["paid_on"] and fields["paid_on"].isoformat(), "event_type": event_type}
+
+    def _remove_supplier_order(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select version, removed_at, supplier_name, amount_clp, currency from crm.supplier_order where id = %s for update", (fields["order_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "supplier_order_not_found", "no such supplier order")
+        if row[1] is not None:
+            raise CommandRefused(409, "supplier_order_removed", "this supplier order was already removed")
+        if int(row[0]) != fields["expected_version"]:
+            raise _stale("supplier order", fields["expected_version"], int(row[0]))
+        self.refuse_if_it_holds_a_split(cur, "supplier_order_id", fields["order_id"], "supplier_order")
+        cur.execute("select id::text from crm.supplier_order_document where supplier_order_id = %s and removed_at is null", (fields["order_id"],))
+        if (links := cur.fetchall()):
+            raise CommandRefused(409, "supplier_order_has_links", "this order is linked to a purchase document (or says it is not): unlink it first",
+                                 {"links": [x[0] for x in links]})
+        cur.execute("select count(*), coalesce(sum(amount), 0) from crm.row_payment where subject_kind = 'supplier_order' and subject_id = %s and removed_at is null",
+                    (fields["order_id"],))
+        n, paid = cur.fetchone()
+        if n:
+            raise CommandRefused(409, "supplier_order_has_payments", f"this order has {n} recorded payment(s) (${int(paid):,}): remove them first".replace(",", "."),
+                                 {"payments": int(n), "paid_clp": int(paid)})
+        cur.execute("update crm.supplier_order set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s, version = version + 1, updated_at = now() "
+                    "where id = %s returning version", (operator.operator_id, fields["note"], fields["order_id"]))
+        version = cur.fetchone()[0]
+        self._append_event(cur, aggregate_kind="supplier_order", aggregate_id=fields["order_id"], event_type="supplier_order.removed",
+                           payload={"before": {"supplier_name": row[2], "amount_clp": row[3]}, "after": None, "reason": fields["note"]},
+                           operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_SUPPLIER_ORDER, "order_id": fields["order_id"], "version": int(version), "event_type": "supplier_order.removed"}
+
+    def _restore_supplier_order(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select version, removed_at from crm.supplier_order where id = %s for update", (fields["order_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "supplier_order_not_found", "no such supplier order")
+        if row[1] is None:
+            raise CommandRefused(409, "supplier_order_not_removed", "this supplier order is not removed")
+        if int(row[0]) != fields["expected_version"]:
+            raise _stale("supplier order", fields["expected_version"], int(row[0]))
+        cur.execute("update crm.supplier_order set removed_at = null, removed_by_operator_id = null, remove_reason = null, version = version + 1, "
+                    "updated_at = now() where id = %s returning version", (fields["order_id"],))
+        version = cur.fetchone()[0]
+        self._append_event(cur, aggregate_kind="supplier_order", aggregate_id=fields["order_id"], event_type="supplier_order.restored",
+                           payload={"note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": RESTORE_SUPPLIER_ORDER, "order_id": fields["order_id"], "version": int(version), "event_type": "supplier_order.restored"}
+
+    _ROW_TOTALS = {
+        "supplier_order": "select amount_clp::bigint, removed_at is not null from crm.supplier_order where id = %s for update",
+        "expense": "select amount_clp::bigint, removed_at is not null from crm.expense where id = %s for update",
+        "purchase_document": "select case when doc_type = 61 then 0 else total_amount end::bigint, false from crm.purchase_document where id = %s for update",
+    }
+
+    def _add_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        self._not_in_future(cur, fields["paid_on"])
+        lines = sorted(fields["lines"], key=lambda x: (x["subject_kind"], x["subject_id"]))  # one lock order for every caller
+        for x in lines:
+            cur.execute(self._ROW_TOTALS[x["subject_kind"]], (x["subject_id"],))
+            row = cur.fetchone()
+            kind = x["subject_kind"].replace("_", " ")
+            if row is None:
+                raise CommandRefused(404, "subject_not_found", f"no such {kind}")
+            if row[1]:
+                raise CommandRefused(409, f"{x['subject_kind']}_removed", f"this {kind} was removed")
+            if not row[0]:
+                raise CommandRefused(409, "row_has_no_total", f"this {kind} has no amount in pesos to pay (a credit note, or an order without pesos)")
+            cur.execute("select coalesce(sum(amount), 0) from crm.row_payment where subject_kind = %s and subject_id = %s and removed_at is null",
+                        (x["subject_kind"], x["subject_id"]))
+            paid = int(cur.fetchone()[0])
+            if paid + x["amount_clp"] > int(row[0]):
+                raise CommandRefused(409, "payment_exceeds_row", f"this {kind} is for ${int(row[0]):,} and already has ${paid:,} paid: ${x['amount_clp']:,} is too much".replace(",", "."),
+                                     {"subject_kind": x["subject_kind"], "subject_id": x["subject_id"], "total_clp": int(row[0]), "paid_clp": paid})
+        if fields["finance_document_id"]:
+            cur.execute("select subject_kind, subject_id::text from crm.finance_document where id = %s and removed_at is null", (fields["finance_document_id"],))
+            doc = cur.fetchone()
+            if doc is None:
+                raise CommandRefused(404, "document_not_found", "no such document")
+            if (doc[0], doc[1]) not in {(x["subject_kind"], x["subject_id"]) for x in lines}:
+                raise CommandRefused(409, "document_not_on_row", "the comprobante is attached to another row: attach it to one of the rows being paid first")
+        cur.execute("select gen_random_uuid()::text")
+        group = cur.fetchone()[0]
+        out = []
+        for x in lines:
+            cur.execute("insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, finance_document_id, recorded_by_operator_id) "
+                        "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
+                        (group, x["subject_kind"], x["subject_id"], fields["paid_on"], x["amount_clp"], fields["paid_by"], fields["finance_document_id"], operator.operator_id))
+            out.append({**x, "id": cur.fetchone()[0]})
+        self._append_event(cur, aggregate_kind="row_payment", aggregate_id=group, event_type="row_payment.added",
+                           payload={"paid_on": fields["paid_on"].isoformat(), "paid_by": fields["paid_by"], "lines": [
+                               {"subject_kind": x["subject_kind"], "subject_id": x["subject_id"], "amount_clp": x["amount_clp"]} for x in out],
+                               "finance_document_id": fields["finance_document_id"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": ADD_ROW_PAYMENT, "payment_group": group, "payments": out, "event_type": "row_payment.added"}
+
+    def _remove_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select id::text, subject_kind, subject_id::text, amount, removed_at is not null, paid_on from crm.row_payment where payment_group = %s "
+                    "order by subject_kind, subject_id for update", (fields["payment_group"],))
+        rows = cur.fetchall()
+        if not rows:
+            raise CommandRefused(404, "payment_not_found", "no such payment")
+        if all(r[4] for r in rows):
+            raise CommandRefused(409, "payment_already_removed", "this payment was already removed")
+        live = [r for r in rows if not r[4]]
+        cur.execute("update crm.row_payment set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s where payment_group = %s and removed_at is null",
+                    (operator.operator_id, fields["note"], fields["payment_group"]))
+        self._append_event(cur, aggregate_kind="row_payment", aggregate_id=fields["payment_group"], event_type="row_payment.removed",
+                           payload={"paid_on": live[0][5].isoformat(), "lines": [{"subject_kind": r[1], "subject_id": r[2], "amount_clp": int(r[3])} for r in live],
+                                    "reason": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_ROW_PAYMENT, "payment_group": fields["payment_group"], "removed": len(live), "event_type": "row_payment.removed"}
 
     def _restore_finance_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         cur.execute(f"select {_DOCUMENT_COLUMNS} from crm.finance_document d where d.id = %s for update", (fields["document_id"],))
@@ -325,7 +436,7 @@ class TransferCommands:
     @staticmethod
     def check_subject(cur: Any, kind: str, subject_id: str) -> None:
         """The row a document attaches to exists and is not removed (404 / 409); also the route's check BEFORE it stores the object."""
-        removed = "removed_at is not null" if kind in ("expense", "partner_transfer") else "false"
+        removed = "removed_at is not null" if kind in (*_SOFT_REMOVED, "partner_transfer") else "false"
         cur.execute(f"select {removed} from {SUBJECT_TABLES[kind]} where id = %s", (subject_id,))
         found = cur.fetchone()
         if found is None:

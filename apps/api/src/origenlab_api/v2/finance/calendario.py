@@ -75,7 +75,7 @@ select o.id::text as case_id, o.title, org.name as org_name,
 _ORDERS_SQL = """
 select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, so.amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
- where so.paid_on is null and so.amount_clp is not null and so.amount_clp > 0
+ where so.removed_at is null and so.paid_on is null and so.amount_clp is not null and so.amount_clp > 0
 """
 
 

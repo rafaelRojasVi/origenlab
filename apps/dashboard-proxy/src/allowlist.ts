@@ -489,6 +489,11 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/restore-finance-document$/,
   /^\/v2\/commands\/restore-purchase-allocation$/,
   /^\/v2\/commands\/set-paid-on$/,
+  // A supplier order can be removed and restored; a payment is recorded against one or several rows and removed (2026-12-15, round 6).
+  /^\/v2\/commands\/remove-supplier-order$/,
+  /^\/v2\/commands\/restore-supplier-order$/,
+  /^\/v2\/commands\/add-row-payment$/,
+  /^\/v2\/commands\/remove-row-payment$/,
   // «Es la misma compra» / «son compras distintas» (2026-12-15): the person's link between a supplier order and its document.
   /^\/v2\/commands\/link-order-document$/,
   /^\/v2\/commands\/unlink-order-document$/,

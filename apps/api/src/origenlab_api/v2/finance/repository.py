@@ -44,6 +44,10 @@ from origenlab_api.v2.finance.commands import (
     RESTORE_FINANCE_DOCUMENT,
     RESTORE_PURCHASE_ALLOCATION,
     SET_PAID_ON,
+    REMOVE_SUPPLIER_ORDER,
+    RESTORE_SUPPLIER_ORDER,
+    ADD_ROW_PAYMENT,
+    REMOVE_ROW_PAYMENT,
     LINK_ORDER_DOCUMENT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
@@ -198,13 +202,15 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         order_id = fields.get("order_id")
         if order_id:
             cur.execute(
-                "select id::text as id, version, supplier_name, ordered_on::text as ordered_on, amount_clp, currency, paid_by "
+                "select id::text as id, version, supplier_name, ordered_on::text as ordered_on, amount_clp, currency, paid_by, removed_at "
                 "from crm.supplier_order where id = %s for update",
                 (order_id,),
             )
             existing = self._row(cur)
             if existing is None:
                 raise CommandRefused(404, "supplier_order_not_found", "no such supplier order")
+            if existing["removed_at"] is not None:
+                raise CommandRefused(409, "supplier_order_removed", "this supplier order was removed; restore it first")
             cur.execute(
                 """
                 update crm.supplier_order
@@ -784,6 +790,10 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         REMOVE_FINANCE_DOCUMENT: TransferCommands._remove_finance_document,
         RESTORE_FINANCE_DOCUMENT: TransferCommands._restore_finance_document,
         SET_PAID_ON: TransferCommands._set_paid_on,
+        REMOVE_SUPPLIER_ORDER: TransferCommands._remove_supplier_order,
+        RESTORE_SUPPLIER_ORDER: TransferCommands._restore_supplier_order,
+        ADD_ROW_PAYMENT: TransferCommands._add_row_payment,
+        REMOVE_ROW_PAYMENT: TransferCommands._remove_row_payment,
         RESTORE_EXPENSE: _restore_expense,
         RESTORE_PURCHASE_ALLOCATION: _restore_purchase_allocation,
         LINK_ORDER_DOCUMENT: TransferCommands._link_order_document,

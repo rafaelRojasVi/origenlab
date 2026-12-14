@@ -1,4 +1,4 @@
--- Slice 0/2 — inventory proofs: seven schemas, exactly the reviewed 80 tables, ownership, RLS
+-- Slice 0/2 — inventory proofs: seven schemas, exactly the reviewed 81 tables, ownership, RLS
 -- posture, no SECURITY DEFINER function, pinned search_path, `public` empty, forbidden columns
 -- absent, send flags false. docs/DOMAIN.md §7; docs/ARCHITECTURE.md §3, §6.1, §6.2.
 begin;
@@ -54,9 +54,9 @@ select set_eq(
     'crm.expense', 'crm.supplier_order', 'crm.monthly_target', 'crm.partner_rule',
     'crm.purchase_document', 'crm.tax_period', 'crm.purchase_allocation', 'crm.tax_giro',
     'crm.partner_transfer', 'crm.partner_transfer_allocation', 'crm.finance_document',
-    'crm.supplier_order_document'
+    'crm.supplier_order_document', 'crm.row_payment'
   ],
-  'exactly the reviewed 80 application tables exist');
+  'exactly the reviewed 81 application tables exist');
 
 select results_eq(
   $$ select n.nspname::text collate "default", count(*)::int
@@ -64,8 +64,8 @@ select results_eq(
       where c.relkind = 'r'
         and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
       group by 1 order by 1 $$,
-  $$ values ('catalog', 8), ('comms', 4), ('crm', 44), ('evidence', 7), ('outbound', 9), ('platform', 7), ('procurement', 1) $$,
-  'counts by schema: crm 44, comms 4, outbound 9, evidence 7, catalog 8, procurement 1, platform 7');
+  $$ values ('catalog', 8), ('comms', 4), ('crm', 45), ('evidence', 7), ('outbound', 9), ('platform', 7), ('procurement', 1) $$,
+  'counts by schema: crm 45, comms 4, outbound 9, evidence 7, catalog 8, procurement 1, platform 7');
 
 -- No views, materialized views, partitions or foreign tables in Slice 0.
 select is(
@@ -160,13 +160,13 @@ select hasnt_column('crm', 'external_identifier', 'entity_id', 'external_identif
 select hasnt_column('crm', 'address', 'parent_type', 'address is bound by a typed FK, not a parent_type/parent_id pair');
 select col_not_null('crm', 'address', 'organization_id', 'address.organization_id is NOT NULL');
 
--- RLS enabled on all 80 tables and never forced (the owner crosses it by ownership).
+-- RLS enabled on all 81 tables and never forced (the owner crosses it by ownership).
 select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
       and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
       and c.relrowsecurity),
-  80, 'RLS is enabled on all 80 tables');
+  81, 'RLS is enabled on all 81 tables');
 select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
@@ -186,7 +186,7 @@ select is(
     where c.relkind = 'r'
       and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
       and obj_description(c.oid, 'pg_class') like 'DOMAIN.md §% #%'),
-  80, 'every table is commented with its DOMAIN.md inventory number (§7 or §8)');
+  81, 'every table is commented with its DOMAIN.md inventory number (§7 or §8)');
 
 select * from finish();
 rollback;

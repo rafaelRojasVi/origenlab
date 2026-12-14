@@ -131,7 +131,7 @@ with
     select coalesce(sum(so.amount_clp), 0) as total,
            count(*) as count
       from crm.supplier_order so
-     where so.received_on is null
+     where so.received_on is null and so.removed_at is null
   ),
   -- gastos mes: manual operating expenses for the current month
   gastos as (
@@ -221,7 +221,7 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on::tex
        o.title as opportunity_title
   from crm.supplier_order so
   left join crm.opportunity o on o.id = so.opportunity_id
- where (%(opportunity_id)s::uuid is null or so.opportunity_id = %(opportunity_id)s::uuid)
+ where so.removed_at is null and (%(opportunity_id)s::uuid is null or so.opportunity_id = %(opportunity_id)s::uuid)
  order by so.ordered_on desc, so.created_at desc
  limit 500
 """
@@ -455,7 +455,7 @@ order by i.issued_on asc
 # A won case `o` whose cost is already real: a supplier order, a goods or customs document linked to it, or allocated to it
 # (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`). A freight, a nota
 # de crédito or a gasto document is not the goods: it does not hide the estimated supplier order.
-HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id and so.removed_at is null)
         or exists (select 1 from crm.purchase_allocation a join crm.purchase_document pd on pd.id = a.purchase_document_id
                     where a.opportunity_id = o.id and a.removed_at is null and pd.classification in ('mercaderia', 'importacion'))
         or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id
@@ -580,7 +580,7 @@ class FinanceReadRepository:
 
     def finance_document(self, document_id: str) -> dict[str, Any] | None:
         """One live finance document (its storage path and name), or None for an unknown or removed one."""
-        rows = self._batch([("select storage_path, original_filename from crm.finance_document where id::text = %(id)s and removed_at is null",
+        rows = self._batch([("select storage_path, original_filename, content_type from crm.finance_document where id::text = %(id)s and removed_at is null",
                              {"id": document_id})])[0]
         return rows[0] if rows else None
 

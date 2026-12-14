@@ -129,7 +129,7 @@ def test_an_upload_is_stored_under_finance_first_then_recorded_over_its_hash() -
 
 def test_an_upload_of_the_wrong_type_or_without_storage_or_with_a_bad_subject_is_refused() -> None:
     app, client = _client()
-    assert _upload(client, b"MZ not a document").status_code == 415
+    assert _upload(client, b"MZ not a document", kind="otro").status_code == 415
     assert _upload(client, subject_kind="case").status_code == 422
     assert _upload(client, subject_id="nope").status_code == 422
     assert app.state.v2_finance_command_repository.calls == []
@@ -185,3 +185,24 @@ def test_an_upload_needs_no_note() -> None:
                     files={"file": ("f.pdf", PDF, "application/pdf")})
     assert r.status_code == 200, r.text
     assert app.state.v2_finance_command_repository.calls[0]["fields"]["note"] is None
+
+
+NOTICE = ("From: avisos@banco.example\nDate: Thu, 24 Sep 2026 18:55:00 -0300\nSubject: Transferencia recibida\n\n"
+          "Se abonaron $600.000 a la cuenta 12345678.\n").encode()
+
+
+def test_a_bank_notice_as_text_is_a_comprobante_only_stored_as_text_and_always_downloaded() -> None:
+    app, client = _client(document={"storage_path": "x.eml", "original_filename": "aviso 1.eml", "content_type": "message/rfc822"})
+    ok = _upload(client, NOTICE)
+    assert ok.status_code == 200, ok.text
+    call = app.state.v2_finance_command_repository.calls[-1]["fields"]
+    assert call["content_type"] == "message/rfc822" and call["storage_path"].endswith(".eml")
+    assert list(app.state.case_document_storage.objects.values())[0][1] == "text/plain; charset=utf-8"  # never an HTML-able type
+    assert _upload(client, b"Aviso de abono por $5.000\n").status_code == 200
+    assert app.state.v2_finance_command_repository.calls[-1]["fields"]["content_type"] == "text/plain"
+    # only a comprobante; never markup, binary, a non-UTF-8 file or something big
+    assert _upload(client, NOTICE, kind="factura").status_code == 415
+    for bad in (b"<html><script>alert(1)</script></html>", b"\x00\x01binary", "aviso \xe1".encode("latin-1"), b"x" * (256 * 1024 + 1), b"   \n "):
+        assert _upload(client, bad).status_code == 415, bad[:20]
+    link = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS).json()["url"]
+    assert link.endswith("&download=aviso%201.eml")

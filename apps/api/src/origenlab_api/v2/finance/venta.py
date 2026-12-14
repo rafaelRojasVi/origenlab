@@ -12,6 +12,7 @@ She invoices as a persona natural, so IVA is never profit and the income tax is 
   A customs declaration (DIN) restates the goods already paid by the supplier order: with an order only its
   IVA counts; without one its neto is the goods cost. Freight and agency documents add their neto. A local
   purchase invoice from a supplier the case has a CLP order with adds nothing: it is that order's invoice.
+  A real order replaces the estimated goods only; the estimated import costs stay («mixto») until a real customs or freight document exists.
   No orders and no documents: the quote's own estimate when it has a cost on every line («estimado»);
 * reserva de renta = the PPM rate of the latest `crm.tax_period` that has one × the sale's neto;
 * ganancia real = sale neto − cost neto − reserva;
@@ -285,8 +286,17 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
         if docs_left:
             reviews.append({"order": {"id": o.get("id"), "supplier": o["supplier_name"], "total": order_total},
                             "documents": [{"id": d.get("id"), "folio": d.get("folio"), "total": total} for d, total in docs_left]})
+    est = inp["estimate"]
     if lines:
         kind = "real"
+        # A real order replaces the estimated GOODS only: the quote's estimated import costs stay until a real customs or freight
+        # document of the case exists.
+        if est is not None and est["coverage"] == "full" and est["import_costs"] and not any(
+                d.get("classification") in ("importacion", "flete") for d in docs):
+            kind = "mixto"
+            lines.append({"supplier": "Gastos de importación (estimado)", "currency": "CLP", "total": int(est["import_costs"]), "neto": int(est["import_costs"]),
+                          "iva": 0, "paid_on": None, "received_on": None, "source": "Gastos de importación (estimado)", "kind": "est_import"})
+            warnings.append("falta el costo real de importación: se cuenta el estimado de la cotización hasta que llegue la aduana o el flete")
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
         e = inp["estimate"]
         kind = "estimado"
@@ -431,7 +441,7 @@ _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text =
 _ORDERS_BY_CASE_SQL = """
 select id::text as id, opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, ordered_on, paid_on,
        received_on, expected_arrival_on
-  from crm.supplier_order where opportunity_id::text = any(%(ids)s) order by ordered_on
+  from crm.supplier_order where removed_at is null and opportunity_id::text = any(%(ids)s) order by ordered_on
 """
 _DOCS_SQL = """
 select d.id::text as id, d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable, d.issued_on
