@@ -25,7 +25,7 @@ export function NuevaHeader({ active, navigate, actions, onRegistro }: { active:
     <header className="sticky top-0 z-20 -mx-4 border-b border-line bg-canvas px-4 pt-1 sm:-mx-6 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-[20px] font-bold tracking-tight text-ink">Finanzas</h1>
-        <nav aria-label="Pestañas de Finanzas" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+        <nav aria-label="Pestañas de Finanzas" className="hidden min-w-0 flex-1 gap-1 overflow-x-auto sm:flex">
           {TABS.map((t) => (
             <a key={t.id} href={crmHash(t.section)}
               onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(t.section); }}
