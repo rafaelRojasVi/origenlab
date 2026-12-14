@@ -12,7 +12,7 @@ const CLASS: Record<string, string> = { mercaderia: "factura", nota_credito: "no
 /** «Importadora Soviquim Limitada» → «Soviquim»; «OHAUS — pedido 002-26» → «OHAUS»; ALL CAPS → Title Case. */
 export function shortSupplier(name: string): string {
   const base = name.split(" — ")[0].replace(LEGAL, "").replace(/^Importadora\s+/i, "").trim();
-  return base === base.toUpperCase() && base.length > 5 ? base.toLowerCase().replace(/(^|[\s(])\S/g, (c) => c.toUpperCase()) : base;
+  return base === base.toUpperCase() && base.length > 5 ? base.toLowerCase().replace(/(?<![\p{L}\d])\p{L}/gu, (c) => c.toUpperCase()) : base;
 }
 
 /** What document the row is: «factura 383292», «pedido 002-26», «flete 13538668». The long note stays in the row detail. */
@@ -20,10 +20,10 @@ function docName(r: GastoRow): string {
   const d = r.description ?? "";
   const sii = d.match(/^(\w+) folio (\d+)$/);
   if (sii) return `${CLASS[sii[1]] ?? sii[1]} ${sii[2]}`;
-  const emp = d.match(/folio (\d+)(?: · tipo (\d+))?$/);
-  if (emp) return `${emp[2] === "34" ? "factura exenta" : "factura"} ${emp[1]}`;
   const giro = d.match(/^Giro (F\d+)/);
   if (giro) return `giro ${giro[1]}`;
+  const emp = d.match(/folio (\d+)(?: · tipo (\d+))?$/);
+  if (emp) return `${emp[2] === "34" ? "factura exenta" : "factura"} ${emp[1]}`;
   const ped = (r.supplier ?? "").match(/ — (pedido [\w.-]+)$/i)?.[1] ?? d.match(/^(Pedido [\d.-]+)/)?.[1];
   if (ped) return ped.toLowerCase();
   const parte = d.match(/^Parte (\S+)/);
