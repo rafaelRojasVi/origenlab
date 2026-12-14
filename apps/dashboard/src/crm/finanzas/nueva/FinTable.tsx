@@ -29,7 +29,7 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
   const hasTotals = cols.some((c) => c.total !== undefined);
   const onKey = (e: KeyboardEvent<HTMLTableRowElement>, r: R) => {
     // Enter opens the row, but not when it came from a button inside it.
-    if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r);
+    if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } // preventDefault: else the same Enter «clicks» the drawer's focused close button
   };
   const [head, ...rest] = cols;
   return (
@@ -37,7 +37,7 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
     {/* Phone: one card per row (first column is its title), 44 px to tap, no sideways scroll. */}
     <ul className="space-y-2 sm:hidden" aria-label={`${label} (tarjetas)`}>
       {rows.map((r) => (
-        <li key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r); }}
+        <li key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } }}
           className={`min-h-11 rounded-lg border border-line bg-canvas-raised p-3 ${onOpen ? "cursor-pointer" : ""} ${rowClass?.(r) ?? ""}`}>
           <p className="mb-1.5 text-[14px] font-semibold text-ink">{head.cell(r)}</p>
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[13px]">
