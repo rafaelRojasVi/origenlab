@@ -13,7 +13,7 @@ const row = (over: Partial<GastoRow> = {}): GastoRow => ({
 describe("gastosCalc", () => {
   it("gives every expense a short supplier · document name", () => {
     expect(shortName(row({ source: "sii", supplier: "Importadora Demoquim Limitada", description: "mercaderia folio 383292" }))).toBe("Demoquim · factura 383292");
-    expect(shortName(row({ supplier: "OHAUS — pedido 002-26", description: "Parte Certlab del pedido 002-26: kit" }))).toBe("OHAUS · pedido 002-26");
+    expect(shortName(row({ supplier: "OHAUS — pedido 002-26", description: "Parte Ejemplo del pedido 002-26: kit" }))).toBe("OHAUS · pedido 002-26");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada" }))).toBe("Demoquim · pedido 170.041");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada", description: "Parte Ejemplo del carrito web: puntas" }))).toBe("Demoquim · pedido, parte Ejemplo");
     expect(shortName(row({ source: "sii", supplier: "DHL EXPRESS (CHILE) LIMITADA", description: "flete folio 4812851" }))).toBe("Dhl Express (Chile) · flete 4812851");
