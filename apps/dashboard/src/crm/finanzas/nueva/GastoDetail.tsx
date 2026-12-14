@@ -2,7 +2,7 @@
 import { useRef } from "react";
 import { Badge, Button, Drawer, fmtDate } from "../../ui";
 import { clp } from "./plataCalc";
-import { docSubject, sourceText } from "./gastosCalc";
+import { docSubject, shortName, sourceText } from "./gastosCalc";
 import type { GastoReview, GastoRow, PaidBy } from "./gastosApi";
 import type { FinDocument } from "./plataApi";
 
@@ -29,7 +29,7 @@ export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onE
   const pick = useRef<HTMLInputElement>(null);
   const subject = docSubject(r);
   return (
-    <Drawer open onClose={onClose} title={r.description ?? r.supplier ?? "Gasto"} subtitle={`${r.date ? fmtDate(r.date) : "sin fecha"} · ${sourceText(r.source)}`} busy={pending}
+    <Drawer open onClose={onClose} title={shortName(r)} subtitle={`${r.date ? fmtDate(r.date) : "sin fecha"} · ${sourceText(r.source)}`} busy={pending}
       footer={<div className="flex gap-2"><Button variant="secondary" onClick={onHistory}>Historial</Button><span className="flex-1" />{onEdit ? <Button variant="secondary" onClick={onEdit} disabled={pending}>Editar</Button> : null}{onRemove ? <Button variant="danger" onClick={onRemove} disabled={pending}>Quitar</Button> : null}</div>}>
       <section aria-label="Montos">
         <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-[13px] tabular-nums">
@@ -44,6 +44,7 @@ export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onE
         </p>
       </section>
       <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-[13px]">
+        {r.description ? <><dt className="text-ink-muted">Nota</dt><dd>{r.description}</dd></> : null}
         <dt className="text-ink-muted">Proveedor</dt><dd>{r.supplier ?? <span className="text-ink-faint">sin dato</span>}</dd>
         <dt className="text-ink-muted">Para</dt>
         <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{client ?? "Cliente sin identificar"} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</dd>
