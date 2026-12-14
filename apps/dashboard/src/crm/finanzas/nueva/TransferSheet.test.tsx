@@ -35,4 +35,30 @@ describe("TransferSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ direction: "out", amount_clp: 25000 }));
   });
+  it("types the day first; a false or future day blocks Guardar and says so", () => {
+    render(<TransferSheet mode="entrega" today="2026-12-14" busy={false} error={null} onClose={() => {}} onSave={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/Monto en pesos/), { target: { value: "1000" } });
+    const save = screen.getByRole("button", { name: "Guardar" }) as HTMLButtonElement;
+    const date = screen.getByLabelText(/Fecha/) as HTMLInputElement;
+    expect(date.value).toBe("14-12-2026");
+    fireEvent.change(date, { target: { value: "31-02-2026" } });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(/Escribe un día real/)).toBeTruthy();
+    expect(date.value).toBe("31-02-2026");
+    fireEvent.change(date, { target: { value: "20-12-2026" } });
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(/no puede ser futura/)).toBeTruthy();
+    fireEvent.change(date, { target: { value: "10-12-26" } });
+    expect(save.disabled).toBe(false);
+  });
+  it("after a stale save the new version is used and what was typed stays", () => {
+    const onSave = vi.fn();
+    const t = (version: number) => ({ id: "t1", kind: "entrega", partner: "sebastian", direction: "in", date: "2026-12-01", amount_clp: 100000, paid_to: "empresa", notes: null, version, registered_by: { id: "u", name: "A" }, confirmed: null, status: "por_confirmar", removed: null, allocated_clp: 0, por_separar_clp: 100000, allocations: [], documents: [] }) as never;
+    const { rerender } = render(<TransferSheet mode="entrega" today="2026-12-14" existing={t(1)} busy={false} error={null} onClose={() => {}} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText(/Monto en pesos/), { target: { value: "120.000" } });
+    rerender(<TransferSheet mode="entrega" today="2026-12-14" existing={t(2)} busy={false} error="Otra persona cambió esta fila" onClose={() => {}} onSave={onSave} />);
+    expect((screen.getByLabelText(/Monto en pesos/) as HTMLInputElement).value).toBe("120.000");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ amount_clp: 120000, expected_version: 2 }));
+  });
 });

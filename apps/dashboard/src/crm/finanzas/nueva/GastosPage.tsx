@@ -179,8 +179,8 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
       {viewerRow ? <DocViewer title={shortName(viewerRow)} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
         onAttach={docSubject(viewerRow) ? (f) => attach(viewerRow, f) : undefined} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}
       {registro ? <RegistroPanel subject={registro.subject} title={registro.title} onClose={() => setRegistro(null)} onRestored={reload} /> : null}
-      {removing ? <ConfirmDialog title="Quitar gasto" lines={[shortName(removing), "La fila no se borra: queda con quién la quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => remove(removing, r)} /> : null}
-      {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
+      {removing ? <ConfirmDialog title="Quitar gasto" lines={[shortName(removing), "La fila no se borra: queda con quién la quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => remove(removing, r)} /> : null}
+      {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
     </>
   );
 }

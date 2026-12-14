@@ -73,7 +73,7 @@ function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: Compr
       <div className="mt-3"><FinTable label="Facturas de compra" cols={cols} rows={shown} rowKey={(r) => r.id} maxHeight="calc(100vh - 22rem)" empty="No hay facturas con ese filtro." /></div>
       {viewerRow ? <DocViewer title={`${typeText(viewerRow.doc_type)} ${viewerRow.folio}`} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
         onAttach={(f) => attach(viewerRow, f)} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}
-      {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
+      {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
     </>
   );
 }

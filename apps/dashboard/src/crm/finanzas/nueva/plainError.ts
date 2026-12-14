@@ -1,9 +1,8 @@
 /** A refused button, in words the owner and Tatiana read: never raw JSON, always «no se cambió nada». */
 import { refusalOfError } from "../../../api/refusalEnvelope";
-import { STALE_FINANCE_TEXT } from "../financeApi";
 
 const TEXT: Record<string, string> = {
-  stale_version: `${STALE_FINANCE_TEXT}. Mira cómo quedó y vuelve a intentar.`,
+  stale_version: "Otra persona cambió esta fila mientras la editabas. Ya cargué lo último; lo que escribiste sigue aquí. Revísalo y vuelve a Guardar.",
   confirmation_by_registrant: "La confirma otra persona, no quien la registró.",
   partner_transfer_confirmed: "Ya está confirmada.",
   partner_transfer_removed: "Esa fila está quitada.",

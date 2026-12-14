@@ -9,7 +9,7 @@ describe("plainError", () => {
     expect(plainError(refusal("unsupported_media_type", 415))).toMatch(/guárdalo como PDF/);
     expect(plainError(refusal("confirmation_by_registrant", 409))).toMatch(/otra persona/);
     expect(plainError(refusal("partner_transfer_has_allocations", 409))).toMatch(/separad/);
-    expect(plainError(refusal("stale_version", 409))).toMatch(/Alguien cambió/);
+    expect(plainError(refusal("stale_version", 409))).toMatch(/Otra persona cambió.*sigue aquí/);
     expect(plainError(refusal("date_in_future", 422))).toMatch(/futura/);
   });
   it("never shows raw JSON for an unknown refusal or a dead network", () => {

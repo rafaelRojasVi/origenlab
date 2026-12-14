@@ -944,6 +944,7 @@ export function ConfirmDialog({
   lines,
   requireReason = false,
   reasonLabel = "Motivo",
+  reasonMax = 2000,
   confirmLabel = "Confirmar",
   cancelLabel = "Cancelar",
   busy = false,
@@ -955,6 +956,8 @@ export function ConfirmDialog({
   lines: string[];
   requireReason?: boolean;
   reasonLabel?: string;
+  /** The longest reason the command takes (the finance commands take 500). */
+  reasonMax?: number;
   confirmLabel?: string;
   cancelLabel?: string;
   busy?: boolean;
@@ -996,7 +999,7 @@ export function ConfirmDialog({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               rows={3}
-              maxLength={2000}
+              maxLength={reasonMax}
               placeholder="Escribe el motivo…"
               className="w-full min-w-0 resize-y rounded-md border border-line bg-canvas-raised px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600"
             />

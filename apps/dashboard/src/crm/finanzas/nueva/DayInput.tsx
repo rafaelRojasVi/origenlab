@@ -22,9 +22,12 @@ export function DayInput({ id, value, onChange, invalid, label, className = "" }
   // The parent changed the value (reset, edit another row): show it, unless it is what the text already says.
   if (value !== (parseDayFirst(text) ?? "") && (value !== "" || typedOk)) setText(dayFirst(value));
   return (
+    <>
     <input id={id} aria-label={label} value={text} placeholder="dd-mm-aaaa" inputMode="numeric" autoComplete="off" aria-invalid={invalid || !typedOk}
       title={!typedOk ? "Escribe un día real, como 10-12-2026" : undefined}
       onChange={(e) => { setText(e.target.value); onChange(parseDayFirst(e.target.value) ?? ""); }}
       className={`h-10 w-full rounded-md border bg-canvas-raised px-3 text-[14px] focus-visible:border-brand-600 ${invalid || !typedOk ? "border-bad" : "border-line-strong"} ${className}`} />
+    {!typedOk ? <p role="alert" className="mt-1 text-[12px] text-bad">Escribe un día real, como 10-12-2026.</p> : null}
+    </>
   );
 }
