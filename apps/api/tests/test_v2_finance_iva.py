@@ -94,8 +94,8 @@ def test_the_next_month_starts_from_the_remanente_the_official_f29_left() -> Non
     oct_f29 = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 0, "vat_debit": 1_000, "vat_credit": 1_300,
                "carried_credit": 0}
     rows = _by(iva_months(TODAY, {date(2026, 10, 1): 1_000}, {date(2026, 10, 1): 1_200}, {date(2026, 10, 1): oct_f29}))
-    assert rows["2026-10"]["leftover_credit"] == 200  # the app's own estimate of October stays as it is
-    assert (rows["2026-11"]["carried_credit"], rows["2026-11"]["carried_from"]) == (300, "f29")  # but November starts from the F29's 300
+    assert rows["2026-10"]["leftover_credit"] == 300  # what the F29 left, the same number November opens with
+    assert (rows["2026-11"]["carried_credit"], rows["2026-11"]["carried_from"]) == (300, "f29")
     assert rows["2026-12"]["carried_from"] == "estimado"  # December chains from November's estimate
 
 
@@ -103,3 +103,24 @@ def test_without_the_figures_of_an_official_f29_the_chain_is_the_estimate() -> N
     oct_f29 = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 0, "carried_credit": None}
     rows = _by(iva_months(TODAY, {date(2026, 10, 1): 1_000}, {date(2026, 10, 1): 1_200}, {date(2026, 10, 1): oct_f29}))
     assert (rows["2026-11"]["carried_credit"], rows["2026-11"]["carried_from"]) == (200, "estimado")
+
+
+def test_an_official_f29_with_no_opening_credit_still_chains_officially() -> None:
+    oct_f29 = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 0, "vat_debit": 1_000, "vat_credit": 1_300,
+               "carried_credit": None}  # null opening credit on an official F29 means 0
+    rows = _by(iva_months(TODAY, {date(2026, 10, 1): 1_000}, {date(2026, 10, 1): 1_200}, {date(2026, 10, 1): oct_f29}))
+    assert (rows["2026-11"]["carried_credit"], rows["2026-11"]["carried_from"]) == (300, "f29")
+    assert rows["2026-10"]["leftover_credit"] == rows["2026-11"]["carried_credit"]
+
+
+def test_a_ppm_only_payment_does_not_hide_an_iva_giro() -> None:
+    ppm_only = {"paid_on": "2026-11-18", "paid_amount": 300, "source": "f29", "f29_total": 300, "ppm_amount": 300, "carried_credit": None}
+    assert _status(ppm_only) == "vencido"  # the F29 total is only the PPM; the 800 IVA is still owed
+    assert _status(ppm_only | {"vat_debit": 800, "vat_credit": 0}) == "vencido"  # official figures say the same
+    assert _status(ppm_only | {"f29_total": 100, "paid_amount": 100, "ppm_amount": 50, "vat_debit": 800, "vat_credit": 0}) == "vencido"  # total below the IVA due
+
+
+def test_a_ppm_only_payment_is_paid_when_the_official_iva_due_is_zero() -> None:
+    f29 = {"paid_on": "2026-11-18", "paid_amount": 300, "source": "f29", "f29_total": 300, "ppm_amount": 300, "vat_debit": 800,
+           "vat_credit": 900, "carried_credit": None}
+    assert _status(f29) == "pagado"

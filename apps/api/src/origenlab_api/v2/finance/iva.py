@@ -102,7 +102,17 @@ def _is_paid(recorded: dict[str, Any] | None, to_pay: int) -> bool:
         return False
     if recorded.get("source") == "f29" and recorded.get("f29_total") is not None:
         total = int(recorded["f29_total"])
-        return total == 0 or (recorded.get("paid_on") is not None and int(recorded.get("paid_amount") or 0) >= total)
+        if total == 0:
+            return True
+        # The total must carry the IVA due: against the F29's own figures when typed; without them, a total that is only the
+        # PPM cannot pay an IVA the documents say is owed (a payment of the PPM alone must not hide the IVA giro).
+        ppm = int(recorded.get("ppm_amount") or 0)
+        if recorded.get("vat_debit") is not None and recorded.get("vat_credit") is not None:
+            due = int(recorded["vat_debit"]) - int(recorded["vat_credit"]) - int(recorded.get("carried_credit") or 0)
+        else:
+            due = to_pay if ppm and total <= ppm else 0
+        return (recorded.get("paid_on") is not None and int(recorded.get("paid_amount") or 0) >= total
+                and total - ppm >= due)
     return recorded.get("paid_on") is not None and iva_paid_part(recorded) >= to_pay
 
 
@@ -128,20 +138,23 @@ def iva_months(
         net = d - c - carried
         due_on = iva_due_on(month)
         paid = _is_paid(recorded, max(0, net))
+        # An official F29 with its figures says what it left (a null opening credit on it means 0): the month shows that
+        # same number and the next month opens with it. shortcut: no IPC revaluation of the remanente (finding 12);
+        # upgrade when the owner needs the opening to match the SII to the peso.
+        official_left = (max(0, int(recorded.get("carried_credit") or 0) + int(recorded["vat_credit"]) - int(recorded["vat_debit"]))
+                         if recorded is not None and recorded.get("source") == "f29" and recorded.get("vat_debit") is not None
+                         and recorded.get("vat_credit") is not None else None)
+        left = max(0, -net) if official_left is None else official_left
         status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
         if month.year >= (from_year or today.year):
             rows.append({
                 "period": month.strftime("%Y-%m"), "vat_debit": d, "vat_credit": c, "difference": d - c,
-                "carried_credit": carried, "carried_from": carried_from, "to_pay": max(0, net), "leftover_credit": max(0, -net),
+                "carried_credit": carried, "carried_from": carried_from, "to_pay": max(0, net), "leftover_credit": left,
                 "due_on": due_on.isoformat(), "status": status,
                 "recorded": recorded,
                 "official": recorded if recorded is not None and recorded.get("source") == "f29" else None,
             })
-        carried, carried_from = max(0, -net), "estimado"
-        if (recorded is not None and recorded.get("source") == "f29" and recorded.get("vat_debit") is not None
-                and recorded.get("vat_credit") is not None and recorded.get("carried_credit") is not None):
-            # The F29's own figures say what it left; the next month starts from that, not from the documents' estimate.
-            carried, carried_from = max(0, int(recorded["carried_credit"]) + int(recorded["vat_credit"]) - int(recorded["vat_debit"])), "f29"
+        carried, carried_from = left, "estimado" if official_left is None else "f29"
         month = _next_month(month)
     return rows
 
