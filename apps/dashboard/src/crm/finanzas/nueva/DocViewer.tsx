@@ -52,7 +52,7 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" aria-label="Archivo anterior" className={nav} disabled={i === 0} onClick={() => onSelect(docs[i - 1].id)}>←</button>
           <button type="button" aria-label="Archivo siguiente" className={nav} disabled={i >= docs.length - 1} onClick={() => onSelect(docs[i + 1].id)}>→</button>
-          {ready && "url" in ready ? <a href={ready.url} download={d.filename} className="inline-flex h-9 items-center rounded-md border border-line px-3 text-[13px] font-semibold hover:bg-canvas-sunken">Descargar</a> : null}
+          {ready && "url" in ready ? <a href={ready.url} download={d.filename} className="inline-flex h-11 sm:h-9 items-center rounded-md border border-line px-3 text-[13px] font-semibold hover:bg-canvas-sunken">Descargar</a> : null}
           <span className="flex-1" />
           {onAttach ? <><Button variant="secondary" onClick={() => pick.current?.click()} disabled={busy}>+ Adjuntar otro</Button>
             <input ref={pick} type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} /></> : null}
