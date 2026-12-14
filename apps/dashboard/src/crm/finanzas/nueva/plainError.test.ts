@@ -24,4 +24,13 @@ describe("plainError", () => {
     expect(plainError(refusal("something_new", 500))).toBe("No se pudo guardar. No se cambió nada.");
     expect(plainError(new TypeError("Failed to fetch"))).toBe("No se pudo guardar. Revisa la conexión; no se cambió nada.");
   });
+  it("explains the new refusals with what to do", () => {
+    expect(plainError(refusal("row_has_payments", 409))).toMatch(/edita o quita un pago/);
+    expect(plainError(refusal("row_paid_by_hand", 409))).toMatch(/Quita esa fecha/);
+    expect(plainError(refusal("fx_rate_missing", 422))).toMatch(/Escribe lo que costó en pesos/);
+  });
+  it("shows the API's own Spanish for an entrega the registrant cannot confirm", () => {
+    const e = new OperatorApiError(JSON.stringify({ error: { code: "conflict", message: "x", details: { code: "confirmation_by_registrant", message: "La registró Rafael: la confirma Tatiana." } } }), 409);
+    expect(plainError(e)).toBe("La registró Rafael: la confirma Tatiana.");
+  });
 });

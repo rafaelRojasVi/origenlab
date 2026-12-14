@@ -12,7 +12,8 @@ export interface GastoRow {
   neto: number | null; exento: number | null; iva: number | null; total: number;
   amount_kind: string;
   case: { id: string; title: string; org_name: string | null } | null;
-  paid_by: PaidBy | null;
+  /** `ambos`: both partners paid (read from the payments). */
+  paid_by: RowPaidBy | null;
   paid_on: string | null;
   paid_on_source?: string | null;
   /** Pesos of this row by who paid (a split entrega counts as Sebastián's); null on tax rows. */
@@ -51,6 +52,11 @@ import { newCaseCommandKey } from "../../caseCommands";
 import { post } from "../financeApi";
 
 export type PaidBy = "sebastian" | "tatiana";
+export type RowPaidBy = PaidBy | "ambos";
+/** The one place a payer reads as words; `ambos` is «Tatiana y Sebastián». */
+export const PAID_WORDS: Record<RowPaidBy, string> = { sebastian: "Sebastián", tatiana: "Tatiana", ambos: "Tatiana y Sebastián" };
+/** What a payer picker starts with: a row paid by both has no single payer to pick. */
+export const singlePayer = (p: RowPaidBy | null | undefined): PaidBy | "" => (p === "sebastian" || p === "tatiana" ? p : "");
 
 /** «Pagó con»: who paid a supplier order or a manual expense. Creates and moves no transfer. */
 export const setPaidBy = (kind: PaidSubject, id: string, version: number, paidBy: PaidBy | null, key = newCaseCommandKey()) =>
@@ -94,6 +100,9 @@ export const recordCessionPayout = (a: { cession_id: string; paid_on: string; am
   post("/v2/commands/record-cession-payout", { ...a, note: "Liquidación registrada desde Facturas." }, key);
 export const recordCessionRelease = (a: { cession_id: string; paid_on: string; amount_received: number; finance_document_id?: string }, key = newCaseCommandKey()) =>
   post("/v2/commands/record-cession-release", { ...a, note: "Retención liberada registrada desde Facturas." }, key);
+/** A client payment that was really the factoring's deposit: one transaction removes the payment and records the settlement. Undone with remove-cession-payout. */
+export const convertPaymentToPayout = (paymentId: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/convert-payment-to-payout", { payment_id: paymentId, note: "Era la liquidación del factoring (desde Facturas)." }, key);
 export const removeCessionPayout = (payoutId: string, reason: string, key = newCaseCommandKey()) =>
   post("/v2/commands/remove-cession-payout", { payout_id: payoutId, note: reason }, key);
 export const restoreSupplierOrder = (id: string, version: number, key = newCaseCommandKey()) =>

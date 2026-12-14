@@ -52,7 +52,7 @@ export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[
       case "sinpago": return r.paid_on === null;
       case "sinarchivo": return r.documents.length === 0 && docSubject(r) !== null;
       case "notas": return r.total < 0;
-      case "paga_sebastian": case "paga_tatiana": case "paga_falta": return (r.estado === "pagado" || r.estado === "sin_fecha_de_pago") && !r.descuento && (r.paid_by ?? null) === (chip === "paga_sebastian" ? "sebastian" : chip === "paga_tatiana" ? "tatiana" : null);
+      case "paga_sebastian": case "paga_tatiana": case "paga_falta": return (r.estado === "pagado" || r.estado === "sin_fecha_de_pago") && !r.descuento && (r.paid_by === "ambos" ? chip !== "paga_falta" : (r.paid_by ?? null) === (chip === "paga_sebastian" ? "sebastian" : chip === "paga_tatiana" ? "tatiana" : null));
       case "pagado": case "sin_fecha_de_pago": case "por_pagar": case "estimado": case "aduana": return r.estado === chip;
       default: return r.kind === chip;
     }

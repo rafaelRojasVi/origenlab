@@ -11,7 +11,7 @@ import { CederSheet, PayoutSheet } from "./FactoringSheets";
 import { RegistroPanel } from "./RegistroPanel";
 import { FinTable, type Col } from "./FinTable";
 import { clientName } from "./gastosCalc";
-import { cedeInvoice, recordCessionPayout, recordCessionRelease, removeCessionPayout, restoreDocument, undoInvoiceCession } from "./gastosApi";
+import { convertPaymentToPayout, cedeInvoice, recordCessionPayout, recordCessionRelease, removeCessionPayout, restoreDocument, undoInvoiceCession } from "./gastosApi";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
@@ -28,12 +28,13 @@ export interface VentaInvoice {
   version: number;
   neto: number | null; exento: number | null; iva: number | null; total: number; cobrado: number; por_cobrar: number;
   pagada_sin_comprobante?: boolean; anulada_por?: { id: string; folio: number } | null; anula?: { id: string; folio: number } | null; alertas?: string[];
-  payments: Array<{ id: string; paid_on: string; amount_clp: number }>;
+  payments: Array<{ id: string; paid_on: string; amount_clp: number; posible_liquidacion?: boolean }>;
+  cedido_sin_liquidar?: number;
   cesion?: Cesion | null;
   documents: FinDocument[];
   attach_to: { subject_kind: "invoice"; subject_id: string };
 }
-export interface VentaInvoices { period: string | null; rows: VentaInvoice[]; totals: Record<string, number> }
+export interface VentaInvoices { period: string | null; rows: VentaInvoice[]; totals: Record<string, number> & { cedido_sin_liquidar?: { count: number; total: number } } }
 export const fetchVentaInvoices = () => fetchJsonGet<VentaInvoices>(operatorApiUrl("/v2/workspace/finance/facturas-venta"));
 
 /** «por cobrar» / «pagada el …» / «devuelve plata» for a sales invoice, from its own total and collected amount. */
@@ -60,12 +61,11 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
   const [sheet, setSheet] = useState<null | "ceder" | "payout" | "release">(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<null | { kind: "undo" } | { kind: "payout"; id: string } | { kind: "pay"; id: string }>(null);
+  const [confirm, setConfirm] = useState<null | { kind: "undo" } | { kind: "payout"; id: string } | { kind: "pay"; id: string } | { kind: "convert"; id: string }>(null);
   const [history, setHistory] = useState(false);
   const [cessionViewer, setCessionViewer] = useState<string | null>(null);
   const cedido = cedidoLine(data.rows, data.totals.cedido_sin_liquidar);
-  const [payInit, setPayInit] = useState<{ day: string; amount: number } | null>(null);
-  const openRow = openId ? data.rows.find((r) => r.id === openId) ?? null : null;
+    const openRow = openId ? data.rows.find((r) => r.id === openId) ?? null : null;
   const correct = async (r: VentaInvoice, paymentId: string, paidOn: string, amount: number) => {
     const before = data;
     const old = r.payments.find((p) => p.id === paymentId)!;
@@ -125,12 +125,12 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
         onClose: () => setOpenId(null), onCorrect: (pid, day, amt) => void correct(openRow, pid, day, amt), onCollect: (d, m) => void collect(openRow, d, m),
         onRemovePayment: (id) => setConfirm({ kind: "pay", id }), onOpenDoc: (d) => setViewer({ rowId: openRow.id, docId: d.id }), onAttach: (f) => attach(openRow, f),
         onSale: (id) => navigate("fin-casos", id), onHistory: () => setHistory(true),
-        onCede: () => { setSheetError(null); setSheet("ceder"); }, onPayout: (m, init) => { setSheetError(null); setPayInit(init ?? null); setSheet(m); }, onUndoCession: () => setConfirm({ kind: "undo" }),
+        onCede: () => { setSheetError(null); setSheet("ceder"); }, onPayout: (m) => { setSheetError(null); setSheet(m); }, onConvertPayment: (id) => setConfirm({ kind: "convert", id }), onUndoCession: () => setConfirm({ kind: "undo" }),
         onRemovePayout: (id) => setConfirm({ kind: "payout", id }), onOpenCessionDoc: (d) => setCessionViewer(d.id),
         onAttachCession: (f) => { const c = openRow.cesion; if (c) void act(openRow, () => attachDocument("invoice_cession", c.id, f, "comprobante"), "Archivo adjuntado a la cesión."); },
       }} /> : null}
       {openRow && sheet === "ceder" ? <CederSheet total={openRow.total} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => void sheetAct(openRow, () => cedeInvoice({ invoice_id: openRow.id, expected_version: openRow.version, ...a }), "Factura cedida.")} /> : null}
-      {openRow?.cesion && (sheet === "payout" || sheet === "release") ? <PayoutSheet initial={payInit ?? undefined} mode={sheet} cesion={openRow.cesion} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => {
+      {openRow?.cesion && (sheet === "payout" || sheet === "release") ? <PayoutSheet mode={sheet} cesion={openRow.cesion} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => {
         const c = openRow.cesion!;
         void sheetAct(openRow, async () => {
           // The settlement file goes on the cession first; the payout then points at it.
@@ -139,11 +139,12 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
           if (sheet === "release") await recordCessionRelease(base); else await recordCessionPayout({ ...base, ...(a.retained_amount ? { retained_amount: a.retained_amount } : {}) });
         }, sheet === "release" ? "Retención liberada." : "Liquidación registrada.");
       }} /> : null}
-      {openRow && confirm ? <ConfirmDialog title={confirm.kind === "undo" ? "Deshacer la cesión" : confirm.kind === "payout" ? "Quitar liquidación" : "Quitar pago del cliente"}
-        lines={confirm.kind === "undo" ? ["La factura vuelve a ser una factura normal. Si ya tiene liquidaciones, quítalas primero."] : confirm.kind === "payout" ? ["Se quita esa liquidación o liberación y vuelve a faltar lo que el factoring debía depositar."] : ["Se quita ese pago del cliente. Queda en el Registro."]}
-        requireReason={confirm.kind !== "pay"} reasonMax={500} confirmLabel="Quitar" onCancel={() => setConfirm(null)} onConfirm={(reason) => {
+      {openRow && confirm ? <ConfirmDialog title={confirm.kind === "convert" ? "Es la liquidación del factoring" : confirm.kind === "undo" ? "Deshacer la cesión" : confirm.kind === "payout" ? "Quitar liquidación" : "Quitar pago del cliente"}
+        lines={confirm.kind === "convert" ? ["Ese pago no era del cliente: era el depósito del factoring.", "Se quita de los pagos del cliente y se registra como la liquidación, con el mismo monto y fecha. Se puede deshacer quitando la liquidación."] : confirm.kind === "undo" ? ["La factura vuelve a ser una factura normal. Si ya tiene liquidaciones, quítalas primero."] : confirm.kind === "payout" ? ["Se quita esa liquidación o liberación y vuelve a faltar lo que el factoring debía depositar."] : ["Se quita ese pago del cliente. Queda en el Registro."]}
+        requireReason={confirm.kind !== "pay" && confirm.kind !== "convert"} reasonMax={500} confirmLabel={confirm.kind === "convert" ? "Sí, es la liquidación" : "Quitar"} onCancel={() => setConfirm(null)} onConfirm={(reason) => {
           const c = confirm; setConfirm(null);
           if (c.kind === "undo") void act(openRow, () => undoInvoiceCession(openRow.cesion!.id, openRow.cesion!.version, reason), "Cesión deshecha.").then((e) => e && setFixError(e));
+          else if (c.kind === "convert") void act(openRow, () => convertPaymentToPayout(c.id), "Listo: quedó como liquidación.").then((e) => e && setFixError(e));
           else if (c.kind === "payout") void act(openRow, () => removeCessionPayout(c.id, reason), "Liquidación quitada.").then((e) => e && setFixError(e));
           else void act(openRow, () => markInvoiceUnpaid({ invoice_id: openRow.id, invoice_version: openRow.version, payment_id: c.id }), "Pago quitado.").then((e) => e && setFixError(e));
         }} /> : null}

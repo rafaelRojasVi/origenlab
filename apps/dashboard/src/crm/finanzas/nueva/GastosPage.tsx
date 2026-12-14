@@ -17,9 +17,9 @@ import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
-import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, restoreSupplierOrder, removeSupplierOrder, addRowPayment, removeRowPayment, type RowPayment, type PaymentLine, setPaidBy, setPaidOn, type GastoRow, type PaidSubject, type GastosData, type PaidBy } from "./gastosApi";
+import { singlePayer, fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, restoreSupplierOrder, removeSupplierOrder, addRowPayment, removeRowPayment, type RowPayment, type PaymentLine, setPaidBy, setPaidOn, type GastoRow, type PaidSubject, type GastosData, type PaidBy } from "./gastosApi";
 import { ImportacionesSection } from "../FinanzasImportaciones";
-import { PedidoSheet, type PedidoInit } from "./PedidoSheet";
+import { fxReceiptText, PedidoSheet, type PedidoInit } from "./PedidoSheet";
 import { PaymentSheet, type PaymentArgs } from "./PaymentSheet";
 import { hasPayments, paidByDerived, partlyPaidText, payable } from "./paymentCalc";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
@@ -99,7 +99,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   const toggleAll = () => setSel((s) => { const ids = shown.filter(pickable).map((r) => r.id); const all = ids.every((i) => s.has(i)); const n = new Set(s); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); return n; });
   const bulkPay = async (by: PaidBy | undefined, on: string | undefined) => {
     const targets = picked.filter(pickable);
-    const bulk = targets.map((r): BulkRow => ({ id: r.id, kind: subjectKind(r), subjectId: subjectId(r), version: r.version, paid_by: r.paid_by ?? null, paid_on: r.paid_on }));
+    const bulk = targets.map((r): BulkRow => ({ id: r.id, kind: subjectKind(r), subjectId: subjectId(r), version: r.version, paid_by: singlePayer(r.paid_by) || null, paid_on: r.paid_on }));
     const steps = (by ? 1 : 0) + (on ? 1 : 0);
     setBulkBusy(true); setFailures([]); setProgress({ done: 0, total: targets.length });
     patch((d) => ({ ...d, rows: d.rows.map((r) => (picked.some((x) => x.id === r.id) && pickable(r) ? { ...r, ...(by ? { paid_by: by } : {}), ...(on ? { paid_on: on } : {}), version: r.version + steps } : r)) }));
@@ -133,7 +133,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     void changePaidBy(r, k === "s" ? "sebastian" : "tatiana", true); if (next !== e.currentTarget) next?.focus();
     return true;
   };
-  const changePaidBy = (r: GastoRow, p: PaidBy | null, undo = false) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), p ? `Pagado con: ${PAID_LABEL[p]}.` : "Pagado con: falta dato.", undo ? { undo: { label: "Deshacer", run: () => void run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: r.paid_by ?? null, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version + 1, r.paid_by ?? null), "Se deshizo."), }, sticky: true } : {});
+  const changePaidBy = (r: GastoRow, p: PaidBy | null, undo = false) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), p ? `Pagado con: ${PAID_LABEL[p]}.` : "Pagado con: falta dato.", undo ? { undo: { label: "Deshacer", run: () => void run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: r.paid_by ?? null, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version + 1, singlePayer(r.paid_by) || null), "Se deshizo."), }, sticky: true } : {});
   const changePaidOn = (r: GastoRow, day: string | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_on: day, version: x.version + 1 })), () => setPaidOn(subjectKind(r), subjectId(r), r.version, day), day ? "Fecha de pago guardada." : "Fecha de pago quitada.");
   const attach = (r: GastoRow, file: File) => {
     const s = docSubject(r);
@@ -163,8 +163,10 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   };
   const savePedido = async (args: UpsertSupplierOrderArgs) => {
     setSaving(true); setSheetError(null);
-    const err = await run("pedido", (d) => d, () => upsertSupplierOrder(args), "Pedido guardado.", { inline: true });
+    let said: string | null = null;
+    const err = await run("pedido", (d) => d, async () => { const rec = await upsertSupplierOrder(args); said = fxReceiptText(rec); return rec; }, "Pedido guardado.", { inline: true });
     setSaving(false);
+    if (!err && said) toast(said, "good");
     if (err) setSheetError(err); else setPedido(null);
   };
   const withPaid = (r: GastoRow, payments: RowPayment[]): GastoRow => {
@@ -220,7 +222,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     { key: "total", label: "Total con IVA", align: "right", cell: (r) => <span className={r.estado === "estimado" || r.estado === "aduana" ? "italic text-ink-faint" : ""}>{clp(r.total)}{partlyPaidText(r) ? <span className="block text-[11px] font-normal not-italic text-warn">{partlyPaidText(r)}</span> : null}</span>, total: clp(totalShown) },
     { key: "paga", label: "Pagó con", cell: (r) => hasPayments(r) ? <span title="Sale de los pagos de la fila">{paidByDerived(r)}</span> : canSetPaidBy(r) ? (
       <span onClick={(e) => e.stopPropagation()}>
-        <select aria-label={`Pagado con, ${shortName(r)}`} value={r.paid_by ?? ""} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, (e.target.value || null) as PaidBy | null)}
+        <select aria-label={`Pagado con, ${shortName(r)}`} value={singlePayer(r.paid_by)} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, (e.target.value || null) as PaidBy | null)}
           className={`h-7 rounded-md border border-transparent bg-transparent px-1 text-[13px] hover:border-line-strong focus-visible:border-brand-600 ${r.paid_by ? "" : "text-ink-faint"}`}>
           <option value="">falta dato</option>
           {(Object.keys(PAID_LABEL) as PaidBy[]).map((p) => <option key={p} value={p}>{PAID_LABEL[p]}</option>)}

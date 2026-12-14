@@ -1,13 +1,14 @@
 /** Partial payments: what a row still needs and the check that a transfer split over rows adds up. */
-import type { GastoRow } from "./gastosApi";
+import { PAID_WORDS, type GastoRow } from "./gastosApi";
 import { docSubject, shortName } from "./gastosCalc";
 import { clp } from "./plataCalc";
 
 export const hasPayments = (r: GastoRow): boolean => (r.payments ?? []).length > 0;
 
-const WHO: Record<string, string> = { sebastian: "Sebastián", tatiana: "Tatiana" };
+const WHO: Record<string, string> = PAID_WORDS;
 /** «Tatiana y Sebastián»: who paid, read from the row's payments (biggest first). The payments list is where it is edited. */
 export function paidByDerived(r: GastoRow): string {
+  if (r.paid_by === "ambos") return PAID_WORDS.ambos;
   const by = new Map<string, number>();
   for (const p of r.payments ?? []) by.set(p.paid_by ?? "falta dato", (by.get(p.paid_by ?? "falta dato") ?? 0) + p.amount_clp);
   const names = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => WHO[k] ?? k);

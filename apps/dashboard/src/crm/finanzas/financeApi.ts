@@ -535,6 +535,9 @@ export interface ExpenseReceipt {
   expense_id: string;
   /** The row's version after the save. */
   version: number;
+  /** Foreign-currency order saved without pesos: what the API converted to, and the dollar it used. */
+  amount_clp?: number;
+  fx?: { currency: string; rate: number; as_of: string; estimado: boolean } | null;
   [key: string]: unknown;
 }
 
@@ -579,6 +582,9 @@ export interface SupplierOrderReceipt {
   order_id: string;
   /** The row's version after the save. */
   version: number;
+  /** Foreign-currency order saved without pesos: what the API converted to, and the dollar it used. */
+  amount_clp?: number;
+  fx?: { currency: string; rate: number; as_of: string; estimado: boolean } | null;
   [key: string]: unknown;
 }
 

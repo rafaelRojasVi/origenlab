@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { Badge, Button, Drawer, fmtDate } from "../../ui";
 import { clp } from "./plataCalc";
 import { clientName, docSubject, shortName, sourceText } from "./gastosCalc";
-import type { GastoReview, GastoRow, PaidBy } from "./gastosApi";
+import { singlePayer, type GastoReview, type GastoRow, type PaidBy } from "./gastosApi";
 import { DOC_ACCEPT } from "./docsApi";
 import type { FinDocument } from "./plataApi";
 
@@ -58,7 +58,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
         <dt className="text-ink-muted">Pagado con</dt>
         <dd>
           {hasPayments(r) ? <span title="Sale de los pagos: se cambia en la lista de Pagos">{paidByDerived(r)} <span className="text-[12px] text-ink-muted">(según los pagos; para cambiarlo, edita un pago)</span></span> : canSetPaidBy(r) ? (
-            <select aria-label="Pagado con" value={r.paid_by ?? ""} disabled={pending} onChange={(e) => onPaidBy((e.target.value || null) as PaidBy | null)} className="h-8 rounded-md border border-line bg-canvas-raised px-2 text-[13px]">
+            <select aria-label="Pagado con" value={singlePayer(r.paid_by)} disabled={pending} onChange={(e) => onPaidBy((e.target.value || null) as PaidBy | null)} className="h-8 rounded-md border border-line bg-canvas-raised px-2 text-[13px]">
               <option value="">Falta dato</option>
               {PAID.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>

@@ -4,9 +4,9 @@ import type { VentaInvoice } from "./FacturasVenta";
 export const sinLiquidar = (rows: VentaInvoice[]): VentaInvoice[] => rows.filter((r) => r.cesion?.falta_liquidacion && !r.anulada_por);
 
 /** The line under Facturas / Ventas totals; the API's own total wins when it is there. */
-export function cedidoLine(rows: VentaInvoice[], apiTotal?: number): { n: number; total: number } {
+export function cedidoLine(rows: VentaInvoice[], api?: { count: number; total: number }): { n: number; total: number } {
   const open = sinLiquidar(rows);
-  return { n: open.length, total: apiTotal ?? open.reduce((a, r) => a + r.total, 0) };
+  return api ? { n: api.count, total: api.total } : { n: open.length, total: open.reduce((a, r) => a + r.total, 0) };
 }
 
 /** Case id → the ceded invoices still waiting for their settlement. */

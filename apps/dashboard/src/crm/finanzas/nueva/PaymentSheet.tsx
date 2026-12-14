@@ -4,7 +4,7 @@ import { FormField, SelectInput, TextInput } from "../../ui";
 import { DayInput } from "./DayInput";
 import { DOC_ACCEPT, docProblem } from "./docsApi";
 import { FormSheet } from "./FormSheet";
-import type { GastoRow, PaidBy, PaymentLine } from "./gastosApi";
+import { singlePayer, type GastoRow, type PaidBy, type PaymentLine } from "./gastosApi";
 import { docSubject, shortName } from "./gastosCalc";
 import { checkPayment, payable, remaining } from "./paymentCalc";
 import { clp } from "./plataCalc";
@@ -23,7 +23,7 @@ export function PaymentSheet({ today, first, rows, busy, error, onClose, onSave 
   onSave: (a: PaymentArgs) => void;
 }) {
   const [date, setDate] = useState(today);
-  const [paidBy, setPaidBy] = useState<PaidBy | "">(first.paid_by ?? "");
+  const [paidBy, setPaidBy] = useState<PaidBy | "">(singlePayer(first.paid_by));
   const [amount, setAmount] = useState(remaining(first) ? String(remaining(first)) : "");
   const [picked, setPicked] = useState<Array<{ row: GastoRow; text: string }>>([{ row: first, text: "" }]);
   const [file, setFile] = useState<File | null>(null);

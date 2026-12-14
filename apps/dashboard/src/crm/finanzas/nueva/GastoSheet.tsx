@@ -4,7 +4,7 @@ import { FormField, SelectInput, TextInput } from "../../ui";
 import type { UpsertExpenseArgs } from "../financeApi";
 import { DayInput } from "./DayInput";
 import { FormSheet } from "./FormSheet";
-import type { GastoRow, PaidBy } from "./gastosApi";
+import { singlePayer, type GastoRow, type PaidBy } from "./gastosApi";
 import { CATEGORY_LABEL } from "./gastosCalc";
 import { amountEcho } from "./TransferSheet";
 
@@ -19,7 +19,7 @@ export function GastoSheet({ today, existing, busy, error, onClose, onSave }: {
   const [category, setCategory] = useState(existing && CATEGORY_LABEL[existing.description ?? ""] ? existing.description! : "otros");
   const [date, setDate] = useState(existing?.date ?? today);
   const [amount, setAmount] = useState(existing ? String(existing.total) : "");
-  const [paidBy, setPaidBy] = useState<PaidBy | "">(existing?.paid_by ?? "");
+  const [paidBy, setPaidBy] = useState<PaidBy | "">(singlePayer(existing?.paid_by));
   const [notes, setNotes] = useState(existing && !CATEGORY_LABEL[existing.description ?? ""] ? (existing.description ?? "") : "");
   const a = amountEcho(amount);
   const submit = () => {

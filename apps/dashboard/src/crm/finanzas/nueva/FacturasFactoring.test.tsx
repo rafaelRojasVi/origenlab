@@ -13,8 +13,8 @@ function Routed() { const [id, setId] = useState<string | null>(null); return <F
 // Every value below is invented; the repository is public.
 const INV = (over: Record<string, unknown> = {}) => ({
   id: "inv-1", doc_type: 33, folio: 501, date: "2026-11-01", client: "Cliente Demo SpA", case: null, version: 3,
-  neto: 840_336, exento: 0, iva: 159_664, total: 1_000_000, cobrado: 0, por_cobrar: 0, alertas: ["falta_liquidacion", "pagos_de_cliente_no_cuentan"],
-  payments: [{ id: "pay-1", paid_on: "2026-11-05", amount_clp: 1_000_000 }], documents: [], attach_to: { subject_kind: "invoice", subject_id: "inv-1" },
+  neto: 840_336, exento: 0, iva: 159_664, total: 1_000_000, cobrado: 0, por_cobrar: 0, alertas: ["falta_liquidacion", "pago_podria_ser_la_liquidacion"],
+  payments: [{ id: "pay-1", paid_on: "2026-11-05", amount_clp: 1_000_000, posible_liquidacion: true }], documents: [], attach_to: { subject_kind: "invoice", subject_id: "inv-1" },
   cesion: { id: "ces-1", version: 2, ceded_on: "2026-11-02", factor_name: "Factoring Demo", factor_rut: null, amount_ceded: 1_000_000, recibido_clp: 0, retenido_clp: 0, descuento_clp: 0,
     estado: "cedida_sin_liquidar", falta_liquidacion: true, attach_to: { subject_kind: "invoice_cession", subject_id: "ces-1" }, documents: [], payouts: [] },
   ...over,
@@ -41,11 +41,14 @@ describe("a ceded invoice", () => {
     fireEvent.click((await screen.findAllByText("501"))[0]);
     expect(await screen.findByText("Cedida a factoring")).toBeInTheDocument();
     expect(screen.getByText(/todavía no liquida/)).toBeInTheDocument();
-    expect(screen.getByText(/al estar cedida no cuentan/)).toBeInTheDocument();
+    expect(screen.getByText(/parece ser el depósito del factoring/)).toBeInTheDocument();
     // A client payment that looks like the deposit offers the one-click path instead of «quita el pago».
     fireEvent.click(screen.getByRole("button", { name: "Es la liquidación del factoring" }));
-    expect(screen.getByLabelText(/Monto que te depositaron/)).toHaveValue("1000000");
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(posts.some((p) => p.path === "/v2/commands/convert-payment-to-payout")).toBe(false);
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Sí, es la liquidación" }));
+    await waitFor(() => expect(posts.map((p) => p.path)).toContain("/v2/commands/convert-payment-to-payout"));
+    expect(posts.find((p) => p.path === "/v2/commands/convert-payment-to-payout")!.body).toMatchObject({ payment_id: "pay-1" });
     fireEvent.click(screen.getByRole("button", { name: "+ Registrar liquidación" }));
     fireEvent.change(screen.getByLabelText(/Fecha en que te depositaron/), { target: { value: "10-11-2026" } });
     fireEvent.change(screen.getByLabelText(/Monto que te depositaron/), { target: { value: "900.000" } });

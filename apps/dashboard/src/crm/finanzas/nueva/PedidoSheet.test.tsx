@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { PedidoSheet } from "./PedidoSheet";
+import { fxReceiptText, PedidoSheet } from "./PedidoSheet";
 import { purchasesSummary, salesSummary } from "./SiiUpload";
 
 describe("PedidoSheet", () => {
@@ -21,27 +21,20 @@ describe("PedidoSheet", () => {
 });
 
 describe("PedidoSheet in dollars", () => {
-  it("takes cents, shows the rate used and sends the computed pesos when none are typed", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ rates: [{ code: "USD", label: "Dólar", clp: 950, as_of: "2026-12-14" }] }), { status: 200, headers: { "Content-Type": "application/json" } }))));
+  it("takes cents and sends no pesos: the API converts and says which dollar it used", () => {
     const onSave = vi.fn();
     render(<PedidoSheet today="2026-12-15" cases={[]} busy={false} error={null} onClose={() => {}} onSave={onSave} />);
     fireEvent.change(screen.getByLabelText("Moneda"), { target: { value: "USD" } });
     fireEvent.change(screen.getByLabelText(/Proveedor/), { target: { value: "Proveedor Ficticio" } });
     fireEvent.change(screen.getByLabelText(/Monto en USD/), { target: { value: "250,50" } });
-    expect(await screen.findByText(/dólar del día \(\$950,00 del 2026-12-14\): \$237\.975/)).toBeInTheDocument();
+    expect(screen.getByText(/último dólar guardado/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Guardar pedido" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ currency: "USD", amount_original: 250.5, amount_clp: 237975 })));
-    vi.unstubAllGlobals();
+    expect(onSave.mock.calls[0][0]).toMatchObject({ currency: "USD", amount_original: 250.5 });
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("amount_clp");
   });
-  it("asks for the pesos when there is no rate", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("x"))));
-    render(<PedidoSheet today="2026-12-15" cases={[]} busy={false} error={null} onClose={() => {}} onSave={() => {}} />);
-    fireEvent.change(screen.getByLabelText("Moneda"), { target: { value: "USD" } });
-    fireEvent.change(screen.getByLabelText(/Proveedor/), { target: { value: "Proveedor Ficticio" } });
-    fireEvent.change(screen.getByLabelText(/Monto en USD/), { target: { value: "100" } });
-    expect(await screen.findByText(/No hay dólar del día/)).toBeInTheDocument();
-    expect((screen.getByRole("button", { name: "Guardar pedido" }) as HTMLButtonElement).disabled).toBe(true);
-    vi.unstubAllGlobals();
+  it("says what the API converted to, and with which dollar", () => {
+    expect(fxReceiptText({ amount_clp: 237975, fx: { currency: "USD", rate: 950, as_of: "2026-12-14", estimado: true } })).toBe("Pedido en USD: $237.975 con el valor USD de $950,00 del 14-12-2026 (estimado hasta que se pague).");
+    expect(fxReceiptText({ amount_clp: 5 })).toBeNull();
   });
 });
 

@@ -2,6 +2,14 @@
 import { envelopeOfError, refusalOfError } from "../../../api/refusalEnvelope";
 
 const TEXT: Record<string, string> = {
+  row_has_payments: "Esta fila ya tiene pagos registrados, y quién pagó y cuándo salen de ellos. Para cambiarlo, edita o quita un pago en la lista de Pagos de la fila.",
+  row_paid_by_hand: "Esta fila tiene una fecha de pago puesta a mano. Quita esa fecha (en «Pagado el») y luego registra el pago.",
+  fx_rate_missing: "No hay dólar guardado para esa fecha, así que no se pueden calcular los pesos. Escribe lo que costó en pesos y vuelve a guardar.",
+  payment_not_found: "Ese pago ya no existe. Recarga la página.",
+  payment_removed: "Ese pago ya está quitado. Recarga la página.",
+  invoice_not_ceded: "Esta factura no está cedida a un factoring.",
+  payment_not_a_settlement: "Ese pago no calza con una liquidación (el total, desde la fecha de la cesión). Si fue un error, quítalo; si no, registra la liquidación a mano.",
+  payment_not_removed: "Ese pago no está quitado.",
   amount_clp_required: "No hay dólar del día para calcular los pesos. Escribe lo que costó en pesos y vuelve a guardar.",
   stale_version: "Otra persona cambió esta fila mientras la editabas. Ya cargué lo último; lo que escribiste sigue aquí. Revísalo y vuelve a Guardar.",
   confirmation_by_registrant: "No la puedes confirmar tú: la tiene que confirmar otra persona, no quien la anotó. Hasta entonces no cuenta en Mi plata (queda en $0).",
@@ -62,6 +70,8 @@ export function plainError(err: unknown): string {
     return `Ese pago pasa de lo que falta en una fila: vale ${f(details.total_clp)} y ya tiene ${f(details.paid_clp)} pagados.`;
   }
   if (r.code.endsWith("_removed") && !TEXT[r.code]) return "Una de las filas está quitada: recarga la página.";
+  // The API writes this one in Spanish, with who registered it and what to do: show it as is.
+  if (r.code === "confirmation_by_registrant" && r.message && !/^[a-z_]+$/.test(r.message)) return r.message;
   if (TEXT[r.code]) return TEXT[r.code];
   if (r.status === 415) return "Solo se aceptan archivos PDF, JPG o PNG, o un aviso del banco como texto (.txt o .eml). Un texto solo va como comprobante.";
   if (r.status === 413) return "El archivo pesa más de 20 MB.";
