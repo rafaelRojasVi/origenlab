@@ -11,16 +11,23 @@ const row = (over: Partial<GastoRow> = {}): GastoRow => ({
 });
 
 describe("gastosCalc", () => {
-  it("gives every expense a short one-line name", () => {
-    expect(shortName(row())).toBe("Importadora Demo · Pedido 170.041 del 03-12");
-    expect(shortName(row({ source: "sii", supplier: "Chilexpress SA", description: "flete folio 13538668" }))).toBe("Chilexpress SA · flete folio 13538668");
-    expect(shortName(row({ supplier: null, description: "Arriendo oficina" }))).toBe("Arriendo oficina");
+  it("gives every expense a short supplier · document name", () => {
+    expect(shortName(row({ source: "sii", supplier: "Importadora Soviquim Limitada", description: "mercaderia folio 383292" }))).toBe("Soviquim · factura 383292");
+    expect(shortName(row({ supplier: "OHAUS — pedido 002-26", description: "Parte Certlab del pedido 002-26: kit" }))).toBe("OHAUS · pedido 002-26");
+    expect(shortName(row({ supplier: "Importadora Soviquim Limitada" }))).toBe("Soviquim · pedido 170.041");
+    expect(shortName(row({ supplier: "Importadora Soviquim Limitada", description: "Parte Bahamonde del carrito web: puntas" }))).toBe("Soviquim · pedido, parte Bahamonde");
+    expect(shortName(row({ source: "sii", supplier: "DHL EXPRESS (CHILE) LIMITADA", description: "flete folio 4812851" }))).toBe("Dhl Express (Chile) · flete 4812851");
+    expect(shortName(row({ source: "sii", kind: "empresa", supplier: "INMOBILIARIA SAN MATEO LIMITADA", description: "INMOBILIARIA SAN MATEO LIMITADA · folio 464 · tipo 34" }))).toBe("Inmobiliaria San Mateo · factura exenta 464");
     expect(shortName(row({ supplier: null, source: "manual", description: "servidores" }))).toBe("Servidores");
+    expect(shortName(row({ source: "tgr", supplier: "SII / TGR", description: "Giro F29 folio 931" }))).toBe("giro F29");
   });
-  it("says who an expense is for, by client name first", () => {
+  it("says who an expense is for: organization first, then the client in the title, never the bare title", () => {
+    expect(caseLabel("x — cotización", "Cliente Demo S.A.")).toBe("Cliente Demo S.A.");
     expect(caseLabel("Cotización 01112-26 — Cliente Demo S.A.")).toBe("Cliente Demo S.A.");
-    expect(caseLabel("demo.cl — cotización 01247-26")).toBe("demo.cl");
-    expect(caseLabel("Solo un título")).toBe("Solo un título");
+    expect(caseLabel("Irrifer Ltda — cotización")).toBe("Irrifer Ltda");
+    expect(caseLabel("demo.cl — cotización")).toBe("demo.cl");
+    expect(caseLabel("Solicitud de cotización — asunto largo")).toBeNull();
+    expect(caseLabel("Solo un título")).toBeNull();
   });
   it("sums by who paid, with «falta dato» for those nobody set", () => {
     const rows = [row({ total: 100 }), row({ id: "r2", total: 50, paid_by: "sebastian" }), row({ id: "r3", total: 7, paid_by: null }), row({ id: "r4", total: -3, paid_by: "tatiana" })];

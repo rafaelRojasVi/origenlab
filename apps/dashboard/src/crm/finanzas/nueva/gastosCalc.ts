@@ -7,22 +7,48 @@ import { searchRows } from "./separar";
 export const CATEGORY_LABEL: Record<string, string> = { arriendo: "Arriendo", servidores: "Servidores", contador: "Contador", telefono: "Teléfono", software: "Software", viajes: "Viajes", sueldos: "Sueldos", honorarios: "Honorarios", otros: "Otros" };
 
 const LEGAL = /\s+(Limitada|Ltda\.?|S\.A\.?|SpA|SA)\b\.?/gi;
+const CLASS: Record<string, string> = { mercaderia: "factura", nota_credito: "nota de crédito", flete: "flete", importacion: "importación" };
 
-export function shortName(r: GastoRow): string {
-  const raw = r.description ?? "";
-  const desc = (r.source === "manual" ? CATEGORY_LABEL[raw] ?? raw : raw).split(/[:(.]\s|:|\s\(/)[0].trim();
-  const what = desc.length > 44 ? `${desc.slice(0, 43)}…` : desc;
-  if (!r.supplier) return what || "Gasto";
-  // A pedido or an expense gets the supplier without its legal tail; an SII document keeps the name as printed.
-  const supplier = r.source === "sii" ? r.supplier : r.supplier.replace(LEGAL, "").trim();
-  return what ? `${supplier} · ${what}` : supplier;
+/** «Importadora Soviquim Limitada» → «Soviquim»; «OHAUS — pedido 002-26» → «OHAUS»; ALL CAPS → Title Case. */
+export function shortSupplier(name: string): string {
+  const base = name.split(" — ")[0].replace(LEGAL, "").replace(/^Importadora\s+/i, "").trim();
+  return base === base.toUpperCase() && base.length > 5 ? base.toLowerCase().replace(/(^|[\s(])\S/g, (c) => c.toUpperCase()) : base;
 }
 
-/** The client of a case title («Cotización 01112-26 — Cliente», «cliente.cl — cotización 01247-26»). */
-export function caseLabel(title: string): string {
+/** What document the row is: «factura 383292», «pedido 002-26», «flete 13538668». The long note stays in the row detail. */
+function docName(r: GastoRow): string {
+  const d = r.description ?? "";
+  const sii = d.match(/^(\w+) folio (\d+)$/);
+  if (sii) return `${CLASS[sii[1]] ?? sii[1]} ${sii[2]}`;
+  const emp = d.match(/folio (\d+)(?: · tipo (\d+))?$/);
+  if (emp) return `${emp[2] === "34" ? "factura exenta" : "factura"} ${emp[1]}`;
+  const giro = d.match(/^Giro (F\d+)/);
+  if (giro) return `giro ${giro[1]}`;
+  const ped = (r.supplier ?? "").match(/ — (pedido [\w.-]+)$/i)?.[1] ?? d.match(/^(Pedido [\d.-]+)/)?.[1];
+  if (ped) return ped.toLowerCase();
+  const parte = d.match(/^Parte (\S+)/);
+  if (r.source.startsWith("pedido")) return parte ? `pedido, parte ${parte[1]}` : "pedido";
+  const raw = r.source === "manual" ? CATEGORY_LABEL[d] ?? d : d;
+  return raw.length > 40 ? `${raw.slice(0, 39)}…` : raw;
+}
+
+export function shortName(r: GastoRow): string {
+  const what = docName(r);
+  if (!r.supplier || r.source === "tgr") return what || "Gasto";
+  return `${shortSupplier(r.supplier)} · ${what}`;
+}
+
+/**
+ * The client of a case. The API gives only the case title («Cliente — cotización», «Cotización 01112-26 — Cliente»,
+ * «Solicitud de cotización — asunto»); the organization name wins when the caller knows it. null = no client in the title.
+ */
+export function caseLabel(title: string, orgName?: string | null): string | null {
+  if (orgName) return orgName;
   const parts = title.split(" — ");
-  if (parts.length < 2) return title;
-  return /^cotizaci[oó]n/i.test(parts[0]) ? parts.slice(1).join(" — ") : parts[0];
+  if (parts.length < 2) return null;
+  const [a, b] = [parts[0], parts.slice(1).join(" — ")];
+  if (/^(cotizaci[oó]n|solicitud de cotizaci[oó]n)/i.test(a)) return /^solicitud/i.test(a) ? null : b;
+  return /^cotizaci[oó]n$/i.test(b.trim()) ? a : null;
 }
 
 export interface PaidBySums { sebastian: number; empresa: number; tatiana: number; falta: number; total: number }

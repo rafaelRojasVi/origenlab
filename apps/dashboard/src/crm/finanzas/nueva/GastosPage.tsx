@@ -15,6 +15,7 @@ import { GastoSheet } from "./GastoSheet";
 import { fetchGastos, linkOrderDocument, setPaidBy, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
 import { caseLabel, docSubject, filterGastos, paidBySums, shortName, type Chip } from "./gastosCalc";
 import { NuevaHeader } from "./NuevaHeader";
+import { fetchMiPlata } from "./plataApi";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
@@ -43,6 +44,10 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const [removing, setRemoving] = useState<GastoRow | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: GastoRow; d: FinDocument } | null>(null);
   const rows = data.rows;
+  // The organization name only comes with Mi plata's por_caso; the gastos case carries just the title (contract gap).
+  const [plata] = useResource(fetchMiPlata);
+  const orgs = useMemo(() => new Map(plata.kind === "ready" ? plata.data.por_caso.map((c) => [c.case_id, c.org_name] as const) : []), [plata]);
+  const client = (r: GastoRow) => (r.case ? caseLabel(r.case.title, orgs.get(r.case.id)) : null);
   const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
   const sums = paidBySums(shown);
   const open = rows.find((r) => r.id === openId) ?? null;
@@ -91,7 +96,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const cols: Col<GastoRow>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
     { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[22rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
-    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[16rem] truncate align-middle" title={r.case.title}>{caseLabel(r.case.title)}</span> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
+    { key: "para", label: "Para", cell: (r) => (r.case ? <span className={`inline-block max-w-[16rem] truncate align-middle ${client(r) ? "" : "text-ink-faint"}`} title={r.case.title}>{client(r) ?? "Cliente sin identificar"}</span> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
       { key: "exento", label: "Exento", align: "right" as const, cell: (r: GastoRow) => (r.exento === null ? <span className="text-ink-faint">sin dato</span> : clp(r.exento)) },
@@ -143,7 +148,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
       </div>
       {sheet ? <GastoSheet key={sheet.edit ?? "new"} today={todayISO()} existing={sheet.edit ? rows.find((r) => r.id === sheet.edit) : undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
       {open && !sheet ? (
-        <GastoDetail r={open} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
+        <GastoDetail r={open} client={client(open)} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={openDocument} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
           onCase={(id) => navigate("fin-venta", id)} />

@@ -2,7 +2,7 @@
 import { useRef } from "react";
 import { Badge, Button, Drawer, fmtDate } from "../../ui";
 import { clp } from "./plataCalc";
-import { caseLabel, docSubject, sourceText } from "./gastosCalc";
+import { docSubject, sourceText } from "./gastosCalc";
 import type { GastoReview, GastoRow, PaidBy } from "./gastosApi";
 import type { FinDocument } from "./plataApi";
 
@@ -10,8 +10,9 @@ const PAID: Array<{ value: PaidBy; label: string }> = [{ value: "empresa", label
 const money = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
 export const canSetPaidBy = (r: GastoRow) => !!(r.refs.supplier_order_id || r.refs.expense_id);
 
-export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onRemoveDoc, onReview, onCase }: {
+export function GastoDetail({ r, client, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onRemoveDoc, onReview, onCase }: {
   r: GastoRow;
+  client: string | null;
   review?: GastoReview;
   pending: boolean;
   onClose: () => void;
@@ -44,7 +45,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
       <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-[13px]">
         <dt className="text-ink-muted">Proveedor</dt><dd>{r.supplier ?? <span className="text-ink-faint">sin dato</span>}</dd>
         <dt className="text-ink-muted">Para</dt>
-        <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{caseLabel(r.case.title)} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</dd>
+        <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{client ?? "Cliente sin identificar"} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</dd>
         <dt className="text-ink-muted">Pagado con</dt>
         <dd>
           {canSetPaidBy(r) ? (
