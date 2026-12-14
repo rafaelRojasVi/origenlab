@@ -55,11 +55,15 @@ export function FinanzasTabs({ active, navigate, count }: { active: FinanzasTab;
   );
 }
 
-export function FinanzasHeader({ active, navigate, count }: { active: FinanzasTab; navigate: Navigate; count?: number }) {
+/** `refreshing`: a read is running behind the data on screen; its note has a fixed place, so nothing moves when it shows. */
+export function FinanzasHeader({ active, navigate, count, refreshing = false }: { active: FinanzasTab; navigate: Navigate; count?: number; refreshing?: boolean }) {
   return (
     <header className="flex flex-col gap-3">
       <div>
-        <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink">Finanzas</h1>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink">Finanzas</h1>
+          <span role="status" className="min-w-[5.5rem] text-[11.5px] text-ink-muted">{refreshing ? "Actualizando…" : ""}</span>
+        </div>
         <p className="mt-1 text-[13px] text-ink-muted">Qué hacer hoy, de dónde viene cada número y dónde está cada venta.</p>
       </div>
       <FinanzasTabs active={active} navigate={navigate} count={count} />

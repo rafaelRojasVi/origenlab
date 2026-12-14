@@ -158,14 +158,14 @@ describe("«Pagos»", () => {
     expect(within(row).getByRole("button", { name: "Guardar pago" })).toBeDisabled();
     fireEvent.change(day, { target: { value: "2026-10-27" } });
     fireEvent.click(within(row).getByRole("button", { name: "Guardar pago" }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-27" }));
+    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-27" }, expect.any(String)));
   });
 
   it("«Pagada entera» pays all that is left, today, in one click", async () => {
     renderPage();
     const row = (await screen.findAllByTestId("invoice-row")).find((r) => within(r).queryByText("Factura 9001")) as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Pagada entera" }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-28" }));
+    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-28" }, expect.any(String)));
     expect(toasts).toContain("Factura 9001 pagada hoy");
   });
 
@@ -176,7 +176,7 @@ describe("«Pagos»", () => {
     fireEvent.click(within(row).getByRole("button", { name: "50 %" }));
     expect(within(row).getByText("Queda un saldo de $ 59.500 por cobrar.")).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Guardar abono" }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-28", amount: 59500 }));
+    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-28", amount: 59500 }, expect.any(String)));
     expect(toasts).toContain("Abono de $ 59.500 registrado: faltan $ 59.500");
   });
 
@@ -239,7 +239,18 @@ describe("«Pagos»", () => {
     expect(screen.queryByText("Factura 9002")).not.toBeInTheDocument();
   });
 
-  it("keeps the download steps one click away when there are facturas", async () => {
+  it("says a day-first date and «vencida hace 1 día» the day after the term, not «vence hoy»", async () => {
+    // issued 2026-10-09, term 30 d, 31 days open: due yesterday.
+    fetchInvoices.mockResolvedValue({ ...LIST, items: [invoice("i-1", 9001, { days_open: 31 })] });
+    renderPage();
+    const row = (await screen.findAllByTestId("invoice-row"))[0];
+    expect(within(row).getByText(/vencida hace 1 día$/)).toBeInTheDocument();
+    expect(within(row).queryByText(/vence hoy/)).not.toBeInTheDocument();
+    expect(row).toHaveTextContent("9 oct");
+    expect(row).not.toHaveTextContent("10 09");
+  });
+
+    it("keeps the download steps one click away when there are facturas", async () => {
     renderPage();
     const help = await screen.findByRole("button", { name: "¿Cómo descargo el archivo?" });
     expect(help).toHaveAttribute("aria-expanded", "false");
@@ -295,7 +306,7 @@ describe("«Pagos»", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Registrar pago…" }));
     fireEvent.change(within(sheet).getByLabelText("¿Qué día pagó?"), { target: { value: "2026-10-27" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Guardar pago" }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-27" }));
+    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledWith({ invoice_id: "i-1", invoice_version: 1, paid_on: "2026-10-27" }, expect.any(String)));
   });
 
   it("«Por facturar» lists won cases with an OC since the first month on record and no factura", async () => {
@@ -317,5 +328,42 @@ describe("«Pagos»", () => {
     expect(within(box).queryByText("Cliente vieja")).not.toBeInTheDocument();
     expect(within(box).getByRole("link", { name: /Emitir en el SII/ })).toHaveAttribute("href", expect.stringContaining("sii.cl"));
     expect(within(box).getByRole("button", { name: "Ver la orden de compra OC-nueva" })).toBeInTheDocument();
+  });
+
+  describe("a pressed button shows its result at once", () => {
+    const row9001 = async () => (await screen.findAllByTestId("invoice-row")).find((r) => within(r).queryByText("Factura 9001")) as HTMLElement;
+
+    it("«Pagada entera» takes the factura off «Por cobrar» before the server answers, and sends it once", async () => {
+      const held = { release: (_: Record<string, unknown>) => {} };
+      markInvoicePaid.mockReturnValue(new Promise((resolve) => { held.release = resolve; }));
+      renderPage();
+      const row = await row9001();
+      const all = within(row).getByRole("button", { name: "Pagada entera" });
+      fireEvent.click(all);
+      fireEvent.click(all);
+      expect(screen.queryByText("Factura 9001")).not.toBeInTheDocument(); // gone at once
+      expect(screen.getAllByText("$ 100.000").length).toBeGreaterThan(0); // «por cobrar» fell by what was owed on it
+      expect(markInvoicePaid).toHaveBeenCalledTimes(1);
+      expect(fetchInvoices).toHaveBeenCalledTimes(1); // nothing reloaded while it runs
+      held.release({});
+      await waitFor(() => expect(fetchInvoices).toHaveBeenCalledTimes(2)); // one reload behind the data on screen
+      expect(toasts).toContain("Factura 9001 pagada hoy");
+    });
+
+    it("a refused payment puts the factura back with a plain message, and the retry keeps its Idempotency-Key only after a dropped answer", async () => {
+      markInvoicePaid.mockRejectedValueOnce(new Error("sin red")).mockRejectedValueOnce(new OperatorApiError("conflict", 409)).mockResolvedValue({});
+      renderPage();
+      const press = async () => fireEvent.click(within(await row9001()).getByRole("button", { name: "Pagada entera" }));
+      await press();
+      expect(await screen.findByText("Factura 9001")).toBeInTheDocument(); // back
+      expect(toasts.at(-1)).toMatch(/No se pudo guardar el pago/);
+      await press();
+      await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledTimes(2));
+      expect(markInvoicePaid.mock.calls[1]?.[1]).toBe(markInvoicePaid.mock.calls[0]?.[1]); // no answer: the same key
+      await screen.findByText("Factura 9001");
+      await press();
+      await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledTimes(3));
+      expect(markInvoicePaid.mock.calls[2]?.[1]).not.toBe(markInvoicePaid.mock.calls[1]?.[1]); // refused by the API: a new decision
+    });
   });
 });

@@ -5,6 +5,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../caseCommands";
 import { formatMoney } from "../money";
+import { clpTextToInt } from "../quotes/quoteFormat";
 import { Button, FormField, TextInput, toast } from "../ui";
 import { financeRefusal, setWonAmount, type VentaFicha } from "./financeApi";
 
@@ -26,8 +27,8 @@ export function WonAmount({ f, onDone }: { f: VentaFicha; onDone: () => void }) 
   const [error, setError] = useState<string | null>(null);
   const key = useRef(newCaseCommandKey());
   const w = f.won_amount ?? { quoted_net: null, oc_net: null, case_version: null };
-  const amount = Number(net.replace(/[.\s]/g, "").replace(",", "."));
-  const valid = Number.isInteger(amount) && amount > 0 && reason.trim().length > 0;
+  const amount = clpTextToInt(net);
+  const valid = amount !== null && reason.trim().length > 0;
 
   async function send(wonNet: number | null, note: string) {
     if (w.case_version === null) return;
@@ -49,7 +50,7 @@ export function WonAmount({ f, onDone }: { f: VentaFicha; onDone: () => void }) 
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (valid) void send(amount, reason.trim());
+    if (valid && amount !== null) void send(amount, reason.trim());
   }
 
   return (

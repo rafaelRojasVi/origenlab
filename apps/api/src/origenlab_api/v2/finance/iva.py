@@ -204,11 +204,10 @@ def iva_inputs_from(debit_rows: list[dict[str, Any]], credit_rows: list[dict[str
 
 def read_iva(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/iva`: the three sources through `iva_months`."""
-    with repo._read() as cur:
-        today = repo._today(cur)
-        *iva_rows, giros_rows, giros_read = run_batch(cur, [*IVA_QUERIES, *GIROS_QUERIES])
-        debit, credit, periods = iva_inputs_from(*iva_rows)
-        giros, _ = giros_from(giros_rows, giros_read)
+    today = repo._today()
+    *iva_rows, giros_rows, giros_read = repo._batch([*IVA_QUERIES, *GIROS_QUERIES])
+    debit, credit, periods = iva_inputs_from(*iva_rows)
+    giros, _ = giros_from(giros_rows, giros_read)
     months = iva_months(today, debit, credit, periods, giros=giros)
     giros_total = sum(int(g["balance"]) for g in giros)
     unpaid = sum(m["to_pay"] for m in months if m["status"] in ("vencido", "por_pagar") and not m["cubierto_por_giro"])

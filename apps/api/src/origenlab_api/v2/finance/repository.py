@@ -31,7 +31,9 @@ by their `aggregate_id` (migration 20261122100000; `crm.domain_event.aggregate_i
 from __future__ import annotations
 
 from decimal import Decimal
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused
@@ -75,6 +77,8 @@ from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.finance.transfers import TransferCommands
 from origenlab_api.v2.identity import OperatorIdentity
 
+_SANTIAGO = ZoneInfo("America/Santiago")
+
 
 def _stale(kind: str, expected: int, found: int) -> CommandRefused:
     return CommandRefused(
@@ -92,8 +96,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         """Insert a new expense or update an existing manual one."""
         expense_id = fields.get("expense_id")
         before = None
-        cur.execute("select (now() at time zone 'America/Santiago')::date")
-        today = cur.fetchone()[0]
+        today = datetime.now(_SANTIAGO).date()  # the API's clock: no round trip to ask the database
         if (fields.get("spent_on") or fields["month"]) > today:  # as a transfer: nothing is paid in the future
             raise CommandRefused(422, "expense_in_future", "un gasto no puede tener fecha futura")
         if expense_id:

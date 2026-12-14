@@ -179,6 +179,7 @@ export function InvoiceSheet({
   may,
   onClose,
   onChanged,
+  patch,
   navigate,
 }: {
   invoice: Invoice;
@@ -190,6 +191,8 @@ export function InvoiceSheet({
   onClose: () => void;
   /** After a save: reload the list. */
   onChanged: () => void;
+  /** This factura on the list, changed at once (see `PayForm`). */
+  patch?: (change: (i: Invoice) => Invoice) => void;
   navigate: Navigate;
 }) {
   const docTitle = DOC_TITLE[i.doc_type] ?? `Documento ${i.doc_type}`;
@@ -239,7 +242,7 @@ export function InvoiceSheet({
           <p className="text-sm text-ink-muted">{owed != null ? "Te debe" : "Total facturado"}</p>
           <p className="text-[40px] font-bold leading-none tracking-tight tabular-nums text-ink">{clp(owed ?? i.total_amount)}</p>
         </div>
-        {may && i.status === "unpaid" ? <PayForm invoice={i} today={today} onDone={onChanged} large /> : null}
+        {may && i.status === "unpaid" ? <PayForm invoice={i} today={today} onDone={onChanged} patch={patch} large /> : null}
       </section>
 
       <Payments invoice={i} may={may} onChanged={onChanged} />

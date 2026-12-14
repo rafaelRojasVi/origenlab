@@ -151,4 +151,23 @@ describe("Por pagar: an edit names the version it read", () => {
     expect(await screen.findByTestId("toaster")).toHaveTextContent("Alguien cambió este registro; se recargó");
     await waitFor(() => expect(reads.filter((r) => r === "/v2/workspace/finance/supplier-orders")).toHaveLength(2));
   });
+
+  it("«Recibido» takes the order out of «en tránsito» before the server answers, once, and puts it back if it fails", async () => {
+    let settle: (r: Response) => void = () => {};
+    const { posts, reads } = stub((p) => (p.path.endsWith("upsert-supplier-order") ? ((null as unknown) as Response) : null));
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation() as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((i, init) => (init?.method === "POST" ? new Promise<Response>((r) => { settle = r; posts.push({ path: String(i), body: JSON.parse(String(init.body)) }); }) : base(i, init)));
+    page(<FinanzasPorPagarPage />);
+    const press = await screen.findByRole("button", { name: "Recibido" });
+    fireEvent.click(press);
+    fireEvent.click(press);
+    expect(screen.queryByRole("button", { name: "Recibido" })).toBeNull(); // off the in-transit list at once
+    expect(screen.getByText("Pedidos en tránsito").parentElement).toHaveTextContent("0");
+    expect(posts).toHaveLength(1);
+    expect(reads.filter((r) => r === "/v2/workspace/finance/supplier-orders")).toHaveLength(1); // not reloaded while it runs
+    settle(new Response(JSON.stringify({ detail: "boom" }), { status: 502, headers: { "Content-Type": "application/json" } }));
+    expect(await screen.findByRole("button", { name: "Recibido" })).toBeInTheDocument(); // back, with a plain message
+    expect(await screen.findByTestId("toaster")).toHaveTextContent("No se pudo marcar como recibido");
+  });
 });

@@ -427,15 +427,18 @@ function MetaForm({ current, onDone }: { current: FinanceSettings; onDone: () =>
   );
 }
 
+/** A stored ratio as the percent the operator types: 0.57 → «57», not 56.99999999999999. */
+const pctText = (ratio: number) => String(Math.round(ratio * 100000) / 1000);
+
 function ReglaSociosForm({ current, onDone }: { current: FinanceSettings; onDone: () => void }) {
   const existing = current.partner_rule;
   const [ruleName, setRuleName] = useState(existing?.rule_name ?? "actual_50_50");
   const [validFrom, setValidFrom] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago" }).format(new Date()));
   const [arriendo, setArriendo] = useState(String(existing?.arriendo_clp ?? 0));
   const [sueldo, setSueldo] = useState(String(existing?.sueldo_tatiana ?? 0));
-  const [tasa, setTasa] = useState(existing?.tasa_sebastian != null ? String(existing.tasa_sebastian * 100) : "");
-  const [arrPct, setArrPct] = useState(String((existing?.arriendo_pct_empresa ?? 0.5) * 100));
-  const [splitPct, setSplitPct] = useState(String((existing?.split_pct ?? 0.5) * 100));
+  const [tasa, setTasa] = useState(existing?.tasa_sebastian != null ? pctText(existing.tasa_sebastian) : "");
+  const [arrPct, setArrPct] = useState(pctText(existing?.arriendo_pct_empresa ?? 0.5));
+  const [splitPct, setSplitPct] = useState(pctText(existing?.split_pct ?? 0.5));
   const [anticipo, setAnticipo] = useState(String(existing?.anticipo_min_net ?? 1_000_000));
   const [ruleNotes, setRuleNotes] = useState(existing?.notes ?? "");
   const [busy, setBusy] = useState(false);

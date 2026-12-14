@@ -6,10 +6,11 @@
  * /v2/workspace/finance/resumen endpoint showing won cases whose supplier order
  * hasn't been registered yet.
  */
-import { type FormEvent, useState } from "react";
-import { newCaseCommandKey } from "../caseCommands";
+import { type FormEvent, useRef, useState } from "react";
+import { keyAfterFailure, newCaseCommandKey } from "../caseCommands";
 import { crmHash, type CrmSection } from "../crmRoute";
 import { formatMoney } from "../money";
+import { clpTextToInt } from "../quotes/quoteFormat";
 import { Button, Drawer, FormField, Skeleton, TextInput, toast } from "../ui";
 import { useResource } from "../useResource";
 import { FinanzasGastosPage } from "./FinanzasGastosPage";
@@ -38,11 +39,12 @@ function ConfirmarPedidoDrawer({
   const [paidOn, setPaidOn] = useState(today());
   const [amountClp, setAmountClp] = useState(String(item.estimated_cost_clp));
   const [busy, setBusy] = useState(false);
+  const keyRef = useRef(newCaseCommandKey()); // one key per intent: a double submit replays, it does not record twice
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const amt = parseInt(amountClp.replace(/\D/g, ""), 10);
-    if (!supplierName.trim() || !orderedOn || isNaN(amt) || amt <= 0) return;
+    const amt = clpTextToInt(amountClp);
+    if (!supplierName.trim() || !orderedOn || amt === null) return;
     setBusy(true);
     try {
       await upsertSupplierOrder({
@@ -53,11 +55,12 @@ function ConfirmarPedidoDrawer({
         amount_original: amt,
         currency: "CLP",
         amount_clp: amt,
-      }, newCaseCommandKey());
+      }, keyRef.current);
       toast("Pedido registrado");
       onDone();
       onClose();
-    } catch {
+    } catch (err) {
+      keyRef.current = keyAfterFailure(err, keyRef.current);
       toast("No se pudo registrar. Revisa la conexión.", "bad");
     } finally {
       setBusy(false);
@@ -92,7 +95,7 @@ function ConfirmarPedidoDrawer({
   );
 }
 
-function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: PedidoEstimado[]; navigate: Navigate; onConfirmed: () => void }) {
+function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: PedidoEstimado[]; navigate: Navigate; onConfirmed: (opportunityId: string) => void }) {
   const [confirming, setConfirming] = useState<PedidoEstimado | null>(null);
   if (items.length === 0) return null;
   return (
@@ -137,7 +140,7 @@ function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: Pedido
         </p>
       </section>
       {confirming ? (
-        <ConfirmarPedidoDrawer item={confirming} onClose={() => setConfirming(null)} onDone={onConfirmed} />
+        <ConfirmarPedidoDrawer key={confirming.opportunity_id} item={confirming} onClose={() => setConfirming(null)} onDone={() => onConfirmed(confirming.opportunity_id)} />
       ) : null}
     </>
   );
@@ -145,7 +148,8 @@ function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: Pedido
 
 export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
   const [pane, setPane] = useState<Pane>("pedidos");
-  const [resState, reloadRes] = useResource(fetchFinanceResumen);
+  const [resState, reloadRes, , patchRes] = useResource(fetchFinanceResumen);
+  const [orders, setOrders] = useState(0); // a confirmed order remounts the list below: it reads again
 
   const pedidosEstimados = resState.kind === "ready" ? resState.data.pedidos_estimados : [];
 
@@ -157,7 +161,11 @@ export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
         resState.kind === "loading" ? (
           <Skeleton rows={2} />
         ) : pedidosEstimados.length > 0 ? (
-          <PedidosEstimadosStrip items={pedidosEstimados} navigate={navigate} onConfirmed={reloadRes} />
+          <PedidosEstimadosStrip items={pedidosEstimados} navigate={navigate} onConfirmed={(id) => {
+            patchRes((d) => ({ ...d, pedidos_estimados: d.pedidos_estimados.filter((p) => p.opportunity_id !== id) }));  // off the strip at once
+            setOrders((n) => n + 1);
+            reloadRes();
+          }} />
         ) : null
       )}
 
@@ -184,7 +192,7 @@ export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
       </div>
 
       {pane === "pedidos" ? (
-        <FinanzasPorPagarPage />
+        <FinanzasPorPagarPage key={orders} />
       ) : (
         <FinanzasGastosPage />
       )}

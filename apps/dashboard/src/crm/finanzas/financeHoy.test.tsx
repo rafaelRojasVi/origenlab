@@ -2,6 +2,7 @@ import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthSessionState } from "../../api/authClient";
+import { Toaster } from "../ui";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import { clearResourceCache } from "../useResource";
 import type { HoyData } from "./financeApi";
@@ -56,8 +57,29 @@ function stub() {
   return posts;
 }
 
+/** A fetch whose POSTs wait for the test: `answer(i, ok)` settles the i-th one. Counts the reads of Hoy. */
+function stubHeld() {
+  const posts: Array<{ path: string; body: Record<string, unknown>; key: string | null; settle: (ok: boolean) => void }> = [];
+  let reads = 0;
+  let paid = false; // once an order is saved, the server no longer lists the transfer
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = new URL(url, "http://localhost").pathname;
+    const reply = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+    if (init?.method === "POST") {
+      return new Promise<Response>((resolve) => posts.push({
+        path, body: JSON.parse(String(init.body)) as Record<string, unknown>, key: new Headers(init.headers).get("Idempotency-Key"),
+        settle: (ok) => (paid ||= ok, resolve(ok ? reply({ order_id: "o1", version: 5, invoice_version: 4, payment_id: "pay-1" }) : reply({ detail: "boom" }, 502))),
+      }));
+    }
+    if (path === "/v2/workspace/finance/hoy") { reads += 1; return Promise.resolve(reply(paid ? { ...DATA, pending_count: 2, sebastian: { ...DATA.sebastian, transferir: [], transferir_total: 0 } } : DATA)); }
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  }));
+  return { posts, reads: () => reads };
+}
+
 const session = { kind: "signed_in", method: "google_profile", operator: { operatorId: "op", email: "v@example.cl", displayName: "Ventas", role: "admin" }, caseCommandsEnabled: true } as AuthSessionState;
-const renderPage = (navigate = vi.fn()) => render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><FinanzasHoyPage navigate={navigate} /></AuthSessionContext.Provider>);
+const renderPage = (navigate = vi.fn()) => render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><FinanzasHoyPage navigate={navigate} /><Toaster /></AuthSessionContext.Provider>);
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); clearResourceCache(); });
@@ -145,5 +167,61 @@ describe("Finanzas «Hoy»", () => {
     renderPage(navigate);
     fireEvent.click(await screen.findByRole("link", { name: "Ver ventas" }));
     expect(navigate).toHaveBeenCalledWith("fin-ventas");
+  });
+
+  describe("a pressed button shows its result at once", () => {
+    const pressTransfer = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Transferir" }));
+      fireEvent.click(screen.getByRole("button", { name: "Marcar pagado" }));
+    };
+
+    it("«Marcar pagado» takes the transfer, its total and the count off before the server answers, and does not reload everything", async () => {
+      const held = stubHeld();
+      renderPage();
+      await pressTransfer();
+      const seb = screen.getByRole("article", { name: /Sebastián/ });
+      expect(within(seb).queryByText("Instituto Ficticio · Balanza")).toBeNull();
+      expect(within(seb).getByText("Nada pendiente")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /Hoy/ })).toHaveTextContent("Hoy2 tareas"); // the tab's count: 3, less this one
+      await waitFor(() => expect(held.posts).toHaveLength(2)); // both orders leave together, not one after the other
+      expect(held.reads()).toBe(1); // the first read only: nothing reloaded while the command runs
+      held.posts.forEach((p) => p.settle(true));
+      await waitFor(() => expect(held.reads()).toBe(2)); // one reload in the background, after the answer
+      expect(within(screen.getByRole("article", { name: /Sebastián/ })).queryByText("Instituto Ficticio · Balanza")).toBeNull();
+    });
+
+    it("a refused transfer comes back with a plain message, and a second press while it runs sends nothing more", async () => {
+      const held = stubHeld();
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Transferir" }));
+      const confirm = screen.getByRole("button", { name: "Marcar pagado" });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      await waitFor(() => expect(held.posts).toHaveLength(2));
+      expect(held.posts).toHaveLength(2); // two orders once, not four
+      held.posts.forEach((p) => p.settle(false));
+      const seb = screen.getByRole("article", { name: /Sebastián/ });
+      expect(await within(seb).findByText("Instituto Ficticio · Balanza")).toBeInTheDocument();
+      expect(within(seb).getByText("$ 1.500.000", { selector: "p" })).toBeInTheDocument();
+      expect(await screen.findByText("No se pudo guardar. Revisa la conexión y vuelve a intentar.")).toBeInTheDocument();
+    });
+
+    it("«Cobrar» takes the factura off at once, and retrying after a dropped answer sends the same Idempotency-Key", async () => {
+      const held = stubHeld();
+      renderPage();
+      const press = async () => {
+        fireEvent.click(await screen.findByRole("button", { name: "Cobrar" }));
+        fireEvent.click(screen.getByRole("button", { name: "Marcar cobrada" }));
+      };
+      await press();
+      const tat = screen.getByRole("article", { name: /Tatiana/ });
+      expect(within(tat).getByText("Nadie le debe una factura abierta.")).toBeInTheDocument();
+      await waitFor(() => expect(held.posts).toHaveLength(1));
+      held.posts[0].settle(false);
+      expect(await within(tat).findByText("Instituto Ficticio · factura 41")).toBeInTheDocument(); // back, to try again
+      await press();
+      await waitFor(() => expect(held.posts).toHaveLength(2));
+      expect(held.posts[1].key).toBe(held.posts[0].key);
+    });
   });
 });

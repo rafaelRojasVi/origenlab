@@ -24,7 +24,7 @@ from typing import Any
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_paid_on
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
-from origenlab_api.v2.finance.reads import HAS_COST_SQL, run_batch
+from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -107,7 +107,12 @@ select o.id::text as id, o.title, org.name as org_name,
    and (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date
    and not {HAS_COST_SQL}
 """
-_LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
+# The lines of those cases' revisions, read in the same round trip as the cases themselves.
+_LINES_SQL = f"""
+with cases as ({_COST_CASES_SQL})
+select l.* from crm.quote_line l where l.quote_revision_id::text in (select revision_id from cases)
+ order by l.quote_revision_id, l.line_no
+"""
 
 
 def _move(when: date, amount: int, direction: str, kind: str, label: str, case_id: str | None,
@@ -311,37 +316,42 @@ def pronostico(today: date, movements: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def load_queries(today: date) -> list[tuple[str, Any]]:
+    """The statements of `load_from`: all known up front, so a caller may batch them with others."""
+    since = {"since": today - timedelta(days=COST_LOOKBACK_DAYS)}
+    return [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_EN_CUENTA_SQL, None), (_COST_CASES_SQL, since),
+            (_LINES_SQL, since), (PARAMETERS_SQL, None), *IVA_QUERIES, *GIROS_QUERIES]
+
+
+def load_from(today: date, results: list[list[dict[str, Any]]]) -> dict[str, Any]:
+    """The calendar's inputs over the results of `load_queries`."""
+    (invoices, won, orders, en_cuenta, cases, line_rows, param_rows, *iva_giros) = results
+    data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders, "en_cuenta": en_cuenta, "param_rows": param_rows}
+    lines: dict[str, list[dict[str, Any]]] = {}
+    for r in line_rows:
+        lines.setdefault(str(r["quote_revision_id"]), []).append(r)
+    params = parameters_from([tuple(r.values()) for r in param_rows])
+    data["cost_cases"] = []
+    for c in cases:
+        e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
+            c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
+        # The estimate is per the quoted quantity: an OC that sold more scales it (`won_amount.py`).
+        k = estimate_factor(c["won_net_override"], c["tax_base"] if c["quote_currency"] == "CLP" else None)
+        data["cost_cases"].append({
+            "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
+            "coverage": e["cost_coverage"]["state"] if e else "none",
+            "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
+            "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
+    debit, credit, periods = iva_inputs_from(*iva_giros[:3])
+    data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
+    data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
+    data["giros"], data["giro_cutoff"] = giros_from(*iva_giros[3:])
+    return data
+
+
 def _load(repo: Any) -> tuple[date, dict[str, Any]]:
-    with repo._read() as cur:
-        today = repo._today(cur)
-        # The statements below need only `today`: one round trip for all of them (the lines wait for the cases).
-        since = {"since": today - timedelta(days=COST_LOOKBACK_DAYS)}
-        (invoices, won, orders, en_cuenta, cases, param_rows, *iva_giros) = run_batch(cur, [
-            (_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_EN_CUENTA_SQL, None), (_COST_CASES_SQL, since),
-            (PARAMETERS_SQL, None), *IVA_QUERIES, *GIROS_QUERIES])
-        data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders, "en_cuenta": en_cuenta}
-        lines: dict[str, list[dict[str, Any]]] = {}
-        if cases:
-            cur.execute(_LINES_SQL, {"ids": [c["revision_id"] for c in cases]})
-            for r in _rows(cur):
-                lines.setdefault(str(r["quote_revision_id"]), []).append(r)
-        params = parameters_from([tuple(r.values()) for r in param_rows])
-        data["cost_cases"] = []
-        for c in cases:
-            e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
-                c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
-            # The estimate is per the quoted quantity: an OC that sold more scales it (`won_amount.py`).
-            k = estimate_factor(c["won_net_override"], c["tax_base"] if c["quote_currency"] == "CLP" else None)
-            data["cost_cases"].append({
-                "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
-                "coverage": e["cost_coverage"]["state"] if e else "none",
-                "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
-                "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
-        debit, credit, periods = iva_inputs_from(*iva_giros[:3])
-        data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
-        data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
-        data["giros"], data["giro_cutoff"] = giros_from(*iva_giros[3:])
-    return today, data
+    today = repo._today()
+    return today, load_from(today, repo._batch(load_queries(today)))
 
 
 def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
