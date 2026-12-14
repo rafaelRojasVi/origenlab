@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GastoRow } from "./gastosApi";
-import { checkPayment, payable, remaining } from "./paymentCalc";
+import { checkPayment, paidByDerived, partlyPaidText, payable, remaining } from "./paymentCalc";
 
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
   id: "r1", kind: "caso", date: "2026-12-01", supplier: "Proveedor Demo", description: "Pedido", currency: "CLP", neto: null, exento: null, iva: null, total: 400000, amount_kind: "documento",
@@ -28,4 +28,10 @@ describe("paymentCalc", () => {
     expect(checkPayment(600000, [{ row: a, amount: 300000 }, { row: b, amount: 200000 }]).error).toMatch(/Faltan.*100\.000 por repartir/);
     expect(checkPayment(500000, [{ row: a, amount: 400000 }, { row: b, amount: 200000 }]).error).toMatch(/Te pasaste por/);
   });
+});
+
+describe("a row paid in part", () => {
+  const partly = { total: 100000, pagado_clp: 40000, pagado_en_parte: true, payments: [{ amount_clp: 60000, paid_by: "tatiana" }, { amount_clp: 40000, paid_by: "sebastian" }] } as never;
+  it("says paid, of how much, and what is left", () => expect(partlyPaidText(partly)?.replace(/\s/g, " ")).toBe("pagado $ 40.000 de $ 100.000 · falta $ 60.000"));
+  it("reads who paid from the payments, biggest first", () => expect(paidByDerived(partly)).toBe("Tatiana y Sebastián"));
 });

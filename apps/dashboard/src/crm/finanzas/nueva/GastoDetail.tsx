@@ -1,4 +1,5 @@
 /** One expense opened: the neto / exento / IVA breakdown, supplier, origin, who paid, its files, and the «misma compra» decision. */
+import { hasPayments, paidByDerived, partlyPaidText } from "./paymentCalc";
 import { useRef } from "react";
 import { Badge, Button, Drawer, fmtDate } from "../../ui";
 import { clp } from "./plataCalc";
@@ -56,7 +57,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
         <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{clientName(r.case)} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</dd>
         <dt className="text-ink-muted">Pagado con</dt>
         <dd>
-          {canSetPaidBy(r) ? (
+          {hasPayments(r) ? <span title="Sale de los pagos: se cambia en la lista de Pagos">{paidByDerived(r)} <span className="text-[12px] text-ink-muted">(según los pagos; para cambiarlo, edita un pago)</span></span> : canSetPaidBy(r) ? (
             <select aria-label="Pagado con" value={r.paid_by ?? ""} disabled={pending} onChange={(e) => onPaidBy((e.target.value || null) as PaidBy | null)} className="h-8 rounded-md border border-line bg-canvas-raised px-2 text-[13px]">
               <option value="">Falta dato</option>
               {PAID.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
@@ -79,7 +80,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
           <h3 className="text-[13px] font-bold text-ink">Pagos</h3>
           {onPay ? <button type="button" onClick={onPay} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">+ Registrar pago</button> : null}
         </div>
-        <p className="mb-1 text-[12px] text-ink-muted">{r.pagado_en_parte ? <Badge tone="warn">pagado en parte</Badge> : null} {(r.pagado_clp ?? 0) === 0 && r.paid_on ? <>Marcado pagado el {fmtDate(r.paid_on)}{r.paid_by ? ` por ${PAID.find((x) => x.value === r.paid_by)?.label}` : ""}, sin transferencia registrada. Registra el pago para que cuente en Mi plata.</> : <>Pagado {clp(r.pagado_clp ?? 0)} de {clp(r.total)}.</>}</p>
+        <p className="mb-1 text-[12px] text-ink-muted">{r.pagado_en_parte ? <Badge tone="warn">{partlyPaidText(r)}</Badge> : null} {(r.pagado_clp ?? 0) === 0 && r.paid_on ? <>Marcado pagado el {fmtDate(r.paid_on)}{r.paid_by ? ` por ${PAID.find((x) => x.value === r.paid_by)?.label}` : ""}, sin transferencia registrada. Registra el pago para que cuente en Mi plata.</> : <>Pagado {clp(r.pagado_clp ?? 0)} de {clp(r.total)}.</>}</p>
         {(r.payments ?? []).length === 0 ? <p className="text-[12px] text-ink-faint">Sin pagos registrados.</p> : (
           <ul className="divide-y divide-line rounded-md border border-line text-[13px]">
             {(r.payments ?? []).map((p) => (

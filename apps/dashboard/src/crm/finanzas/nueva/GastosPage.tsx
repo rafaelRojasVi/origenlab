@@ -21,7 +21,7 @@ import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, r
 import { ImportacionesSection } from "../FinanzasImportaciones";
 import { PedidoSheet, type PedidoInit } from "./PedidoSheet";
 import { PaymentSheet, type PaymentArgs } from "./PaymentSheet";
-import { payable } from "./paymentCalc";
+import { hasPayments, paidByDerived, partlyPaidText, payable } from "./paymentCalc";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
@@ -88,7 +88,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [failures, setFailures] = useState<BulkFailure[]>([]);
   const [caseChoices, setCaseChoices] = useState<Array<{ id: string; label: string }> | null>(null);
-  const pickable = (r: GastoRow) => canSetPaidBy(r);
+  const pickable = (r: GastoRow) => canSetPaidBy(r) && !hasPayments(r);
   // Only what is on screen is picked: a row hidden by the filter is never touched.
   const picked = shown.filter((r) => sel.has(r.id));
   const hiddenSel = sel.size - picked.length;
@@ -217,8 +217,8 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
       { key: "exento", label: "Exento", align: "right" as const, cell: (r: GastoRow) => (r.exento === null ? <span className="text-ink-faint">sin dato</span> : clp(r.exento)) },
       { key: "iva", label: "IVA", align: "right" as const, cell: (r: GastoRow) => (r.iva === null ? <span className="text-ink-faint">sin dato</span> : clp(r.iva)) },
     ] : []),
-    { key: "total", label: "Total con IVA", align: "right", cell: (r) => <span className={r.estado === "estimado" || r.estado === "aduana" ? "italic text-ink-faint" : ""}>{clp(r.total)}</span>, total: clp(totalShown) },
-    { key: "paga", label: "Pagó con", cell: (r) => canSetPaidBy(r) ? (
+    { key: "total", label: "Total con IVA", align: "right", cell: (r) => <span className={r.estado === "estimado" || r.estado === "aduana" ? "italic text-ink-faint" : ""}>{clp(r.total)}{partlyPaidText(r) ? <span className="block text-[11px] font-normal not-italic text-warn">{partlyPaidText(r)}</span> : null}</span>, total: clp(totalShown) },
+    { key: "paga", label: "Pagó con", cell: (r) => hasPayments(r) ? <span title="Sale de los pagos de la fila">{paidByDerived(r)}</span> : canSetPaidBy(r) ? (
       <span onClick={(e) => e.stopPropagation()}>
         <select aria-label={`Pagado con, ${shortName(r)}`} value={r.paid_by ?? ""} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, (e.target.value || null) as PaidBy | null)}
           className={`h-7 rounded-md border border-transparent bg-transparent px-1 text-[13px] hover:border-line-strong focus-visible:border-brand-600 ${r.paid_by ? "" : "text-ink-faint"}`}>
