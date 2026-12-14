@@ -44,11 +44,11 @@ select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.partner_transf
   values ('partner_b', 'in', date '2026-11-11', 0, '99000000-0000-4000-8000-0000000000e0') $$), 5), '23514', 'transfer: an amount of 0 is refused');
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.partner_transfer (partner, direction, transferred_on, amount_clp, registered_by_operator_id)
   values ('partner_b', 'sideways', date '2026-11-11', 10, '99000000-0000-4000-8000-0000000000e0') $$), 5), '23514', 'transfer: a direction must be in or out');
-select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set confirmed_at = now(), confirmed_by_operator_id = registered_by_operator_id
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, confirmed_at = now(), confirmed_by_operator_id = registered_by_operator_id
   where id = '99000000-0000-4000-8000-0000000000e5' $$), 5), '23514', 'transfer: the person who registered it cannot confirm it');
-select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set confirmed_at = now(), confirmed_by_operator_id = '99000000-0000-4000-8000-0000000000e1'
+select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, confirmed_at = now(), confirmed_by_operator_id = '99000000-0000-4000-8000-0000000000e1'
   where id = '99000000-0000-4000-8000-0000000000e5' $$), 'ok', 'transfer: a different operator confirms it');
-select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set removed_at = now() where id = '99000000-0000-4000-8000-0000000000e5' $$), 5),
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, removed_at = now() where id = '99000000-0000-4000-8000-0000000000e5' $$), 5),
   '23514', 'transfer: a removal needs who and why together');
 
 -- allocation
@@ -73,21 +73,21 @@ select is(pg_temp.run_as('origenlab_api', $$ insert into crm.partner_transfer_al
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.partner_transfer_allocation (transfer_id, amount_clp, opportunity_id, created_by_operator_id)
   values ('99000000-0000-4000-8000-0000000000e5', 1, '99000000-0000-4000-8000-0000000000e2', '99000000-0000-4000-8000-0000000000e0') $$), 5),
   '23514', 'allocation: one peso above the transfer is refused');
-select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set amount_clp = 99999 where id = '99000000-0000-4000-8000-0000000000e5' $$), 5),
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, amount_clp = 99999 where id = '99000000-0000-4000-8000-0000000000e5' $$), 5),
   '23514', 'transfer: it cannot shrink below what is allocated');
-select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set removed_at = now(),
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, removed_at = now(),
   removed_by_operator_id = '99000000-0000-4000-8000-0000000000e1', remove_reason = 'duplicada' where id = '99000000-0000-4000-8000-0000000000e5' $$), 5),
   '23514', 'transfer: it cannot be removed while it holds allocations');
 select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer_allocation set removed_at = now(),
   removed_by_operator_id = '99000000-0000-4000-8000-0000000000e1', remove_reason = 'reasignada' where transfer_id = '99000000-0000-4000-8000-0000000000e5' $$),
   'ok', 'allocation: the API removes them with who, when and why');
-select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set removed_at = now(),
+select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, removed_at = now(),
   removed_by_operator_id = '99000000-0000-4000-8000-0000000000e1', remove_reason = 'duplicada' where id = '99000000-0000-4000-8000-0000000000e5' $$),
   'ok', 'transfer: with nothing allocated it can be removed');
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.partner_transfer_allocation (transfer_id, amount_clp, is_retiro, created_by_operator_id)
   values ('99000000-0000-4000-8000-0000000000e5', 1, true, '99000000-0000-4000-8000-0000000000e0') $$), 5),
   '23514', 'allocation: a removed transfer takes none');
-select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set removed_at = null, removed_by_operator_id = null, remove_reason = null
+select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, removed_at = null, removed_by_operator_id = null, remove_reason = null
   where id = '99000000-0000-4000-8000-0000000000e5' $$), 'ok', 'transfer: a removal is reverted by clearing the three columns');
 select is(left(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer_allocation set amount_clp = 1 $$), 5),
   '42501', 'allocation: the API may update only the removal columns');
@@ -110,7 +110,7 @@ select is(left(pg_temp.run_as('origenlab_api', format($$ insert into crm.finance
 select is(left(pg_temp.run_as('origenlab_api', $$ update crm.finance_document set sha256 = repeat('c', 64) $$), 5), '42501', 'document: the API may update only the removal columns');
 
 -- supplier_order.paid_by and events
-select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set paid_by = 'nadie' $$), 5), '23514', 'supplier_order.paid_by: empresa, partner_a or partner_b');
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set paid_by = 'nadie' $$), 5), '23514', 'supplier_order.paid_by: partner_a, partner_b or null (no empresa)');
 set local role origenlab_owner;
 select lives_ok($$ insert into crm.domain_event (aggregate_kind, aggregate_id, seq, event_type, payload_version, payload, actor_kind)
   values ('partner_transfer', '99000000-0000-4000-8000-0000000000e6', 1, 'partner_transfer.registered', 1, '{}'::jsonb, 'migrator'),

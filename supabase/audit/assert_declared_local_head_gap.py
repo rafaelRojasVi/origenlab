@@ -208,6 +208,9 @@ POST_SLICE0_FUNCTIONS = {
     # 20261215100000_slice9_partner_transfer.sql — the INVOKER guard that keeps an entrega's live allocations within
     # its amount and a transfer from shrinking below, or being removed while it holds, them (pgTAP 129).
     "crm.partner_transfer_allocation_guard",
+    # 20261215120000_slice9_partner_transfer_guards.sql — the INVOKER guard on crm.partner_transfer itself: every change bumps the
+    # version, confirmed_at is the database's now() and an edit clears the confirmation (pgTAP 131).
+    "crm.partner_transfer_guard",
 }
 
 # The closed SECURITY DEFINER list of ARCHITECTURE.md §6.2, as built so far: its
@@ -448,6 +451,8 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.supplier_order_document.supplier_order_document_purchase_document_id_fkey",
     "crm.supplier_order_document.supplier_order_document_linked_by_operator_id_fkey",
     "crm.supplier_order_document.supplier_order_document_removed_by_operator_id_fkey",
+    # 20261215120000_slice9_partner_transfer_guards.sql — one, covered by a plain unconditional index: the last editor.
+    "crm.partner_transfer.partner_transfer_updated_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -460,7 +465,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 95
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 96
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY

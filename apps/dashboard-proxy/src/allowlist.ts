@@ -129,6 +129,9 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/gastos$/,
   /^\/v2\/workspace\/finance\/compras$/,
   /^\/v2\/workspace\/finance\/registro$/,
+  // Sales invoices by folio and where an entrega may be split to (2026-12-15), GET-only.
+  /^\/v2\/workspace\/finance\/facturas-venta$/,
+  /^\/v2\/workspace\/finance\/separar-candidatos$/,
   /^\/v2\/workspace\/finance\/export\.xlsx$/,
   /^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$/,
   /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
@@ -481,6 +484,11 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/allocate-partner-transfer$/,
   /^\/v2\/commands\/set-paid-by$/,
   /^\/v2\/commands\/remove-finance-document$/,
+  // The undo of every removal, and the day something was paid (2026-12-15).
+  /^\/v2\/commands\/restore-expense$/,
+  /^\/v2\/commands\/restore-finance-document$/,
+  /^\/v2\/commands\/restore-purchase-allocation$/,
+  /^\/v2\/commands\/set-paid-on$/,
   // «Es la misma compra» / «son compras distintas» (2026-12-15): the person's link between a supplier order and its document.
   /^\/v2\/commands\/link-order-document$/,
   /^\/v2\/commands\/unlink-order-document$/,

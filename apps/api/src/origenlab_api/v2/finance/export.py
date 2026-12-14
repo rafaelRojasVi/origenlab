@@ -12,18 +12,23 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
-from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+from origenlab_api.v2.finance.gastos import _in, _load, build_gastos_and_compras, period_bounds
 from origenlab_api.v2.finance.mi_plata import read_mi_plata
 from origenlab_api.v2.finance.registro import read_registro
 
 SHEETS = ("Mi plata", "Entregas", "Gastos", "Facturas de compra", "Facturas de venta", "Impuestos", "Registro")
 _KIND = {"caso": "Compra de caso", "empresa": "Empresa", "impuesto": "Impuesto", "retiro": "Retiro"}
-_PAID = {"empresa": "Empresa", "tatiana": "Tatiana", "sebastian": "Sebastián"}
+_PAID = {"tatiana": "Tatiana", "sebastian": "Sebastián"}
 _MONEY = '#,##0;[Red]-#,##0'
 
 
 def _d(iso: str | None) -> date | None:
     return date.fromisoformat(iso[:10]) if iso else None
+
+
+def _safe(v: Any) -> Any:
+    """A text cell that starts like a formula is text, not a formula (spreadsheet injection): a leading apostrophe."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
 
 
 def _sheet(wb: Workbook, title: str, header: list[str], rows: list[list[Any]]) -> None:
@@ -32,7 +37,7 @@ def _sheet(wb: Workbook, title: str, header: list[str], rows: list[list[Any]]) -
     for c in ws[1]:
         c.font = Font(bold=True)
     for r in rows:
-        ws.append(r)
+        ws.append([_safe(v) for v in r])
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = min(60, max(10, *(len(str(c.value or "")) + 2 for c in col)))
     for row in ws.iter_rows(min_row=2):
@@ -60,12 +65,16 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
              giros: list[dict[str, Any]], reg: dict[str, Any]) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
-    f = mi["figures"]
-    _sheet(wb, "Mi plata", ["Cifra", "Monto (CLP)"], [["Entregado", f["entregado"]], ["Separado", f["separado"]], ["Por separar", f["por_separar"]],
-                                                      ["Te volvió", f["te_volvio"]]])
+    bounds = period_bounds(period)
+    transfers = [t for t in mi["transfers"] if _in(bounds, _d(t["date"]))]
+    live = [t for t in transfers if t["status"] != "quitada"]
+    entregado = sum(t["amount_clp"] for t in live if t["kind"] == "entrega")
+    separado = sum(t["amount_clp"] if t.get("paid_to") == "proveedor" else t["allocated_clp"] for t in live if t["kind"] == "entrega")
+    _sheet(wb, "Mi plata", ["Cifra", "Monto (CLP)"], [["Entregado", entregado], ["Separado", separado], ["Por separar", entregado - separado],
+                                                      ["Te volvió", sum(t["amount_clp"] for t in live if t["kind"] == "te_volvio")]])
     _sheet(wb, "Entregas", ["Fecha", "Tipo", "Socio", "Monto (CLP)", "Estado", "Separado (CLP)", "Registró", "Confirmó", "Notas"],
            [[_d(t["date"]), t["kind"], t["partner"], t["amount_clp"], t["status"], t["allocated_clp"], (t["registered_by"] or {}).get("name"),
-             ((t["confirmed"] or {}).get("by") or {}).get("name"), t["notes"]] for t in mi["transfers"]])
+             ((t["confirmed"] or {}).get("by") or {}).get("name"), t["notes"]] for t in transfers])
     _sheet(wb, "Gastos", ["Fecha", "Tipo", "Proveedor", "Descripción", "Caso", "Moneda", "Neto", "Exento", "IVA", "Total", "Pagó", "Fecha de pago",
                           "Origen", "Referencias"],
            [[_d(r["date"]), _KIND[r["kind"]], r["supplier"], r["description"], (r["case"] or {}).get("title"), r["currency"], r["neto"], r["exento"],
@@ -74,13 +83,13 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
            [[_d(r["date"]), r["doc_type"], r["folio"], r["supplier"], r["supplier_rut"], r["classification"], r["neto"], r["exento"], r["iva"], r["total"]]
             for r in com["rows"]])
     _sheet(wb, "Facturas de venta", ["Fecha", "Tipo", "Folio", "Cliente", "Neto", "Exento", "IVA", "Total", "Pagado"],
-           [[v["issued_on"], v["doc_type"], v["folio"], v["client_name"], v["net_amount"], v["exempt_amount"], v["vat_amount"], v["total_amount"],
-             v["paid"]] for v in ventas])
+           [[v["issued_on"], v["doc_type"], v["folio"], v["client_name"], *(-x if v["doc_type"] == 61 else x for x in (
+               v["net_amount"], v["exempt_amount"], v["vat_amount"], v["total_amount"])), v["paid"]] for v in ventas])
     _sheet(wb, "Impuestos", ["Folio", "Formulario", "Periodo", "Emitido", "Vence", "Saldo", "Estado"],
            [[g["folio"], g["form"], g["period"], g["issued_on"], g["due_on"], g["balance"], g["status"]] for g in giros])
     _sheet(wb, "Registro", ["Cuándo", "Quién", "Qué", "Campo", "Antes", "Después", "Motivo"],
            [[datetime.fromisoformat(i["at"]).replace(tzinfo=None), i["who"], i["what"], *( [c["label"], c["before"], c["after"]] if c else [None] * 3 ),
-             i["reason"]] for i in reg["items"] for c in (i["changes"] or [None])])
+             i["reason"]] for i in reg["items"] if _in(bounds, _d(i["at"])) for c in (i["changes"] or [None])])
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -95,11 +104,10 @@ _GIROS_SQL = "select folio, form, period, issued_on, due_on, balance, status fro
 
 
 def read_export(repo: Any, period: str | None) -> bytes:
-    from origenlab_api.v2.finance.gastos import period_bounds
-
     bounds = period_bounds(period)
     with repo.one_connection():
-        mi, gas, com, reg = read_mi_plata(repo), read_gastos(repo, period), read_compras(repo, period), read_registro(repo, None, None, 1000)
+        mi, reg = read_mi_plata(repo), read_registro(repo, None, None, 1000)
+        gas, com = build_gastos_and_compras(_load(repo), period)  # the purchase tables are read once for both sheets
         with repo._read() as cur:
             cur.execute(_VENTAS_SQL)
             cols = [c.name for c in cur.description]

@@ -36,7 +36,8 @@ from origenlab_api.v2.crm_workspace import CrmWorkspaceRepository
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.export import read_export
-from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
+from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
 from origenlab_api.v2.finance.mi_plata import read_mi_plata
 from origenlab_api.v2.finance.registro import read_registro
 from origenlab_api.v2.finance.importaciones import read_importaciones
@@ -96,6 +97,8 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/mi-plata$",
         r"^\/v2\/workspace\/finance\/gastos$",
         r"^\/v2\/workspace\/finance\/compras$",
+        r"^\/v2\/workspace\/finance\/facturas-venta$",
+        r"^\/v2\/workspace\/finance\/separar-candidatos$",
         r"^\/v2\/workspace\/finance\/registro$",
         r"^\/v2\/workspace\/finance\/export\.xlsx$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
@@ -350,6 +353,8 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     ("GET /v2/workspace/finance/mi-plata", lambda c, d: read_mi_plata(FinanceReadRepository(c, d))),
     ("GET /v2/workspace/finance/gastos", lambda c, d: read_gastos(FinanceReadRepository(c, d), None)),
     ("GET /v2/workspace/finance/compras", lambda c, d: read_compras(FinanceReadRepository(c, d), None)),
+    ("GET /v2/workspace/finance/facturas-venta", lambda c, d: read_facturas_venta(FinanceReadRepository(c, d), None)),
+    ("GET /v2/workspace/finance/separar-candidatos", lambda c, d: read_separar_candidatos(FinanceReadRepository(c, d))),
     ("GET /v2/workspace/finance/registro", lambda c, d: read_registro(FinanceReadRepository(c, d), None, None)),
     ("GET /v2/workspace/finance/export.xlsx", lambda c, d: {"bytes": len(read_export(FinanceReadRepository(c, d), None))}),
     (

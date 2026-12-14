@@ -105,6 +105,29 @@ def _supplier_key(name: str | None) -> str:
     return " ".join((name or "").casefold().split())
 
 
+def shared_part(total: int, before: Decimal, share: Decimal) -> int:
+    """The part of `total` that a share takes: the DIFFERENCE of the running rounded totals, so the shares of one document
+    add up to its whole to the peso."""
+    return _r(total * (before + share)) - _r(total * before)
+
+
+def cobrado(paid: int, advance: int) -> int:
+    """What a sale has collected: the advance is also paid on its own factura once issued, so the larger of the two, never the sum.
+    The one rule behind the ficha («Ventas»), «Mi plata» and the reparto."""
+    return max(paid, advance)
+
+
+#: One live `crm.purchase_allocation` row per case, with the share already given to the cases before it (ordered like `_ALLOCATIONS_SQL`).
+DOC_SHARES_SQL = """
+select a.purchase_document_id::text as document_id, a.opportunity_id::text as case_id, o.title as case_title, org.name as org_name, a.share,
+       coalesce(sum(a.share) over (partition by a.purchase_document_id order by a.opportunity_id
+                                   rows between unbounded preceding and 1 preceding), 0) as share_before
+  from crm.purchase_allocation a join crm.opportunity o on o.id = a.opportunity_id
+  left join crm.organization org on org.id = o.organization_id
+ where a.removed_at is null order by a.purchase_document_id, a.opportunity_id
+"""
+
+
 def _doc_line(d: dict[str, Any]) -> dict[str, Any]:
     """One purchase document's share of a case. A customs declaration (DIN) states CIF (goods + freight +
     insurance) + duty: its whole neto is the cost, and the foreign order's goods are inside it (`_cost` zeroes
@@ -114,8 +137,8 @@ def _doc_line(d: dict[str, Any]) -> dict[str, Any]:
     sign = -1 if d["doc_type"] == 61 else 1
     # Shared documents take the DIFFERENCE of the running rounded totals, so the cases add up to the whole to the peso.
     before = Decimal(str(d.get("share_before", 0)))
-    neto = sign * (_r(int(d["net_amount"]) * (before + share)) - _r(int(d["net_amount"]) * before))
-    iva = sign * (_r(int(d["vat_recoverable"]) * (before + share)) - _r(int(d["vat_recoverable"]) * before))
+    neto = sign * shared_part(int(d["net_amount"]), before, share)
+    iva = sign * shared_part(int(d["vat_recoverable"]), before, share)
     note = ""
     if d.get("classification") == "importacion":
         note = " · valor aduanero (mercadería, flete, seguro y arancel)"
@@ -138,6 +161,50 @@ def _tol(d: dict[str, Any]) -> int:
 
 def _drop(line: dict[str, Any]) -> None:
     line.update(total=0, neto=0, iva=0, source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
+
+
+def pair_invoices(clp_orders: list[tuple[dict[str, Any], int]], open_orders: list[tuple[dict[str, Any], int]],
+                  docs: list[tuple[dict[str, Any], int]], distinta: set[tuple[Any, Any]]
+                  ) -> tuple[list[tuple[dict[str, Any], list[dict[str, Any]]]], list[tuple[dict[str, Any], int]], list[tuple[dict[str, Any], int]]]:
+    """THE rule that says which local purchase invoices restate which CLP orders of one case (`_cost` here, «Gastos» and
+    «Facturas de compra» in `gastos.py`). `clp_orders`: every CLP order of the case with its total with IVA; `open_orders`: the
+    ones no person has linked yet; `docs`: (document, neto + IVA of the case's share) of the unlinked mercadería. Returns
+    (the (order, invoices) pairs that are certain, the invoices left, the orders left).
+
+    An invoice replaces an order (the order, taken with IVA, already holds its neto and IVA) only when it is certainly that
+    order: its folio (5+ digits, a whole number) in the order's note, or the same supplier and the EXACT same total; several
+    invoices of the supplier that add up exactly to the order replace it together. Anything near only asks for a review and
+    counts both: a heuristic may warn, only certainty changes a number. One order per invoice, one invoice per order.
+    shortcut: orders carry no supplier RUT, so the name (spelling-tolerant: case and spaces) stands in for it."""
+    open_orders = list(open_orders)
+    hits: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    pending: list[tuple[dict[str, Any], int]] = []
+    for d, total in docs:
+        same = lambda o: _supplier_key(o["supplier_name"]) == _supplier_key(d.get("supplier_name"))  # noqa: E731
+        if not any(same(o) for o, _ in clp_orders):
+            continue
+        mine = [(o, ot) for o, ot in open_orders if same(o) and (o.get("id"), d.get("id")) not in distinta]
+        if not mine and any(same(o) for o, _ in open_orders):
+            continue  # a person decided they are not the same purchase: both count, nothing to review
+        folio = str(d.get("folio") or "")
+        hit = next(((o, ot) for o, ot in mine if len(folio) >= 5
+                    and re.search(rf"(?<!\d)(?<!\d[-/.,]){folio}(?![-/.,]?\d)", o.get("notes") or "")), None) \
+            or next(((o, ot) for o, ot in mine if abs(total - ot) <= _tol(d)), None)
+        if hit is None:
+            pending.append((d, total))
+            continue
+        open_orders.remove(hit)
+        hits.append((hit[0], [d]))
+    for o, order_total in list(open_orders):
+        mine = [(d, total) for d, total in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])
+                and (o.get("id"), d.get("id")) not in distinta]
+        sums = [c for n in range(2, min(len(mine), 8) + 1) for c in combinations(mine, n)
+                if abs(sum(total for _, total in c) - order_total) <= sum(_tol(d) for d, _ in c)]
+        if len(sums) == 1:  # two different exact sums would be a guess
+            open_orders.remove((o, order_total))
+            hits.append((o, [d for d, _ in sums[0]]))
+            pending = [p for p in pending if p not in sums[0]]
+    return hits, pending, open_orders
 
 
 def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]]) -> dict[str, Any]:
@@ -200,48 +267,24 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
     # invoices of the supplier that add up exactly to the order replace it together. Anything near only asks for a review and
     # counts both: a heuristic may warn, only certainty changes a number. One order per invoice, one invoice per order.
     # shortcut: orders carry no supplier RUT, so the name (spelling-tolerant: case and spaces) stands in for it.
-    clp_orders = [(o, line) for o, line in zip(inp["orders"], order_lines, strict=True) if line is not None and o.get("currency") == "CLP"]
-    open_orders = [(o, ol) for o, ol in clp_orders if o.get("id") not in settled_orders]
-    pending: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    for d, line in doc_lines:
-        if d.get("classification") not in (None, "mercaderia") or line["neto"] + line["iva"] == 0 or d.get("id") in settled_docs:
-            continue
-        same = lambda o: _supplier_key(o["supplier_name"]) == _supplier_key(d.get("supplier_name"))  # noqa: E731
-        if not any(same(o) for o, _ in clp_orders):
-            continue
-        candidates = [(o, ol) for o, ol in open_orders if same(o)]
-        mine = [(o, ol) for o, ol in candidates if (o.get("id"), d.get("id")) not in distinta]
-        if candidates and not mine:
-            continue  # a person decided they are not the same purchase: both count, nothing to review
-        total = line["neto"] + line["iva"]
-        folio = str(d.get("folio") or "")
-        hit = next(((o, ol) for o, ol in mine if len(folio) >= 5
-                    and re.search(rf"(?<!\d)(?<!\d[-/.,]){folio}(?![-/.,]?\d)", o.get("notes") or "")), None) \
-            or next(((o, ol) for o, ol in mine if abs(total - ol["total"]) <= _tol(d)), None)
-        if hit is None:
-            pending.append((d, line))
-            continue
-        open_orders.remove(hit)
-        _drop(line)
-    for o, ol in list(open_orders):
-        mine = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])
-                and (o.get("id"), d.get("id")) not in distinta]
-        sums = [c for n in range(2, min(len(mine), 8) + 1) for c in combinations(mine, n)
-                if abs(sum(line["neto"] + line["iva"] for _, line in c) - ol["total"]) <= sum(_tol(d) for d, _ in c)]
-        if len(sums) == 1:  # two different exact sums would be a guess
-            open_orders.remove((o, ol))
-            for _, line in sums[0]:
-                _drop(line)
-            pending = [p for p in pending if p not in sums[0]]
+    clp_orders = [(o, line["total"]) for o, line in zip(inp["orders"], order_lines, strict=True) if line is not None and o.get("currency") == "CLP"]
+    open_orders = [(o, total) for o, total in clp_orders if o.get("id") not in settled_orders]
+    line_of = {id(d): line for d, line in doc_lines}
+    candidates = [(d, line["neto"] + line["iva"]) for d, line in doc_lines
+                  if d.get("classification") in (None, "mercaderia") and line["neto"] + line["iva"] != 0 and d.get("id") not in settled_docs]
+    hits, pending, open_orders = pair_invoices(clp_orders, open_orders, candidates, distinta)
+    for _, ds in hits:
+        for d in ds:
+            _drop(line_of[id(d)])
     for d, _ in pending:
         warnings.append(f"revisar: ¿esta factura es el mismo pedido? ({d['supplier_name']}" + (f" folio {d['folio']})" if d.get("folio") else ")"))
     # The ids a screen (or a later explicit order<->document link) needs to settle each open order with the invoices left.
-    for o, ol in open_orders:
-        docs_left = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])
+    for o, order_total in open_orders:
+        docs_left = [(d, total) for d, total in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])
                      and (o.get("id"), d.get("id")) not in distinta]
         if docs_left:
-            reviews.append({"order": {"id": o.get("id"), "supplier": o["supplier_name"], "total": ol["total"]},
-                            "documents": [{"id": d.get("id"), "folio": d.get("folio"), "total": line["neto"] + line["iva"]} for d, line in docs_left]})
+            reviews.append({"order": {"id": o.get("id"), "supplier": o["supplier_name"], "total": order_total},
+                            "documents": [{"id": d.get("id"), "folio": d.get("folio"), "total": total} for d, total in docs_left]})
     if lines:
         kind = "real"
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
@@ -332,7 +375,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
     paid = sum(int(i["paid"]) for i in inp["invoices"])
     advance = int(case.get("advance_received_clp") or 0)
-    cobrado = max(paid, advance)  # the advance is also paid on its own factura once issued: take the larger, never the sum
+    collected = cobrado(paid, advance)
     if not inp["invoices"]:
         warnings.append("faltan facturas: aún no hay factura de esta venta")
         por_cobrar = sale["total"] if sale else None
@@ -342,14 +385,14 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
             warnings.append("faltan facturas: lo facturado es menos que el total de la venta")
             por_cobrar += sale["total"] - invoiced
     if advance > paid and sale is not None:
-        por_cobrar = max(sale["total"] - cobrado, 0)
+        por_cobrar = max(sale["total"] - collected, 0)
     out.update({
         "sale": sale, "cost": cost,
         "iva_a_pagar_venta": None if sale is None or cost["iva"] is None else sale["iva"] - cost["iva"],
         "renta": {"rate": None if ppm is None else float(ppm), "reserva": reserva},
         "ganancia_real": ganancia, "split_pct": float(inp["split_pct"]),
         "sebastian": split and split["sebastian"], "tatiana": split and split["tatiana"],
-        "cobrado": cobrado, "por_cobrar": por_cobrar,
+        "cobrado": collected, "por_cobrar": por_cobrar,
         "advance_received": {"on": case["advance_received_on"].isoformat(), "clp": advance} if advance else None,
         "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],
         "warnings": warnings, "reviews": reviews,

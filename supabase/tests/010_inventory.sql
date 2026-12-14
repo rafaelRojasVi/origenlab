@@ -137,7 +137,7 @@ select set_eq(
         'crm.quote_line_authored_draft_only', 'crm.quote_revision_authored_frozen',
         'catalog.product_model_alias_guard',
         'crm.opportunity_kind_fixed', 'crm.bidder_document_retire_once',
-        'crm.partner_transfer_allocation_guard'],
+        'crm.partner_transfer_allocation_guard', 'crm.partner_transfer_guard'],
   'exactly the three Slice 0 helper functions, the five commercial-case guards, the stage guard, the historical-revision guard, the campaign-content guard, the two audience-freeze guards, the two campaign-planning guards, the four W10/contact-control functions, the three campaign-block functions, the archived-campaign guard, the campaign-content-archive guard, the note guard, the three sign-in version guards, the session guard, the audit-actor guard, the HMAC helper, the two PIN-attempt definers, the document-line review guard, the case-document guard, the quote-line draft guard, the issued-revision freeze, the model-alias guard, the case-kind guard and the bidder-document guard exist');
 
 -- `public` holds nothing.

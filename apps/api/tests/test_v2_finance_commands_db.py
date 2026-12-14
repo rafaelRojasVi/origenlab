@@ -123,7 +123,7 @@ def _events(world, kind, aggregate_id):
 @needs_db
 def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> None:
     created = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
-        month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by="empresa", note="hosting"))
+        month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by=None, note="hosting"))
     assert (created["event_type"], created["version"]) == ("expense.created", 1)
     [(event, payload)] = _events(world, "expense", created["expense_id"])
     assert (event, payload["amount_clp"]) == ("expense.created", 45000)
@@ -1243,9 +1243,9 @@ def test_a_won_usd_quote_with_an_oc_amount_gets_its_estimated_cost_unscaled_by_t
 @needs_db
 def test_the_expenses_of_a_mid_month_date_are_the_whole_months(world) -> None:
     _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
-        month=date(2027, 5, 1), category="servidores", amount_clp=12000, paid_by="empresa", note="hosting"))
-    out = _reads(world).expenses(month="2027-05-15")
-    assert (out["month"], out["total_clp"]) == ("2027-05-01", 12000)
+        month=date(2025, 5, 1), category="servidores", amount_clp=12000, paid_by=None, note="hosting"))
+    out = _reads(world).expenses(month="2025-05-15")
+    assert (out["month"], out["total_clp"]) == ("2025-05-01", 12000)
 
 
 @needs_db
@@ -1322,3 +1322,18 @@ def test_re_saving_an_f29_without_payment_fields_keeps_the_stored_payment(world)
     _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-10", expected_version=first["version"], note="solo la nota"))
     rows = _owner(world["db"], "select paid_on, paid_amount from crm.tax_period where period = '2026-10-01'")
     assert rows == [(date(2026, 11, 18), 52500)]
+
+
+@needs_db
+def test_a_credit_note_does_not_remove_a_gasto_that_holds_a_split_of_an_entrega(world) -> None:
+    held = "7;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98770;09/08/2026;0;378151;71849;0;450000\n"
+    note = "8;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;71;21/08/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, held)
+    [(expense_id,)] = _owner(world["db"], "select id::text from crm.expense where external_ref = '33:76543210-K:98770'")
+    [(op,)] = _owner(world["db"], "select id::text from platform.operator limit 1")
+    [(t,)] = _owner(world["db"], "insert into crm.partner_transfer (partner, direction, transferred_on, amount_clp, registered_by_operator_id) "
+                                 "values ('partner_b', 'in', date '2026-08-10', 100000, %s) returning id::text", op)
+    _owner(world["db"], "insert into crm.partner_transfer_allocation (transfer_id, amount_clp, expense_id, created_by_operator_id) values (%s, 50000, %s, %s)",
+           t, expense_id, op)
+    _sii_upload(world, held + note)
+    assert _gasto_state(world, 98770) == [(378151, False, None)]  # its split keeps it; the note stays «sin gasto asociado»

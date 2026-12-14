@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from datetime import date, datetime, timezone
 
+import pytest
 from openpyxl import load_workbook
 
 from origenlab_api.v2.finance.export import SHEETS, workbook
@@ -31,7 +32,7 @@ def test_an_edit_shows_only_the_fields_that_changed_with_before_and_after_and_th
 
 def test_a_registration_with_only_an_after_shows_every_field_it_set() -> None:
     [i] = registro([_ev("partner_transfer", "partner_transfer.registered", {"after": {"partner": "partner_b", "amount_clp": 5, "notes": None}, "note": "alta"})])["items"]
-    assert {(c["field"], c["before"], c["after"]) for c in i["changes"]} == {("amount_clp", None, 5), ("partner", None, "sebastian")}
+    assert {(c["field"], c["before"], c["after"]) for c in i["changes"]} == {("amount_clp", None, 5), ("partner", None, "Sebastián")}
 
 
 def test_a_removal_a_single_field_change_and_a_creation_read_in_plain_spanish() -> None:
@@ -41,7 +42,7 @@ def test_a_removal_a_single_field_change_and_a_creation_read_in_plain_spanish() 
         _ev("expense", "expense.created", {"month": "2026-11-01", "category": "arriendo", "amount_clp": 5, "paid_by": "empresa", "note": "alta"}, "e2")])
     by = {i["subject"]["id"]: i for i in out["items"]}
     assert (by["e1"]["what"], by["e1"]["reason"], by["e1"]["changes"]) == ("Quitó un gasto", "duplicado", [])
-    assert by["o1"]["changes"] == [{"field": "paid_by", "label": "Pagó", "before": "empresa", "after": "sebastian"}]
+    assert by["o1"]["changes"] == [{"field": "paid_by", "label": "Pagó", "before": "La empresa", "after": "Sebastián"}]
     assert {c["field"] for c in by["e2"]["changes"]} == {"month", "category", "amount_clp", "paid_by"} and all(c["before"] is None for c in by["e2"]["changes"])
     assert by["e2"]["what"] == "Registró un gasto"
 
@@ -91,3 +92,84 @@ def test_a_link_and_an_unlink_read_in_spanish_and_show_on_the_history_of_both_en
         assert [i["what"] for i in items] == ["Quitó el enlace pedido-factura", "Enlazó un pedido con una factura"]
         assert items[0]["reason"] == "eran compras distintas" and items[0]["subject"] == {"kind": "supplier_order_document", "id": "l1"}
     assert registro(events, subject=("supplier_order", "o2"))["items"] == []
+
+
+# -- review H: every event says what changed -------------------------------------------------------------------------
+
+def _changes_of(kind, event_type, payload):
+    [i] = registro([_ev(kind, event_type, payload)])["items"]
+    return i["changes"]
+
+
+def test_a_removal_lists_what_was_taken_out_with_before_and_a_null_after() -> None:
+    snap = {"partner": "partner_b", "direction": "in", "transferred_on": "2026-11-10", "amount_clp": 100_000, "paid_to": "empresa", "notes": None}
+    changes = _changes_of("partner_transfer", "partner_transfer.removed", {"before": snap, "after": None, "reason": "dup", "note": "x"})
+    assert {(c["field"], c["before"], c["after"]) for c in changes} == {
+        ("partner", "Sebastián", None), ("direction", "Entrega a la empresa", None), ("transferred_on", "2026-11-10", None), ("amount_clp", 100_000, None),
+        ("paid_to", "La empresa", None)}
+    gone = _changes_of("expense", "expense.removed", {"before": {"month": "2026-11-01", "category": "arriendo", "amount_clp": 5}, "after": None, "reason": "r"})
+    assert {c["field"] for c in gone} == {"month", "category", "amount_clp"}
+
+
+def test_a_split_is_shown_as_what_it_was_and_what_it_became() -> None:
+    before = [{"amount_clp": 40_000, "target_kind": "expense", "target_id": "aaaaaaaa-1111"}]
+    after = [{"amount_clp": 60_000, "target_kind": "supplier_order", "target_id": "bbbbbbbb-2222"}, {"amount_clp": 5_000, "target_kind": "retiro", "target_id": None}]
+    [c] = _changes_of("partner_transfer", "partner_transfer.allocated", {"before": before, "after": after, "note": "x"})
+    assert (c["field"], c["label"], c["before"], c["after"]) == ("allocations", "Reparto", "$40.000 a gasto aaaaaaaa", "$60.000 a pedido bbbbbbbb; $5.000 a retiro")
+    [first] = _changes_of("partner_transfer", "partner_transfer.allocated", {"before": [], "after": after[:1], "note": "x"})
+    assert first["before"] == "sin reparto"
+
+
+def test_a_confirmation_and_a_paid_by_changed_through_the_order_form_show_before_and_after() -> None:
+    [c] = _changes_of("partner_transfer", "partner_transfer.confirmed", {"before": {"confirmed": False}, "after": {"confirmed": True}, "note": "ok"})
+    assert (c["field"], c["label"], c["before"], c["after"]) == ("confirmed", "Confirmada", False, True)
+    [p] = _changes_of("supplier_order", "supplier_order.updated", {"before": {"supplier_name": "X", "paid_by": "empresa"},
+                                                                 "after": {"supplier_name": "X", "paid_by": "partner_b"}, "note": "n"})
+    assert (p["field"], p["before"], p["after"]) == ("paid_by", "La empresa", "Sebastián")
+
+
+def test_the_f29_a_person_recorded_shows_its_figures() -> None:
+    fields = {c["field"] for c in _changes_of("tax_period", "tax_period.recorded", {"period": "2026-10-01", "ppm_amount": 1, "f29_total": 2, "paid_amount": 3, "note": "n"})}
+    assert {"period", "ppm_amount", "f29_total", "paid_amount"} <= fields
+
+
+# -- review H: the workbook ------------------------------------------------------------------------------------------
+
+def _book(period=None, transfers=(), ventas=(), reg_items=(), mi_figures=None):
+    b = period_bounds(period)
+    mi = {"figures": mi_figures or {"entregado": 0, "separado": 0, "por_separar": 0, "te_volvio": 0}, "transfers": list(transfers)}
+    return load_workbook(io.BytesIO(workbook(period, mi, gastos([], [], [], [], [], [], [], b), compras([], [], [], b), list(ventas), [],
+                                              {"items": list(reg_items)})))
+
+
+def _tr(day, note=None, amount=10, kind="entrega", status="confirmada", allocated=4, paid_to="empresa"):
+    return {"date": day, "kind": kind, "partner": "sebastian", "amount_clp": amount, "status": status, "allocated_clp": allocated, "notes": note,
+            "paid_to": paid_to, "registered_by": {"name": "Operadora Uno"}, "confirmed": {"by": {"name": "Operador Dos"}}}
+
+
+def test_a_cell_that_starts_like_a_formula_is_text_in_every_sheet() -> None:
+    evil = '=HYPERLINK("http://example.invalid","clic")'
+    item = {"at": WHEN.isoformat(), "who": "+cmd", "what": "@x", "changes": [{"label": "-1+1", "before": "\t=1", "after": "\r=2"}], "reason": evil}
+    wb = _book(transfers=[_tr("2026-11-10", note=evil)], reg_items=[item],
+               ventas=[{"issued_on": date(2026, 11, 3), "doc_type": 33, "folio": 1, "client_name": "=1+1", "net_amount": 1, "exempt_amount": 0,
+                        "vat_amount": 0, "total_amount": 1, "paid": 0}])
+    for ws in wb.worksheets:
+        for row in ws.iter_rows(min_row=2):
+            for c in row:
+                assert c.data_type != "f", (ws.title, c.coordinate, c.value)
+                if isinstance(c.value, str) and c.value[:1] in "=+-@\t\r":
+                    pytest.fail(f"{ws.title}!{c.coordinate} {c.value!r} still starts like a formula")
+    assert wb["Entregas"]["I2"].value == "'" + evil and wb["Registro"]["D2"].value == "'-1+1"
+
+
+def test_the_period_limits_the_entregas_the_registro_and_the_figures_and_a_credit_note_is_negative() -> None:
+    inside, outside = _tr("2026-11-10", amount=100, allocated=30), _tr("2026-10-01", amount=999, allocated=999)
+    back = _tr("2026-11-12", amount=5, kind="te_volvio", status="confirmada", allocated=0)
+    reg = [{"at": "2026-11-10T12:00:00+00:00", "who": "a", "what": "w", "changes": [], "reason": None},
+           {"at": "2026-10-01T12:00:00+00:00", "who": "b", "what": "w2", "changes": [], "reason": None}]
+    credit = {"issued_on": date(2026, 11, 4), "doc_type": 61, "folio": 9, "client_name": "Cliente Uno", "net_amount": 1_000, "exempt_amount": 0,
+              "vat_amount": 190, "total_amount": 1_190, "paid": 0}
+    wb = _book("2026-11", [inside, outside, back], [credit], reg)
+    assert wb["Entregas"].max_row == 3 and wb["Registro"].max_row == 2
+    assert [wb["Mi plata"][f"B{r}"].value for r in (2, 3, 4, 5)] == [100, 30, 70, 5]
+    assert [c.value for c in wb["Facturas de venta"][2]][4:8] == [-1_000, 0, -190, -1_190]
