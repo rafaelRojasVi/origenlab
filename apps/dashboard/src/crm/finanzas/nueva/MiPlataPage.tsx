@@ -7,7 +7,8 @@ import { useAuthSession } from "../../../context/AuthSessionContext";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { attachDocument, docProblem, documentUrl, removeDocument } from "./docsApi";
+import { attachDocument, docProblem, openDocument, removeDocument } from "./docsApi";
+import { DocCell } from "./DocCell";
 import { fetchGastos } from "./gastosApi";
 import { FinTable, type Col } from "./FinTable";
 import { Equation, Falta, TatianaStrip } from "./MiPlataTiles";
@@ -95,11 +96,6 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     setRemovingDoc(null);
     void run(t.id, (p) => ({ ...p, transfers: p.transfers.map((x) => x.id === t.id ? { ...x, documents: x.documents.filter((y) => y.id !== d.id) } : x) }), () => removeDocument(d.id, reason), "Archivo quitado.");
   };
-  const openDoc = (d: FinDocument) => {
-    const w = window.open("", "_blank");
-    documentUrl(d.id).then((r) => { if (w) w.location.href = r.url; }).catch(() => { w?.close(); toast("No se pudo abrir el archivo.", "bad"); });
-  };
-
   const actions = (t: Transfer) => (
     <span className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
       {t.status === "quitada" ? <Button variant="quiet" onClick={() => restore(t)} disabled={pending.has(t.id)}>Restaurar</Button> : (
@@ -112,7 +108,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     </span>
   );
   const rowClass = (t: Transfer) => `${t.status === "quitada" ? "text-ink-faint line-through" : ""} ${pending.has(t.id) ? "opacity-60" : ""}`;
-  const docCell = (t: Transfer) => t.documents.length ? <span className="text-ink-muted">{t.documents.length} archivo{t.documents.length > 1 ? "s" : ""}</span> : <span className="text-warn">falta</span>;
+  const docCell = (t: Transfer) => <DocCell docs={t.documents} onOpen={openDocument} onAttach={t.status === "quitada" ? undefined : (f) => attach(t, f)} disabled={pending.has(t.id)} />;
 
   const entregaCols: Col<Transfer>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: <span title="No cuenta las por confirmar ni las quitadas">Total confirmado</span> },
@@ -220,7 +216,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
           onConfirm={() => void confirm(detail)} onSeparar={() => { setSheetError(null); setSepararId(detail.id); }}
           onEdit={() => { setSheetError(null); setSheet({ mode: detail.direction === "in" ? "entrega" : "pago", edit: detail.id }); }}
           onRemove={() => setRemoving(detail)} onRestore={() => void restore(detail)}
-          onAttach={(f) => attach(detail, f)} onRemoveDoc={(d) => setRemovingDoc({ t: detail, d })} onOpenDoc={openDoc} />
+          onAttach={(f) => attach(detail, f)} onRemoveDoc={(d) => setRemovingDoc({ t: detail, d })} onOpenDoc={openDocument} />
       ) : null}
       {removing ? <ConfirmDialog title={`Quitar ${transferTitle(removing).toLowerCase()}`} lines={["La fila no se borra: queda con quién la quitó y por qué.", "Se puede restaurar después."]} requireReason reasonLabel="Motivo" confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => void remove(removing, r)} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.t, removingDoc.d, r)} /> : null}

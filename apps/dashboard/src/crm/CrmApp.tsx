@@ -28,6 +28,7 @@ const LicitacionesPage = lazyPage(() => import("./tenders/LicitacionesPage").the
 const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then((m) => m.ProspectosPage));
 // Finanzas: Hoy · Ventas · Impuestos · Movimientos
 const MiPlataPage = lazyPage(() => import("./finanzas/nueva/MiPlataPage").then((m) => m.MiPlataPage));
+const GastosPage = lazyPage(() => import("./finanzas/nueva/GastosPage").then((m) => m.GastosPage));
 const Proximamente = lazyPage(() => import("./finanzas/nueva/Proximamente").then((m) => m.Proximamente));
 const FinanzasHoyPage = lazyPage(() => import("./finanzas/FinanzasHoyPage").then((m) => m.FinanzasHoyPage));
 const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
@@ -152,7 +153,7 @@ function Section({
     case "fin-plata":
       return <MiPlataPage navigate={navigate} />;
     case "fin-gastos":
-      return <Proximamente tab="gastos" navigate={navigate} what="Gastos" oldSection="fin-movimientos" />;
+      return <GastosPage navigate={navigate} />;
     case "fin-casos":
       return <Proximamente tab="ventas" navigate={navigate} what="Ventas" oldSection="fin-ventas" />;
     case "fin-facturas":

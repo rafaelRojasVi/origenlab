@@ -1,0 +1,167 @@
+/**
+ * «Gastos» · Finanzas desde cero: every outflow once. Six columns, one line per expense, a sticky header and totals;
+ * the rest (neto, exento, IVA, supplier, origin) is one click away. «Pagó con» is edited in the cell.
+ */
+import { useMemo, useState } from "react";
+import type { CrmSection } from "../../crmRoute";
+import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Skeleton, toast } from "../../ui";
+import { useResource } from "../../useResource";
+import { removeExpense, upsertExpense, type UpsertExpenseArgs } from "../financeApi";
+import { attachDocument, docProblem, openDocument, removeDocument } from "./docsApi";
+import { DocCell } from "./DocCell";
+import { FinTable, type Col } from "./FinTable";
+import { canSetPaidBy, GastoDetail } from "./GastoDetail";
+import { GastoSheet } from "./GastoSheet";
+import { fetchGastos, linkOrderDocument, setPaidBy, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
+import { caseLabel, docSubject, filterGastos, paidBySums, shortName, type Chip } from "./gastosCalc";
+import { NuevaHeader } from "./NuevaHeader";
+import { clp } from "./plataCalc";
+import type { FinDocument } from "./plataApi";
+import { useWrites } from "./useWrites";
+
+type Navigate = (section: CrmSection, id?: string | null) => void;
+const PAID_LABEL: Record<PaidBy, string> = { empresa: "Empresa", sebastian: "Sebastián", tatiana: "Tatiana" };
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const subjectKind = (r: GastoRow) => (r.refs.supplier_order_id ? "supplier_order" as const : "expense" as const);
+const subjectId = (r: GastoRow) => r.refs.supplier_order_id ?? r.refs.expense_id!;
+const isManual = (r: GastoRow) => r.source === "manual" && !!r.refs.expense_id;
+
+function Sum({ label, value, tone }: { label: string; value: number; tone?: "warn" }) {
+  return <div className="min-w-0"><p className="text-[12px] text-ink-muted">{label}</p><p className={`text-[22px] font-bold tabular-nums leading-tight ${tone === "warn" ? "text-warn" : "text-ink"}`}>{clp(value)}</p></div>;
+}
+const Op = ({ c }: { c: string }) => <span aria-hidden="true" className="self-center pb-3 text-[18px] text-ink-faint">{c}</span>;
+
+function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
+  const { run, pending } = useWrites<GastosData>(data, patch, reload);
+  const [chip, setChip] = useState<Chip>("todos");
+  const [q, setQ] = useState("");
+  const [wide, setWide] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<{ edit?: string } | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<GastoRow | null>(null);
+  const [removingDoc, setRemovingDoc] = useState<{ r: GastoRow; d: FinDocument } | null>(null);
+  const rows = data.rows;
+  const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
+  const sums = paidBySums(shown);
+  const open = rows.find((r) => r.id === openId) ?? null;
+  const count = (c: Chip) => filterGastos(rows, c, "").length;
+  const sinArchivo = rows.filter((r) => r.documents.length === 0 && docSubject(r)).length;
+  const reviewOf = (r: GastoRow) => data.reviews?.find((v) => v.order_id === r.refs.supplier_order_id || r.refs.purchase_document_ids.includes(v.purchase_document_id));
+
+  const mapRow = (id: string, f: (r: GastoRow) => GastoRow) => (d: GastosData): GastosData => ({ ...d, rows: d.rows.map((r) => (r.id === id ? f(r) : r)) });
+  const changePaidBy = (r: GastoRow, p: PaidBy) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), `Pagado con: ${PAID_LABEL[p]}.`);
+  const attach = (r: GastoRow, file: File) => {
+    const s = docSubject(r);
+    const problem = docProblem(file);
+    if (!s) return;
+    if (problem) { toast(problem, "bad"); return; }
+    const kind = s.kind === "purchase_document" ? "factura" : "otro";
+    const temp: FinDocument = { id: `tmp-${Date.now()}`, kind, filename: file.name, content_type: file.type, byte_size: file.size, attached_at: new Date().toISOString(), attached_by: "" };
+    void run(r.id, mapRow(r.id, (x) => ({ ...x, documents: [...x.documents, temp] })), () => attachDocument(s.kind, s.id, file, kind), "Archivo adjuntado.");
+  };
+  const dropDoc = (r: GastoRow, d: FinDocument, reason: string) => {
+    setRemovingDoc(null);
+    void run(r.id, mapRow(r.id, (x) => ({ ...x, documents: x.documents.filter((y) => y.id !== d.id) })), () => removeDocument(d.id, reason), "Archivo quitado.");
+  };
+  const save = async (args: UpsertExpenseArgs) => {
+    const existing = sheet?.edit ? rows.find((r) => r.id === sheet.edit) : undefined;
+    const id = existing?.id ?? `tmp-${Date.now()}`;
+    setSaving(true); setSheetError(null);
+    const fields = { description: args.category, total: args.amount_clp, paid_by: (args.paid_by ?? "empresa") as PaidBy, date: args.month };
+    const optimistic = existing ? mapRow(id, (x) => ({ ...x, ...fields, version: x.version + 1 })) : (d: GastosData): GastosData => ({
+      ...d, rows: [{ id, kind: "empresa", date: args.month, supplier: null, description: args.category, currency: "CLP", neto: null, exento: null, iva: null, total: args.amount_clp,
+        amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, version: 1, source: "manual",
+        refs: { supplier_order_id: null, purchase_document_ids: [], expense_id: id, tax_giro_id: null, transfer_id: null }, allocated_clp: 0, pending_clp: args.amount_clp, documents: [] }, ...d.rows] });
+    const err = await run(id, optimistic, () => upsertExpense(args), existing ? "Gasto guardado." : "Gasto agregado.", { inline: true });
+    setSaving(false);
+    if (err) setSheetError(err); else setSheet(null);
+  };
+  const remove = (r: GastoRow, reason: string) => {
+    setRemoving(null); setOpenId(null);
+    void run(r.id, (d) => ({ ...d, rows: d.rows.filter((x) => x.id !== r.id) }), () => removeExpense({ expense_id: r.refs.expense_id!, expected_version: r.version, reason }), "Gasto quitado.");
+  };
+  const decide = (r: GastoRow, kind: "factura" | "distinta") => {
+    const v = reviewOf(r);
+    if (!v) return;
+    void run(r.id, (d) => ({ ...d, reviews: d.reviews?.filter((x) => x !== v) }), () => linkOrderDocument(v.order_id, v.purchase_document_id, kind), kind === "distinta" ? "Guardado: son compras distintas." : "Guardado: es la misma compra.");
+  };
+
+  const cols: Col<GastoRow>[] = [
+    { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
+    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[22rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[16rem] truncate align-middle" title={r.case.title}>{caseLabel(r.case.title)}</span> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
+    ...(wide ? [
+      { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
+      { key: "exento", label: "Exento", align: "right" as const, cell: (r: GastoRow) => (r.exento === null ? <span className="text-ink-faint">sin dato</span> : clp(r.exento)) },
+      { key: "iva", label: "IVA", align: "right" as const, cell: (r: GastoRow) => (r.iva === null ? <span className="text-ink-faint">sin dato</span> : clp(r.iva)) },
+    ] : []),
+    { key: "total", label: "Total con IVA", align: "right", cell: (r) => clp(r.total), total: clp(sums.total) },
+    { key: "paga", label: "Pagó con", cell: (r) => canSetPaidBy(r) ? (
+      <span onClick={(e) => e.stopPropagation()}>
+        <select aria-label={`Pagado con, ${shortName(r)}`} value={r.paid_by ?? ""} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, e.target.value as PaidBy)}
+          className={`h-7 rounded-md border border-transparent bg-transparent px-1 text-[13px] hover:border-line-strong focus-visible:border-brand-600 ${r.paid_by ? "" : "text-ink-faint"}`}>
+          {r.paid_by === null ? <option value="" disabled>falta dato</option> : null}
+          {(Object.keys(PAID_LABEL) as PaidBy[]).map((p) => <option key={p} value={p}>{PAID_LABEL[p]}</option>)}
+        </select>
+      </span>) : <span className="text-ink-faint" title="Viene del SII sin pedido ni gasto que guarde quién pagó">falta dato</span> },
+    { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={openDocument} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
+  ];
+  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["caso", "Compras para un cliente"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
+
+  return (
+    <>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <h2 className="text-[22px] font-bold tracking-tight text-ink">Gastos</h2>
+        <span className={`rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${sinArchivo ? "border-warn/40 bg-warn-bg text-warn" : "border-line text-ink-muted"}`}>{sinArchivo} sin comprobante</span>
+        {refreshing ? <span role="status" className="text-[12px] text-ink-faint">Actualizando…</span> : null}
+        <label className="flex items-center gap-1.5 text-[12px] text-ink-muted"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} /> Ver neto, exento e IVA</label>
+        <span className="flex-1" />
+        <SearchInput value={q} onChange={setQ} label="Buscar un gasto" placeholder="Buscar…" className="!h-9 sm:!w-64" />
+        <Button variant="primary" onClick={() => { setSheetError(null); setSheet({}); }}>+ Agregar gasto</Button>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar gastos">
+        {CHIPS.map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={chip === id} onClick={() => setChip(id)}
+            className={`min-h-8 rounded-full border px-3 text-[13px] font-semibold transition-colors ${chip === id ? "border-brand-600 bg-brand-50 text-accent-strong" : "border-line bg-canvas-raised text-ink-muted hover:text-ink"}`}>
+            {label} <span className="tabular-nums">({count(id)})</span>
+          </button>
+        ))}
+      </div>
+      <section aria-label="Quién pagó" className="mt-3 flex flex-wrap items-stretch gap-x-5 gap-y-2 rounded-lg border border-line bg-canvas-raised px-5 py-3">
+        <Sum label="Total con IVA" value={sums.total} /><Op c="=" />
+        <Sum label="Plata de Sebastián" value={sums.sebastian} /><Op c="+" />
+        <Sum label="Plata de la empresa" value={sums.empresa} /><Op c="+" />
+        <Sum label="Tatiana" value={sums.tatiana} /><Op c="+" />
+        <Sum label="Falta dato" value={sums.falta} tone={sums.falta ? "warn" : undefined} />
+        <p className="ml-auto max-w-xs self-center text-[12px] text-ink-muted">Cada gasto sale una sola vez, aunque tenga pedido y factura. «Pagó con» sale de cada fila.</p>
+      </section>
+      <div className="mt-3">
+        <FinTable label="Gastos" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight="calc(100vh - 21rem)"
+          empty="No hay gastos con ese filtro." />
+      </div>
+      {sheet ? <GastoSheet key={sheet.edit ?? "new"} today={todayISO()} existing={sheet.edit ? rows.find((r) => r.id === sheet.edit) : undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
+      {open && !sheet ? (
+        <GastoDetail r={open} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
+          onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
+          onAttach={(f) => attach(open, f)} onOpenDoc={openDocument} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
+          onCase={(id) => navigate("fin-venta", id)} />
+      ) : null}
+      {removing ? <ConfirmDialog title="Quitar gasto" lines={[shortName(removing), "La fila no se borra: queda con quién la quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => remove(removing, r)} /> : null}
+      {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
+    </>
+  );
+}
+
+export function GastosPage({ navigate }: { navigate: Navigate }) {
+  const [state, reload, refreshing, patch] = useResource(fetchGastos);
+  return (
+    <div className="pb-10">
+      <NuevaHeader active="gastos" navigate={navigate} />
+      <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar los gastos">
+        {(data) => <Body data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
+      </ResourceGate>
+    </div>
+  );
+}

@@ -13,13 +13,30 @@ export interface GastoRow {
   amount_kind: string;
   case: { id: string; title: string } | null;
   paid_by: "empresa" | "sebastian" | "tatiana" | null;
+  paid_on: string | null;
   version: number;
   source: string;
   refs: { supplier_order_id: string | null; purchase_document_ids: string[]; expense_id: string | null; tax_giro_id: string | null; transfer_id: string | null };
   allocated_clp: number;
   pending_clp: number;
   documents: FinDocument[];
+  links?: Array<{ id: string; kind: string; supplier_order_id: string; purchase_document_id: string; version?: number }>;
+  match?: "enlace" | "supuesto" | null;
 }
-export interface GastosData { period: string | null; rows: GastoRow[]; totals: Record<string, Record<string, number>> }
+export interface GastoReview { order_id: string; purchase_document_id: string; supplier: string; order_total: number; document_total: number; folio: number | string | null }
+export interface GastosData { period: string | null; rows: GastoRow[]; reviews?: GastoReview[]; totals: Record<string, Record<string, number>> }
 
 export const fetchGastos = (period?: string) => fetchJsonGet<GastosData>(operatorApiUrl("/v2/workspace/finance/gastos", period ? { period } : undefined));
+
+import { newCaseCommandKey } from "../../caseCommands";
+import { post } from "../financeApi";
+
+export type PaidBy = "empresa" | "sebastian" | "tatiana";
+
+/** «Pagó con»: who paid a supplier order or a manual expense. Creates and moves no transfer. */
+export const setPaidBy = (kind: "supplier_order" | "expense", id: string, version: number, paidBy: PaidBy, key = newCaseCommandKey()) =>
+  post("/v2/commands/set-paid-by", { subject_kind: kind, subject_id: id, expected_version: version, paid_by: paidBy, note: "Cambiado desde Gastos." }, key);
+
+/** «Es la misma compra» (factura) / «Son compras distintas» (distinta): one explicit link decides the sale's cost. */
+export const linkOrderDocument = (orderId: string, docId: string, kind: "factura" | "aduana" | "distinta", key = newCaseCommandKey()) =>
+  post("/v2/commands/link-order-document", { supplier_order_id: orderId, purchase_document_id: docId, kind, note: kind === "distinta" ? "Son compras distintas." : "Es la misma compra." }, key);

@@ -155,7 +155,7 @@ describe("dashboard read-only policy", () => {
   // «Finanzas» (Slice 9): expenses, supplier orders, monthly target, partner rule.
   const FINANCE_API_FILE = "../crm/finanzas/financeApi.ts";
   // «Finanzas desde cero» clients: Mi plata's partner-transfer commands and the finance-document attach/remove.
-  const FINANZAS_NUEVA_FILES = ["../crm/finanzas/nueva/plataApi.ts", "../crm/finanzas/nueva/docsApi.ts"];
+  const FINANZAS_NUEVA_FILES = ["../crm/finanzas/nueva/plataApi.ts", "../crm/finanzas/nueva/docsApi.ts", "../crm/finanzas/nueva/gastosApi.ts"];
   const FINANCE_API_PATHS = ["/v2/commands/upsert-expense", "/v2/commands/remove-expense", "/v2/commands/upsert-supplier-order",
     "/v2/commands/set-monthly-target", "/v2/commands/set-partner-rule", "/v2/commands/import-sii-purchases",
     "/v2/commands/record-tax-period", "/v2/commands/allocate-purchase", "/v2/commands/remove-purchase-allocation",

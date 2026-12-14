@@ -1,6 +1,7 @@
 /** Documents on a finance row (PDF, JPG, PNG): attach, remove, and the 10-minute signed link. Shared by every tab. */
 import { fetchJsonGet, operatorApiUrl } from "../../../api/operatorClient";
 import { newCaseCommandKey } from "../../caseCommands";
+import { toast } from "../../ui";
 import { post } from "../financeApi";
 import type { FinDocument } from "./plataApi";
 
@@ -34,3 +35,9 @@ export const removeDocument = (documentId: string, note: string, key = newCaseCo
 
 export const documentUrl = (documentId: string) =>
   fetchJsonGet<{ url: string; expires_in: number; filename: string }>(operatorApiUrl(`/v2/workspace/finance/finance-documents/${documentId}/url`));
+
+/** Opens a document in a new tab through its 10-minute signed link (the side viewer replaces this in step 3). */
+export function openDocument(d: { id: string }): void {
+  const w = window.open("", "_blank");
+  documentUrl(d.id).then((r) => { if (w) w.location.href = r.url; }).catch(() => { w?.close(); toast("No se pudo abrir el archivo.", "bad"); });
+}

@@ -1,0 +1,86 @@
+/** One expense opened: the neto / exento / IVA breakdown, supplier, origin, who paid, its files, and the «misma compra» decision. */
+import { useRef } from "react";
+import { Badge, Button, Drawer, fmtDate } from "../../ui";
+import { clp } from "./plataCalc";
+import { caseLabel, docSubject, sourceText } from "./gastosCalc";
+import type { GastoReview, GastoRow, PaidBy } from "./gastosApi";
+import type { FinDocument } from "./plataApi";
+
+const PAID: Array<{ value: PaidBy; label: string }> = [{ value: "empresa", label: "Plata de la empresa" }, { value: "sebastian", label: "Plata de Sebastián" }, { value: "tatiana", label: "Plata de Tatiana" }];
+const money = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
+export const canSetPaidBy = (r: GastoRow) => !!(r.refs.supplier_order_id || r.refs.expense_id);
+
+export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onRemoveDoc, onReview, onCase }: {
+  r: GastoRow;
+  review?: GastoReview;
+  pending: boolean;
+  onClose: () => void;
+  onPaidBy: (p: PaidBy) => void;
+  onEdit?: () => void;
+  onRemove?: () => void;
+  onAttach: (f: File) => void;
+  onOpenDoc: (d: FinDocument) => void;
+  onRemoveDoc: (d: FinDocument) => void;
+  onReview: (kind: "factura" | "distinta") => void;
+  onCase: (id: string) => void;
+}) {
+  const pick = useRef<HTMLInputElement>(null);
+  const subject = docSubject(r);
+  return (
+    <Drawer open onClose={onClose} title={r.description ?? r.supplier ?? "Gasto"} subtitle={`${r.date ? fmtDate(r.date) : "sin fecha"} · ${sourceText(r.source)}`} busy={pending}
+      footer={onEdit || onRemove ? <div className="flex gap-2">{onEdit ? <Button onClick={onEdit} disabled={pending}>Editar</Button> : null}{onRemove ? <Button variant="danger" onClick={onRemove} disabled={pending}>Quitar</Button> : null}</div> : undefined}>
+      <section aria-label="Montos">
+        <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-[13px] tabular-nums">
+          <dt className="text-ink-muted">Neto</dt><dd>{money(r.neto)}</dd>
+          <dt className="text-ink-muted">Exento</dt><dd>{money(r.exento)}</dd>
+          <dt className="text-ink-muted">IVA</dt><dd>{money(r.iva)}</dd>
+          <dt className="font-semibold text-ink">Total con IVA</dt><dd className="font-bold">{clp(r.total)}</dd>
+        </dl>
+        <p className="mt-1.5 text-[12px] text-ink-muted">
+          {r.amount_kind === "documento" ? "Montos de la factura del SII." : r.amount_kind === "calculado" ? "Neto calculado: el total dividido por 1,19. No hay factura todavía." : r.amount_kind === "incluido" ? "Esta compra ya está contada en otra fila (la misma factura)." : null}
+          {r.currency !== "CLP" ? ` Pedido en ${r.currency}: sin IVA.` : ""}
+        </p>
+      </section>
+      <dl className="grid grid-cols-[7rem_1fr] gap-y-1.5 text-[13px]">
+        <dt className="text-ink-muted">Proveedor</dt><dd>{r.supplier ?? <span className="text-ink-faint">sin dato</span>}</dd>
+        <dt className="text-ink-muted">Para</dt>
+        <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{caseLabel(r.case.title)} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</dd>
+        <dt className="text-ink-muted">Pagado con</dt>
+        <dd>
+          {canSetPaidBy(r) ? (
+            <select aria-label="Pagado con" value={r.paid_by ?? ""} disabled={pending} onChange={(e) => onPaidBy(e.target.value as PaidBy)} className="h-8 rounded-md border border-line bg-canvas-raised px-2 text-[13px]">
+              {r.paid_by === null ? <option value="" disabled>Falta dato</option> : null}
+              {PAID.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          ) : <span className="text-ink-faint">falta dato (viene del SII, sin pedido ni gasto que lo guarde)</span>}
+        </dd>
+        <dt className="text-ink-muted">Fecha de pago</dt><dd>{r.paid_on ? fmtDate(r.paid_on) : <span className="text-ink-faint">sin pagar</span>}</dd>
+        <dt className="text-ink-muted">De las entregas</dt><dd className="tabular-nums">{clp(r.allocated_clp)} cubiertos · falta {clp(r.pending_clp)}</dd>
+      </dl>
+      {review ? (
+        <section aria-label="Misma compra" className="rounded-lg border border-warn/30 bg-warn-bg p-3 text-[13px]">
+          <p className="font-semibold text-warn">¿Es la misma compra? Pedido de {clp(review.order_total)} y factura {review.folio ?? ""} de {clp(review.document_total)}.</p>
+          <p className="mt-0.5 text-[12px] text-ink-muted">Si lo confirmas, el costo de la venta usa la factura.</p>
+          <div className="mt-2 flex gap-2"><Button variant="primary" onClick={() => onReview("factura")} disabled={pending}>Es la misma compra</Button><Button onClick={() => onReview("distinta")} disabled={pending}>Son compras distintas</Button></div>
+        </section>
+      ) : r.match === "enlace" ? <p className="text-[12px] text-ink-muted">Pedido y factura enlazados por una persona.</p> : null}
+      <section aria-label="Archivos">
+        <div className="mb-1 flex items-center justify-between">
+          <h3 className="text-[13px] font-bold text-ink">Archivos</h3>
+          {subject ? <button type="button" onClick={() => pick.current?.click()} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">+ Adjuntar</button> : null}
+          <input ref={pick} type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} />
+        </div>
+        {r.documents.length === 0 ? <p className="text-[12px] text-ink-faint">{subject ? "Falta el archivo." : "No se puede adjuntar aquí."}</p> : (
+          <ul className="divide-y divide-line rounded-md border border-line text-[13px]">
+            {r.documents.map((d) => (
+              <li key={d.id} className="flex items-center gap-2 px-3 py-1.5">
+                <button type="button" onClick={() => onOpenDoc(d)} className="min-w-0 flex-1 truncate text-left font-medium text-accent hover:underline">{d.filename}</button>
+                <button type="button" aria-label={`Quitar ${d.filename}`} onClick={() => onRemoveDoc(d)} className="h-8 w-8 shrink-0 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </Drawer>
+  );
+}
