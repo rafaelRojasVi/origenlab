@@ -350,9 +350,16 @@ insert into expected_policies values
     -- 20261215140000: crm.row_payment — api select/insert/update, no worker policy.
     ('crm', 'row_payment', 'origenlab_api', 'SELECT'),
     ('crm', 'row_payment', 'origenlab_api', 'INSERT'),
-    ('crm', 'row_payment', 'origenlab_api', 'UPDATE');
+    ('crm', 'row_payment', 'origenlab_api', 'UPDATE'),
+    -- 20261215150000: crm.invoice_cession, crm.invoice_cession_payout — api select/insert/update, no worker policy.
+    ('crm', 'invoice_cession', 'origenlab_api', 'SELECT'),
+    ('crm', 'invoice_cession', 'origenlab_api', 'INSERT'),
+    ('crm', 'invoice_cession', 'origenlab_api', 'UPDATE'),
+    ('crm', 'invoice_cession_payout', 'origenlab_api', 'SELECT'),
+    ('crm', 'invoice_cession_payout', 'origenlab_api', 'INSERT'),
+    ('crm', 'invoice_cession_payout', 'origenlab_api', 'UPDATE');
 
-select is((select count(*)::int from expected_policies), 276, 'the matrix implies 276 policies');
+select is((select count(*)::int from expected_policies), 282, 'the matrix implies 282 policies');
 
 -- Posture.
 select is(

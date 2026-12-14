@@ -35,6 +35,11 @@ from origenlab_api.v2.finance.commands import (
     RESTORE_SUPPLIER_ORDER,
     ADD_ROW_PAYMENT,
     REMOVE_ROW_PAYMENT,
+    CEDE_INVOICE,
+    UNDO_INVOICE_CESSION,
+    RECORD_CESSION_PAYOUT,
+    RECORD_CESSION_RELEASE,
+    REMOVE_CESSION_PAYOUT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
     SET_PAID_BY,
@@ -47,9 +52,9 @@ from origenlab_api.v2.identity import OperatorIdentity
 #: Each document subject kind and the table that holds it.
 SUBJECT_TABLES = {
     "partner_transfer": "crm.partner_transfer", "expense": "crm.expense", "supplier_order": "crm.supplier_order",
-    "purchase_document": "crm.purchase_document", "invoice": "crm.invoice", "tax_giro": "crm.tax_giro",
+    "purchase_document": "crm.purchase_document", "invoice": "crm.invoice", "tax_giro": "crm.tax_giro", "invoice_cession": "crm.invoice_cession",
 }
-_SOFT_REMOVED = ("expense", "supplier_order")  # the subject tables that carry removed_at
+_SOFT_REMOVED = ("expense", "supplier_order", "invoice_cession")  # the subject tables that carry removed_at
 _TARGET_TABLES = {"supplier_order_id": "crm.supplier_order", "purchase_document_id": "crm.purchase_document",
                   "expense_id": "crm.expense", "opportunity_id": "crm.opportunity"}
 _DOCUMENT_COLUMNS = """
@@ -415,6 +420,114 @@ class TransferCommands:
                            payload={"paid_on": live[0][5].isoformat(), "lines": [{"subject_kind": r[1], "subject_id": r[2], "amount_clp": int(r[3])} for r in live],
                                     "reason": fields["note"]}, operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_ROW_PAYMENT, "payment_group": fields["payment_group"], "removed": len(live), "event_type": "row_payment.removed"}
+
+    def _cede_invoice(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        self._not_in_future(cur, fields["ceded_on"])
+        cur.execute("select doc_type, folio, total_amount, version, issued_on from crm.invoice where id = %s for update", (fields["invoice_id"],))
+        inv = cur.fetchone()
+        if inv is None:
+            raise CommandRefused(404, "invoice_not_found", "no such invoice")
+        doc_type, folio, total, version, issued_on = inv
+        if int(version) != fields["expected_version"]:
+            raise _stale("invoice", fields["expected_version"], int(version))
+        if doc_type not in (33, 34):
+            raise CommandRefused(409, "invoice_not_cedable", "only a factura is ceded, not a nota de crédito or de débito")
+        cur.execute("select coalesce(sum(total_amount), 0) from crm.invoice where doc_type = 61 and reference_doc_type = %s and reference_folio = %s", (doc_type, folio))
+        if int(cur.fetchone()[0]) >= int(total):
+            raise CommandRefused(409, "invoice_annulled", "this invoice is annulled by a nota de crédito")
+        cur.execute("select id::text from crm.invoice_cession where invoice_id = %s and removed_at is null", (fields["invoice_id"],))
+        if (live := cur.fetchone()) is not None:
+            raise CommandRefused(409, "invoice_already_ceded", f"this invoice is already ceded ({live[0]}); undo that cession first")
+        if fields["ceded_on"] < issued_on:
+            raise CommandRefused(409, "cession_before_invoice", "the cession cannot be before the invoice was issued")
+        amount = fields["amount_ceded"] or int(total)
+        if amount > int(total):
+            raise CommandRefused(409, "amount_exceeds_invoice", f"the amount ceded (${amount:,}) is more than the invoice total (${int(total):,})".replace(",", "."))
+        cur.execute("insert into crm.invoice_cession (invoice_id, ceded_on, factor_name, factor_rut, amount_ceded, created_by_operator_id) "
+                    "values (%s, %s, %s, %s, %s, %s) returning id::text, version",
+                    (fields["invoice_id"], fields["ceded_on"], fields["factor_name"], fields["factor_rut"], amount, operator.operator_id))
+        cession_id, v = cur.fetchone()
+        self._append_event(cur, aggregate_kind="invoice_cession", aggregate_id=cession_id, event_type="invoice_cession.ceded",
+                           payload={"invoice_id": fields["invoice_id"], "folio": int(folio), "ceded_on": fields["ceded_on"].isoformat(),
+                                    "factor_name": fields["factor_name"], "amount_clp": amount, "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": CEDE_INVOICE, "cession_id": cession_id, "version": int(v), "amount_ceded": amount, "event_type": "invoice_cession.ceded"}
+
+    def _lock_cession(self, cur: Any, cession_id: str) -> tuple[Any, ...]:
+        cur.execute("select id::text, invoice_id::text, ceded_on, amount_ceded, version, removed_at from crm.invoice_cession where id = %s for update", (cession_id,))
+        c = cur.fetchone()
+        if c is None:
+            raise CommandRefused(404, "cession_not_found", "no such cession")
+        if c[5] is not None:
+            raise CommandRefused(409, "cession_removed", "this cession was undone")
+        return c
+
+    def _undo_invoice_cession(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        c = self._lock_cession(cur, fields["cession_id"])
+        if int(c[4]) != fields["expected_version"]:
+            raise _stale("cession", fields["expected_version"], int(c[4]))
+        cur.execute("select count(*) from crm.invoice_cession_payout where cession_id = %s and removed_at is null", (c[0],))
+        if (n := cur.fetchone()[0]):
+            raise CommandRefused(409, "cession_has_payouts", f"this cession has {n} recorded payout(s): remove them first", {"payouts": int(n)})
+        cur.execute("update crm.invoice_cession set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s, version = version + 1 where id = %s returning version",
+                    (operator.operator_id, fields["note"], c[0]))
+        v = cur.fetchone()[0]
+        self._append_event(cur, aggregate_kind="invoice_cession", aggregate_id=c[0], event_type="invoice_cession.undone",
+                           payload={"invoice_id": c[1], "reason": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": UNDO_INVOICE_CESSION, "cession_id": c[0], "version": int(v), "event_type": "invoice_cession.undone"}
+
+    def _record_cession_payout(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        self._not_in_future(cur, fields["paid_on"])
+        c = self._lock_cession(cur, fields["cession_id"])
+        if fields["paid_on"] < c[2]:
+            raise CommandRefused(409, "payout_before_cession", "the factor cannot have paid before the invoice was ceded")
+        cur.execute("select coalesce(sum(amount_received + retained_amount) filter (where kind = 'payout'), 0), "
+                    "coalesce(sum(retained_amount) filter (where kind = 'payout'), 0), coalesce(sum(amount_received) filter (where kind = 'release'), 0) "
+                    "from crm.invoice_cession_payout where cession_id = %s and removed_at is null", (c[0],))
+        settled, retained, released = (int(x) for x in cur.fetchone())
+        if fields["kind"] == "payout":
+            if settled + fields["amount_received"] + fields["retained_amount"] > int(c[3]):
+                raise CommandRefused(409, "payout_exceeds_cession", "what the factor paid plus what it retains is more than the amount ceded",
+                                     {"amount_ceded": int(c[3]), "already_settled": settled})
+        else:
+            if fields["amount_received"] > retained - released:
+                raise CommandRefused(409, "release_exceeds_retention", f"the factor only holds ${retained - released:,} back".replace(",", "."),
+                                     {"retention_clp": retained - released})
+        if fields["finance_document_id"]:
+            cur.execute("select subject_kind, subject_id::text from crm.finance_document where id = %s and removed_at is null", (fields["finance_document_id"],))
+            doc = cur.fetchone()
+            if doc is None:
+                raise CommandRefused(404, "document_not_found", "no such document")
+            if (doc[0], doc[1]) not in (("invoice_cession", c[0]), ("invoice", c[1])):
+                raise CommandRefused(409, "document_not_on_cession", "the document is attached to another row: attach it to the cession or its invoice first")
+        cur.execute("insert into crm.invoice_cession_payout (cession_id, kind, paid_on, amount_received, retained_amount, finance_document_id, recorded_by_operator_id) "
+                    "values (%s, %s, %s, %s, %s, %s, %s) returning id::text",
+                    (c[0], fields["kind"], fields["paid_on"], fields["amount_received"], fields["retained_amount"], fields["finance_document_id"], operator.operator_id))
+        payout_id = cur.fetchone()[0]
+        event = "invoice_cession.payout_recorded" if fields["kind"] == "payout" else "invoice_cession.release_recorded"
+        self._append_event(cur, aggregate_kind="invoice_cession", aggregate_id=c[0], event_type=event,
+                           payload={"invoice_id": c[1], "payout_id": payout_id, "paid_on": fields["paid_on"].isoformat(), "amount_clp": fields["amount_received"],
+                                    "retained_amount": fields["retained_amount"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": RECORD_CESSION_PAYOUT if fields["kind"] == "payout" else RECORD_CESSION_RELEASE, "payout_id": payout_id, "cession_id": c[0], "event_type": event}
+
+    def _remove_cession_payout(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select p.id::text, p.cession_id::text, p.kind, p.retained_amount, p.removed_at, c.invoice_id::text from crm.invoice_cession_payout p "
+                    "join crm.invoice_cession c on c.id = p.cession_id where p.id = %s for update of p", (fields["payout_id"],))
+        p = cur.fetchone()
+        if p is None:
+            raise CommandRefused(404, "payout_not_found", "no such payout")
+        if p[4] is not None:
+            raise CommandRefused(409, "payout_already_removed", "this payout was already removed")
+        if p[2] == "payout":
+            cur.execute("select coalesce(sum(retained_amount) filter (where kind = 'payout' and id <> %s), 0), coalesce(sum(amount_received) filter (where kind = 'release'), 0) "
+                        "from crm.invoice_cession_payout where cession_id = %s and removed_at is null", (p[0], p[1]))
+            retained, released = (int(x) for x in cur.fetchone())
+            if released > retained:
+                raise CommandRefused(409, "payout_has_releases", "a release of its retention is recorded: remove the release first")
+        cur.execute("update crm.invoice_cession_payout set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s where id = %s",
+                    (operator.operator_id, fields["note"], p[0]))
+        self._append_event(cur, aggregate_kind="invoice_cession", aggregate_id=p[1], event_type="invoice_cession.payout_removed",
+                           payload={"invoice_id": p[5], "payout_id": p[0], "kind": p[2], "reason": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_CESSION_PAYOUT, "payout_id": p[0], "event_type": "invoice_cession.payout_removed"}
 
     def _restore_finance_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         cur.execute(f"select {_DOCUMENT_COLUMNS} from crm.finance_document d where d.id = %s for update", (fields["document_id"],))
