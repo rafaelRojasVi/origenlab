@@ -1,0 +1,289 @@
+"""The transactional half of «Finanzas desde cero»: partner transfers, their split, who paid, finance documents.
+
+A mixin of `FinanceCommandRepository` (`repository.py`): the same `CommandTransaction`, so every command here is one
+transaction with its receipt and its `crm.domain_event`s, and a refusal rolls all three back.
+
+* `crm.partner_transfer` — registered by the session operator, confirmed by another, edited at its version (an edit
+  that changes what was confirmed clears the confirmation), removed with a reason and restored. Never deleted.
+* `crm.partner_transfer_allocation` — `allocate_partner_transfer` replaces an entrega's whole live split in one
+  transaction under a row lock on the transfer; the old rows stay, removed «reasignada». The database guard
+  (`crm.partner_transfer_allocation_guard`) refuses a split above the transfer even if this check were skipped.
+* `paid_by` of a supplier order or an expense — one column, its own event with before and after.
+* `crm.finance_document` — a stored file on any of six kinds of finance row; the route stores the object first.
+
+Every event carries `before` and `after` so «Registro» can say what changed.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.finance.commands import (
+    ALLOCATE_PARTNER_TRANSFER,
+    ATTACH_FINANCE_DOCUMENT,
+    CONFIRM_PARTNER_TRANSFER,
+    REMOVE_FINANCE_DOCUMENT,
+    REMOVE_PARTNER_TRANSFER,
+    RESTORE_PARTNER_TRANSFER,
+    SET_PAID_BY,
+    UPSERT_PARTNER_TRANSFER,
+)
+from origenlab_api.v2.identity import OperatorIdentity
+
+#: Each document subject kind and the table that holds it.
+SUBJECT_TABLES = {
+    "partner_transfer": "crm.partner_transfer", "expense": "crm.expense", "supplier_order": "crm.supplier_order",
+    "purchase_document": "crm.purchase_document", "invoice": "crm.invoice", "tax_giro": "crm.tax_giro",
+}
+_TARGET_TABLES = {"supplier_order_id": "crm.supplier_order", "purchase_document_id": "crm.purchase_document",
+                  "expense_id": "crm.expense", "opportunity_id": "crm.opportunity"}
+_DOCUMENT_COLUMNS = """
+    d.id::text as document_id, d.subject_kind, d.subject_id::text as subject_id, d.kind, d.original_filename,
+    d.content_type, d.byte_size, d.sha256, d.attached_by_operator_id::text as attached_by_operator_id,
+    d.attached_at, d.removed_at, d.remove_reason
+"""
+
+
+def _stale(kind: str, expected: int, found: int) -> CommandRefused:
+    return CommandRefused(
+        409, "stale_version",
+        f"this {kind} changed since it was shown to you (you saw version {expected}, it is at {found}); re-read it")
+
+
+def _iso(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
+
+
+def _snapshot(t: dict[str, Any]) -> dict[str, Any]:
+    return _iso({k: t[k] for k in ("partner", "direction", "transferred_on", "amount_clp", "paid_to", "notes")})
+
+
+class TransferCommands:
+    """Handlers mixed into `FinanceCommandRepository`; `self` is a `CommandTransaction`."""
+
+    def _transfer(self, cur: Any, transfer_id: str) -> dict[str, Any]:
+        """The transfer, locked, with what is allocated live."""
+        cur.execute(
+            """
+            select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes,
+                   t.registered_by_operator_id::text as registered_by, t.confirmed_at, t.version, t.removed_at,
+                   (select coalesce(sum(a.amount_clp), 0) from crm.partner_transfer_allocation a
+                     where a.transfer_id = t.id and a.removed_at is null)::bigint as allocated
+              from crm.partner_transfer t where t.id = %s for update
+            """, (transfer_id,))
+        found = self._row(cur)
+        if found is None:
+            raise CommandRefused(404, "partner_transfer_not_found", "no such transfer")
+        return found
+
+    @staticmethod
+    def _at_version(t: dict[str, Any], expected: int) -> None:
+        if int(t["version"]) != expected:
+            raise _stale("transfer", expected, int(t["version"]))
+
+    @staticmethod
+    def _not_removed(t: dict[str, Any]) -> None:
+        if t["removed_at"] is not None:
+            raise CommandRefused(409, "partner_transfer_removed", "this transfer was removed; restore it first")
+
+    def _upsert_partner_transfer(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        self._not_in_future(cur, fields["transferred_on"])
+        new = {k: fields[k] for k in ("partner", "direction", "transferred_on", "amount_clp", "paid_to")} | {"notes": fields["transfer_notes"]}
+        if fields["transfer_id"] is None:
+            cur.execute(
+                "insert into crm.partner_transfer (partner, direction, transferred_on, amount_clp, paid_to, notes, "
+                "registered_by_operator_id) values (%s, %s, %s, %s, %s, %s, %s) returning id::text, version",
+                (*new.values(), operator.operator_id))
+            transfer_id, version = cur.fetchone()
+            event_type, before, cleared = "partner_transfer.registered", None, False
+        else:
+            transfer_id = fields["transfer_id"]
+            t = self._transfer(cur, transfer_id)
+            self._not_removed(t)
+            self._at_version(t, fields["expected_version"])
+            if t["allocated"] and new["direction"] != "in":
+                raise CommandRefused(409, "partner_transfer_has_allocations", "an entrega that holds a split cannot become a payment out")
+            if new["amount_clp"] < t["allocated"]:
+                raise CommandRefused(409, "transfer_below_allocated",
+                                     f"{t['allocated']} is already allocated; the amount cannot be lower")
+            before = _snapshot(t)
+            cleared = t["confirmed_at"] is not None and any(
+                before[k] != _iso(new)[k] for k in ("partner", "direction", "transferred_on", "amount_clp", "paid_to"))
+            cur.execute(
+                "update crm.partner_transfer set partner = %s, direction = %s, transferred_on = %s, amount_clp = %s, "
+                "paid_to = %s, notes = %s, confirmed_at = case when %s then null else confirmed_at end, "
+                "confirmed_by_operator_id = case when %s then null else confirmed_by_operator_id end, "
+                "version = version + 1, updated_at = now() where id = %s returning version",
+                (*new.values(), cleared, cleared, transfer_id))
+            version = cur.fetchone()[0]
+            event_type = "partner_transfer.updated"
+        self._append_event(
+            cur, aggregate_kind="partner_transfer", aggregate_id=transfer_id, event_type=event_type,
+            payload={"before": before, "after": _iso(new), "confirmation_cleared": cleared, "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": UPSERT_PARTNER_TRANSFER, "transfer_id": transfer_id, "version": int(version), "event_type": event_type}
+
+    def _confirm_partner_transfer(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        t = self._transfer(cur, fields["transfer_id"])
+        self._not_removed(t)
+        if t["confirmed_at"] is not None:
+            raise CommandRefused(409, "partner_transfer_confirmed", "this transfer is already confirmed")
+        if t["registered_by"] == operator.operator_id:
+            raise CommandRefused(409, "confirmation_by_registrant", "someone other than the person who registered it confirms a transfer")
+        self._at_version(t, fields["expected_version"])
+        cur.execute("update crm.partner_transfer set confirmed_at = now(), confirmed_by_operator_id = %s, version = version + 1, "
+                    "updated_at = now() where id = %s returning version", (operator.operator_id, t["id"]))
+        version = cur.fetchone()[0]
+        self._append_event(
+            cur, aggregate_kind="partner_transfer", aggregate_id=t["id"], event_type="partner_transfer.confirmed",
+            payload={"before": {"confirmed": False}, "after": {"confirmed": True}, "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": CONFIRM_PARTNER_TRANSFER, "transfer_id": t["id"], "version": int(version), "event_type": "partner_transfer.confirmed"}
+
+    def _remove_partner_transfer(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        t = self._transfer(cur, fields["transfer_id"])
+        self._not_removed(t)
+        self._at_version(t, fields["expected_version"])
+        if t["allocated"]:
+            raise CommandRefused(409, "partner_transfer_has_allocations", "split it back to nothing before removing it")
+        cur.execute("update crm.partner_transfer set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s, "
+                    "version = version + 1, updated_at = now() where id = %s returning version",
+                    (operator.operator_id, fields["reason"], t["id"]))
+        version = cur.fetchone()[0]
+        self._append_event(
+            cur, aggregate_kind="partner_transfer", aggregate_id=t["id"], event_type="partner_transfer.removed",
+            payload={"before": _snapshot(t), "after": None, "reason": fields["reason"], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_PARTNER_TRANSFER, "transfer_id": t["id"], "version": int(version), "event_type": "partner_transfer.removed"}
+
+    def _restore_partner_transfer(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        t = self._transfer(cur, fields["transfer_id"])
+        if t["removed_at"] is None:
+            raise CommandRefused(409, "partner_transfer_not_removed", "this transfer is not removed")
+        self._at_version(t, fields["expected_version"])
+        cur.execute("update crm.partner_transfer set removed_at = null, removed_by_operator_id = null, remove_reason = null, "
+                    "version = version + 1, updated_at = now() where id = %s returning version", (t["id"],))
+        version = cur.fetchone()[0]
+        self._append_event(
+            cur, aggregate_kind="partner_transfer", aggregate_id=t["id"], event_type="partner_transfer.restored",
+            payload={"before": None, "after": _snapshot(t), "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": RESTORE_PARTNER_TRANSFER, "transfer_id": t["id"], "version": int(version), "event_type": "partner_transfer.restored"}
+
+    def _allocate_partner_transfer(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        t = self._transfer(cur, fields["transfer_id"])
+        self._not_removed(t)
+        if t["direction"] != "in":
+            raise CommandRefused(409, "partner_transfer_not_entrega", "only money a partner handed over is split")
+        self._at_version(t, fields["expected_version"])
+        wanted = fields["allocations"]
+        if sum(a["amount_clp"] for a in wanted) > t["amount_clp"]:
+            raise CommandRefused(422, "allocation_over_transfer",
+                                 f"the parts add up to more than the transfer ({t['amount_clp']})")
+        for a in wanted:
+            for column, table in _TARGET_TABLES.items():
+                if a[column]:
+                    cur.execute(f"select 1 from {table} where id = %s", (a[column],))
+                    if cur.fetchone() is None:
+                        raise CommandRefused(404, "allocation_target_not_found", f"no such {column[:-3].replace('_', ' ')}")
+        cols = "id::text as id, amount_clp, supplier_order_id::text, purchase_document_id::text, expense_id::text, opportunity_id::text, is_retiro, note"
+        cur.execute(f"select {cols} from crm.partner_transfer_allocation where transfer_id = %s and removed_at is null order by created_at, id", (t["id"],))
+        live = [self._row_of(cur, r) for r in cur.fetchall()]
+        before = [self._brief(a) for a in live]
+        if live:
+            cur.execute("update crm.partner_transfer_allocation set removed_at = now(), removed_by_operator_id = %s, "
+                        "remove_reason = 'reasignada' where transfer_id = %s and removed_at is null", (operator.operator_id, t["id"]))
+        ids = []
+        for a in wanted:
+            cur.execute(
+                "insert into crm.partner_transfer_allocation (transfer_id, amount_clp, supplier_order_id, purchase_document_id, "
+                "expense_id, opportunity_id, is_retiro, note, created_by_operator_id) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "returning id::text", (t["id"], a["amount_clp"], a["supplier_order_id"], a["purchase_document_id"], a["expense_id"],
+                                       a["opportunity_id"], a["is_retiro"], a["note"], operator.operator_id))
+            ids.append(cur.fetchone()[0])
+        cur.execute("update crm.partner_transfer set version = version + 1, updated_at = now() where id = %s returning version", (t["id"],))
+        version = cur.fetchone()[0]
+        allocated = sum(a["amount_clp"] for a in wanted)
+        self._append_event(
+            cur, aggregate_kind="partner_transfer", aggregate_id=t["id"], event_type="partner_transfer.allocated",
+            payload={"before": before, "after": [self._brief(a) for a in wanted], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": ALLOCATE_PARTNER_TRANSFER, "transfer_id": t["id"], "version": int(version),
+                "event_type": "partner_transfer.allocated", "allocation_ids": ids,
+                "allocated_clp": allocated, "unallocated_clp": int(t["amount_clp"]) - allocated}
+
+    @staticmethod
+    def _row_of(cur: Any, row: Any) -> dict[str, Any]:
+        names = ["id", "amount_clp", "supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id", "is_retiro", "note"]
+        return dict(zip(names, row, strict=True))
+
+    @staticmethod
+    def _brief(a: dict[str, Any]) -> dict[str, Any]:
+        kind = next((k[:-3] for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id") if a[k]), "retiro")
+        return {"amount_clp": int(a["amount_clp"]), "target_kind": "case" if kind == "opportunity" else kind,
+                "target_id": next((a[k] for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id") if a[k]), None)}
+
+    def _set_paid_by(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        kind = fields["subject_kind"]
+        table = SUBJECT_TABLES[kind]
+        removed = ", removed_at" if kind == "expense" else ", null::timestamptz as removed_at"
+        cur.execute(f"select version, paid_by{removed} from {table} where id = %s for update", (fields["subject_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
+        version, before, removed_at = row
+        if removed_at is not None:
+            raise CommandRefused(409, "expense_removed", "this expense was removed")
+        if int(version) != fields["expected_version"]:
+            raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
+        cur.execute(f"update {table} set paid_by = %s, version = version + 1, updated_at = now() where id = %s returning version",
+                    (fields["paid_by"], fields["subject_id"]))
+        new_version = cur.fetchone()[0]
+        event_type = f"{kind}.updated"
+        self._append_event(
+            cur, aggregate_kind=kind, aggregate_id=fields["subject_id"], event_type=event_type,
+            payload={"field": "paid_by", "before": before, "after": fields["paid_by"], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": SET_PAID_BY, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
+                "paid_by": fields["paid_by"], "event_type": event_type}
+
+    def _attach_finance_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        kind, subject_id = fields["subject_kind"], fields["subject_id"]
+        cur.execute(f"select 1 from {SUBJECT_TABLES[kind]} where id = %s", (subject_id,))
+        if cur.fetchone() is None:
+            raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
+        cur.execute("select id::text from crm.finance_document where subject_kind = %s and subject_id = %s and sha256 = %s and removed_at is null",
+                    (kind, subject_id, fields["sha256"]))
+        existing = cur.fetchone()
+        if existing is not None:
+            raise CommandRefused(409, "document_already_attached", f"this document is already attached to the row ({existing[0]})")
+        cur.execute(
+            f"""insert into crm.finance_document (subject_kind, subject_id, kind, storage_path, sha256, content_type, byte_size,
+                    original_filename, attached_by_operator_id)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning {_DOCUMENT_COLUMNS.replace('d.', '')}""",
+            (kind, subject_id, fields["kind"], fields["storage_path"], fields["sha256"], fields["content_type"],
+             fields["byte_size"], fields["original_filename"], operator.operator_id))
+        document = self._row(cur)
+        self._append_event(
+            cur, aggregate_kind="finance_document", aggregate_id=document["document_id"], event_type="finance_document.attached",
+            payload={"subject_kind": kind, "subject_id": subject_id, "kind": fields["kind"], "sha256": fields["sha256"],
+                     "original_filename": fields["original_filename"], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": ATTACH_FINANCE_DOCUMENT, "document": _iso(document)}
+
+    def _remove_finance_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute(f"select {_DOCUMENT_COLUMNS} from crm.finance_document d where d.id = %s for update", (fields["document_id"],))
+        document = self._row(cur)
+        if document is None:
+            raise CommandRefused(404, "document_not_found", "no such document")
+        if document["removed_at"] is not None:
+            raise CommandRefused(409, "document_already_removed", "this document was already removed")
+        cur.execute(f"update crm.finance_document d set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s "
+                    f"where d.id = %s returning {_DOCUMENT_COLUMNS}", (operator.operator_id, fields["note"], fields["document_id"]))
+        document = self._row(cur)
+        self._append_event(
+            cur, aggregate_kind="finance_document", aggregate_id=document["document_id"], event_type="finance_document.removed",
+            payload={"subject_kind": document["subject_kind"], "subject_id": document["subject_id"], "reason": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": REMOVE_FINANCE_DOCUMENT, "document": _iso(document)}

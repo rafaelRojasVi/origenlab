@@ -1,0 +1,139 @@
+"""«Finanzas desde cero» routes without a database: the commands reach the repository with the session's operator
+and an Idempotency-Key, a document upload stores `finance/<sha256>.<ext>` before it is recorded, and the signed
+link opens a live document only. Every byte and name here is invented.
+"""
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from origenlab_api.commercial_operator_identity import OPERATOR_EMAIL_HEADER
+from origenlab_api.errors import register_exception_handlers
+from origenlab_api.v2.catalog.storage import FakeStorage
+from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.finance.routes import finance_command_router, finance_read_router
+from origenlab_api.v2.identity import LocalDevIdentity, OperatorIdentity, OperatorLookup
+
+LOOPBACK = "postgresql://origenlab_api:pw@127.0.0.1:54332/origenlab_dev"
+HEADERS = {OPERATOR_EMAIL_HEADER: "op@example.test"}
+ROW = "00000000-0000-4000-8000-0000000000aa"
+DOC = "00000000-0000-4000-8000-0000000000dd"
+PDF = b"%PDF-1.7\n% ficticio\n%%EOF\n"
+
+
+class _Lookup(OperatorLookup):
+    def __init__(self, operator):
+        self._operator = operator
+
+    def by_email(self, email_norm):
+        return self._operator
+
+
+class _Repo:
+    def __init__(self, storage, refusal=None):
+        self.calls, self.stored_at_call, self._storage, self._refusal = [], [], storage, refusal
+
+    def execute(self, **kw):
+        self.calls.append(kw)
+        self.stored_at_call.append(set(self._storage.objects))
+        if self._refusal:
+            raise self._refusal
+        return {"document": {"document_id": DOC}, "replayed": False}
+
+
+class _Reads:
+    def __init__(self, document):
+        self._document = document
+
+    def finance_document(self, document_id):
+        return self._document if document_id == DOC else None
+
+
+def _client(role="admin", *, storage=True, refusal=None, document=None):
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(finance_command_router)
+    app.include_router(finance_read_router)
+    app.state.case_document_storage = FakeStorage("crm-documents") if storage else None
+    app.state.v2_finance_command_repository = _Repo(app.state.case_document_storage or FakeStorage(), refusal)
+    app.state.v2_finance_read_repository = _Reads(document)
+    operator = OperatorIdentity(operator_id="00000000-0000-4000-8000-000000000001", email_norm="op@example.test",
+                                display_name="Op", role=role, status="active")
+    app.state.v2_identity = LocalDevIdentity(LOOPBACK, _Lookup(operator))
+    return app, TestClient(app)
+
+
+def _ikey():
+    return {**HEADERS, "Idempotency-Key": uuid.uuid4().hex}
+
+
+def _upload(client, data=PDF, **form):
+    fields = {"subject_kind": "partner_transfer", "subject_id": ROW, "kind": "comprobante", "note": "comprobante", **form}
+    return client.post("/v2/commands/attach-finance-document", headers=_ikey(), data=fields,
+                       files={"file": ("comprobante.pdf", data, "application/octet-stream")})
+
+
+def test_each_transfer_command_reaches_the_repository_with_the_operator_and_the_key() -> None:
+    app, client = _client()
+    body = {"partner": "sebastian", "direction": "in", "transferred_on": "2026-11-10", "amount_clp": 100000, "note": "entrega"}
+    r = client.post("/v2/commands/upsert-partner-transfer", headers=_ikey(), json=body)
+    assert r.status_code == 200, r.text
+    call = app.state.v2_finance_command_repository.calls[-1]
+    assert call["command_name"] == "upsert_partner_transfer" and call["fields"]["partner"] == "partner_b"
+    assert call["operator"].operator_id == "00000000-0000-4000-8000-000000000001"
+    for path, extra in (("confirm-partner-transfer", {}), ("remove-partner-transfer", {"reason": "dup"}), ("restore-partner-transfer", {}),
+                        ("allocate-partner-transfer", {"allocations": [{"amount_clp": 5, "is_retiro": True}]}),
+                        ("remove-finance-document", {"document_id": DOC})):
+        payload = {"transfer_id": ROW, "expected_version": 1, "note": "x", **extra} if path != "remove-finance-document" else {"note": "x", **extra}
+        assert client.post(f"/v2/commands/{path}", headers=_ikey(), json=payload).status_code == 200, path
+    assert client.post("/v2/commands/set-paid-by", headers=_ikey(), json={
+        "subject_kind": "expense", "subject_id": ROW, "expected_version": 1, "paid_by": "tatiana", "note": "x"}).status_code == 200
+
+
+def test_a_viewer_and_a_missing_key_are_refused_and_a_body_cannot_name_the_operator() -> None:
+    _, viewer = _client("viewer")
+    body = {"partner": "sebastian", "direction": "in", "transferred_on": "2026-11-10", "amount_clp": 100, "note": "x"}
+    assert viewer.post("/v2/commands/upsert-partner-transfer", headers=_ikey(), json=body).status_code == 403
+    _, admin = _client()
+    assert admin.post("/v2/commands/upsert-partner-transfer", headers=HEADERS, json=body).status_code in (400, 422)
+    assert admin.post("/v2/commands/upsert-partner-transfer", headers=_ikey(), json={**body, "registered_by_operator_id": ROW}).status_code == 422
+    assert admin.post("/v2/commands/upsert-partner-transfer", headers=_ikey(), json={**body, "amount_clp": 0}).status_code == 422
+
+
+def test_a_refusal_keeps_its_status_and_code() -> None:
+    _, client = _client(refusal=CommandRefused(409, "confirmation_by_registrant", "no"))
+    r = client.post("/v2/commands/confirm-partner-transfer", headers=_ikey(), json={"transfer_id": ROW, "expected_version": 1, "note": "x"})
+    assert r.status_code == 409 and "confirmation_by_registrant" in r.text
+
+
+def test_an_upload_is_stored_under_finance_first_then_recorded_over_its_hash() -> None:
+    app, client = _client()
+    r = _upload(client)
+    sha = hashlib.sha256(PDF).hexdigest()
+    assert r.status_code == 200, r.text
+    repo = app.state.v2_finance_command_repository
+    assert repo.stored_at_call == [{f"finance/{sha}.pdf"}]  # the object existed when the command ran
+    fields = repo.calls[0]["fields"]
+    assert (fields["storage_path"], fields["sha256"], fields["content_type"], fields["subject_kind"]) == (
+        f"finance/{sha}.pdf", sha, "application/pdf", "partner_transfer")
+    assert "_data" not in fields
+
+
+def test_an_upload_of_the_wrong_type_or_without_storage_or_with_a_bad_subject_is_refused() -> None:
+    app, client = _client()
+    assert _upload(client, b"MZ not a document").status_code == 415
+    assert _upload(client, subject_kind="case").status_code == 422
+    assert _upload(client, subject_id="nope").status_code == 422
+    assert app.state.v2_finance_command_repository.calls == []
+    _, none = _client(storage=False)
+    assert _upload(none).status_code == 503
+
+
+def test_the_signed_link_opens_a_live_document_and_a_removed_one_is_a_404() -> None:
+    _, client = _client(document={"storage_path": "finance/" + "a" * 64 + ".pdf", "original_filename": "c.pdf"})
+    ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS)
+    assert ok.status_code == 200 and ok.json()["filename"] == "c.pdf" and ok.headers["cache-control"] == "no-store"
+    assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS).status_code == 404

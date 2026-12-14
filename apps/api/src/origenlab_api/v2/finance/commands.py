@@ -12,6 +12,12 @@
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
 | `set_monthly_target` | the net-sales target for a calendar month |
 | `set_partner_rule` | a new partner distribution rule (append-only; most-recent row wins) |
+| `upsert_partner_transfer` | money a partner handed over or was paid back (insert or edit at its version) |
+| `confirm_partner_transfer` | a transfer confirmed by an operator other than the one who registered it |
+| `remove_partner_transfer` / `restore_partner_transfer` | a transfer taken out with a reason, and brought back |
+| `allocate_partner_transfer` | what an entrega paid for (replaces its live split in one transaction) |
+| `set_paid_by` | who paid a supplier order or an expense |
+| `attach_finance_document` (multipart) / `remove_finance_document` | a PDF, JPEG or PNG on any finance row, and its removal |
 
 All four require `Deciding` (a `viewer` is 403) and an `Idempotency-Key`. The bodies carry a
 non-blank `note` via `DecisionBody`. `set_partner_rule` is additionally gated to admin-only at the
@@ -50,6 +56,14 @@ ALLOCATE_PURCHASE = "allocate_purchase"
 REMOVE_PURCHASE_ALLOCATION = "remove_purchase_allocation"
 RECLASSIFY_PURCHASE = "reclassify_purchase"
 IMPORT_SII_GIROS = "import_sii_giros"
+UPSERT_PARTNER_TRANSFER = "upsert_partner_transfer"
+CONFIRM_PARTNER_TRANSFER = "confirm_partner_transfer"
+REMOVE_PARTNER_TRANSFER = "remove_partner_transfer"
+RESTORE_PARTNER_TRANSFER = "restore_partner_transfer"
+ALLOCATE_PARTNER_TRANSFER = "allocate_partner_transfer"
+SET_PAID_BY = "set_paid_by"
+ATTACH_FINANCE_DOCUMENT = "attach_finance_document"
+REMOVE_FINANCE_DOCUMENT = "remove_finance_document"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -63,7 +77,19 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     REMOVE_PURCHASE_ALLOCATION,
     RECLASSIFY_PURCHASE,
     IMPORT_SII_GIROS,
+    UPSERT_PARTNER_TRANSFER,
+    CONFIRM_PARTNER_TRANSFER,
+    REMOVE_PARTNER_TRANSFER,
+    RESTORE_PARTNER_TRANSFER,
+    ALLOCATE_PARTNER_TRANSFER,
+    SET_PAID_BY,
+    ATTACH_FINANCE_DOCUMENT,
+    REMOVE_FINANCE_DOCUMENT,
 )
+
+#: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
+DOCUMENT_SUBJECT_KINDS = ("partner_transfer", "expense", "supplier_order", "purchase_document", "invoice", "tax_giro")
+DOCUMENT_KINDS = ("factura", "boleta", "comprobante", "oc", "aduana", "otro")
 
 EXPENSE_CATEGORIES = frozenset({
     "arriendo", "servidores", "contador", "telefono", "software",
@@ -206,6 +232,8 @@ class UpsertSupplierOrderBody(DecisionBody):
     expected_arrival_on: date | None = None
     received_on: date | None = None
     order_notes: str | None = None
+    #: Who paid it: omitted keeps what is stored (a new order is paid by `empresa`).
+    paid_by: str | None = None
 
 
 class SetMonthlyTargetBody(DecisionBody):
@@ -237,6 +265,84 @@ class SetPartnerRuleBody(DecisionBody):
     #: Net CLP from which a sale is expected to carry an advance (the contador's `ventas_sin_anticipo`).
     anticipo_min_net: Annotated[int, Field(gt=0, le=1_000_000_000_000)] = 1_000_000
     rule_notes: str | None = None
+
+
+class UpsertPartnerTransferBody(DecisionBody):
+    """Register money moving between a partner and the company, or edit it at the version read.
+
+    `partner` is `sebastian` / `tatiana` (the dashboard's names) or `partner_b` / `partner_a`. `direction` `in`: the
+    partner hands money over (an entrega); `out`: the company pays the partner (te volvió, a retiro). The operator is
+    the session's, never a field. An edit clears a confirmation: what was confirmed is no longer what is stored.
+    """
+
+    transfer_id: str | None = None
+    expected_version: Annotated[int, Field(ge=1)] | None = None
+    partner: str
+    direction: Literal["in", "out"]
+    transferred_on: date
+    #: Whole pesos.
+    amount_clp: Annotated[int, Field(gt=0, le=1_000_000_000_000)]
+    paid_to: Literal["empresa", "proveedor"] = "empresa"
+    transfer_notes: str | None = None
+
+
+class ConfirmPartnerTransferBody(DecisionBody):
+    """Confirm a transfer at the version read. 409 when the operator is the one who registered it."""
+
+    transfer_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+
+
+class RemovePartnerTransferBody(DecisionBody):
+    """Take a transfer out (it stays, restorable). `reason` is required."""
+
+    transfer_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class RestorePartnerTransferBody(DecisionBody):
+    """Bring a removed transfer back."""
+
+    transfer_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+
+
+class TransferAllocation(BaseModel):
+    """What part of an entrega paid for exactly one thing: an order, a purchase document, an expense, a case or a retiro."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    amount_clp: Annotated[int, Field(gt=0, le=1_000_000_000_000)]
+    supplier_order_id: str | None = None
+    purchase_document_id: str | None = None
+    expense_id: str | None = None
+    opportunity_id: str | None = None
+    is_retiro: bool = False
+    note: Annotated[str, Field(max_length=500)] | None = None
+
+
+class AllocatePartnerTransferBody(DecisionBody):
+    """Split an entrega. The list REPLACES the live split (an empty list clears it); the amounts add up to at most the transfer's."""
+
+    transfer_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+    allocations: Annotated[list[TransferAllocation], Field(max_length=60)]
+
+
+class SetPaidByBody(DecisionBody):
+    """Who paid a supplier order or an expense: `empresa`, `sebastian` or `tatiana` (or `partner_b` / `partner_a`)."""
+
+    subject_kind: Literal["supplier_order", "expense"]
+    subject_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+    paid_by: str
+
+
+class RemoveFinanceDocumentBody(DecisionBody):
+    """Remove one finance document; `note` is the reason."""
+
+    document_id: str
 
 
 def _require_version(row_id: str | None, expected_version: int | None) -> None:
@@ -337,6 +443,9 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             raise CommandRefused(422, "received_before_ordered",
                                  "received_on cannot be before ordered_on")
         _require_version(body.order_id, body.expected_version)
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "paid_by_invalid", f"paid_by must be one of {sorted(PAID_BY_VALUES)}")
         if body.currency.upper() == "CLP" and body.amount_clp is None and round(body.amount_original) < 1:
             raise CommandRefused(422, "amount_clp_required", "a CLP order is at least one peso")
         if body.currency != "CLP" and body.amount_clp is None:
@@ -356,6 +465,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "expected_arrival_on": body.expected_arrival_on,
             "received_on": body.received_on,
             "order_notes": (body.order_notes or "").strip() or None,
+            "paid_by": paid_by,
         })
 
     elif isinstance(body, SetMonthlyTargetBody):
@@ -383,5 +493,47 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "anticipo_min_net": body.anticipo_min_net,
             "rule_notes": (body.rule_notes or "").strip() or None,
         })
+
+    elif isinstance(body, UpsertPartnerTransferBody):
+        partner = paid_by_from_json(body.partner)
+        if partner not in ("partner_a", "partner_b"):
+            raise CommandRefused(422, "partner_invalid", "partner must be sebastian or tatiana")
+        _require_version(body.transfer_id, body.expected_version)
+        fields.update({
+            "transfer_id": str(as_uuid(body.transfer_id, "transfer_id")) if body.transfer_id else None,
+            "expected_version": body.expected_version, "partner": partner, "direction": body.direction,
+            "transferred_on": body.transferred_on, "amount_clp": body.amount_clp, "paid_to": body.paid_to,
+            "transfer_notes": (body.transfer_notes or "").strip() or None})
+
+    elif isinstance(body, (ConfirmPartnerTransferBody, RestorePartnerTransferBody, RemovePartnerTransferBody)):
+        fields.update({"transfer_id": str(as_uuid(body.transfer_id, "transfer_id")), "expected_version": body.expected_version})
+        if isinstance(body, RemovePartnerTransferBody):
+            fields["reason"] = body.reason
+
+    elif isinstance(body, AllocatePartnerTransferBody):
+        items = []
+        for a in body.allocations:
+            targets = {k: str(as_uuid(v, k)) for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id")
+                       if (v := getattr(a, k))}
+            if len(targets) + int(a.is_retiro) == 0:
+                raise CommandRefused(422, "allocation_target_required", "each part says what it paid for")
+            if len(targets) + int(a.is_retiro) > 1:
+                raise CommandRefused(422, "allocation_one_target", "each part pays for exactly one thing")
+            items.append({"amount_clp": a.amount_clp, "is_retiro": a.is_retiro, "note": (a.note or "").strip() or None,
+                          **{k: targets.get(k) for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id")}})
+        if sum(i["amount_clp"] for i in items) > 1_000_000_000_000:
+            raise CommandRefused(422, "allocation_over_transfer", "the parts add up to more than any transfer")
+        fields.update({"transfer_id": str(as_uuid(body.transfer_id, "transfer_id")),
+                       "expected_version": body.expected_version, "allocations": items})
+
+    elif isinstance(body, SetPaidByBody):
+        paid_by = paid_by_from_json(body.paid_by)
+        if paid_by is None:
+            raise CommandRefused(422, "paid_by_invalid", f"paid_by must be one of {sorted(PAID_BY_VALUES)}")
+        fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
+                       "expected_version": body.expected_version, "paid_by": paid_by})
+
+    elif isinstance(body, RemoveFinanceDocumentBody):
+        fields.update({"document_id": str(as_uuid(body.document_id, "document_id"))})
 
     return fields

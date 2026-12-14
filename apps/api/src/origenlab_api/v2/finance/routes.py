@@ -23,6 +23,15 @@
 | `POST /v2/commands/upsert-supplier-order` | add or update a supplier order |
 | `POST /v2/commands/set-monthly-target` | set the net-sales target for a calendar month |
 | `POST /v2/commands/set-partner-rule` | add a new partner distribution rule (admin-only) |
+| `GET /v2/workspace/finance/mi-plata` | «Mi plata»: Entregado / Separado / Por separar / Te volvió, what is still owed to Sebastián, Tatiana's share, the transfers |
+| `GET /v2/workspace/finance/gastos` | «Gastos»: every outflow once (`?period=YYYY-MM` or `YYYY`) |
+| `GET /v2/workspace/finance/compras` | «Facturas de compra»: the SII purchase documents (`?period=`) |
+| `GET /v2/workspace/finance/registro` | «Registro»: the change history, global or of one row |
+| `GET /v2/workspace/finance/export.xlsx` | one workbook, one sheet per section and the Registro (`?period=`) |
+| `GET /v2/workspace/finance/finance-documents/{id}/url` | a signed link to a finance document |
+| `POST /v2/commands/{upsert,confirm,remove,restore,allocate}-partner-transfer` | register / edit, confirm, remove, restore, split a transfer |
+| `POST /v2/commands/set-paid-by` | who paid a supplier order or an expense |
+| `POST /v2/commands/attach-finance-document`, `remove-finance-document` | a file on any finance row (multipart), and its removal |
 
 Any signed-in operator reads; commands require `Deciding` (a `viewer` is 403) and an
 `Idempotency-Key`. `set_partner_rule` additionally requires the `admin` role.
@@ -33,17 +42,37 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from origenlab_api.v2.case_document_routes import read_document_form
+from origenlab_api.v2.case_document_routes import _STORAGE_UNAVAILABLE, document_storage, read_document_form
+from origenlab_api.v2.case_documents import EXTENSIONS, DocumentRefused, check_document
+from origenlab_api.v2.catalog.storage import SIGNED_URL_SECONDS, StorageUnavailable
 from origenlab_api.v2.command_routes import Deciding, IdempotencyKey, _detail
 from origenlab_api.v2.commands import CommandRefused, as_uuid, request_digest, require_idempotency_key
 from origenlab_api.v2.contact_redaction import ContactRedactingRoute
 from origenlab_api.v2.finance.commands import (
+    ALLOCATE_PARTNER_TRANSFER,
+    ATTACH_FINANCE_DOCUMENT,
+    CONFIRM_PARTNER_TRANSFER,
+    DOCUMENT_KINDS,
+    DOCUMENT_SUBJECT_KINDS,
+    REMOVE_FINANCE_DOCUMENT,
+    REMOVE_PARTNER_TRANSFER,
+    RESTORE_PARTNER_TRANSFER,
+    SET_PAID_BY,
+    UPSERT_PARTNER_TRANSFER,
+    AllocatePartnerTransferBody,
+    ConfirmPartnerTransferBody,
+    RemoveFinanceDocumentBody,
+    RemovePartnerTransferBody,
+    RestorePartnerTransferBody,
+    SetPaidByBody,
+    UpsertPartnerTransferBody,
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
     RECLASSIFY_PURCHASE,
@@ -77,6 +106,7 @@ from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.repository import FinanceCommandRepository
 from origenlab_api.v2.cockpit_routes import Operator
+from origenlab_api.v2.command_core import CommandTransaction
 
 finance_command_router = APIRouter(prefix="/v2/commands", tags=["v2-commands"])
 finance_read_router = APIRouter(
@@ -394,3 +424,131 @@ def set_partner_rule(
         raise HTTPException(status_code=403, detail="set_partner_rule requires the admin role")
     return _run(command_name=SET_PARTNER_RULE, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
+
+
+# ── «Finanzas desde cero»: transfers, who paid, documents ─────────────────────
+
+@finance_command_router.post("/upsert-partner-transfer")
+def upsert_partner_transfer(body: UpsertPartnerTransferBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Register a transfer, or edit it at the version read."""
+    return _run(command_name=UPSERT_PARTNER_TRANSFER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/confirm-partner-transfer")
+def confirm_partner_transfer(body: ConfirmPartnerTransferBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Confirm a transfer (never by the operator who registered it)."""
+    return _run(command_name=CONFIRM_PARTNER_TRANSFER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-partner-transfer")
+def remove_partner_transfer(body: RemovePartnerTransferBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Remove a transfer with a reason; the row stays."""
+    return _run(command_name=REMOVE_PARTNER_TRANSFER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/restore-partner-transfer")
+def restore_partner_transfer(body: RestorePartnerTransferBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Bring a removed transfer back."""
+    return _run(command_name=RESTORE_PARTNER_TRANSFER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/allocate-partner-transfer")
+def allocate_partner_transfer(body: AllocatePartnerTransferBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Split an entrega: replaces its live allocations."""
+    return _run(command_name=ALLOCATE_PARTNER_TRANSFER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-paid-by")
+def set_paid_by(body: SetPaidByBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Who paid a supplier order or an expense."""
+    return _run(command_name=SET_PAID_BY, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-finance-document")
+def remove_finance_document(body: RemoveFinanceDocumentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Remove a finance document with a reason; the row stays."""
+    return _run(command_name=REMOVE_FINANCE_DOCUMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+class AttachFinanceDocumentForm(BaseModel):
+    """The text fields of the `attach-finance-document` multipart form."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    subject_kind: Literal[DOCUMENT_SUBJECT_KINDS]  # type: ignore[valid-type]
+    subject_id: str
+    kind: Literal[DOCUMENT_KINDS] = "otro"  # type: ignore[valid-type]
+    note: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+_ATTACH_FINANCE_OPENAPI = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+    "type": "object", "required": ["subject_kind", "subject_id", "note", "file"],
+    "properties": {
+        "subject_kind": {"type": "string", "enum": list(DOCUMENT_SUBJECT_KINDS)},
+        "subject_id": {"type": "string", "format": "uuid"},
+        "kind": {"type": "string", "enum": list(DOCUMENT_KINDS), "default": "otro"},
+        "note": {"type": "string", "maxLength": 2000},
+        "file": {"type": "string", "format": "binary", "description": "PDF, JPEG or PNG, at most 20 MiB"},
+    },
+}}}}}
+
+
+def _store_finance_document(request: Request, data: bytes) -> dict[str, Any]:
+    """Check the bytes, hash them and put the object under `finance/<sha256>.<ext>` (the bytes name their own object)."""
+    try:
+        content_type = check_document(data)
+    except DocumentRefused as exc:
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from None
+    sha256 = hashlib.sha256(data).hexdigest()
+    path = f"finance/{sha256}.{EXTENSIONS[content_type]}"
+    try:
+        document_storage(request, "case_document_storage").put_if_absent(path, data, content_type)
+    except StorageUnavailable:
+        raise HTTPException(503, detail=_STORAGE_UNAVAILABLE) from None
+    return {"storage_path": path, "sha256": sha256, "content_type": content_type, "byte_size": len(data)}
+
+
+def _execute_attach(request: Request, operator: Any, key: str, fields: dict[str, Any]) -> dict[str, Any]:
+    stored = _store_finance_document(request, fields.pop("_data"))
+    fields.update(stored)
+    digest = hashlib.sha256(json.dumps({"command": ATTACH_FINANCE_DOCUMENT, "body": fields}, sort_keys=True,
+                                       separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
+    try:
+        return get_finance_command_repository(request).execute(
+            command_name=ATTACH_FINANCE_DOCUMENT, operator=operator, fields=fields, idempotency_key=key, digest=digest)
+    except CommandRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=_detail(exc)) from exc
+
+
+@finance_command_router.post("/attach-finance-document", openapi_extra=_ATTACH_FINANCE_OPENAPI)
+async def attach_finance_document(request: Request, operator: Deciding,
+                                  idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Store one PDF, JPEG or PNG, then record it on a finance row (a transfer, expense, order, purchase document, invoice or giro)."""
+    try:
+        key = require_idempotency_key(idempotency_key)
+    except CommandRefused as exc:
+        raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
+    document_storage(request, "case_document_storage")
+    parsed, data, filename = await read_document_form(request, AttachFinanceDocumentForm)
+    try:
+        subject_id = as_uuid(parsed.subject_id, "subject_id")
+    except CommandRefused as exc:
+        raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
+    fields = {"subject_kind": parsed.subject_kind, "subject_id": subject_id, "kind": parsed.kind, "note": parsed.note.strip(),
+              "original_filename": filename, "_data": data}
+    return await run_in_threadpool(_execute_attach, request, operator, key, fields)
+
+
+@finance_read_router.get("/finance-documents/{document_id}/url")
+def finance_document_url(document_id: UUID, request: Request, response: Response, _: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """A signed link (10 minutes) to one live finance document; a removed or unknown one is a 404."""
+    storage = document_storage(request, "case_document_storage")
+    row = repo.finance_document(str(document_id))
+    if row is None:
+        raise HTTPException(404, detail={"code": "document_not_found", "message": "no such document"})
+    try:
+        url = storage.signed_url(row["storage_path"], SIGNED_URL_SECONDS)
+    except StorageUnavailable:
+        raise HTTPException(503, detail=_STORAGE_UNAVAILABLE) from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"url": url, "expires_in": SIGNED_URL_SECONDS, "filename": row["original_filename"]}
