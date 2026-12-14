@@ -29,7 +29,7 @@ with invoice_balance as ({INVOICE_BALANCE_SQL})
 select o.distributed_on, {won_total_sql()} as total,
        (select coalesce(sum(b.paid), 0) from crm.invoice i join invoice_balance b on b.invoice_id = i.id
          where i.opportunity_id = o.id) as collected,
-       -- a nota de crédito lowers what the client pays: a sale is also collected when its facturas cover it and none owes anything
+       -- a nota de crédito lowers what the client pays: a sale is also collected when its facturas cover it, none owes anything and the client paid something
        (select coalesce(sum(i.total_amount), 0) from crm.invoice i where i.opportunity_id = o.id and i.doc_type in (33, 34)) as invoiced,
        (select coalesce(sum(greatest(b.balance, 0)), 0) from crm.invoice i join invoice_balance b on b.invoice_id = i.id
          where i.opportunity_id = o.id) as owed,
@@ -69,7 +69,7 @@ def set_case_distributed(
     if day is not None:
         if day > today:
             raise CommandRefused(422, "distributed_on_in_future", "the reparto day cannot be in the future")
-        if total is None or (collected < total - INVOICE_TOLERANCE and not (invoiced >= total - INVOICE_TOLERANCE and owed <= 0)):
+        if total is None or (collected < total - INVOICE_TOLERANCE and not (invoiced >= total - INVOICE_TOLERANCE and owed <= 0 and collected > 0)):
             raise CommandRefused(409, "sale_not_collected", "the client has not paid all of this sale yet")
         fichas = _load_fichas(_OnCursor(cur, today), case["id"], False)[1]
         f = fichas[0] if fichas else None

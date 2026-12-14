@@ -25,6 +25,8 @@ document with no order is not netted against the quote; upgrade when a real case
 
 from __future__ import annotations
 
+import re
+from itertools import combinations
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -103,11 +105,11 @@ def _supplier_key(name: str | None) -> str:
     return " ".join((name or "").casefold().split())
 
 
-def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> dict[str, Any]:
+def _doc_line(d: dict[str, Any]) -> dict[str, Any]:
     """One purchase document's share of a case. A customs declaration (DIN) states CIF (goods + freight +
     insurance) + duty: its whole neto is the cost, and the foreign order's goods are inside it (`_cost` zeroes
-    that order line); its IVA is a purchase IVA (recovered). A local purchase invoice from a supplier the case already has an
-    order with is that order's invoice: the order (taken with IVA) already holds its neto and IVA."""
+    that order line); its IVA is a purchase IVA (recovered). Whether a local purchase invoice is the invoice of one of the
+    case's orders is decided in `_cost`, never by the supplier name alone."""
     share = Decimal(str(d.get("share", 1)))
     sign = -1 if d["doc_type"] == 61 else 1
     # Shared documents take the DIFFERENCE of the running rounded totals, so the cases add up to the whole to the peso.
@@ -117,9 +119,6 @@ def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> 
     note = ""
     if d.get("classification") == "importacion":
         note = " · valor aduanero (mercadería, flete, seguro y arancel)"
-    elif d.get("classification") in (None, "mercaderia"):
-        if _supplier_key(d.get("supplier_name")) in ordered_from:
-            neto, iva, note = 0, 0, " · factura del pedido: ya cuenta en el pedido"
     label = {"importacion": "DIN", "flete": "flete"}.get(d.get("classification") or "", "compra")
     pct = f" · {_es(share * 100, 0 if share * 100 == int(share * 100) else 1)} %"
     return {"supplier": d["supplier_name"], "currency": "CLP", "total": neto + iva, "neto": neto, "iva": iva,
@@ -129,23 +128,78 @@ def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> 
             "source": f"{d['supplier_name']} {label} folio {d['folio']}{pct}{note}" if d.get("folio") else f"{d['supplier_name']} {label}{pct}{note}"}
 
 
-def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+def _drop(line: dict[str, Any]) -> None:
+    line.update(total=0, neto=0, iva=0, source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
+
+
+def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]]) -> dict[str, Any]:
     lines: list[dict[str, Any]] = []
+    order_lines: list[dict[str, Any] | None] = []
     for o in inp["orders"]:
         line = _order_line(o, inp, warnings)
+        order_lines.append(line)
         if line is None:
             warnings.append(f"el pedido a {o['supplier_name']} no tiene monto en pesos; no se cuenta")
         else:
             lines.append(line)
     docs = [*inp["docs"], *inp.get("allocations", [])]
-    if any(d.get("classification") == "importacion" for d in docs):
-        # The DIN's neto (CIF + duty) already holds the foreign order's goods: count them once, in the DIN.
-        for line in lines:
-            if line["currency"] != "CLP":
-                line.update(total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
-    ordered_from = frozenset(_supplier_key(o["supplier_name"]) for o in inp["orders"] if o.get("currency") == "CLP")
+    dins = [d for d in docs if d.get("classification") == "importacion"]
+    foreign = [line for line in lines if line["currency"] != "CLP"]
+    if dins and foreign:
+        # shortcut: no order<->DIN link in the schema. The DIN's neto (CIF + duty) holds the foreign goods only when it is
+        # the case's one DIN, allocated in full and at least as big as the goods; any other shape keeps both and warns.
+        # Upgrade when orders can point at their customs document.
+        only = dins[0] if len(dins) == 1 else None
+        if only is not None and Decimal(str(only.get("share", 1))) == 1 and int(only["net_amount"]) >= sum(x["neto"] for x in foreign):
+            for line in foreign:
+                line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
+        else:
+            warnings.append("revisar: pedido y aduana pueden estar contando lo mismo")
     # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
-    lines += [_doc_line(d, ordered_from) for d in docs]
+    doc_lines = [(d, _doc_line(d)) for d in docs]
+    lines += [line for _, line in doc_lines]
+    # An invoice replaces an order (the order, taken with IVA, already holds its neto and IVA) only when it is certainly that
+    # order: its folio (5+ digits, a whole number) in the order's note, or the same supplier and the EXACT same total; several
+    # invoices of the supplier that add up exactly to the order replace it together. Anything near only asks for a review and
+    # counts both: a heuristic may warn, only certainty changes a number. One order per invoice, one invoice per order.
+    # shortcut: orders carry no supplier RUT, so the name (spelling-tolerant: case and spaces) stands in for it.
+    clp_orders = [(o, line) for o, line in zip(inp["orders"], order_lines, strict=True) if line is not None and o.get("currency") == "CLP"]
+    open_orders = list(clp_orders)
+    pending: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for d, line in doc_lines:
+        if d.get("classification") not in (None, "mercaderia") or line["neto"] + line["iva"] == 0:
+            continue
+        same = lambda o: _supplier_key(o["supplier_name"]) == _supplier_key(d.get("supplier_name"))  # noqa: E731
+        if not any(same(o) for o, _ in clp_orders):
+            continue
+        mine = [(o, ol) for o, ol in open_orders if same(o)]
+        total = line["neto"] + line["iva"]
+        folio = str(d.get("folio") or "")
+        hit = next(((o, ol) for o, ol in mine if len(folio) >= 5
+                    and re.search(rf"(?<!\d)(?<!\d[-/.,]){folio}(?![-/.,]?\d)", o.get("notes") or "")), None) \
+            or next(((o, ol) for o, ol in mine if total == ol["total"]), None)
+        if hit is None:
+            pending.append((d, line))
+            continue
+        open_orders.remove(hit)
+        _drop(line)
+    for o, ol in list(open_orders):
+        mine = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])]
+        sums = [c for n in range(2, min(len(mine), 8) + 1) for c in combinations(mine, n)
+                if sum(line["neto"] + line["iva"] for _, line in c) == ol["total"]]
+        if len(sums) == 1:  # two different exact sums would be a guess
+            open_orders.remove((o, ol))
+            for _, line in sums[0]:
+                _drop(line)
+            pending = [p for p in pending if p not in sums[0]]
+    for d, _ in pending:
+        warnings.append(f"revisar: ¿esta factura es el mismo pedido? ({d['supplier_name']}" + (f" folio {d['folio']})" if d.get("folio") else ")"))
+    # The ids a screen (or a later explicit order<->document link) needs to settle each open order with the invoices left.
+    for o, ol in open_orders:
+        docs_left = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])]
+        if docs_left:
+            reviews.append({"order": {"id": o.get("id"), "supplier": o["supplier_name"], "total": ol["total"]},
+                            "documents": [{"id": d.get("id"), "folio": d.get("folio"), "total": line["neto"] + line["iva"]} for d, line in docs_left]})
     if lines:
         kind = "real"
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
@@ -173,7 +227,7 @@ def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]
         steps.append((inp["closed_on"], "ganada", "Venta ganada", False, None))
     for line in cost["lines"]:
         if line["paid_on"]:
-            steps.append((line["paid_on"], "pago_proveedor", f"Pagado a {line['supplier']}", False, line["total"]))
+            steps.append((line["paid_on"], "pago_proveedor", f"Pagado a {line['supplier']}", False, line.get("pagado", line["total"])))
         if line["received_on"]:
             steps.append((line["received_on"], "llegada", f"Llegó de {line['supplier']}", False, None))
     for o in inp["orders"]:
@@ -198,6 +252,7 @@ def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]
 def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     """One sale's ficha from plain inputs (see the module docstring); every amount is whole CLP."""
     warnings: list[str] = []
+    reviews: list[dict[str, Any]] = []
     case = inp["case"]
     out: dict[str, Any] = {"case_id": case["id"], "title": case["title"], "org_name": case["org_name"],
                            "closed_on": inp["closed_on"].isoformat() if inp.get("closed_on") else None,
@@ -210,7 +265,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     out["won_amount"] = {"quoted_net": inp.get("quoted_net"), "oc_net": inp.get("won_net_override"),
                          "case_version": case.get("case_version")}
     # The cost needs no sale: a historical-import quote (no currency, no net) with live allocations still has its real lines.
-    cost = _cost(inp, warnings)
+    cost = _cost(inp, warnings, reviews)
     if sale_net is None:
         warnings.append(f"cotización en {inp['quote_currency']}: no se calcula")
         sale = None
@@ -228,7 +283,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         pct = inp["split_pct"]
         half_seba = _r(ganancia * pct)
         # «capital» is what he is owed back for this sale; «capital_puesto» only what was already paid to suppliers.
-        puesto = sum(line["total"] for line in cost["lines"] if line.get("paid_on")) if cost["kind"] == "real" else 0
+        puesto = sum(line.get("pagado", line["total"]) for line in cost["lines"] if line.get("paid_on")) if cost["kind"] == "real" else 0
         split = {"sebastian": {"capital": cost["total"], "capital_puesto": puesto, "mitad": half_seba,
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
@@ -255,7 +310,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         "cobrado": cobrado, "por_cobrar": por_cobrar,
         "advance_received": {"on": case["advance_received_on"].isoformat(), "clp": advance} if advance else None,
         "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],
-        "warnings": warnings,
+        "warnings": warnings, "reviews": reviews,
     })
     return out
 
@@ -279,19 +334,19 @@ select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as 
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
 _ORDERS_BY_CASE_SQL = """
-select opportunity_id::text as case_id, supplier_name, currency, amount_original, amount_clp, ordered_on, paid_on,
+select id::text as id, opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, ordered_on, paid_on,
        received_on, expected_arrival_on
   from crm.supplier_order where opportunity_id::text = any(%(ids)s) order by ordered_on
 """
 _DOCS_SQL = """
-select d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable, d.issued_on
+select d.id::text as id, d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable, d.issued_on
   from crm.purchase_document d
  where d.opportunity_id::text = any(%(ids)s)
    and not exists (select 1 from crm.purchase_allocation a where a.purchase_document_id = d.id and a.removed_at is null)
 """
 _ALLOCATIONS_SQL = """
 select * from (
-  select a.opportunity_id::text as case_id, a.share, d.doc_type, d.supplier_name, d.folio, d.classification,
+  select d.id::text as id, a.opportunity_id::text as case_id, a.share, d.doc_type, d.supplier_name, d.folio, d.classification,
          d.net_amount, d.vat_recoverable, d.issued_on,
          coalesce(sum(a.share) over (partition by a.purchase_document_id order by a.opportunity_id
                                      rows between unbounded preceding and 1 preceding), 0) as share_before

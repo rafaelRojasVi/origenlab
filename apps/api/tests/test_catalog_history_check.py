@@ -298,3 +298,10 @@ def test_clp_amounts_with_decimals_are_refused_because_1_250_is_not_1_25_pesos()
     with pytest.raises(ValueError, match="subtotal_net"):
         quote_document_payload(_extraction(subtotal_net="1.250"), SHA)
     document_lines(_reader_extraction(unit_price="1250.50", line_total="2501"), "USD", extractor="x")  # USD keeps cents
+
+
+def test_a_clp_unit_price_with_decimals_is_dropped_but_its_line_and_document_are_kept() -> None:
+    from origenlab_api.v2.catalog.history_check import document_lines
+
+    written, _, _ = document_lines(_reader_extraction(unit_price="1666.67", line_total="10000", qty="6"), "CLP", extractor="x")
+    assert written[0]["unit_price"] is None and written[0]["line_total"] == 10000  # 10.000 / 6: no fractional pesos stored

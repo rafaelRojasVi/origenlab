@@ -390,8 +390,11 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
                 raise CommandRefused(422, "allocation_case_repeated", "a case may appear once per document")
             shares[case] = Decimal(str(a.share)).quantize(Decimal("0.00001"))
         total = sum(shares.values(), Decimal(0))
-        if shares and Decimal("0.9999") <= total < 1:  # 0.3333 three ways: the last one closes the whole to the peso
+        adjusted: dict[str, str] = {}
+        # 0.3333 three ways: the last one closes the whole to the peso. Only equal shares: a typed 0.5 + 0.4999 is the operator's.
+        if shares and Decimal("0.9999") <= total < 1 and max(shares.values()) == min(shares.values()):
             last = next(reversed(shares))
+            adjusted[last] = str(1 - total)
             shares[last] += 1 - total
             total = Decimal(1)
         if total > 1:
@@ -399,7 +402,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         if any(v <= 0 for v in shares.values()):
             raise CommandRefused(422, "allocation_share_too_small", "a share must be at least 0,001 %")
         fields.update({"purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")),
-                       "allocations": shares})
+                       "allocations": shares, "share_adjusted": adjusted})
 
     elif isinstance(body, RemovePurchaseAllocationBody):
         fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id")), "reason": body.reason})

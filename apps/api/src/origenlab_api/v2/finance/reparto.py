@@ -27,9 +27,19 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _load, _r, _rows
+from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, _r, _rows
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 
+_EARLIER_SQL = f"""
+with invoice_balance as ({INVOICE_BALANCE_SQL})
+select case_id, sum(amount)::bigint as amount from (
+  select i.opportunity_id::text as case_id, p.amount from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
+   where p.removed_at is null and i.doc_type in (33, 34) and p.paid_on < %(start)s::date
+  union all
+  select i.opportunity_id::text, b.paid from crm.invoice i join invoice_balance b on b.invoice_id = i.id
+   where i.paid_on < %(start)s::date and b.live_paid = 0 and b.paid > 0) x
+ where case_id is not null group by case_id
+"""
 _PAYMENTS_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
 select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, p.paid_on, p.amount::bigint as amount
@@ -55,7 +65,7 @@ def month_bounds(month: str) -> tuple[date, date]:
 
 
 def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[str, Any]],
-            expenses: list[dict[str, Any]], rule: dict[str, Any] | None) -> dict[str, Any]:
+            expenses: list[dict[str, Any]], rule: dict[str, Any] | None, earlier: dict[str, int] | None = None) -> dict[str, Any]:
     """The month's reparto from plain inputs (see the module docstring); every amount is whole CLP."""
     warnings: list[str] = []
     pct = Decimal(rule["split_pct"]) if rule else DEFAULT_SPLIT
@@ -63,7 +73,11 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     entro = iva = capital = reserva = ganancia = Decimal(0)
     ventas: dict[str, dict[str, Any]] = {}
     sin_ficha: list[dict[str, Any]] = []
-    taken: dict[str, Decimal] = {}
+    taken: dict[str, Decimal] = {}  # the share of each sale already split: earlier months' payments first
+    for case_id, paid in (earlier or {}).items():
+        f = fichas.get(case_id)
+        if f is not None and f["sale"] is not None and f["sale"]["total"]:
+            taken[case_id] = Decimal(paid) / f["sale"]["total"]
     for p in payments:
         amount = int(p["amount"])
         entro += amount
@@ -79,10 +93,13 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
         if reason:
             sin_ficha.append({"folio": p["folio"], "case_id": p["case_id"], "paid_on": p["paid_on"].isoformat(), "amount": amount, "reason": reason})
             continue
-        # The payments of one sale count it once in all (shortcut: the month's own payments; an earlier month's are not
-        # read, upgrade if a sale is paid twice across months); a sale of 0 has nothing to split.
-        share = min(Decimal(amount) / f["sale"]["total"], 1 - taken.get(p["case_id"], 0)) if f["sale"]["total"] else Decimal(0)
+        # The payments of one sale (earlier months included) count it once in all; a sale of 0 has nothing to split.
+        total = f["sale"]["total"]
+        want = Decimal(amount) / total if total else Decimal(0)
+        share = max(Decimal(0), min(want, 1 - taken.get(p["case_id"], 0)))
         taken[p["case_id"]] = taken.get(p["case_id"], 0) + share
+        if total and want > share:
+            warnings.append(f"«{f['title']}»: se cobró ${_es(_r((want - share) * total))} más que la venta; ese exceso no se reparte")
         part = {"iva": (f["iva_a_pagar_venta"] or 0) * share, "capital": f["cost"]["total"] * share,
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
@@ -134,13 +151,13 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
 def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any]) -> dict[str, Any]:
     with repo.one_connection():
         with repo._read() as cur:
-            payments, expenses, rule_rows = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query,
-                                                           (_RULE_SQL, {"end": end})])
+            payments, expenses, rule_rows, earlier = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query,
+                                                                    (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start})])
         rule = rule_rows[0] if rule_rows else None
         ids = sorted({p["case_id"] for p in payments if p["case_id"]})
         # One load for every case paid in the period (not one per case): `_load` batches its own reads.
         fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
-        return reparto(month, payments, fichas, expenses, rule)
+        return reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
 
 
 def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:

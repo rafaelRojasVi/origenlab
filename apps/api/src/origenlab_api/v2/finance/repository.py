@@ -341,6 +341,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                          "source": "sii_purchase", "external_ref": doc["external_ref"],
                          "file_sha256": fields["sha256"], "note": fields["note"]},
                 operator=operator, receipt_id=receipt_id))
+            # A nota de crédito stored before this factura nets it now.
+            event_ids += self._apply_credit_notes(cur, operator, receipt_id, doc["supplier_rut"], doc["month"])
         stored = stored_already = 0
         for d in fields["documents"]:
             expense_id = None
@@ -369,7 +371,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 continue
             stored += 1
             if d["doc_type"] == 61:
-                event_ids += self._net_credit_note(cur, operator, receipt_id, d)
+                event_ids += self._apply_credit_notes(cur, operator, receipt_id, d["supplier_rut"], d["issued_on"][:8] + "01")
             event_ids.append(self._append_event(
                 cur, aggregate_kind="purchase_document", aggregate_id=row[0], event_type="purchase_document.imported",
                 payload={"external_ref": d["external_ref"], "issued_on": d["issued_on"],
@@ -387,30 +389,39 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             "event_ids": event_ids,
         }
 
-    def _net_credit_note(self, cur: Any, operator: OperatorIdentity, receipt_id: str, d: dict[str, Any]) -> list[str]:
-        """A newly stored purchase nota de crédito lowers the newest live SII gasto of its supplier that can bear it
-        (the file names no original document); one that cancels the gasto whole removes it. Only runs for a nota
-        stored now, so a re-upload never applies it twice. shortcut: no match = the nota changes no gasto."""
-        credit = int(d["total_amount"]) - int(d["vat_recoverable"])
-        cur.execute("select id::text, amount_clp, version from crm.expense where source = 'sii_purchase' and removed_at is null "
-                    "and supplier_rut = %s and amount_clp >= %s and month <= %s order by month desc, created_at desc limit 1 for update",
-                    (d["supplier_rut"], credit, d["issued_on"]))
-        found = cur.fetchone()
-        if credit <= 0 or found is None:
-            return []
-        expense_id, amount, _version = found
-        left = int(amount) - credit
-        cur.execute("update crm.expense set amount_clp = case when %s > 0 then %s else amount_clp end, "
-                    "removed_at = case when %s > 0 then null else now() end, "
-                    "removed_by_operator_id = case when %s > 0 then null else %s::uuid end, "
-                    "remove_reason = case when %s > 0 then null else 'nota de crédito' end, "
-                    "version = version + 1, updated_at = now() where id = %s",
-                    (left, left, left, left, operator.operator_id, left, expense_id))
-        return [self._append_event(
-            cur, aggregate_kind="expense", aggregate_id=expense_id,
-            event_type="expense.updated" if left > 0 else "expense.removed",
-            payload={"amount_clp": left, "credit_note": d["external_ref"], "reason": "nota de crédito"},
-            operator=operator, receipt_id=receipt_id)]
+    def _apply_credit_notes(self, cur: Any, operator: OperatorIdentity, receipt_id: str, rut: str, month: Any) -> list[str]:
+        """Apply the stored, not yet applied, notas de crédito of a supplier issued in `month` to the gasto they cancel.
+
+        The file names no original document, so only an exact match applies: the supplier's one live SII gasto of
+        the same month whose amount is exactly the note's neto; it is then removed softly (reason «nota de crédito»,
+        an event, restorable). Any other shape changes nothing: the note shows in «nota de crédito sin gasto
+        asociado» (`FinanceReadRepository.expenses`). A month in which a sale was already shared out is not touched.
+        Runs when a note is stored and when a gasto is created, so the order of the two does not matter, and never
+        twice for one note (its event). shortcut: «shared out» = a case with `distributed_on` in that month; the
+        reparto itself has no close, upgrade when it has one."""
+        cur.execute(
+            "select d.total_amount - d.vat_recoverable, '61:' || d.supplier_rut || ':' || d.folio from crm.purchase_document d "
+            "where d.doc_type = 61 and d.supplier_rut = %s and date_trunc('month', d.issued_on)::date = %s::date "
+            "and d.total_amount - d.vat_recoverable > 0 and not exists (select 1 from crm.domain_event e "
+            "where e.aggregate_kind = 'expense' and e.payload->>'credit_note' = '61:' || d.supplier_rut || ':' || d.folio) "
+            "order by d.folio", (rut, month))
+        event_ids: list[str] = []
+        for credit, ref in cur.fetchall():
+            cur.execute("select 1 from crm.opportunity where distributed_on >= %s::date and distributed_on < %s::date + interval '1 month'", (month, month))
+            if cur.fetchone() is not None:
+                continue
+            cur.execute("select id::text from crm.expense where source = 'sii_purchase' and removed_at is null and supplier_rut = %s "
+                        "and month = %s::date and amount_clp = %s for update", (rut, month, int(credit)))
+            found = cur.fetchall()
+            if len(found) != 1:
+                continue
+            cur.execute("update crm.expense set removed_at = now(), removed_by_operator_id = %s, remove_reason = 'nota de crédito', "
+                        "version = version + 1, updated_at = now() where id = %s", (operator.operator_id, found[0][0]))
+            event_ids.append(self._append_event(
+                cur, aggregate_kind="expense", aggregate_id=found[0][0], event_type="expense.removed",
+                payload={"amount_clp": int(credit), "credit_note": ref, "reason": "nota de crédito"},
+                operator=operator, receipt_id=receipt_id))
+        return event_ids
 
     def _record_tax_period(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
@@ -441,13 +452,14 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 """
                 update crm.tax_period
                    set vat_debit = coalesce(%s, vat_debit), vat_credit = coalesce(%s, vat_credit),
-                       carried_credit = coalesce(%s, carried_credit), ppm_rate = %s, ppm_amount = %s,
-                       f29_total = %s, paid_on = %s, paid_amount = %s, source = %s, notes = %s,
+                       carried_credit = coalesce(%s, carried_credit), ppm_rate = coalesce(%s, ppm_rate),
+                       ppm_amount = coalesce(%s, ppm_amount), f29_total = coalesce(%s, f29_total), paid_on = %s, paid_amount = %s,
+                       source = case when f29_total is not null and %s = 'estimado' then source else %s end, notes = %s,
                        set_by_operator_id = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning id::text, version
                 """,
-                (*values, operator.operator_id, existing[0], fields["expected_version"]),
+                (*values[:8], values[8], values[8], values[9], operator.operator_id, existing[0], fields["expected_version"]),
             )
         row = cur.fetchone()
         if row is None:
@@ -520,7 +532,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                          "note": fields["note"]},
                 operator=operator, receipt_id=receipt_id))
         return {"command": ALLOCATE_PURCHASE, "purchase_document_id": doc_id, "allocation_ids": added,
-                "unassigned_share": str(1 - sum(wanted.values(), Decimal(0))), "event_ids": event_ids}
+                "unassigned_share": str(1 - sum(wanted.values(), Decimal(0))), "share_adjusted": fields["share_adjusted"],
+                "event_ids": event_ids}
 
     def _remove_purchase_allocation(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
@@ -572,9 +585,12 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             if total <= 0:
                 raise CommandRefused(409, "purchase_document_not_expense", "a document with no amount is not an expense")
             ref = f"{doc_type}:{rut}:{folio}"
-            cur.execute("select id::text, removed_at is not null from crm.expense "
+            cur.execute("select id::text, removed_at is not null, remove_reason from crm.expense "
                         "where source = 'sii_purchase' and external_ref = %s for update", (ref,))
             found = cur.fetchone()
+            if found is not None and found[2] == "nota de crédito":
+                raise CommandRefused(409, "purchase_document_credited",
+                                     "a nota de crédito cancelled this gasto: it does not come back as a gasto")
             if found is None:
                 cur.execute(
                     "insert into crm.expense (month, category, amount_clp, paid_by, notes, source, external_ref, "

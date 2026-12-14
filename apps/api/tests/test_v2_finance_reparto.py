@@ -130,3 +130,16 @@ def test_the_loader_statements_run(db) -> None:
     r = read_reparto(repo, "2026-11")
     assert r["entro"] == 357 and len(r["sin_ficha"]) == 2 and r["gastos"] == 5000
     assert read_reparto(repo, None)["month"] == "2026-12"
+
+
+def test_payments_above_the_sale_in_one_month_split_the_sale_once_and_warn_about_the_excess() -> None:
+    r = reparto("2026-11", [_pay(1_190_000), _pay(1_190_000, folio=2)], {"c1": _ficha()}, [], RULE)
+    assert r["ganancia"] == 497_500 and r["entro"] == 2_380_000
+    assert any("1.190.000" in w and "no se reparte" in w for w in r["warnings"])
+
+
+def test_what_an_earlier_month_already_collected_of_the_sale_counts_against_the_cap() -> None:
+    # 60 % in October, 60 % in November: only the remaining 40 % of the sale is shared in November.
+    r = reparto("2026-11", [_pay(714_000)], {"c1": _ficha()}, [], RULE, earlier={"c1": 714_000})
+    assert r["ganancia"] == 199_000  # 40 % of 497.500
+    assert any("238.000" in w and "no se reparte" in w for w in r["warnings"])

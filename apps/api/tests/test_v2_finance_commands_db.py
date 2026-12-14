@@ -236,37 +236,107 @@ def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
                     (33, 98765, "gasto", 71849, True)]
 
 
-@needs_db
-def test_a_purchase_credit_note_reduces_the_gasto_it_cancels_once(world) -> None:
+_SII_HEAD = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+             "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n")
+_SII_GASTO = "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;0;378151;71849;0;450000\n"
+_SII_KEYS = iter(range(10_000))
+
+
+def _sii_upload(world, rows: str):
     import psycopg
 
     from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
     from origenlab_api.v2.finance.repository import FinanceCommandRepository
     from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 
-    head = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
-            "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n")
-    gasto = "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;0;378151;71849;0;450000\n"
-    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+    sha = f"{next(_SII_KEYS):x}".rjust(64, "0")
+    parsed = parse_purchase_register((_SII_HEAD + rows).encode())
+    fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+              "documents": [d.as_fields() for d in parsed.documents], "sha256": sha, "note": "prueba"}
+    return FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"])).execute(
+        command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=fields,
+        idempotency_key=f"pytest-finance-{next(_KEYS)}", digest=sha)
 
-    def upload(rows: str, sha: str):
-        parsed = parse_purchase_register((head + rows).encode())
-        fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
-                  "documents": [d.as_fields() for d in parsed.documents], "sha256": sha, "note": "prueba"}
-        return repo.execute(command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=fields,
-                            idempotency_key=f"pytest-finance-{next(_KEYS)}", digest=sha * 64)
 
-    amount = lambda: _owner(world["db"], "select amount_clp, removed_at is not null from crm.expense "  # noqa: E731
-                                         "where external_ref = '33:76543210-K:98765'")
-    upload(gasto, "a")
-    credit = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;55;11/10/2026;0;100000;19000;0;119000\n"
-    upload(gasto + credit, "b")
-    assert amount() == [(278151, False)]  # the neto less the credited neto
-    upload(gasto + credit, "c")
-    assert amount() == [(278151, False)]  # the same credit note is never applied twice
-    whole = "3;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;56;12/10/2026;0;278151;52849;0;331000\n"
-    upload(gasto + credit + whole, "d")
-    assert amount() == [(278151, True)]  # credited in full: the gasto is removed
+def _gasto_state(world, folio=98765):
+    return _owner(world["db"], "select amount_clp, removed_at is not null, remove_reason from crm.expense "
+                               "where external_ref = %s", f"33:76543210-K:{folio}")
+
+
+@needs_db
+def test_a_credit_note_for_exactly_the_gasto_of_its_month_removes_it_softly_once(world) -> None:
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;55;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, _SII_GASTO)
+    _sii_upload(world, _SII_GASTO + exact)
+    assert _gasto_state(world) == [(378151, True, "nota de crédito")]  # soft: the row, its amount and the reason stay
+    [(expense_id,)] = _owner(world["db"], "select id::text from crm.expense where external_ref = '33:76543210-K:98765'")
+    assert [e for e, p in _events(world, "expense", expense_id)][-1] == "expense.removed"
+    _sii_upload(world, _SII_GASTO + exact)  # re-upload: nothing is applied twice
+    assert len(_events(world, "expense", expense_id)) == 2
+    assert _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"] == []
+
+
+@needs_db
+def test_a_credit_note_that_matches_no_gasto_exactly_changes_nothing_and_is_flagged(world) -> None:
+    partial = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;56;11/10/2026;0;100000;19000;0;119000\n"
+    _sii_upload(world, _SII_GASTO + partial)
+    assert _gasto_state(world) == [(378151, False, None)]
+    flagged = _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]
+    assert [(n["folio"], n["amount_clp"]) for n in flagged] == [(56, 100000)]
+
+
+@needs_db
+def test_a_credit_note_that_arrives_before_its_factura_nets_it_when_the_factura_comes(world) -> None:
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;57;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, exact)
+    assert [n["folio"] for n in _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]] == [57]
+    _sii_upload(world, _SII_GASTO)
+    assert _gasto_state(world) == [(378151, True, "nota de crédito")]
+    assert _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"] == []
+
+
+@needs_db
+def test_a_credit_note_with_two_possible_gastos_touches_neither(world) -> None:
+    twin = "5;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98766;10/10/2026;0;378151;71849;0;450000\n"
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;58;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, _SII_GASTO + twin + exact)
+    assert _gasto_state(world) == [(378151, False, None)] and _gasto_state(world, 98766) == [(378151, False, None)]
+
+
+@needs_db
+def test_a_credit_note_never_touches_a_gasto_of_a_month_already_shared_out(world) -> None:
+    import psycopg
+
+    case = _case(world, "Reparto cerrado de octubre")
+
+    def share_out(day):
+        ids = str(uuid.uuid4()) if day else None  # replica role: foreign keys are not checked, the shape checks are
+        with psycopg.connect(world["db"], autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("set session_replication_role = replica")
+            cur.execute("set role origenlab_owner")
+            cur.execute("update crm.opportunity set organization_id = %s, won_quote_id = %s, won_revision_no = %s, stage = %s, closed_at = case when %s::date is null then null else now() end, distributed_on = %s, distributed_sebastian = %s, distributed_tatiana = %s "
+                        "where id = %s", (ids, ids, 1 if day else None, "won" if day else "lead", day, day, 1 if day else None, 1 if day else None, case))
+
+    share_out(date(2026, 10, 30))
+    try:
+        exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;59;21/10/2026;0;378151;71849;0;450000\n"
+        _sii_upload(world, _SII_GASTO + exact)
+        assert _gasto_state(world) == [(378151, False, None)]
+        assert [n["folio"] for n in _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]] == [59]
+    finally:
+        share_out(None)  # other tests of the file work in October too
+
+
+@needs_db
+def test_reclassifying_to_gasto_does_not_bring_back_a_gasto_a_credit_note_removed(world) -> None:
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;60;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, _SII_GASTO + exact)
+    [(doc,)] = _owner(world["db"], "select id::text from crm.purchase_document where folio = 98765")
+    _reclassify(world, doc, "mercaderia")
+    with pytest.raises(CommandRefused) as refused:
+        _reclassify(world, doc, "gasto")
+    assert refused.value.code == "purchase_document_credited"
+    assert _gasto_state(world)[0][1] is True
 
 
 @needs_db
@@ -602,6 +672,10 @@ def test_shares_that_only_miss_the_whole_by_rounding_are_closed_by_the_last_one(
     fields = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
         purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": i, "share": 0.3333} for i in ids]))
     assert sum(fields["allocations"].values()) == 1
+    assert fields["share_adjusted"] == {ids[2]: "0.00010"}  # what the last one was moved by is reported
+    typo = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}, {"opportunity_id": ids[2], "share": 0.4999}]))
+    assert typo["allocations"][ids[2]] == Decimal("0.4999") and typo["share_adjusted"] == {}  # unequal shares are never touched
     half = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
         purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}]))
     assert sum(half["allocations"].values()) == Decimal("0.5")  # a real partial allocation stays partial
@@ -754,10 +828,11 @@ def test_the_ficha_counts_an_allocated_share_of_the_documents_and_a_usd_order_at
     for doc in (din, flete):
         _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=doc, allocations=[{"opportunity_id": case, "share": 0.5}], note="x"))
     f = read_venta(_reads(world), case)
-    # order 4000 × 960,25 = 3.841.000 is inside the DIN (its neto, half: 1.500.000, is the cost; IVA 285.000); flete 100.000 + IVA 19.000.
-    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_500_000 + 100_000, 285_000 + 19_000)
+    # The DIN is allocated half to this case: it does not prove it covers the order (4000 × 960,25 = 3.841.000), so both
+    # stay as cost and the ficha says so; the DIN's half is 1.500.000 (IVA 285.000); flete 100.000 + IVA 19.000.
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (3_841_000 + 1_500_000 + 100_000, 285_000 + 19_000)
     assert f["cost"]["lines"][0]["fx"]["kind"] == "dolar_del_dia" and f["cost"]["kind"] == "real"
-    assert any("ya cuenta en el valor aduanero" in l["source"] for l in f["cost"]["lines"])
+    assert "revisar: pedido y aduana pueden estar contando lo mismo" in f["warnings"]
 
 
 # ------------------------------------------------------------------ «Monto según la OC»
@@ -1205,6 +1280,20 @@ def test_pedidos_estimados_skips_a_won_case_whose_cost_is_a_purchase_document(wo
                "where id = %s", quote, case)
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY)
     assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # no cost on record yet
+    freight = _doc(world, 4002, "flete", "2026-11-10", 50_000, 9_500)
+    _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, freight)
+    assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # freight alone is not the goods' cost
     doc = _doc(world, 4001, "mercaderia", "2026-11-10", 400_000, 76_000)
     _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
     assert case not in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # its cost is real now
+
+
+@needs_db
+def test_saving_only_the_payment_of_an_f29_keeps_its_ppm_total_and_official_source(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-09", ppm_rate=0.0025, ppm_amount=2500, f29_total=52500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-09", expected_version=first["version"], paid_on=date(2026, 10, 12), paid_amount=52500, note="x"))
+    rows = _owner(world["db"], "select ppm_rate::float8, ppm_amount, f29_total, source, paid_amount from crm.tax_period "
+                               "where period = '2026-09-01'")
+    assert rows == [(0.0025, 2500, 52500, "f29", 52500)]

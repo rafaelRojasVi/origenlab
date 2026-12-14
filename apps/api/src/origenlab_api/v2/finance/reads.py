@@ -32,6 +32,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
+from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
 from origenlab_api.v2.finance.won_amount import estimate_factor, estimate_factor_sql, won_net_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -196,6 +197,18 @@ select e.id::text as expense_id, e.version, e.month::text, e.category, e.amount_
   left join platform.operator op on op.id = e.created_by_operator_id
  where e.month = %(month)s::date and e.removed_at is null
  order by e.created_at desc
+"""
+
+# Notas de crédito of a gasto supplier that no expense event names (`_apply_credit_notes`): the SII says money came back
+# and the app could not tell which gasto it cancels. The neto, as the importer reads a gasto.
+_CREDIT_NOTES_SIN_GASTO_SQL = """
+select d.id::text as document_id, d.folio, d.supplier_name, d.supplier_rut, d.issued_on::text,
+       (d.total_amount - d.vat_recoverable) as amount_clp
+  from crm.purchase_document d
+ where d.doc_type = 61 and d.total_amount - d.vat_recoverable > 0
+   and not exists (select 1 from crm.domain_event e where e.aggregate_kind = 'expense'
+                    and e.payload->>'credit_note' = '61:' || d.supplier_rut || ':' || d.folio)
+ order by d.issued_on desc, d.folio
 """
 
 _SUPPLIER_ORDERS_SQL = """
@@ -438,11 +451,14 @@ where b.balance > 0
 order by i.issued_on asc
 """
 
-# A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
-# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
+# A won case `o` whose cost is already real: a supplier order, a goods or customs document linked to it, or allocated to it
+# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`). A freight, a nota
+# de crédito or a gasto document is not the goods: it does not hide the estimated supplier order.
 HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
-        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
-        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id))"""
+        or exists (select 1 from crm.purchase_allocation a join crm.purchase_document pd on pd.id = a.purchase_document_id
+                    where a.opportunity_id = o.id and a.removed_at is null and pd.classification in ('mercaderia', 'importacion'))
+        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id
+                    and pd.classification in ('mercaderia', 'importacion')))"""
 
 _PEDIDOS_ESTIMADOS_SQL = f"""
 -- Won cases with no supplier order at all; estimated cost from principal item line
@@ -677,9 +693,14 @@ class FinanceReadRepository:
             names = [d.name for d in cur.description]
             rows = [{**r, "paid_by": paid_by_to_json(r["paid_by"])}
                     for r in (dict(zip(names, v, strict=True)) for v in cur.fetchall())]
+            cur.execute(_CREDIT_NOTES_SIN_GASTO_SQL)
+            names = [d.name for d in cur.description]
+            notes = [r for r in (dict(zip(names, v, strict=True)) for v in cur.fetchall())
+                     if classify(r["supplier_name"]) is not None]  # a note of a goods supplier is not about a gasto
         return {
             "month": month,
             "items": rows,
+            "credit_notes_sin_gasto": notes,
             "total_clp": sum(r["amount_clp"] for r in rows),
         }
 
