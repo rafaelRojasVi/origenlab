@@ -39,7 +39,7 @@ describe("capitalHeadline", () => {
   const money = (n: number) => `$${n}`;
   it("says how much, by when and when it comes back", () => {
     expect(capitalHeadline({ amount: 1000, needed_by: "2026-12-10", recovers_on: "2027-01-15" }, money))
-      .toBe("Sebastián necesita poner ~$1000 antes del 10 dic; le vuelve hacia el 15 ene.");
+      .toBe("Sebastián necesita poner ~$1000 antes del 10 dic, si todo lo sin dato fuera suyo; le vuelve hacia el 15 ene.");
   });
   it("says so when it does not come back, or when no capital is needed", () => {
     expect(capitalHeadline({ amount: 5, needed_by: "2026-12-10", recovers_on: null }, money)).toContain("no le vuelve");

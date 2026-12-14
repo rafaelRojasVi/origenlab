@@ -19,7 +19,7 @@ function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate 
   return (
     <details className="rounded-xl border border-line bg-raised" aria-labelledby="reparto-mes">
       <summary className="cursor-pointer px-4 py-3 text-[15px] font-bold" id="reparto-mes">Reparto del mes</summary>
-      <div className="flex flex-col gap-3 px-4 pb-4">
+      <div className="flex min-w-0 flex-col gap-3 px-4 pb-4">
       <p className="rounded-md border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[12.5px] text-ink">Base: lo cobrado en el mes. El «capital que vuelve a Sebastián» cuenta todo el costo de cada venta cobrada, aunque no esté probado quién lo pagó: es la cuenta «si todo lo sin dato fuera suyo». La deuda con respaldo está arriba.</p>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <input type="month" aria-label="Mes del reparto" className="h-9 rounded-lg border border-line-strong bg-raised px-2 text-sm"
@@ -107,7 +107,7 @@ function Pendientes({ navigate }: { navigate: Navigate }) {
 
 export function MiPlataResumen({ navigate, today }: { navigate: Navigate; today: string }) {
   return (
-    <section aria-label="Pendientes y reparto del mes" className="mt-6 grid gap-4">
+    <section aria-label="Pendientes y reparto del mes" className="mt-6 grid gap-4 [&>*]:min-w-0">
       <Pendientes navigate={navigate} />
       <RepartoDelMes today={today} navigate={navigate} />
     </section>

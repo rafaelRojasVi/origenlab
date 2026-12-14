@@ -68,7 +68,7 @@ export function capitalHeadline(
   if (c.amount <= 0 || !c.needed_by) return "Sebastián no necesita poner capital en estos meses: lo que entra cubre lo que sale.";
   const back = c.recovers_on ? `le vuelve hacia el ${dayLabel(c.recovers_on)}` : "no le vuelve en estos 4 meses";
   const when = today && c.needed_by <= today ? "ya, desde el" : "antes del";
-  return `Sebastián necesita poner ~${money(c.amount)} ${when} ${dayLabel(c.needed_by)}; ${back}.`;
+  return `Sebastián necesita poner ~${money(c.amount)} ${when} ${dayLabel(c.needed_by)}, si todo lo sin dato fuera suyo; ${back}.`;
 }
 
 /** «diciembre 2026». */
