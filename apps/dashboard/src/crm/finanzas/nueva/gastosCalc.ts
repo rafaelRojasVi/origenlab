@@ -40,7 +40,7 @@ export function shortName(r: GastoRow): string {
 /** The client of a case: its organization name (a domain stays as it is). */
 export const clientName = (c: { org_name: string | null } | null): string => c?.org_name || "Cliente sin identificar";
 
-export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo" | "notas" | Estado;
+export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo" | "notas" | "paga_sebastian" | "paga_tatiana" | "paga_falta" | Estado;
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** A purchase for a client has its case; one without it (a shop's credit note) goes to «Sin caso», never inside the client's purchases. */
 export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[] {
@@ -52,6 +52,7 @@ export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[
       case "sinpago": return r.paid_on === null;
       case "sinarchivo": return r.documents.length === 0 && docSubject(r) !== null;
       case "notas": return r.total < 0;
+      case "paga_sebastian": case "paga_tatiana": case "paga_falta": return (r.estado === "pagado" || r.estado === "sin_fecha_de_pago") && !r.descuento && (r.paid_by ?? null) === (chip === "paga_sebastian" ? "sebastian" : chip === "paga_tatiana" ? "tatiana" : null);
       case "pagado": case "sin_fecha_de_pago": case "por_pagar": case "estimado": case "aduana": return r.estado === chip;
       default: return r.kind === chip;
     }

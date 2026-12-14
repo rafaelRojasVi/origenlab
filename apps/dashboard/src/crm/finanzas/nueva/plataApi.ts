@@ -35,6 +35,9 @@ export interface MiPlata {
     warnings: string[]; sin_ficha: unknown[];
     /** The calculation, line by line, written by the API: the screen prints it and does not repeat the rule. */
     steps?: Array<{ key: string; label: string; amount_clp: number }>;
+    /** Backend round 8: the capital split by how well it is backed, and the two results. A number, or an object carrying `falta_despues`. Absent from an older API. */
+    capital_probado?: number; capital_de_tatiana?: number; capital_sin_respaldo?: number; capital_estimado?: number;
+    probado?: number | { falta_despues?: number; total?: number }; si_todo_fuera_suyo?: number | { falta_despues?: number; total?: number };
   };
   tatiana: { corresponde: number; retiros: number; queda: number };
   alerts: Array<{ kind: string; allocation_id: string; transfer_id: string; amount_clp: number; expense_id: string | null; label: string }>;

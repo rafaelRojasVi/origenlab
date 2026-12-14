@@ -33,7 +33,11 @@ const isManual = (r: GastoRow) => r.source === "manual" && !!r.refs.expense_id;
 
 function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }: { routeId: string | null; onQuitadas: () => void; data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
   const { run, pending } = useWrites<GastosData>(data, patch, reload);
-  const [chip, setChip] = useState<Chip>("todos");
+  // A link from Mi plata can open the page already filtered: #/finanzas/gastos?ver=paga_tatiana
+  const [chip, setChip] = useState<Chip>(() => {
+    const v = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ver");
+    return v && ["paga_sebastian", "paga_tatiana", "paga_falta", "estimado", "empresa", "sinpago", "sinarchivo"].includes(v) ? (v as Chip) : "todos";
+  });
   const [q, setQ] = useState("");
   const [wide, setWide] = useState(false);
   const rows = data.rows;
@@ -194,7 +198,13 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
             </button>
           ))}
         </div>
-        <p className="mt-2 border-t border-line pt-2 text-[12px] text-ink-muted">Quién pagó, fila por fila: Sebastián <b className="tabular-nums text-ink">{clp(pl.sebastian)}</b> + Tatiana <b className="tabular-nums text-ink">{clp(pl.tatiana)}</b> + falta dato <b className="tabular-nums text-warn">{clp(pl.sin_dato)}</b> = <b className="tabular-nums text-ink">{clp(pl.sum)}</b>{pl.agrees ? "" : <span className="text-bad"> (no cuadra con lo que salió)</span>}</p>
+        <p className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 border-t border-line pt-2 text-[12px] text-ink-muted">Quién pagó, fila por fila (con IVA):
+          {([["paga_sebastian", "Sebastián", pl.sebastian, "text-ink"], ["paga_tatiana", "Tatiana", pl.tatiana, "text-ink"], ["paga_falta", "falta dato", pl.sin_dato, "text-warn"]] as Array<[Chip, string, number, string]>).map(([k, label, v, tone], i) => (
+            <span key={k}>{i ? "+ " : ""}<button type="button" aria-pressed={chip === k} onClick={() => setChip(chip === k ? "todos" : k)} className={`rounded px-1 font-semibold underline-offset-2 hover:underline ${chip === k ? "bg-brand-50 text-accent-strong" : ""}`}>{label} <b className={`tabular-nums ${tone}`}>{clp(v)}</b></button></span>
+          ))}
+          = <b className="tabular-nums text-ink">{clp(pl.sum)}</b>{pl.agrees ? "" : <span className="text-bad"> (no cuadra con lo que salió)</span>}
+          {pl.sin_dato > 0 ? <span className="basis-full text-ink-faint">Los de «falta dato» no tienen «pagó con»: abre la fila y elige quién pagó.</span> : null}
+        </p>
       </section>
       <section aria-label="Lo que no salió todavía" className="mt-2 flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border border-dashed border-line px-5 py-2">
         {([["por_pagar", "Por pagar", t.estado.por_pagar], ["estimado", "Estimado", t.estado.estimado], ["aduana", "Valor declarado en aduana (no es un pago)", t.estado.aduana], ["notas", "Notas de crédito", t.notas_credito]] as Array<[Chip, string, { total: number; count: number }]>).map(([k, label, m]) => (
@@ -205,6 +215,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
         ))}
       </section>
       <div className="mt-2"><Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "tabla", label: "Tabla" }, { value: "tipo", label: "Por tipo" }, { value: "caso", label: "Por caso" }]} /></div>
+      <p className="mt-2 text-[12px] text-ink-muted">El «Total» de la tabla ({clp(t.total)}) suma todas las filas, también las que no salieron (estimado, aduana, por pagar, notas de crédito). «Plata que salió» ({clp(t.dinero_salido.total)}) es solo lo pagado.</p>
       <div className="mt-3 space-y-4">
         {groupGastos(shown, view).map((g) => (
           <section key={g.key} aria-label={g.title || "Gastos"}>

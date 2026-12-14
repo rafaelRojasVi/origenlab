@@ -12,7 +12,8 @@ import { DocViewer } from "./DocViewer";
 import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
-import { Equation, Falta, TatianaStrip } from "./MiPlataTiles";
+import { MiPlataDeuda } from "./MiPlataDeuda";
+import { Equation, TatianaStrip } from "./MiPlataTiles";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
 import { allocateTransfer, confirmTransfer, fetchMiPlata, fetchSepararCandidatos, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
@@ -136,15 +137,15 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "acc", label: "", align: "right", cell: actions },
   ];
   const casoCols: Col<MiPlata["por_caso"][number]>[] = [
-    { key: "caso", label: "Caso", cell: (c) => (
+    { key: "caso", label: "Caso", total: `Total (${data.por_caso.length})`, cell: (c) => (
       <span className="whitespace-normal">
         <b className="font-semibold text-ink">{c.org_name ?? c.title}</b>
         {quoteRef(c.title) ? <span className="ml-1.5 whitespace-nowrap text-[11px] text-ink-faint">{quoteRef(c.title)}</span> : null}
       </span>) },
-    { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (c.compra_clp ? clp(c.compra_clp) : "—") },
-    { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => (c.gastado_clp ? clp(c.gastado_clp) : "—") },
-    { key: "cobrado", label: "Cliente pagó", align: "right", cell: (c) => clp(c.cobrado_clp) },
-    { key: "devuelve", label: "Te devuelve ≈", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">{clp(c.devuelto_estimado_clp)}</span> },
+    { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (c.compra_clp ? clp(c.compra_clp) : "—"), total: clp(data.por_caso.reduce((a, c) => a + (c.compra_clp ?? 0), 0)) },
+    { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => (c.gastado_clp ? clp(c.gastado_clp) : "—"), total: clp(data.por_caso.reduce((a, c) => a + c.gastado_clp, 0)) },
+    { key: "cobrado", label: "Cliente pagó", align: "right", cell: (c) => clp(c.cobrado_clp), total: clp(data.por_caso.reduce((a, c) => a + c.cobrado_clp, 0)) },
+    { key: "devuelve", label: "Te devuelve ≈", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">{clp(c.devuelto_estimado_clp)}</span>, total: clp(data.por_caso.reduce((a, c) => a + c.devuelto_estimado_clp, 0)) },
   ];
   const sheetTransfer = sheet?.edit ? byId(sheet.edit) : null;
   const sepTransfer = byId(separar);
@@ -164,7 +165,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
       </div>
       <div className="mt-3 grid gap-3">
         <Equation data={data} />
-        <Falta data={data} />
+        <MiPlataDeuda data={data} navigate={navigate} />
         {data.alerts.length ? (
           <div role="status" className="rounded-lg border border-warn/30 bg-warn-bg px-4 py-2 text-[13px] text-warn">
             Plata de Sebastián en un gasto de la empresa (debería pagar un caso): {data.alerts.map((a) => `${a.label} ${clp(a.amount_clp)}`).join(" · ")}
@@ -204,6 +205,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <aside className="space-y-3">
           <section>
             <h3 id="por-caso" className="mb-2 text-[15px] font-bold text-ink">En qué se fue <span className="text-[13px] font-normal text-ink-muted">por caso, con IVA</span></h3>
+            <p className="mb-2 text-[12px] text-ink-muted">Solo las ventas con plata cobrada o compras pagadas con tus entregas. «De tus entregas» queda en «—» hasta que separes una entrega en esa compra.</p>
             <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-casos", c.case_id)} maxHeight="50vh"
               empty="Todavía no hay entregas repartidas en compras de un cliente." />
           </section>

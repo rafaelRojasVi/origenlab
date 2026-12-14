@@ -65,6 +65,7 @@ export function TatianaStrip({ data }: { data: MiPlata }) {
   return (
     <p className="text-[13px] text-ink-muted">
       <b className="text-ink">Tatiana</b>: le corresponde {clp(t.corresponde)} · retiros {clp(t.retiros)} · queda {clp(t.queda)}
+      {t.corresponde < 0 ? <span className="block text-[12px]">Negativo: su mitad de la ganancia no alcanza a cubrir los gastos de la empresa.</span> : null}
     </p>
   );
 }
