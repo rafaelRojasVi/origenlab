@@ -1147,3 +1147,11 @@ def test_a_won_usd_quote_with_an_oc_amount_gets_its_estimated_cost_unscaled_by_t
     _, data = _load(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: day))
     [c] = [c for c in data["cost_cases"] if c["case_id"] == case]
     assert (c["product_cost"], c["coverage"]) == (2_000_000, "full")
+
+
+@needs_db
+def test_the_expenses_of_a_mid_month_date_are_the_whole_months(world) -> None:
+    _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
+        month=date(2027, 5, 1), category="servidores", amount_clp=12000, paid_by="empresa", note="hosting"))
+    out = _reads(world).expenses(month="2027-05-15")
+    assert (out["month"], out["total_clp"]) == ("2027-05-01", 12000)

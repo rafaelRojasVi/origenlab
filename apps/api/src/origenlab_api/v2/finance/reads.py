@@ -660,6 +660,7 @@ class FinanceReadRepository:
         with self._read() as cur:
             if month is None:
                 month = self._today(cur).replace(day=1).isoformat()
+            month = date.fromisoformat(month).replace(day=1).isoformat()  # any day of a month is that month
             cur.execute(_EXPENSES_SQL, {"month": month})
             names = [d.name for d in cur.description]
             rows = [{**r, "paid_by": paid_by_to_json(r["paid_by"])}
