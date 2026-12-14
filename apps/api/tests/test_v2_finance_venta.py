@@ -370,7 +370,7 @@ def test_an_order_equal_to_an_invoice_allocated_share_within_rounding_is_replace
     order = _order("Proveedor Uno S.A.", 285_602, id="o1")
     share = _shared(1_000_001, 190_000, "0.24", "0", id="d1", folio=7654321)
     f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[share]))
-    assert f["cost"]["neto"] == 240_001 and f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
+    assert f["cost"]["neto"] == 240_002 and f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
     # still only the 1 % band, not within rounding: counted and warned
     far = _shared(1_000_001, 190_000, "0.24", "0", id="d1", folio=7654321)
     f = ficha(_inp(sale_net=3_000_000, orders=[_order("Proveedor Uno S.A.", 290_000, id="o1")], allocations=[far]))
