@@ -35,6 +35,10 @@ from origenlab_api.v2.cockpit_repository import CockpitRepository
 from origenlab_api.v2.crm_workspace import CrmWorkspaceRepository
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.reparto import read_reparto
+from origenlab_api.v2.finance.export import read_export
+from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+from origenlab_api.v2.finance.mi_plata import read_mi_plata
+from origenlab_api.v2.finance.registro import read_registro
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.ocs import read_ocs
 from origenlab_api.v2.finance.hoy import read_hoy
@@ -89,6 +93,11 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/hoy$",
         r"^\/v2\/workspace\/finance\/ventas$",
         r"^\/v2\/workspace\/finance\/reparto$",
+        r"^\/v2\/workspace\/finance\/mi-plata$",
+        r"^\/v2\/workspace\/finance\/gastos$",
+        r"^\/v2\/workspace\/finance\/compras$",
+        r"^\/v2\/workspace\/finance\/registro$",
+        r"^\/v2\/workspace\/finance\/export\.xlsx$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
         r"^\/v2\/workspace\/pipeline\/drafts$",
         # «Pendientes» and «Pagos»
@@ -215,6 +224,7 @@ SKIPPED_PATTERNS: dict[str, str] = {
     r"^\/v2\/catalog\/suppliers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/terms$": "requires existing record UUID",
     r"^\/v2\/catalog\/images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$": "requires existing record UUID + storage",
     r"^\/v2\/quotes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": "requires existing record UUID",
+    r"^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$": "requires existing record UUID + storage",
     r"^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": "requires existing won-case UUID; the same loader runs in the ventas check",
 }
 
@@ -337,6 +347,11 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
         "GET /v2/workspace/finance/reparto",
         lambda c, d: read_reparto(FinanceReadRepository(c, d), None),
     ),
+    ("GET /v2/workspace/finance/mi-plata", lambda c, d: read_mi_plata(FinanceReadRepository(c, d))),
+    ("GET /v2/workspace/finance/gastos", lambda c, d: read_gastos(FinanceReadRepository(c, d), None)),
+    ("GET /v2/workspace/finance/compras", lambda c, d: read_compras(FinanceReadRepository(c, d), None)),
+    ("GET /v2/workspace/finance/registro", lambda c, d: read_registro(FinanceReadRepository(c, d), None, None)),
+    ("GET /v2/workspace/finance/export.xlsx", lambda c, d: {"bytes": len(read_export(FinanceReadRepository(c, d), None))}),
     (
         "GET /v2/workspace/finance/mes",
         lambda c, d: FinanceReadRepository(c, d).mes(),
