@@ -127,8 +127,6 @@ const TERMINAL: ReadonlySet<string> = new Set(["won", "lost", "abandoned"]);
 
 /** Owner ruling 2026-11-08: an Enviada case moves to «Silenciosas» after this many days without an answer. */
 export const SILENT_AFTER_DAYS = 21;
-/** Owner ruling 2026-11-08: a lost case stays on the board this many days after closing, then leaves it. */
-export const LOST_ON_BOARD_DAYS = 7;
 
 /** Local calendar days from `iso` to `now` (`localDaysBetween`), or null when `iso` is not a date. */
 function wholeDaysSince(iso: string | null | undefined, now: Date): number | null {
@@ -159,22 +157,6 @@ export function isSilent(card: OpportunityCardData, now: Date = new Date()): boo
   if (callTouch(card)) return false;
   const days = wholeDaysSince(latest?.sent_at, now);
   return days !== null && days > SILENT_AFTER_DAYS;
-}
-
-/** When the case closed: `closed_at`, else — for a terminal stage an older record left without it — `updated_at`. */
-export function closedAt(card: OpportunityCardData): string | null {
-  return card.closed_at ?? (TERMINAL.has(card.stage) ? card.updated_at : null);
-}
-
-/**
- * Whether the Tablero shows the card. Everything does except a `lost`/`abandoned` case closed more
- * than `LOST_ON_BOARD_DAYS` ago. A won case always stays.
- */
-export function isOnBoard(card: OpportunityCardData, now: Date = new Date()): boolean {
-  if (card.stage !== "lost" && card.stage !== "abandoned") return true;
-  const days = wholeDaysSince(closedAt(card), now);
-  // No closing date at all: nothing says it is old, so it stays visible.
-  return days === null || days <= LOST_ON_BOARD_DAYS;
 }
 
 /** The dividers of the «Enviada» column, by whole days since the latest revision went out. */

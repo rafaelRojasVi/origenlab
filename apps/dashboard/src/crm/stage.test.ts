@@ -5,12 +5,9 @@ import {
   BOARD_COLUMNS,
   ENVIADA_BANDS,
   HISTORICAL_STAGE_LABEL,
-  LOST_ON_BOARD_DAYS,
   SILENT_AFTER_DAYS,
   boardColumnOf,
-  closedAt,
   enviadaBand,
-  isOnBoard,
   isSilent,
   isPaused,
   pauseReturned,
@@ -231,38 +228,6 @@ describe("Silenciosas · Task 7 review fixes", () => {
   });
 });
 
-describe("closed cases on the board", () => {
-  it("lost ago(7) → still on board", () => {
-    expect(isOnBoard(card({ stage: "lost", closed_at: ago(7) }), NOW)).toBe(true);
-  });
-
-  it("lost 8 days ago → not on board", () => {
-    expect(isOnBoard(card({ stage: "lost", closed_at: ago(8) }), NOW)).toBe(false);
-    expect(isOnBoard(card({ stage: "abandoned", closed_at: ago(8) }), NOW)).toBe(false);
-    expect(LOST_ON_BOARD_DAYS).toBe(7);
-  });
-
-  it("lost 6 days ago → on board", () => {
-    expect(isOnBoard(card({ stage: "lost", closed_at: ago(6) }), NOW)).toBe(true);
-  });
-
-  it("lost with closed_at null and updated_at 30 days ago → off board", () => {
-    const c = card({ stage: "lost", closed_at: null, updated_at: ago(30) });
-    expect(closedAt(c)).toBe(ago(30));
-    expect(isOnBoard(c, NOW)).toBe(false);
-  });
-
-  it("won 400 days ago → on board", () => {
-    expect(isOnBoard(card({ stage: "won", closed_at: ago(400) }), NOW)).toBe(true);
-  });
-
-  it("an open case is always on the board and has no closing date", () => {
-    const c = sent(400, { updated_at: ago(300) });
-    expect(closedAt(c)).toBeNull();
-    expect(isOnBoard(c, NOW)).toBe(true);
-  });
-});
-
 describe("Enviada bands", () => {
   it("enviadaBand 0, 7, 8, 21", () => {
     expect(enviadaBand(sent(0), NOW)).toBe("d0_7");
@@ -335,10 +300,5 @@ describe("day counts are local calendar days, not 24-hour blocks (audit 2026-11-
 
   it("a quote sent at 22:00 on 14 Nov is in «8–21 días» on 22 Nov at 09:00", () => {
     expect(enviadaBand(quoted(local(2026, 11, 14, 22)), new Date(2026, 10, 22, 9))).toBe("d8_21");
-  });
-
-  it("a lost case closed at 23:00 on 14 Nov leaves the board on 22 Nov at 08:00 (8 days)", () => {
-    const lost = card({ stage: "lost", closed_at: local(2026, 11, 14, 23) });
-    expect(isOnBoard(lost, new Date(2026, 10, 22, 8))).toBe(false);
   });
 });
