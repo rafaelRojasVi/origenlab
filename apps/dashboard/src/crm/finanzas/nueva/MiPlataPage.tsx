@@ -139,7 +139,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "caso", label: "Caso", cell: (c) => (
       <span className="whitespace-normal">
         <b className="font-semibold text-ink">{c.org_name ?? c.title}</b>
-        {quoteRef(c.title) ? <span className="ml-1.5 text-[11px] text-ink-faint">{quoteRef(c.title)}</span> : null}
+        {quoteRef(c.title) ? <span className="ml-1.5 whitespace-nowrap text-[11px] text-ink-faint">{quoteRef(c.title)}</span> : null}
       </span>) },
     { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (gastos.kind === "ready" ? (bought[c.case_id] ? clp(bought[c.case_id]) : "—") : "…") },
     { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => (c.gastado_clp ? clp(c.gastado_clp) : "—") },
@@ -180,7 +180,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <FinTable label="Entregas" cols={entregaCols} rows={entregas} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="44vh"
           empty="Todavía no hay entregas. Cuando Sebastián ponga plata, regístrala aquí con su comprobante." />
       </section>
-      <div className="mt-5 grid items-start gap-5 min-[1100px]:grid-cols-2">
+      <div className="mt-5 grid items-start gap-5">
         <div className="space-y-5">
           <section>
             <h3 className="mb-2 text-[15px] font-bold text-ink">Pagos a Sebastián <span className="text-[13px] font-normal text-ink-muted">lo que ya le volvió</span></h3>
@@ -202,7 +202,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <aside className="space-y-3">
           <section>
             <h3 id="por-caso" className="mb-2 text-[15px] font-bold text-ink">En qué se fue <span className="text-[13px] font-normal text-ink-muted">por caso, con IVA</span></h3>
-            <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-venta", c.case_id)} maxHeight="40vh"
+            <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-venta", c.case_id)} maxHeight="50vh"
               empty="Todavía no hay entregas repartidas en compras de un cliente." />
           </section>
           <TatianaStrip data={data} />

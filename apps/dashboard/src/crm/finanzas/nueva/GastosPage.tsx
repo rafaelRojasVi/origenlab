@@ -138,7 +138,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
         <p className="ml-auto max-w-xs self-center text-[12px] text-ink-muted">Cada gasto sale una sola vez, aunque tenga pedido y factura. «Pagó con» sale de cada fila.</p>
       </section>
       <div className="mt-3">
-        <FinTable label="Gastos" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight="calc(100vh - 21rem)"
+        <FinTable label="Gastos" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight="calc(100vh - 26rem)"
           empty="No hay gastos con ese filtro." />
       </div>
       {sheet ? <GastoSheet key={sheet.edit ?? "new"} today={todayISO()} existing={sheet.edit ? rows.find((r) => r.id === sheet.edit) : undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
