@@ -227,7 +227,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     { key: "pagado", label: "Pagado el", width: "7.5rem", cell: (r) => <PaidOnCell value={r.paid_on} editable={canSetPaidBy(r)} max={todayISO()} label={shortName(r)} disabled={pending.has(r.id)} onChange={(day) => void changePaidOn(r, day)} /> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
   ];
-  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["paga_falta", `Falta dato (${count("paga_falta")})`], ["caso", "Compras para un cliente"], ["sincaso", "Sin caso"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
+  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["paga_falta", "Falta dato"], ["caso", "Compras para un cliente"], ["sincaso", "Sin caso"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
 
   return (
     <>
