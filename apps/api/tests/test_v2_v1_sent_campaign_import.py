@@ -295,6 +295,28 @@ def test_apply_refuses_campaign_already_imported_by_another_importer(disposable_
 
 
 @needs_db
+def test_alias_sender_imports_under_the_named_mailbox(disposable_database, mailbox, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    import psycopg
+
+    from origenlab_api.v2.v1_sent_campaign_import import apply_sent_campaign
+
+    cid = f"promo-{uuid.uuid4().hex[:6]}"
+    c = _named(extract_sent_campaign(_wave(tmp_path, cid, 1), cid), f"Promo {cid}")
+    c = replace(c, sender_email="contacto@alias.invalid")  # a send-as alias: no mailbox of its own
+    with pytest.raises(SentCampaignRefused, match="--mailbox"):
+        _apply(disposable_database, c)
+    with psycopg.connect(disposable_database, autocommit=False) as conn:
+        r = apply_sent_campaign(conn, c, dry_run=False, mailbox_address=" Contacto@origenlab.cl ")
+    assert r.inserted["outbound.send_attempt"] == 3
+    with psycopg.connect(disposable_database, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute("select mailbox_id::text from outbound.campaign where id = %s", (r.campaign_id,))
+        assert cur.fetchone()[0] == mailbox
+
+
+@needs_db
 def test_imported_campaign_lists_with_its_v1_key_for_the_runtime_role(disposable_database, mailbox, tmp_path: Path) -> None:
     import psycopg
 

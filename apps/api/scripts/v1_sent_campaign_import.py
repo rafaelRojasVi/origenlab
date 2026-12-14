@@ -3,6 +3,7 @@
 
     uv run python scripts/v1_sent_campaign_import.py --sqlite ~/data/origenlab-email/sqlite/emails.sqlite \\
         --campaign-id cyber-2026-10 --campaign-id ohaus-2026-10 --authorize-hosted-connection          # dry run
+    … --mailbox contacto@origenlab.cl                     # the sender is a send-as alias of this mailbox
     … --apply                                                                                         # commit
 
 Without ``--authorize-hosted-connection`` the target is the loopback DSN in
@@ -49,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--campaign-id", required=True, action="append", dest="campaign_ids")
     p.add_argument("--apply", action="store_true", help="commit; without it every transaction is rolled back")
     p.add_argument("--authorize-hosted-connection", action="store_true")
+    p.add_argument("--mailbox", help="the CRM mailbox the campaign went out through, when its sender is an "
+                   "alias of it (a send-as address on a subdomain)")
     args = p.parse_args(argv)
     try:
         campaigns = [extract_sent_campaign(args.sqlite.expanduser(), cid) for cid in args.campaign_ids]
@@ -66,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     with conn:
         for c in campaigns:
             try:
-                result = apply_sent_campaign(conn, c, dry_run=not args.apply)
+                result = apply_sent_campaign(conn, c, dry_run=not args.apply, mailbox_address=args.mailbox)
                 print(json.dumps({"campaign": c.v1_campaign_id, **result.as_dict()}, ensure_ascii=False))
             except SentCampaignRefused as exc:
                 print(json.dumps({"campaign": c.v1_campaign_id, "refused": str(exc)}, ensure_ascii=False))
