@@ -77,3 +77,20 @@ describe("the page after a button, before the server answers", () => {
     expect(p.figures.por_separar).toBe(40000);
   });
 });
+
+import { purchasesByCase, quoteRef } from "./plataCalc";
+
+describe("«En qué se fue» by case", () => {
+  it("takes the quote numbers out of a case title, the client name stays the headline", () => {
+    expect(quoteRef("Cotización 01112-26, 01118-26 — Cliente Demo S.A.")).toBe("01112-26, 01118-26");
+    expect(quoteRef("demo.cl — cotización 01247-26")).toBe("01247-26");
+    expect(quoteRef("Solicitud de cotización — Solicitud de productos")).toBe("");
+  });
+  it("sums what was bought for each case, con IVA, only client purchases", () => {
+    const rows = [
+      { kind: "caso", total: 119000, case: { id: "c1", title: "x" } }, { kind: "caso", total: 1000, case: { id: "c1", title: "x" } },
+      { kind: "empresa", total: 5000, case: { id: "c1", title: "x" } }, { kind: "caso", total: 7000, case: null },
+    ] as Parameters<typeof purchasesByCase>[0];
+    expect(purchasesByCase(rows)).toEqual({ c1: 120000 });
+  });
+});

@@ -12,7 +12,7 @@ import { fetchGastos } from "./gastosApi";
 import { FinTable, type Col } from "./FinTable";
 import { Equation, Falta, TatianaStrip } from "./MiPlataTiles";
 import { NuevaHeader } from "./NuevaHeader";
-import { allocatedPatch, clp, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
+import { allocatedPatch, clp, purchasesByCase, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
 import { allocateTransfer, confirmTransfer, fetchMiPlata, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
 import { SepararSheet } from "./SepararSheet";
 import { TransferDetail } from "./TransferDetail";
@@ -36,6 +36,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const me = useMemo(() => session.kind === "signed_in"
     ? { id: session.profile?.id ?? session.operator.operatorId, name: session.profile?.displayName ?? session.operator.displayName } : { id: "", name: "Yo" }, [session]);
   const { run, pending } = useWrites<MiPlata>(data, patch, reload);
+  const [gastos] = useResource(fetchGastos);
   const [filter, setFilter] = useState<Filter>("todas");
   const [showRemoved, setShowRemoved] = useState(false);
   const [sheet, setSheet] = useState<{ mode: TransferMode; edit?: string } | null>(null);
@@ -56,6 +57,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const pagos = [...live.filter((t) => t.kind === "te_volvio" && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "te_volvio") : [])];
   const tati = [...live.filter((t) => (t.kind === "retiro" || t.kind === "aporte") && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "retiro" || t.kind === "aporte") : [])];
   const nConfirmar = live.filter((t) => t.status === "por_confirmar").length;
+  const sinPagar = data.por_caso.filter((c) => c.cobrado_clp > 0).length;
   const nSeparar = live.filter((t) => t.kind === "entrega" && t.por_separar_clp > 0).length;
 
   const confirm = (t: Transfer) => run(t.id, (d) => confirmPage(d, t.id, me, now()), () => confirmTransfer(t.id, t.version, "Confirmada desde Mi plata."), `${transferTitle(t)} confirmada.`);
@@ -136,10 +138,16 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
+  const bought = purchasesByCase(gastos.kind === "ready" ? gastos.data.rows : []);
   const casoCols: Col<MiPlata["por_caso"][number]>[] = [
-    { key: "caso", label: "Caso", cell: (c) => <span className="inline-block max-w-[11rem] truncate align-middle" title={c.org_name ? `${c.title} · ${c.org_name}` : c.title}>{c.title}</span> },
-    { key: "cobrado", label: "Pagó", align: "right", cell: (c) => clp(c.cobrado_clp) },
-    { key: "gastado", label: "Gastado", align: "right", cell: (c) => clp(c.gastado_clp) },
+    { key: "caso", label: "Caso", cell: (c) => (
+      <span className="whitespace-normal">
+        <b className="font-semibold text-ink">{c.org_name ?? c.title}</b>
+        {quoteRef(c.title) ? <span className="ml-1.5 text-[11px] text-ink-faint">{quoteRef(c.title)}</span> : null}
+      </span>) },
+    { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (gastos.kind === "ready" ? (bought[c.case_id] ? clp(bought[c.case_id]) : "—") : "…") },
+    { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => (c.gastado_clp ? clp(c.gastado_clp) : "—") },
+    { key: "cobrado", label: "Cliente pagó", align: "right", cell: (c) => clp(c.cobrado_clp) },
     { key: "devuelve", label: "Te devuelve ≈", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">{clp(c.devuelto_estimado_clp)}</span> },
   ];
   const sheetTransfer = sheet?.edit ? byId(sheet.edit) : null;
@@ -165,7 +173,13 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
           </div>
         ) : null}
       </div>
-      <section className="mt-5">
+      <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Lo más urgente">
+        <h3 className="mr-1 text-[13px] font-bold text-ink">Lo más urgente</h3>
+        {nConfirmar ? <button type="button" onClick={() => setFilter("confirmar")} className="min-h-9 rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Por confirmar ({nConfirmar})</button> : null}
+        {data.falta_entregar.falta_despues > 0 && sinPagar ? <a href="#por-caso" className="inline-flex min-h-9 items-center rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Cobrado, sin pagar a Sebastián: {sinPagar} caso{sinPagar > 1 ? "s" : ""}</a> : null}
+        {!nConfirmar && !(data.falta_entregar.falta_despues > 0 && sinPagar) ? <span className="text-[13px] text-ink-muted">Nada urgente.</span> : null}
+      </div>
+      <section className="mt-3">
         <h3 className="mb-2 text-[15px] font-bold text-ink">Entregas <span className="text-[13px] font-normal text-ink-muted">lo que Sebastián puso</span></h3>
         <FinTable label="Entregas" cols={entregaCols} rows={entregas} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="44vh"
           empty="Todavía no hay entregas. Cuando Sebastián ponga plata, regístrala aquí con su comprobante." />
@@ -191,7 +205,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         </div>
         <aside className="space-y-3">
           <section>
-            <h3 className="mb-2 text-[15px] font-bold text-ink">En qué se fue <span className="text-[13px] font-normal text-ink-muted">por caso</span></h3>
+            <h3 id="por-caso" className="mb-2 text-[15px] font-bold text-ink">En qué se fue <span className="text-[13px] font-normal text-ink-muted">por caso, con IVA</span></h3>
             <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-venta", c.case_id)} maxHeight="40vh"
               empty="Todavía no hay entregas repartidas en compras de un cliente." />
           </section>

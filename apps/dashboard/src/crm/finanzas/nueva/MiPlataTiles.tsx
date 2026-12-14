@@ -36,20 +36,20 @@ export function Falta({ data }: { data: MiPlata }) {
   const rows: Array<[string, number]> = [
     ["Cobrado a clientes hasta hoy", f.cobrado_clp], ["Su capital", f.capital], ["Su total antes de gastos y PPM", f.antes_de_gastos_y_ppm],
     ["Gastos de la empresa", -f.gastos_clp], ["PPM", -f.ppm_clp], ["Su total después de gastos", f.despues_de_gastos],
-    ["Ya le volvió", -f.te_volvio], ["Falta entregarle (después de gastos)", f.falta_despues],
+    ["Ya le volvió", -f.te_volvio], ["Falta entregarle antes de gastos y PPM", f.falta_antes], ["Falta entregarle después de gastos y PPM", f.falta_despues],
   ];
   return (
     <section aria-label="Ya cobrado, falta entregártelo" className="rounded-lg border border-brand-600/30 bg-brand-50 px-5 py-4">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
         <div>
           <p className="text-[12px] text-ink-muted">Ya cobrado, falta entregártelo</p>
-          <p className="text-[28px] font-bold leading-tight tabular-nums text-accent-strong">{clp(f.falta_despues)}</p>
-          <Badge tone="warn" title="Sale de lo cobrado hasta hoy; el costo de algunas ventas es estimado.">estimado, después de gastos y PPM</Badge>
+          <p className="text-[28px] font-bold leading-tight tabular-nums text-accent-strong">{clp(f.falta_antes)}</p>
+          <Badge tone="warn" title="Su parte de lo cobrado hasta hoy, sin descontar los gastos de la empresa ni el PPM.">estimado, antes de gastos de la empresa y PPM</Badge>
         </div>
         <div>
-          <p className="text-[12px] text-ink-muted">Antes de gastos y PPM</p>
-          <p className="text-[22px] font-bold leading-tight tabular-nums text-ink">{clp(f.falta_antes)}</p>
-          <Badge tone="warn">estimado</Badge>
+          <p className="text-[12px] text-ink-muted">Después de gastos y PPM</p>
+          <p className="text-[22px] font-bold leading-tight tabular-nums text-ink">{clp(f.falta_despues)}</p>
+          <Badge tone="warn" title="Lo mismo, descontando los gastos de la empresa y el PPM.">estimado</Badge>
         </div>
         {f.falta_despues < 0 ? <p className="max-w-xs text-[12px] text-ink-muted">Negativo: según lo cobrado, ya se le devolvió de más.</p> : null}
         <details className="ml-auto min-w-[16rem] text-[12px]">

@@ -28,6 +28,7 @@ const LicitacionesPage = lazyPage(() => import("./tenders/LicitacionesPage").the
 const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then((m) => m.ProspectosPage));
 // Finanzas: Hoy · Ventas · Impuestos · Movimientos
 const MiPlataPage = lazyPage(() => import("./finanzas/nueva/MiPlataPage").then((m) => m.MiPlataPage));
+const Proximamente = lazyPage(() => import("./finanzas/nueva/Proximamente").then((m) => m.Proximamente));
 const FinanzasHoyPage = lazyPage(() => import("./finanzas/FinanzasHoyPage").then((m) => m.FinanzasHoyPage));
 const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
 const FinanzasVentaPage = lazyPage(() => import("./finanzas/FinanzasVentaPage").then((m) => m.FinanzasVentaPage));
@@ -150,6 +151,16 @@ function Section({
       return <ProspectosPage key={id ?? "all"} id={id} navigate={navigate} />;
     case "fin-plata":
       return <MiPlataPage navigate={navigate} />;
+    case "fin-gastos":
+      return <Proximamente tab="gastos" navigate={navigate} what="Gastos" oldSection="fin-movimientos" />;
+    case "fin-casos":
+      return <Proximamente tab="ventas" navigate={navigate} what="Ventas" oldSection="fin-ventas" />;
+    case "fin-facturas":
+      return <Proximamente tab="facturas" navigate={navigate} what="Facturas" oldSection="fin-impuestos" />;
+    case "fin-iva":
+      return <Proximamente tab="impuestos" navigate={navigate} what="Impuestos" oldSection="fin-impuestos" />;
+    case "fin-calendario":
+      return <Proximamente tab="calendario" navigate={navigate} what="Calendario" oldSection="fin-movimientos" />;
     case "fin-hoy":
       return <FinanzasHoyPage navigate={navigate} />;
     case "fin-ventas":

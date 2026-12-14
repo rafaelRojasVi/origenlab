@@ -15,6 +15,9 @@ export type CrmSection =
   | "prospectos"
   // ── Finanzas: Hoy · Ventas · Impuestos · Movimientos (+ the ficha of one sale) ─
   | "fin-plata"
+  | "fin-casos"
+  | "fin-facturas"
+  | "fin-iva"
   | "fin-hoy"
   | "fin-ventas"
   | "fin-impuestos"
@@ -62,6 +65,9 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "marketing", label: "Campañas" },
   { id: "licitaciones", label: "Licitaciones" },
   { id: "fin-plata", label: "Mi plata" },
+  { id: "fin-casos", label: "Ventas" },
+  { id: "fin-facturas", label: "Facturas" },
+  { id: "fin-iva", label: "Impuestos" },
   { id: "fin-hoy", label: "Hoy" },
   { id: "fin-ventas", label: "Ventas" },
   { id: "fin-impuestos", label: "Impuestos" },
@@ -109,6 +115,9 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   marketing: "ventas/listas/campanas",
   licitaciones: "ventas/licitaciones",
   "fin-plata": "finanzas/mi-plata",
+  "fin-casos": "finanzas/casos",
+  "fin-facturas": "finanzas/facturas",
+  "fin-iva": "finanzas/iva",
   "fin-hoy": "finanzas/hoy",
   "fin-ventas": "finanzas/ventas",
   "fin-impuestos": "finanzas/impuestos",
@@ -155,18 +164,16 @@ export const FINANZAS_LEGACY_REDIRECT: Partial<Record<CrmSection, CrmSection>> =
   "fin-socios": "fin-hoy",
   "fin-ocs": "fin-ventas",
   "fin-contabilidad": "fin-impuestos",
-  "fin-calendario": "fin-movimientos",
   "fin-cobrar": "fin-movimientos",
   pagos: "fin-movimientos",
   "fin-financiamiento": "fin-movimientos",
   "fin-pagar": "fin-movimientos",
   "fin-por-pagar": "fin-movimientos",
-  "fin-gastos": "fin-movimientos",
 };
 /** The «Movimientos» sub-view an old page redirects to (the others have none). */
 export const FINANZAS_LEGACY_PANE: Partial<Record<CrmSection, MovimientosPane>> = {
   "fin-cobrar": "cobrar", pagos: "cobrar", "fin-financiamiento": "cobrar",
-  "fin-pagar": "pagar", "fin-por-pagar": "pagar", "fin-gastos": "pagar",
+  "fin-pagar": "pagar", "fin-por-pagar": "pagar",
 };
 
 export function areaOf(section: CrmSection): AreaKey {

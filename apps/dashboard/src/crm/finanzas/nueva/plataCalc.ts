@@ -99,3 +99,17 @@ export function allocatedPatch(p: MiPlata, id: string, lines: DraftAllocation[])
     figures: { ...p.figures, separado: p.figures.separado + delta, por_separar: p.figures.por_separar - delta },
   };
 }
+
+import type { GastoRow } from "./gastosApi";
+/** The quote numbers of a case title («Cotización 01112-26, 01118-26 — …», «… — cotización 01247-26»); empty when it has none. */
+export function quoteRef(title: string): string {
+  const m = /\d{4,6}[A-Z]?-\d{2}(?:,\s*\d{4,6}[A-Z]?-\d{2})*/.exec(title);
+  return m ? m[0] : "";
+}
+
+/** What was bought for each case (total con IVA), from the Gastos rows of kind «caso». */
+export function purchasesByCase(rows: GastoRow[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rows) if (r.kind === "caso" && r.case) out[r.case.id] = (out[r.case.id] ?? 0) + r.total;
+  return out;
+}
