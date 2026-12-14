@@ -444,7 +444,7 @@ class FinanceCommandRepository(CommandTransaction):
                 update crm.tax_period
                    set vat_debit = coalesce(%s, vat_debit), vat_credit = coalesce(%s, vat_credit),
                        carried_credit = coalesce(%s, carried_credit), ppm_rate = coalesce(%s, ppm_rate),
-                       ppm_amount = coalesce(%s, ppm_amount), f29_total = coalesce(%s, f29_total), paid_on = %s, paid_amount = %s,
+                       ppm_amount = coalesce(%s, ppm_amount), f29_total = coalesce(%s, f29_total), paid_on = coalesce(%s, paid_on), paid_amount = coalesce(%s, paid_amount),
                        source = case when f29_total is not null and %s = 'estimado' then source else %s end, notes = %s,
                        set_by_operator_id = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s

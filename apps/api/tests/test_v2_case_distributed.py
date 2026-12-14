@@ -145,3 +145,31 @@ def test_a_sale_cancelled_in_full_by_a_nota_de_credito_with_nothing_collected_is
     with pytest.raises(CommandRefused) as refused:
         _set(db, world, case_id, version, DAY)
     assert refused.value.code == "sale_not_collected"
+
+
+def _credit_note(db, case_id, amount, folio_offset=100):
+    folio = int(case_id[:6], 16) + 1
+    _owner(db, "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, total_amount, opportunity_id, "
+               "case_link, reference_doc_type, reference_folio) values (61, %s, '2026-11-25', '76000000-1', 'CLIENTE FICTICIO SPA', "
+               "%s, %s, 'operator', 33, %s)", folio + folio_offset, amount, case_id, folio)
+
+
+def test_a_sale_credited_to_99_percent_is_collected_by_its_1_percent_when_nothing_else_is_owed(db, world) -> None:
+    case_id, version = _won_case(db, world)
+    _collect(db, case_id)  # factura 1.190 marked paid
+    _cost(db, case_id)
+    _credit_note(db, case_id, 1_178)  # the client pays 12: the factura less its nota
+    assert _set(db, world, case_id, version, DAY)["distributed_on"] == "2026-12-01"
+
+
+def test_a_sale_credited_to_99_percent_is_not_collected_while_something_else_is_owed(db, world) -> None:
+    case_id, version = _won_case(db, world)
+    _collect(db, case_id)
+    _cost(db, case_id)
+    _credit_note(db, case_id, 1_178)
+    folio = int(case_id[:6], 16) + 1
+    _owner(db, "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, total_amount, opportunity_id, case_link) "
+               "values (33, %s, '2026-11-26', '76000000-1', 'CLIENTE FICTICIO SPA', 500, %s, 'operator')", folio + 7, case_id)
+    with pytest.raises(CommandRefused) as refused:
+        _set(db, world, case_id, version, DAY)
+    assert refused.value.code == "sale_not_collected"

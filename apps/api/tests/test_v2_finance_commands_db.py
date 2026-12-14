@@ -1313,3 +1313,12 @@ def test_saving_only_the_payment_of_an_f29_keeps_its_ppm_total_and_official_sour
     rows = _owner(world["db"], "select ppm_rate::float8, ppm_amount, f29_total, source, paid_amount from crm.tax_period "
                                "where period = '2026-09-01'")
     assert rows == [(0.0025, 2500, 52500, "f29", 52500)]
+
+
+@needs_db
+def test_re_saving_an_f29_without_payment_fields_keeps_the_stored_payment(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-10", f29_total=52500, paid_on=date(2026, 11, 18), paid_amount=52500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-10", expected_version=first["version"], note="solo la nota"))
+    rows = _owner(world["db"], "select paid_on, paid_amount from crm.tax_period where period = '2026-10-01'")
+    assert rows == [(date(2026, 11, 18), 52500)]
