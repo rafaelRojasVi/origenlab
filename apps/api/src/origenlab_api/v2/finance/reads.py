@@ -584,6 +584,13 @@ class FinanceReadRepository:
                              {"id": document_id})])[0]
         return rows[0] if rows else None
 
+    def check_finance_subject(self, kind: str, subject_id: str) -> None:
+        """Raises `CommandRefused` (404 / 409) unless the row a document would attach to exists and is not removed."""
+        from origenlab_api.v2.finance.transfers import TransferCommands
+
+        with self._read() as cur:
+            TransferCommands.check_subject(cur, kind, subject_id)
+
     def _today(self, cur: Any) -> date:
         """The Santiago day: the injected clock's, else the database's."""
         if self._clock is not None:

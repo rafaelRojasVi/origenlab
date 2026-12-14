@@ -27,7 +27,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, _r, _rows
+from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, _r, _rows, cobrado
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 
 _EARLIER_SQL = f"""
@@ -51,8 +51,17 @@ select i.opportunity_id::text, i.id::text, i.folio, i.paid_on, b.paid::bigint
  where i.paid_on >= %(start)s::date and i.paid_on < %(end)s::date and b.live_paid = 0 and b.paid > 0
  order by 4, 3
 """
-_EXPENSES_SQL = "select category, amount_clp, paid_by from crm.expense where month = %(start)s::date and removed_at is null"
-_ALL_EXPENSES_SQL = "select category, amount_clp, paid_by from crm.expense where removed_at is null"
+# A company expense costs its neto + exento + the IVA it cannot recover, never the recoverable IVA. A row read from the SII before
+# 2026-12-14 stored its total with that IVA: while its purchase document is on record, the cost is computed from the document.
+_COST_SQL = """
+select e.category, coalesce(d.cost, e.amount_clp)::bigint as amount_clp, e.paid_by
+  from crm.expense e
+  left join lateral (select sum((case when x.doc_type = 61 then -1 else 1 end) * (x.total_amount - x.vat_recoverable)) as cost
+                       from crm.purchase_document x where x.expense_id = e.id) d on e.source = 'sii_purchase'
+ where e.removed_at is null"""
+_ADVANCE_CASES_SQL = "select id::text as case_id from crm.opportunity where stage = 'won' and advance_received_clp > 0"
+_EXPENSES_SQL = _COST_SQL + " and e.month = %(start)s::date"
+_ALL_EXPENSES_SQL = _COST_SQL
 # The rule in force at the month's end, but never one that has not started yet (`valid_from` in the future).
 _RULE_SQL = ("select arriendo_pct_empresa, split_pct from crm.partner_rule "
              "where valid_from <= least(%(end)s::date - 1, (now() at time zone 'America/Santiago')::date) order by valid_from desc limit 1")
@@ -148,15 +157,37 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     }
 
 
-def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any]) -> dict[str, Any]:
+def advance_payments(fichas: dict[str, dict[str, Any]], payments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A received advance is money in the account, part of the sale: for each sale whose advance is above what its payments
+    already show, one more «anticipo» payment of the difference, dated the day it arrived. `venta.cobrado` is the one rule
+    (the larger of the two, never the sum), the same figure the ficha / «Ventas» reports."""
+    paid: dict[str, int] = {}
+    for p in payments:
+        if p["case_id"]:
+            paid[p["case_id"]] = paid.get(p["case_id"], 0) + int(p["amount"])
+    out = []
+    for case_id, f in fichas.items():
+        if f["advance_received"] is None or f["sale"] is None:
+            continue
+        extra = cobrado(paid.get(case_id, 0), int(f["advance_received"]["clp"])) - paid.get(case_id, 0)
+        if extra > 0:
+            out.append({"case_id": case_id, "invoice_id": None, "folio": "anticipo", "paid_on": date.fromisoformat(f["advance_received"]["on"]),
+                        "amount": extra})
+    return out
+
+
+def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any], with_advances: bool = False) -> dict[str, Any]:
     with repo.one_connection():
         with repo._read() as cur:
-            payments, expenses, rule_rows, earlier = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query,
-                                                                    (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start})])
+            payments, expenses, rule_rows, earlier, advance_rows = run_batch(cur, [
+                (_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query, (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start}),
+                (_ADVANCE_CASES_SQL, None)])
         rule = rule_rows[0] if rule_rows else None
-        ids = sorted({p["case_id"] for p in payments if p["case_id"]})
+        ids = sorted({p["case_id"] for p in payments if p["case_id"]} | ({r["case_id"] for r in advance_rows} if with_advances else set()))
         # One load for every case paid in the period (not one per case): `_load` batches its own reads.
         fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
+        if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
+            payments = [*payments, *advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, payments)]
         return reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
 
 
@@ -174,4 +205,4 @@ def reparto_total(repo: Any) -> dict[str, Any]:
     with repo.one_connection():
         with repo._read() as cur:
             today = repo._today(cur)
-        return _compute(repo, "todo", date(2000, 1, 1), today + timedelta(days=1), (_ALL_EXPENSES_SQL, None))
+        return _compute(repo, "todo", date(2000, 1, 1), today + timedelta(days=1), (_ALL_EXPENSES_SQL, None), with_advances=True)

@@ -78,10 +78,12 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
     ) -> dict[str, Any]:
         """Insert a new expense or update an existing manual one."""
         expense_id = fields.get("expense_id")
+        before = None
         if expense_id:
             # Update path: load the existing row and check it is a manual entry
             cur.execute(
-                "select id::text as id, source, version, removed_at from crm.expense where id = %s for update",
+                "select id::text as id, source, version, removed_at, month::text as month, category, amount_clp, paid_by "
+                "from crm.expense where id = %s for update",
                 (expense_id,),
             )
             existing = self._row(cur)
@@ -94,6 +96,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                     409, "expense_not_manual",
                     "only manually-entered expenses may be updated; SII-imported ones are immutable",
                 )
+            before = existing
             cur.execute(
                 """
                 update crm.expense
@@ -136,6 +139,9 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 "amount_clp": fields["amount_clp"],
                 "paid_by": fields["paid_by"],
                 "note": fields["note"],
+                **({"before": {k: before[k] for k in ("month", "category", "amount_clp", "paid_by")},
+                    "after": {"month": fields["month"].isoformat(), "category": fields["category"], "amount_clp": fields["amount_clp"],
+                              "paid_by": fields["paid_by"]}} if before else {}),
             },
             operator=operator,
             receipt_id=receipt_id,
@@ -148,13 +154,15 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
     ) -> dict[str, Any]:
         """Mark an expense removed (who, when, why); the row stays."""
         cur.execute(
-            "select version, removed_at from crm.expense where id = %s for update", (fields["expense_id"],)
+            "select version, removed_at, month::text as month, category, amount_clp, paid_by from crm.expense where id = %s for update",
+            (fields["expense_id"],)
         )
         existing = self._row(cur)
         if existing is None:
             raise CommandRefused(404, "expense_not_found", "no such expense")
         if existing["removed_at"] is not None:
             raise CommandRefused(409, "expense_removed", "this expense was already removed")
+        self.refuse_if_it_holds_a_split(cur, "expense_id", fields["expense_id"], "expense")
         cur.execute(
             """
             update crm.expense
@@ -170,7 +178,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             raise _stale("expense", fields["expected_version"], int(existing["version"]))
         self._append_event(
             cur, aggregate_kind="expense", aggregate_id=fields["expense_id"], event_type="expense.removed",
-            payload={"reason": fields["reason"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+            payload={"before": {k: existing[k] for k in ("month", "category", "amount_clp", "paid_by")}, "after": None,
+                     "reason": fields["reason"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_EXPENSE, "expense_id": fields["expense_id"], "version": int(row[0]),
                 "event_type": "expense.removed"}
 
@@ -181,7 +190,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         order_id = fields.get("order_id")
         if order_id:
             cur.execute(
-                "select id::text as id, version from crm.supplier_order where id = %s for update",
+                "select id::text as id, version, supplier_name, ordered_on::text as ordered_on, amount_clp, currency, paid_by "
+                "from crm.supplier_order where id = %s for update",
                 (order_id,),
             )
             existing = self._row(cur)
@@ -225,17 +235,20 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             order_id, version = cur.fetchone()
             event_type = "supplier_order.created"
 
+        cur.execute("select paid_by from crm.supplier_order where id = %s", (order_id,))
+        now_paid_by = cur.fetchone()[0]
+        shown = {"supplier_name": fields["supplier_name"], "ordered_on": fields["ordered_on"].isoformat(),
+                 "amount_clp": fields["amount_clp"], "currency": fields["currency"], "paid_by": now_paid_by}
         self._append_event(
             cur,
             aggregate_kind="supplier_order",
             aggregate_id=order_id,
             event_type=event_type,
             payload={
-                "supplier_name": fields["supplier_name"],
-                "ordered_on": fields["ordered_on"].isoformat(),
-                "amount_clp": fields["amount_clp"],
-                "currency": fields["currency"],
+                **shown,
                 "note": fields["note"],
+                "before": {k: existing[k] for k in shown} if event_type == "supplier_order.updated" else None,
+                "after": shown,
             },
             operator=operator,
             receipt_id=receipt_id,
@@ -433,7 +446,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 "paid_on", "paid_amount", "source", "tax_notes")
         values = [fields[c] for c in cols]
         self._not_in_future(cur, fields["paid_on"])
-        cur.execute("select id::text, version from crm.tax_period where period = %s for update", (fields["period"],))
+        cur.execute("select id::text, version, ppm_amount, f29_total, paid_amount, paid_on::text from crm.tax_period where period = %s for update",
+                    (fields["period"],))
         existing = cur.fetchone()
         if existing is None:
             cur.execute(
@@ -472,7 +486,10 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             payload={"period": fields["period"].isoformat(), "source": fields["source"],
                      "ppm_amount": fields["ppm_amount"], "f29_total": fields["f29_total"],
                      "paid_on": fields["paid_on"].isoformat() if fields["paid_on"] else None,
-                     "paid_amount": fields["paid_amount"], "note": fields["note"]},
+                     "paid_amount": fields["paid_amount"], "note": fields["note"],
+                     **({"before": dict(zip(("ppm_amount", "f29_total", "paid_amount", "paid_on"), existing[2:], strict=True)),
+                         "after": {"ppm_amount": fields["ppm_amount"], "f29_total": fields["f29_total"], "paid_amount": fields["paid_amount"],
+                                   "paid_on": fields["paid_on"].isoformat() if fields["paid_on"] else None}} if existing else {})},
             operator=operator, receipt_id=receipt_id)
         return {"command": RECORD_TAX_PERIOD, "tax_period_id": tax_id, "version": int(version),
                 "period": fields["period"].isoformat()}
@@ -621,6 +638,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 found = cur.fetchone()
                 expense_id = found[0] if found else None
             if expense_id:
+                self.refuse_if_it_holds_a_split(cur, "expense_id", expense_id, "expense")
                 cur.execute(
                     "update crm.expense set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s, "
                     "version = version + 1, updated_at = now() where id = %s and removed_at is null",

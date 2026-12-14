@@ -6,6 +6,7 @@ The estimate of what is still owed to Sebastián is the one `reparto()` rule's f
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from origenlab_api.v2.finance.mi_plata import mi_plata
 
@@ -35,8 +36,8 @@ REPARTO = {"entro": 595_000, "capital": 297_500, "reserva": 1_250, "ganancia": 2
                                         "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875}]}
 
 
-def _read(transfers, allocations, documents=(), reparto=REPARTO):
-    return mi_plata(list(transfers), list(allocations), list(documents), reparto, TODAY)
+def _read(transfers, allocations, documents=(), reparto=REPARTO, shares=()):
+    return mi_plata(list(transfers), list(allocations), list(documents), reparto, TODAY, list(shares))
 
 
 def test_the_four_figures_entregado_is_separado_plus_por_separar_and_te_volvio_counts_only_payments_to_the_partner() -> None:
@@ -89,3 +90,24 @@ def test_money_of_sebastian_paying_a_company_expense_is_an_alert_and_a_case_coll
     por_caso = {c["case_id"]: c for c in out["por_caso"]}
     assert por_caso["c1"]["gastado_clp"] == 30_000 and por_caso["c1"]["devuelto_estimado_clp"] == 421_875
     assert por_caso["c2"]["gastado_clp"] == 5_000 and por_caso["c2"]["devuelto_estimado_clp"] == 0
+
+
+def test_money_split_to_a_purchase_document_counts_as_spent_on_the_cases_it_is_allocated_to() -> None:
+    # The document itself carries no case (its `opportunity_id` is null): the case comes through `purchase_allocation`.
+    one = [_a("a1", "e1", 500_000, "purchase_document", "d1", "Proveedor Uno · folio 10", None, None)]
+    out = _read([_t("e1", amount=900_000)], one, shares=[{"document_id": "d1", "case_id": "c2", "case_title": "Estufa", "share": Decimal(1),
+                                                         "share_before": Decimal(0)}])
+    assert {c["case_id"]: c["gastado_clp"] for c in out["por_caso"]}["c2"] == 500_000
+    shared = _read([_t("e1", amount=900_000)], one, shares=[
+        {"document_id": "d1", "case_id": "c1", "case_title": "Balanza", "share": Decimal("0.3333"), "share_before": Decimal(0)},
+        {"document_id": "d1", "case_id": "c2", "case_title": "Estufa", "share": Decimal("0.6667"), "share_before": Decimal("0.3333")}])
+    by = {c["case_id"]: c["gastado_clp"] for c in shared["por_caso"]}
+    assert by["c1"] + by["c2"] == 500_000 and by["c1"] == 166_650
+
+
+def test_the_advance_a_client_paid_is_collected_money_and_a_case_with_only_an_advance_is_listed() -> None:
+    adv = {**REPARTO, "entro": 595_000 + 200_000, "ventas": [*REPARTO["ventas"], {"case_id": "c3", "title": "Anticipo solo", "org_name": None,
+                                                                                "cost_kind": "estimado", "entro": 200_000, "ganancia": 0, "capital": 0, "sebastian": 0}]}
+    out = _read([], [], reparto=adv)
+    assert out["falta_entregar"]["cobrado_clp"] == 795_000
+    assert {c["case_id"]: c["cobrado_clp"] for c in out["por_caso"]} == {"c1": 595_000, "c3": 200_000}

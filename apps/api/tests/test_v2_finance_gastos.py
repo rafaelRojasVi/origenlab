@@ -6,6 +6,7 @@ Every outflow appears once; the same purchase kept as a supplier order and as an
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from origenlab_api.v2.finance.gastos import compras, gastos, period_bounds
 
@@ -43,8 +44,15 @@ def _alloc(target_kind, target_id, amount, transfer="t1"):
             "target_kind": target_kind, "target_id": target_id}
 
 
-def _build(orders=(), docs=(), expenses=(), giros=(), retiros=(), allocs=(), files=(), period="2026-11", links=()):
-    return gastos(list(orders), list(docs), list(expenses), list(giros), list(retiros), list(allocs), list(files), period_bounds(period), list(links))
+def _build(orders=(), docs=(), expenses=(), giros=(), retiros=(), allocs=(), files=(), period="2026-11", links=(), shares=()):
+    return gastos(list(orders), list(docs), list(expenses), list(giros), list(retiros), list(allocs), list(files), period_bounds(period), list(links),
+                  list(shares))
+
+
+def _share(doc_id, case, share, before=0):
+    """One live `purchase_allocation` row as `venta.DOC_SHARES_SQL` returns it."""
+    return {"document_id": doc_id, "case_id": case, "case_title": {C1: "Balanza", C2: "Estufa"}[case], "share": Decimal(str(share)),
+            "share_before": Decimal(str(before))}
 
 
 def test_a_period_is_a_month_or_a_year() -> None:
@@ -159,3 +167,64 @@ def test_a_customs_link_keeps_both_outflows_and_shows_the_link_on_each() -> None
     din = _doc("d9", "importacion", "Aduana Ficticia", 1234567, neto=900_000, iva=171_000, doc_type=914)
     out = _build([_order("o1", currency="USD", amount=1_000, amount_clp=950_000)], [din], links=[_lnk("o1", "d9", "aduana")])
     assert len(out["rows"]) == 2 and all(r["links"] and r["links"][0]["kind"] == "aduana" for r in out["rows"])
+
+
+# -- a document of a case reaches Gastos through its allocation (the document itself carries no case) ------------------
+
+def test_an_allocated_document_and_the_order_it_restates_are_one_row_in_the_orders_case() -> None:
+    out = _build([_order("o1")], [_doc("d1", case=None)], shares=[_share("d1", C1, 1)])
+    [row] = out["rows"]
+    assert row["refs"]["supplier_order_id"] == "o1" and row["refs"]["purchase_document_ids"] == ["d1"]
+    assert (row["total"], row["case"]) == (119_000, {"id": C1, "title": "Balanza"})
+    assert out["totals"]["all"]["total"] == 119_000 and out["reviews"][0]["purchase_document_id"] == "d1"
+
+
+def test_an_allocated_document_without_an_order_shows_its_case() -> None:
+    out = _build(docs=[_doc("d1", "flete", case=None)], shares=[_share("d1", C2, 1)])
+    [row] = out["rows"]
+    assert (row["kind"], row["case"]) == ("caso", {"id": C2, "title": "Estufa"})
+
+
+def test_a_shared_document_is_one_row_per_case_that_adds_up_to_the_document_to_the_peso() -> None:
+    d = _doc("d1", "flete", neto=100_001, iva=19_000, exento=3, case=None)
+    out = _build(docs=[d], shares=[_share("d1", C1, "0.3333"), _share("d1", C2, "0.6667", "0.3333")])
+    rows = sorted(out["rows"], key=lambda r: r["case"]["id"])
+    assert [r["case"]["id"] for r in rows] == [C1, C2] and len({r["id"] for r in rows}) == 2
+    for r in rows:
+        assert r["neto"] + r["exento"] + r["iva"] == r["total"]
+    assert [sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total")] == [100_001, 3, 19_000, 119_004]
+    assert out["totals"]["all"]["total"] == 119_004
+
+
+def test_a_document_only_partly_allocated_keeps_the_rest_as_a_row_with_no_case() -> None:
+    out = _build(docs=[_doc("d1", "flete", case=None)], shares=[_share("d1", C1, "0.25")])
+    assert sorted((r["case"] or {}).get("id") or "" for r in out["rows"]) == ["", C1]
+    assert sum(r["total"] for r in out["rows"]) == 119_000
+
+
+def test_a_shared_document_linked_to_one_order_per_case_gives_each_order_its_share() -> None:
+    din = _doc("d9", "importacion", "Aduana Ficticia", 1234567, neto=1_000_000, iva=190_000, doc_type=914, case=None)
+    out = _build([_order("o1", currency="USD", amount=500, amount_clp=480_000, case=C1), _order("o2", supplier="Otro", currency="USD", amount=500,
+                  amount_clp=480_000, case=C2)], [din], links=[_lnk("o1", "d9", "factura"), _lnk("o2", "d9", "factura")],
+                 shares=[_share("d9", C1, "0.5"), _share("d9", C2, "0.5", "0.5")])
+    by = {r["refs"]["supplier_order_id"]: r for r in out["rows"]}
+    assert (by["o1"]["total"], by["o2"]["total"]) == (595_000, 595_000) and out["totals"]["all"]["total"] == 1_190_000
+    assert by["o1"]["case"]["id"] == C1 and by["o2"]["case"]["id"] == C2
+
+
+def test_an_invoice_that_only_resembles_an_order_does_not_replace_it_the_ventas_rule() -> None:
+    out = _build([_order("o1", amount=119_000)], [_doc("d1", neto=500_000, iva=95_000)])
+    assert len(out["rows"]) == 2 and out["reviews"] == []
+
+
+def test_money_split_to_an_allocated_document_counts_on_each_of_its_rows() -> None:
+    out = _build(docs=[_doc("d1", "flete", case=None)], shares=[_share("d1", C1, "0.5"), _share("d1", C2, "0.5", "0.5")],
+                 allocs=[_alloc("purchase_document", "d1", 60_000)])
+    assert sorted(r["allocated_clp"] for r in out["rows"]) == [30_000, 30_000]
+
+
+def test_compras_names_the_case_of_an_allocated_document() -> None:
+    out = compras([_order("o1")], [_doc("d1", case=None)], [], period_bounds("2026-11"), shares=[_share("d1", C1, 1)])
+    [row] = out["rows"]
+    assert (row["case"], row["supplier_order_id"]) == ({"id": C1, "title": "Balanza"}, "o1")
+    assert row["cases"] == [{"id": C1, "title": "Balanza", "share": 1.0}]

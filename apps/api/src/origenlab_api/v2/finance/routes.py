@@ -597,6 +597,10 @@ async def attach_finance_document(request: Request, operator: Deciding,
         subject_id = as_uuid(parsed.subject_id, "subject_id")
     except CommandRefused as exc:
         raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
+    try:  # the row must be there BEFORE the object is stored: a refusal leaves no orphan file
+        await run_in_threadpool(get_finance_read_repository(request).check_finance_subject, parsed.subject_kind, subject_id)
+    except CommandRefused as exc:
+        raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
     fields = {"subject_kind": parsed.subject_kind, "subject_id": subject_id, "kind": parsed.kind, "note": parsed.note.strip(),
               "original_filename": filename, "_data": data}
     return await run_in_threadpool(_execute_attach, request, operator, key, fields)

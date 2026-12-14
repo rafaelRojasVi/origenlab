@@ -3,8 +3,11 @@
 `gastos` and `compras` are the pure builders (no database, no clock); `read_gastos` / `read_compras` load the rows.
 
 * One row per real outflow. The same purchase kept as a supplier order and as an SII document is ONE row naming both
-  (the document's amounts win; the match is `venta.py`'s: a local mercadería invoice from a supplier the case already
-  has a CLP order with). An SII expense is its expense row plus its document.
+  (the document's amounts win; a person's link decides, else `venta.pair_invoices`, the rule the ficha's cost follows).
+  An SII expense is its expense row plus its document.
+* A document of a case carries no case itself: its cases are its live `purchase_allocation` rows. A document shared by
+  several cases is one row PER CASE with that case's share (the rows add up to the document to the peso); the part not
+  allocated is a row with no case.
 * kind: `caso` (a supplier order or a purchase document of a case), `empresa` (an expense of the company),
   `impuesto` (a tax giro), `retiro` (a partner_a withdrawal recorded as a transfer).
 * An order without a document has no IVA stated: CLP orders are taken with IVA (neto = total / 1.19), foreign ones have none,
@@ -14,12 +17,13 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.mi_plata import DOCUMENTS_SQL, document_item
 from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.venta import _supplier_key
+from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, pair_invoices, shared_part
 
 KINDS = ("caso", "empresa", "impuesto", "retiro")
 
@@ -85,9 +89,12 @@ def _sign(d: dict[str, Any]) -> int:
 
 
 def _amounts(d: dict[str, Any]) -> dict[str, int]:
-    s = _sign(d)
-    return {"neto": s * int(d["net_amount"]), "exento": s * int(d["exempt_amount"]), "iva": s * int(d["vat_recoverable"]),
-            "total": s * int(d["total_amount"])}
+    """A document's amounts, or those of its `share` of them (`_virtual`): neto + exento + IVA recuperable + IVA no recuperable = total."""
+    s, share, before = _sign(d), d.get("share", Decimal(1)), d.get("share_before", Decimal(0))
+    part = lambda k: s * shared_part(int(d[k]), before, share)  # noqa: E731
+    neto, exento, iva = part("net_amount"), part("exempt_amount"), part("vat_recoverable")
+    whole = share == 1 and before == 0
+    return {"neto": neto, "exento": exento, "iva": iva, "total": s * int(d["total_amount"]) if whole else neto + exento + iva + part("vat_non_recoverable")}
 
 
 def _order_amounts(o: dict[str, Any]) -> dict[str, int | None]:
@@ -101,14 +108,51 @@ def _order_amounts(o: dict[str, Any]) -> dict[str, int | None]:
     return {"neto": neto, "exento": 0, "iva": total - neto, "total": total}
 
 
-def _match(orders: list[dict[str, Any]], d: dict[str, Any], distinta: frozenset[tuple[str, str]] = frozenset()) -> dict[str, Any] | None:
-    """The CLP order of the same case and supplier that this local mercadería invoice restates (venta.py's rule: a GUESS,
-    unless a person linked them; a pair a person called «distinta» is never matched)."""
-    if d.get("classification") not in (None, "mercaderia") or d["doc_type"] == 61 or not d.get("opportunity_id"):
-        return None
-    key = _supplier_key(d["supplier_name"])
-    return next((o for o in orders if o["currency"] == "CLP" and o["opportunity_id"] == d["opportunity_id"]
-                 and _supplier_key(o["supplier_name"]) == key and (o["id"], d["id"]) not in distinta), None)
+def _virtual(docs: list[dict[str, Any]], shares: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each document once per case it is allocated to (a copy carrying that case, its share and the share before it), the part
+    no case holds as a copy with no case; a document with no allocation keeps its own `opportunity_id` at share 1."""
+    by_doc: dict[str, list[dict[str, Any]]] = {}
+    for sh in shares:
+        by_doc.setdefault(sh["document_id"], []).append(sh)
+    out = []
+    for d in docs:
+        parts = by_doc.get(d["id"])
+        if not parts:
+            out.append({**d, "share": Decimal(1), "share_before": Decimal(0)})
+            continue
+        out += [{**d, "opportunity_id": p["case_id"], "case_title": p["case_title"], "share": Decimal(p["share"]),
+                 "share_before": Decimal(p["share_before"])} for p in parts]
+        held = sum((Decimal(p["share"]) for p in parts), Decimal(0))
+        if held < 1:
+            out.append({**d, "opportunity_id": None, "case_title": None, "share": 1 - held, "share_before": held})
+    return out
+
+
+def _assign(orders: list[dict[str, Any]], vdocs: list[dict[str, Any]], links: list[dict[str, Any]],
+            expense_docs: set[str]) -> dict[int, tuple[dict[str, Any], str]]:
+    """Which order each (per-case) document restates: a person's `factura` link first (the linked order of the document's own
+    case when it has one), else `venta.pair_invoices` run per case. Keyed by `id(vdoc)`; the kind is `enlace` or `supuesto`."""
+    by_id = {o["id"]: o for o in orders}
+    distinta = {(l["supplier_order_id"], l["purchase_document_id"]) for l in links if l["kind"] == "distinta"}
+    invoiced: dict[str, list[str]] = {}
+    for l in links:
+        if l["kind"] == "factura" and l["supplier_order_id"] in by_id:
+            invoiced.setdefault(l["purchase_document_id"], []).append(l["supplier_order_id"])
+    linked = [l for l in links if l["kind"] != "distinta"]
+    settled_orders, settled_docs = {l["supplier_order_id"] for l in linked}, {l["purchase_document_id"] for l in linked}
+    out: dict[int, tuple[dict[str, Any], str]] = {}
+    for v in vdocs:
+        if v["id"] not in expense_docs and (ids := invoiced.get(v["id"])):
+            out[id(v)] = (by_id[next((i for i in ids if by_id[i]["opportunity_id"] == v["opportunity_id"]), ids[0])], "enlace")
+    for case in {v["opportunity_id"] for v in vdocs if v["opportunity_id"]}:
+        clp = [(o, int(o["amount_clp"])) for o in orders if o["opportunity_id"] == case and o["currency"] == "CLP" and o["amount_clp"] is not None]
+        docs = [(v, _amounts(v)["neto"] + _amounts(v)["iva"]) for v in vdocs
+                if v["opportunity_id"] == case and id(v) not in out and v["id"] not in settled_docs and v["id"] not in expense_docs
+                and v["doc_type"] != 61 and v.get("classification") in (None, "mercaderia")]
+        hits, _, _ = pair_invoices(clp, [(o, t) for o, t in clp if o["id"] not in settled_orders], [(v, t) for v, t in docs if t], distinta)
+        for o, ds in hits:
+            out.update({id(v): (o, "supuesto") for v in ds})
+    return out
 
 
 def _row(*, kind: str, date_: date | None, supplier: str | None, description: str, amounts: dict[str, int | None], refs: dict[str, Any],
@@ -126,50 +170,60 @@ def _refs(**kw: Any) -> dict[str, Any]:
 
 def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: list[dict[str, Any]], giros: list[dict[str, Any]],
            retiros: list[dict[str, Any]], allocs: list[dict[str, Any]], files: list[dict[str, Any]],
-           bounds: tuple[date, date] | None, links: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+           bounds: tuple[date, date] | None, links: list[dict[str, Any]] | None = None,
+           shares: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     links = links or []
-    distinta = frozenset((l["supplier_order_id"], l["purchase_document_id"]) for l in links if l["kind"] == "distinta")
     invoiced: dict[str, list[str]] = {}  # document -> the orders a person linked it to as their factura
     for l in links:
         if l["kind"] == "factura":
             invoiced.setdefault(l["purchase_document_id"], []).append(l["supplier_order_id"])
-    order_ids = {o["id"] for o in orders}
     reviews: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     by_expense = {e["id"]: e for e in expenses}
+    vdocs = _virtual(docs, shares or [])
+    split = {d_id for d_id in {v["id"] for v in vdocs} if sum(1 for v in vdocs if v["id"] == d_id) > 1}
+    assigned = _assign(orders, vdocs, links, {v["id"] for v in vdocs if v["expense_id"] in by_expense})
     matched: dict[str, list[dict[str, Any]]] = {}
     own_docs: list[dict[str, Any]] = []
     expense_docs: dict[str, list[dict[str, Any]]] = {}
-    for d in docs:
+    for d in vdocs:
         if d["expense_id"] and d["expense_id"] in by_expense:
             expense_docs.setdefault(d["expense_id"], []).append(d)
-        elif (linked := [i for i in invoiced.get(d["id"], []) if i in order_ids]):
-            matched.setdefault(linked[0], []).append(d)
-        elif (o := _match(orders, d, distinta)) is not None:
+        elif id(d) in assigned:
+            o, how = assigned[id(d)]
             matched.setdefault(o["id"], []).append(d)
-            reviews.append({"order_id": o["id"], "purchase_document_id": d["id"], "supplier": o["supplier_name"],
-                            "order_total": _order_amounts(o)["total"], "document_total": _amounts(d)["total"], "folio": d["folio"]})
+            if how == "supuesto":
+                reviews.append({"order_id": o["id"], "purchase_document_id": d["id"], "supplier": o["supplier_name"],
+                                "order_total": _order_amounts(o)["total"], "document_total": _amounts(d)["total"], "folio": d["folio"]})
         elif d.get("classification") != "gasto":
             own_docs.append(d)
-    shared = {d["id"]: d for d in docs if len([i for i in invoiced.get(d["id"], []) if i in order_ids]) > 1}
-    carried = {d_id: [i for i in invoiced[d_id] if i in order_ids][0] for d_id in shared}
+    carriers: dict[str, set[str]] = {}  # document -> the orders whose row carries (a share of) it
+    for o_id, ds in matched.items():
+        for d in ds:
+            carriers.setdefault(d["id"], set()).add(o_id)
     for o in orders:
         ds = matched.get(o["id"], [])
-        also = [d for d_id, d in shared.items() if o["id"] in invoiced[d_id] and carried[d_id] != o["id"]]  # carried by another order's row
+        also = [d for d in docs if o["id"] in invoiced.get(d["id"], []) and carriers.get(d["id"]) and o["id"] not in carriers[d["id"]]]
         amounts, kind_ = (_order_amounts(o), "calculado") if not ds else (
             {k: sum(_amounts(d)[k] for d in ds) for k in ("neto", "exento", "iva", "total")}, "documento")
         if also and not ds:
             amounts, kind_ = {"neto": 0, "exento": 0, "iva": 0, "total": 0}, "incluido"
-        rows.append(_row(kind="caso", date_=ds[0]["issued_on"] if ds else o["ordered_on"], supplier=o["supplier_name"],
-                         description=o["notes"] or "Pedido al proveedor", amounts=amounts,
-                         refs=_refs(supplier_order_id=o["id"], purchase_document_ids=[d["id"] for d in [*ds, *also]]),
-                         source="pedido+sii" if ds or also else "pedido",
-                         amount_kind=kind_, case=_case(o["opportunity_id"], o["case_title"]), paid_by=o["paid_by"], paid_on=o["paid_on"],
-                         version=o["version"], currency=o["currency"], amount_original=int(o["amount_original"]) if o["amount_original"] is not None else None))
+        row = _row(kind="caso", date_=ds[0]["issued_on"] if ds else o["ordered_on"], supplier=o["supplier_name"],
+                   description=o["notes"] or "Pedido al proveedor", amounts=amounts,
+                   refs=_refs(supplier_order_id=o["id"], purchase_document_ids=list(dict.fromkeys(d["id"] for d in [*ds, *also]))),
+                   source="pedido+sii" if ds or also else "pedido",
+                   amount_kind=kind_, case=_case(o["opportunity_id"], o["case_title"]), paid_by=o["paid_by"], paid_on=o["paid_on"],
+                   version=o["version"], currency=o["currency"], amount_original=int(o["amount_original"]) if o["amount_original"] is not None else None)
+        row["_docs"] = ds
+        rows.append(row)
     for d in own_docs:
-        rows.append(_row(kind="caso" if d["opportunity_id"] or d["classification"] != "gasto" else "empresa", date_=d["issued_on"], supplier=d["supplier_name"],
-                         description=f"{d['classification'] or 'compra'} folio {d['folio']}", amounts=_amounts(d), refs=_refs(purchase_document_ids=[d["id"]]),
-                         source="sii", amount_kind="documento", case=_case(d["opportunity_id"], d["case_title"])))
+        row = _row(kind="caso" if d["opportunity_id"] or d["classification"] != "gasto" else "empresa", date_=d["issued_on"], supplier=d["supplier_name"],
+                   description=f"{d['classification'] or 'compra'} folio {d['folio']}", amounts=_amounts(d), refs=_refs(purchase_document_ids=[d["id"]]),
+                   source="sii", amount_kind="documento", case=_case(d["opportunity_id"], d["case_title"]))
+        if d["id"] in split:  # one row per case of the same document: each its own key
+            row["id"] += f":{d['opportunity_id'] or 'sin_caso'}"
+        row["_docs"] = [d]
+        rows.append(row)
     for e in expenses:
         ds = expense_docs.get(e["id"], [])
         if ds:
@@ -177,9 +231,11 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
                                              ds[0]["issued_on"], ds[0]["supplier_name"])
         else:
             amounts, kind_, day, supplier = ({"neto": None, "exento": None, "iva": None, "total": int(e["amount_clp"])}, "manual", e["month"], None)
-        rows.append(_row(kind="empresa", date_=day, supplier=supplier, description=e["notes"] or e["category"], amounts=amounts,
-                         refs=_refs(expense_id=e["id"], purchase_document_ids=[d["id"] for d in ds]), source="sii" if ds else "manual",
-                         amount_kind=kind_, paid_by=e["paid_by"], version=e["version"]))
+        row = _row(kind="empresa", date_=day, supplier=supplier, description=e["notes"] or e["category"], amounts=amounts,
+                   refs=_refs(expense_id=e["id"], purchase_document_ids=list(dict.fromkeys(d["id"] for d in ds))), source="sii" if ds else "manual",
+                   amount_kind=kind_, paid_by=e["paid_by"], version=e["version"])
+        row["_docs"] = ds
+        rows.append(row)
     for g in giros:
         if g["status"] != "vigente":
             continue
@@ -216,7 +272,10 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
     for r in rows:
         keys = [("supplier_order", r["refs"]["supplier_order_id"]), ("expense", r["refs"]["expense_id"]), ("tax_giro", r["refs"]["tax_giro_id"]),
                 ("partner_transfer", r["refs"]["transfer_id"]), *(("purchase_document", i) for i in r["refs"]["purchase_document_ids"])]
-        r["allocated_clp"] = sum(allocated.get(k, 0) for k in keys)
+        mine = r.pop("_docs", [])
+        # What was split to a document counts on each case's row by that case's share of it.
+        r["allocated_clp"] = (sum(allocated.get(k, 0) for k in keys[:4])
+                              + sum(shared_part(allocated.get(("purchase_document", d["id"]), 0), d["share_before"], d["share"]) for d in mine))
         r["pending_clp"] = r["total"] - r["allocated_clp"] if r["total"] is not None and r["kind"] in ("caso", "empresa") else None
         r["documents"] = [d for k in keys for d in docs_of.get(k, [])]
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
@@ -232,22 +291,26 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
 
 
 def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: list[dict[str, Any]], bounds: tuple[date, date] | None,
-            links: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+            links: list[dict[str, Any]] | None = None, shares: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     links = links or []
-    distinta = frozenset((l["supplier_order_id"], l["purchase_document_id"]) for l in links if l["kind"] == "distinta")
     docs_of: dict[str, list[dict[str, Any]]] = {}
     for f in files:
         if f["subject_kind"] == "purchase_document":
             docs_of.setdefault(f["subject_id"], []).append(document_item(f))
+    vdocs = _virtual(docs, shares or [])
+    assigned = _assign(orders, vdocs, links, set())
+    by_id = {o["id"]: o for o in orders}
     rows = []
     for d in docs:
         if not _in(bounds, d["issued_on"]):
             continue
         linked = [l for l in links if l["purchase_document_id"] == d["id"] and l["kind"] != "distinta"]
-        o = next((o for o in orders if linked and o["id"] == linked[0]["supplier_order_id"]), None) or _match(orders, d, distinta)
+        o = by_id.get(linked[0]["supplier_order_id"]) if linked else next((assigned[id(v)][0] for v in vdocs if v["id"] == d["id"] and id(v) in assigned), None)
+        cases = [{"id": v["opportunity_id"], "title": v["case_title"], "share": float(v["share"])} for v in vdocs if v["id"] == d["id"] and v["opportunity_id"]]
+        case = _case(d["opportunity_id"], d["case_title"]) or (_case(cases[0]["id"], cases[0]["title"]) if len(cases) == 1 else None)
         rows.append({"id": d["id"], "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],
                      "supplier_rut": d["supplier_rut"], "classification": d["classification"], **_amounts(d),
-                     "iva_no_recuperable": _sign(d) * int(d["vat_non_recoverable"]), "case": _case(d["opportunity_id"], d["case_title"]),
+                     "iva_no_recuperable": _sign(d) * int(d["vat_non_recoverable"]), "case": case, "cases": cases,
                      "supplier_order_id": o["id"] if o else None, "expense_id": d["expense_id"], "documents": docs_of.get(d["id"], []),
                      "links": [{"id": l["id"], "kind": l["kind"], "supplier_order_id": l["supplier_order_id"]} for l in links
                                if l["purchase_document_id"] == d["id"]]})
@@ -258,18 +321,24 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
 def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
     with repo._read() as cur:
         return tuple(run_batch(cur, [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None), (_RETIROS_SQL, None),
-                                     (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None), (_LINKS_SQL, None)]))
+                                     (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None), (_LINKS_SQL, None), (DOC_SHARES_SQL, None)]))
+
+
+def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Both sections from ONE load of the tables (the workbook needs the two)."""
+    orders, docs, expenses, giros, retiros, allocs, files, links, shares = loaded
+    bounds = period_bounds(period)
+    return ({"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, bounds, links, shares)},
+            {"period": period, **compras(orders, docs, files, bounds, links, shares)})
 
 
 def read_gastos(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/gastos?period=YYYY-MM|YYYY` (no period = everything)."""
     with repo.one_connection():
-        orders, docs, expenses, giros, retiros, allocs, files, links = _load(repo)
-    return {"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, period_bounds(period), links)}
+        return build_gastos_and_compras(_load(repo), period)[0]
 
 
 def read_compras(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/compras?period=`: the SII purchase documents."""
     with repo.one_connection():
-        orders, docs, _e, _g, _r, _a, files, links = _load(repo)
-    return {"period": period, **compras(orders, docs, files, period_bounds(period), links)}
+        return build_gastos_and_compras(_load(repo), period)[1]

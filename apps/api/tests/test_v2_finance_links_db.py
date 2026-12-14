@@ -180,12 +180,12 @@ def test_the_per_case_read_uses_the_link_exposes_it_and_a_second_unlinked_invoic
     order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(
         supplier_name="Proveedor Caso", ordered_on=date(2026, 11, 2), amount_original=119_000, currency="CLP", note="pedido", opportunity_id=case))["order_id"]
     [(inv,)] = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, vat_recoverable, "
-                                   "total_amount, classification, opportunity_id, source_file_sha256) values (33, '76222222-2', 'Otra Razón Ltda', 8101, date '2026-11-06', "
+                                   "total_amount, classification, opportunity_id, source_file_sha256) values (33, '76222222-2', 'Proveedor Caso', 8101, date '2026-11-06', "
                                    "105000, 19950, 124950, 'mercaderia', %s, repeat('0', 64)) returning id::text", case)
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: date(2026, 12, 1))
     before = read_venta(repo, case)
-    assert before["cost"]["neto"] == 100_000 + 105_000 and before["links"] == []  # a different name and total: only a person can tell
-    link = _run(world, LINK_ORDER_DOCUMENT, LinkOrderDocumentBody(supplier_order_id=order, purchase_document_id=inv, kind="factura", note="es su factura"))
+    assert before["cost"]["neto"] == 100_000 + 105_000 and before["links"] == []  # a different total: only a person can tell
+    link = _run(world, LINK_ORDER_DOCUMENT, LinkOrderDocumentBody(supplier_order_id=order, purchase_document_id=inv, kind="factura", note="es su factura", partial=True))
     after = read_venta(repo, case)
     assert (after["cost"]["neto"], after["cost"]["iva"]) == (105_000, 19_950)
     assert after["links"] == [{"id": link["link_id"], "supplier_order_id": order, "purchase_document_id": inv, "kind": "factura"}]

@@ -31,8 +31,10 @@ FIELD_LABELS = {
     "amount_clp": "Monto", "transferred_on": "Fecha", "partner": "Socio", "direction": "Sentido", "paid_to": "Pagado a", "notes": "Notas",
     "paid_by": "Pagó", "month": "Mes", "category": "Categoría", "supplier_name": "Proveedor", "ordered_on": "Fecha del pedido",
     "currency": "Moneda", "classification": "Clasificación", "kind": "Tipo", "original_filename": "Archivo", "share": "Parte",
-    "balance": "Saldo", "due_on": "Vence", "folio": "Folio",
+    "balance": "Saldo", "due_on": "Vence", "folio": "Folio", "confirmed": "Confirmada", "period": "Periodo", "ppm_amount": "PPM",
+    "f29_total": "Total F29", "paid_amount": "Monto pagado", "paid_on": "Pagado el",
 }
+_TARGET = {"supplier_order": "pedido", "purchase_document": "factura de compra", "expense": "gasto", "case": "caso", "retiro": "retiro"}
 _PARTNER_FIELDS = {"paid_by", "partner"}
 
 _SQL = """
@@ -57,8 +59,19 @@ def _change(field: str, before: Any, after: Any) -> dict[str, Any]:
     return {"field": field, "label": FIELD_LABELS[field], "before": _show(field, before), "after": _show(field, after)}
 
 
+def _split_text(parts: list[dict[str, Any]]) -> str:
+    if not parts:
+        return "sin reparto"
+    return "; ".join(f"${int(a['amount_clp']):,}".replace(",", ".") + f" a {_TARGET.get(a['target_kind'], a['target_kind'])}"
+                     + (f" {str(a['target_id'])[:8]}" if a.get("target_id") else "") for a in parts)
+
+
 def _changes(p: dict[str, Any]) -> list[dict[str, Any]]:
     before, after = p.get("before"), p.get("after")
+    if isinstance(before, list) or isinstance(after, list):  # a split: what it was and what it became
+        return [{"field": "allocations", "label": "Reparto", "before": _split_text(before or []), "after": _split_text(after or [])}]
+    if after is None and isinstance(before, dict):  # a removal: everything it held goes to null
+        return [_change(f, before[f], None) for f in FIELD_LABELS if before.get(f) is not None]
     if isinstance(after, dict):
         before = before if isinstance(before, dict) else {}
         return [_change(f, before.get(f), after.get(f)) for f in FIELD_LABELS if f in after and before.get(f) != after.get(f)]

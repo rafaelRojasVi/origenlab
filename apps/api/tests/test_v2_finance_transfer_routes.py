@@ -21,6 +21,7 @@ LOOPBACK = "postgresql://origenlab_api:pw@127.0.0.1:54332/origenlab_dev"
 HEADERS = {OPERATOR_EMAIL_HEADER: "op@example.test"}
 ROW = "00000000-0000-4000-8000-0000000000aa"
 DOC = "00000000-0000-4000-8000-0000000000dd"
+GONE = "00000000-0000-4000-8000-0000000000ee"
 PDF = b"%PDF-1.7\n% ficticio\n%%EOF\n"
 
 
@@ -50,6 +51,10 @@ class _Reads:
 
     def finance_document(self, document_id):
         return self._document if document_id == DOC else None
+
+    def check_finance_subject(self, kind, subject_id):
+        if subject_id == GONE:
+            raise CommandRefused(404, "subject_not_found", "no such row")
 
 
 def _client(role="admin", *, storage=True, refusal=None, document=None):
@@ -165,3 +170,10 @@ def test_link_and_unlink_reach_the_repository_with_the_operator_and_validate_the
     assert client.post("/v2/commands/link-order-document", headers=_ikey(), json={**link, "kind": "otra"}).status_code == 422
     assert client.post("/v2/commands/unlink-order-document", headers=_ikey(), json={"link_id": ROW, "expected_version": 1, "reason": "", "note": "x"}).status_code == 422
     assert client.post("/v2/commands/link-order-document", headers=HEADERS, json=link).status_code in (400, 422)
+
+
+def test_an_upload_to_a_row_that_is_not_there_stores_no_object() -> None:
+    app, client = _client()
+    r = _upload(client, subject_id=GONE)
+    assert r.status_code == 404 and "subject_not_found" in r.text
+    assert app.state.case_document_storage.objects == {} and app.state.v2_finance_command_repository.calls == []

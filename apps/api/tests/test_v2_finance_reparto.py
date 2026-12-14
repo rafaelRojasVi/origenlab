@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from origenlab_api.v2.finance.reparto import month_bounds, reparto
+from origenlab_api.v2.finance.reparto import advance_payments, month_bounds, reparto
 from origenlab_api.v2.finance.venta import ficha
 
 RULE = {"arriendo_pct_empresa": Decimal("0.50"), "split_pct": Decimal("0.5")}
@@ -143,3 +143,24 @@ def test_what_an_earlier_month_already_collected_of_the_sale_counts_against_the_
     r = reparto("2026-11", [_pay(714_000)], {"c1": _ficha()}, [], RULE, earlier={"c1": 714_000})
     assert r["ganancia"] == 199_000  # 40 % of 497.500
     assert any("238.000" in w and "no se reparte" in w for w in r["warnings"])
+
+
+def _with_advance(clp=500_000, case_id="c1"):
+    case = {"id": case_id, "title": "Balanza", "org_name": "Instituto Ficticio", "advance_received_on": date(2026, 11, 5), "advance_received_clp": clp}
+    return _ficha(case_id=case_id, case=case)
+
+
+def test_a_received_advance_counts_as_collected_the_same_cobrado_the_ventas_screen_reports() -> None:
+    f = _with_advance()
+    assert f["cobrado"] == 500_000
+    assert advance_payments({"c1": f}, []) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000}]
+    r = reparto("todo", advance_payments({"c1": f}, []), {"c1": f}, [], RULE)
+    assert (r["entro"], [v["case_id"] for v in r["ventas"]]) == (500_000, ["c1"])
+    assert r["capital"] > 0 and r["sebastian_antes"] > r["capital"]
+
+
+def test_an_advance_is_never_added_to_the_payments_of_its_own_factura() -> None:
+    f = _with_advance(500_000)
+    assert advance_payments({"c1": f}, [_pay(500_000)]) == []  # the factura took it over: cobrado stays the larger, never the sum
+    [extra] = advance_payments({"c1": f}, [_pay(200_000)])
+    assert extra["amount"] == 300_000 and f["cobrado"] == 500_000

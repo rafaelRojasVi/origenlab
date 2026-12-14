@@ -288,6 +288,8 @@ class UpsertPartnerTransferBody(DecisionBody):
     amount_clp: Annotated[int, Field(gt=0, le=1_000_000_000_000)]
     paid_to: Literal["empresa", "proveedor"] = "empresa"
     transfer_notes: str | None = None
+    #: A second identical registration a moment later is refused (a double click); `true` says «es otra entrega igual».
+    confirm_duplicate: bool = False
 
 
 class ConfirmPartnerTransferBody(DecisionBody):
@@ -350,6 +352,8 @@ class LinkOrderDocumentBody(DecisionBody):
     supplier_order_id: str
     purchase_document_id: str
     kind: Literal["factura", "aduana", "distinta"]
+    #: A `factura` whose total differs from the order's is refused unless the link says it is a partial invoice.
+    partial: bool = False
 
 
 class UnlinkOrderDocumentBody(DecisionBody):
@@ -527,7 +531,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "transfer_id": str(as_uuid(body.transfer_id, "transfer_id")) if body.transfer_id else None,
             "expected_version": body.expected_version, "partner": partner, "direction": body.direction,
             "transferred_on": body.transferred_on, "amount_clp": body.amount_clp, "paid_to": body.paid_to,
-            "transfer_notes": (body.transfer_notes or "").strip() or None})
+            "transfer_notes": (body.transfer_notes or "").strip() or None, "confirm_duplicate": body.confirm_duplicate})
 
     elif isinstance(body, (ConfirmPartnerTransferBody, RestorePartnerTransferBody, RemovePartnerTransferBody)):
         fields.update({"transfer_id": str(as_uuid(body.transfer_id, "transfer_id")), "expected_version": body.expected_version})
@@ -559,7 +563,8 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, LinkOrderDocumentBody):
         fields.update({"supplier_order_id": str(as_uuid(body.supplier_order_id, "supplier_order_id")),
-                       "purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")), "kind": body.kind})
+                       "purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")), "kind": body.kind,
+                       "partial": body.partial})
 
     elif isinstance(body, UnlinkOrderDocumentBody):
         fields.update({"link_id": str(as_uuid(body.link_id, "link_id")), "expected_version": body.expected_version, "reason": body.reason})

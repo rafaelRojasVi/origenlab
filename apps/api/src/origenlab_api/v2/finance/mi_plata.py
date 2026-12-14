@@ -17,11 +17,13 @@ what is still owed to him comes from `reparto.reparto_total`, the one rule `vent
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.reparto import reparto_total
+from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, shared_part
 
 _TRANSFERS_SQL = """
 select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.version,
@@ -91,8 +93,18 @@ def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[s
     }
 
 
+def _spent_per_case(a: dict[str, Any], shares: dict[str, list[dict[str, Any]]]) -> list[tuple[str | None, str | None, int]]:
+    """(case id, title, pesos) an allocation was spent on. A purchase document has no case of its own: its cases are its live
+    `purchase_allocation` rows and the amount follows their shares (to the peso); anything else names its case directly."""
+    amount = int(a["amount_clp"])
+    if a["target_kind"] == "purchase_document" and (parts := shares.get(a["target_id"])):
+        out = [(p["case_id"], p["case_title"], shared_part(amount, Decimal(p["share_before"]), Decimal(p["share"]))) for p in parts]
+        return [x for x in out if x[2]]
+    return [(a["case_id"], a["case_title"], amount)] if a["case_id"] else []
+
+
 def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]], documents: list[dict[str, Any]],
-             repart: dict[str, Any], today: date) -> dict[str, Any]:
+             repart: dict[str, Any], today: date, shares: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     by_transfer: dict[str, list[dict[str, Any]]] = {}
     for a in allocations:
         by_transfer.setdefault(a["transfer_id"], []).append(a)
@@ -122,11 +134,14 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
     for v in repart["ventas"]:
         por_caso[v["case_id"]] = {"case_id": v["case_id"], "title": v["title"], "org_name": v["org_name"], "cobrado_clp": v["entro"],
                                   "gastado_clp": 0, "devuelto_estimado_clp": v["sebastian"]}
+    by_doc: dict[str, list[dict[str, Any]]] = {}
+    for sh in shares or []:
+        by_doc.setdefault(sh["document_id"], []).append(sh)
     for a in live_allocs:
-        if a["case_id"]:
-            c = por_caso.setdefault(a["case_id"], {"case_id": a["case_id"], "title": a["case_title"], "org_name": None,
-                                                   "cobrado_clp": 0, "gastado_clp": 0, "devuelto_estimado_clp": 0})
-            c["gastado_clp"] += int(a["amount_clp"])
+        for case_id, title, amount in _spent_per_case(a, by_doc):
+            c = por_caso.setdefault(case_id, {"case_id": case_id, "title": title, "org_name": None,
+                                              "cobrado_clp": 0, "gastado_clp": 0, "devuelto_estimado_clp": 0})
+            c["gastado_clp"] += amount
     return {
         "today": today.isoformat(),
         "figures": {"entregado": entregado, "separado": separado, "por_separar": entregado - separado, "te_volvio": te_volvio},
@@ -154,5 +169,6 @@ def read_mi_plata(repo: Any) -> dict[str, Any]:
         repart = reparto_total(repo)
         with repo._read() as cur:
             today = repo._today(cur)
-            transfers, allocations, documents = run_batch(cur, [(_TRANSFERS_SQL, None), (_ALLOCATIONS_SQL, None), (DOCUMENTS_SQL, None)])
-        return mi_plata(transfers, allocations, documents, repart, today)
+            transfers, allocations, documents, shares = run_batch(
+                cur, [(_TRANSFERS_SQL, None), (_ALLOCATIONS_SQL, None), (DOCUMENTS_SQL, None), (DOC_SHARES_SQL, None)])
+        return mi_plata(transfers, allocations, documents, repart, today, shares)
