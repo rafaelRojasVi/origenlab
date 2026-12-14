@@ -112,11 +112,14 @@ class FakeCursor:
             self.description = [SimpleNamespace(name=k) for k in MES_ROW]
             self._rows = [tuple(MES_ROW.values())]
         elif sql == _PIPELINE_BY_STAGE_SQL:
+            self.description = [SimpleNamespace(name=n) for n in ("stage", "amount_clp", "opportunity_id", "title")]
             self._rows = [("quoting", Decimal("4700000.00"), "a", "SB900"),
                           ("lead", Decimal("1000000"), "b", "Balanza")]
         elif sql == _POR_COBRAR_AGING_SQL:
+            self.description = [SimpleNamespace(name=n) for n in ("bucket", "total_iva")]
             self._rows = [("0-30", Decimal("2200000")), ("31-60", Decimal("410000"))]
         elif sql == _MONTHLY_HISTORY_SQL:
+            self.description = [SimpleNamespace(name=n) for n in ("month", "neto")]
             self._rows = [(date(2026, 10, 1).isoformat(), Decimal("5050000"))]
         elif sql == _RESUMEN_MES_SQL:
             self.description = [SimpleNamespace(name=k) for k in RESUMEN_MES_ROW]
@@ -165,6 +168,11 @@ class FakeConn:
 
     def pipeline(self) -> Any:
         return nullcontext()
+
+    def execute(self, sql: str, params: Any = None) -> FakeCursor:
+        cur = self.cursor()
+        cur.execute(sql, params)
+        return cur
 
     def rollback(self) -> None:
         return None
