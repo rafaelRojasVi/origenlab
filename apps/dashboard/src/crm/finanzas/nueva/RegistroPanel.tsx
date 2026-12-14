@@ -88,7 +88,7 @@ export function filterRegistro(items: RegistroItem[], f: RegistroFilter): Regist
     return (!f.who || i.who === f.who) && (!f.what || i.what === f.what) && (!f.from || day >= f.from) && (!f.to || day <= f.to);
   });
 }
-const PAGE = 50;
+const PAGE = 300;
 const field = "h-9 rounded-md border border-line bg-canvas-raised px-2 text-[13px]";
 
 function List({ items, onRestored, total, onMore, loadingMore }: { items: RegistroItem[]; onRestored: () => void; total?: number; onMore?: () => void; loadingMore?: boolean }) {
