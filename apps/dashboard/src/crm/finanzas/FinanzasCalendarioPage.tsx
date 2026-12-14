@@ -45,7 +45,7 @@ function MovementRow({ m, navigate }: { m: CalendarMovement; navigate: Navigate 
       <div className="min-w-0 flex-1">
         {m.case_id ? (
           <a
-            className="block truncate text-[13px] font-semibold text-accent underline-offset-2 hover:underline"
+            className="block truncate py-3 text-[13px] font-semibold text-accent underline-offset-2 hover:underline sm:py-0"
             href={crmHash("oportunidades", m.case_id)}
             onClick={(e) => { e.preventDefault(); navigate("oportunidades", m.case_id); }}
           >

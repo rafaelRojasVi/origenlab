@@ -174,7 +174,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
       <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Lo más urgente">
         <h3 className="mr-1 text-[13px] font-bold text-ink">Lo más urgente</h3>
         {nConfirmar ? <button type="button" onClick={() => setFilter("confirmar")} className="min-h-9 rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Por confirmar ({nConfirmar})</button> : null}
-        {data.falta_entregar.falta_despues > 0 && sinPagar ? <a href="#por-caso" className="inline-flex min-h-9 items-center rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Cobrado, sin pagar a Sebastián: {sinPagar} caso{sinPagar > 1 ? "s" : ""}</a> : null}
+        {data.falta_entregar.falta_despues > 0 && sinPagar ? <a href="#por-caso" className="inline-flex min-h-11 items-center rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Cobrado, sin pagar a Sebastián: {sinPagar} caso{sinPagar > 1 ? "s" : ""}</a> : null}
         {!nConfirmar && !(data.falta_entregar.falta_despues > 0 && sinPagar) ? <span className="text-[13px] text-ink-muted">Nada urgente.</span> : null}
       </div>
       <section className="mt-3">
