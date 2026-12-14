@@ -27,6 +27,8 @@ describe("plainError", () => {
   it("explains the new refusals with what to do", () => {
     expect(plainError(refusal("row_has_payments", 409))).toMatch(/edita o quita un pago/);
     expect(plainError(refusal("row_paid_by_hand", 409))).toMatch(/Quita esa fecha/);
+    expect(plainError(refusal("allocation_not_sebastian", 409))).toMatch(/pagó él/);
+    expect(plainError(refusal("duplicate_payment_line", 422))).toMatch(/dos veces/);
     expect(plainError(refusal("fx_rate_missing", 422))).toMatch(/Escribe lo que costó en pesos/);
   });
   it("shows the API's own Spanish for an entrega the registrant cannot confirm", () => {

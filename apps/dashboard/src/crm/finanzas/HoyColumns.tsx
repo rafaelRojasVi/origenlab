@@ -131,7 +131,7 @@ export function TatianaColumn({ data, today, sii, navigate, reload, patch }: { d
   return (
     <Column initial="T" name="Tatiana" role="Factura con su RUT y paga el IVA" kicker="Pagar hoy al SII"
       big={due.length ? clp(data.giros_total) : "Al día con el SII"} dim={due.length === 0}
-      extra={data.giros_convenio_total > 0 ? <p className="mt-1 text-[12.5px] text-ink-muted">Además {clp(data.giros_convenio_total)} en convenio de pago</p> : null}
+      extra={data.giros_convenio_total > 0 ? <p className="mt-1 text-[12.5px] text-ink-muted">Incluye {clp(data.giros_convenio_total)} en convenio de pago</p> : null}
       note={due.length
         ? `${estimated ? "Estimado: no se ha leído ningún giro del SII." : `${plural(due.length, "giro", "giros")}${overdue ? `, ${overdue} vencido${overdue === 1 ? "" : "s"}` : ""}, leídos del SII ${read}.`} Pueden sumar reajuste e intereses: confirma el monto en el SII.`
         : `Sin giros pendientes en la última lectura del SII (${read}).`}

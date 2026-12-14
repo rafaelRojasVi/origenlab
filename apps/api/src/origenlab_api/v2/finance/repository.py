@@ -122,12 +122,12 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             cur.execute(
                 """
                 update crm.expense
-                   set month = %s, spent_on = %s, category = %s, amount_clp = %s, paid_by = case when %s then %s else paid_by end,
+                   set month = %s, spent_on = coalesce(%s, case when date_trunc('month', spent_on)::date = %s then spent_on end), category = %s, amount_clp = %s, paid_by = case when %s then %s else paid_by end,
                        notes = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
                 """,
-                (fields["month"], fields.get("spent_on"), fields["category"], fields["amount_clp"], fields["paid_by_said"], fields["paid_by"],
+                (fields["month"], fields.get("spent_on"), fields["month"], fields["category"], fields["amount_clp"], fields["paid_by_said"], fields["paid_by"],
                  fields["expense_notes"], expense_id, fields["expected_version"]),
             )
             row = cur.fetchone()
@@ -150,6 +150,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             expense_id, version = cur.fetchone()
             event_type = "expense.created"
 
+        # an edit that did not name the payer keeps the stored one: the event says so, not «cleared»
+        paid_by_after = fields["paid_by"] if (before is None or fields["paid_by_said"]) else before["paid_by"]
         self._append_event(
             cur,
             aggregate_kind="expense",
@@ -159,11 +161,11 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 "month": fields["month"].isoformat(),
                 "category": fields["category"],
                 "amount_clp": fields["amount_clp"],
-                "paid_by": fields["paid_by"],
+                "paid_by": paid_by_after,
                 "note": fields["note"],
                 **({"before": {k: before[k] for k in ("month", "category", "amount_clp", "paid_by")},
                     "after": {"month": fields["month"].isoformat(), "category": fields["category"], "amount_clp": fields["amount_clp"],
-                              "paid_by": fields["paid_by"]}} if before else {}),
+                              "paid_by": paid_by_after}} if before else {}),
             },
             operator=operator,
             receipt_id=receipt_id,
