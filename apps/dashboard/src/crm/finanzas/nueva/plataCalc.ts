@@ -100,7 +100,7 @@ export function allocatedPatch(p: MiPlata, id: string, lines: DraftAllocation[])
   };
 }
 
-/** The quote numbers of a case title («Cotización 01112-26, 01118-26 — …», «… — cotización 01247-26»); empty when it has none. */
+/** The quote numbers of a case title («Cotización 09871-26, 09872-26 — …», «… — cotización 09876-26»); empty when it has none. */
 export function quoteRef(title: string): string {
   const m = /\d{4,6}[A-Z]?-\d{2}(?:,\s*\d{4,6}[A-Z]?-\d{2})*/.exec(title);
   return m ? m[0] : "";

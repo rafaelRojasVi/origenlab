@@ -81,8 +81,8 @@ describe("the page after a button, before the server answers", () => {
 import { quoteRef } from "./plataCalc";
 describe("quoteRef", () => {
   it("reads the quote numbers of a case title", () => {
-    expect(quoteRef("Cotización 01112-26, 01118-26 — Cliente")).toBe("01112-26, 01118-26");
-    expect(quoteRef("Cliente — cotización 01247-26")).toBe("01247-26");
+    expect(quoteRef("Cotización 09871-26, 09872-26 — Cliente")).toBe("09871-26, 09872-26");
+    expect(quoteRef("Cliente — cotización 09876-26")).toBe("09876-26");
     expect(quoteRef("Solo un título")).toBe("");
   });
 });

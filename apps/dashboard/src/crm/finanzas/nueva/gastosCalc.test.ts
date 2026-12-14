@@ -4,7 +4,7 @@ import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortNam
 
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
   id: "r1", kind: "caso", date: "2026-12-07", supplier: "Importadora Demo Limitada", description: "Pedido 170.041 del 03-12 (OC 0427-26): 100 tubos", currency: "CLP",
-  neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 01112-26 — Cliente Demo S.A.", org_name: "Cliente Demo S.A." },
+  neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 09871-26 — Cliente Demo S.A.", org_name: "Cliente Demo S.A." },
   paid_by: "sebastian", paid_on: null, paid: { sebastian: 119000, tatiana: 0, sin_dato: 0 }, estado: "sin_fecha_de_pago", group: "caso", estimado: false, version: 1, source: "pedido",
   refs: { supplier_order_id: "so1", purchase_document_ids: [], expense_id: null, tax_giro_id: null, transfer_id: null },
   allocated_clp: 0, pending_clp: 119000, documents: [], ...over,

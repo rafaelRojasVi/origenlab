@@ -3,7 +3,7 @@ import type { OcCase } from "../financeApi";
 import { filterVentas, ventaRows } from "./ventasCalc";
 
 const oc = (over: Partial<OcCase> = {}): OcCase => ({
-  opportunity_id: "c1", title: "Cotización 01112-26 — Cliente Demo", org_name: "Cliente Demo S.A.", closed_on: "2026-12-01", purchase_orders: [], supplier_orders: [],
+  opportunity_id: "c1", title: "Cotización 09871-26 — Cliente Demo", org_name: "Cliente Demo S.A.", closed_on: "2026-12-01", purchase_orders: [], supplier_orders: [],
   steps: [], falta: { step: "pedido", text: "Pedir al proveedor", action: null }, terminada: false, total_con_iva: 119000, ganancia_real: null, cost_kind: null, ...over,
 } as OcCase);
 const doc = (n: string | null) => ({ document_id: "d1", opportunity_id: "c1", kind: "purchase_order" as const, document_number: n, original_filename: "OC 1.pdf", attached_at: "2026-12-02" });
@@ -11,7 +11,7 @@ const doc = (n: string | null) => ({ document_id: "d1", opportunity_id: "c1", ki
 describe("ventaRows", () => {
   it("joins the OC list with the money by case and names the client first", () => {
     const [r] = ventaRows([oc({ purchase_orders: [doc("2981")] })], [{ case_id: "c1", cobrado: 50000, por_cobrar: 69000 }]);
-    expect(r).toMatchObject({ client: "Cliente Demo S.A.", quote: "01112-26", oc: "2981", total: 119000, cobrado: 50000, porCobrar: 69000, falta: "Pedir al proveedor" });
+    expect(r).toMatchObject({ client: "Cliente Demo S.A.", quote: "09871-26", oc: "2981", total: 119000, cobrado: 50000, porCobrar: 69000, falta: "Pedir al proveedor" });
     expect(r.docs[0]).toMatchObject({ id: "d1", kind: "oc", content_type: "application/pdf" });
   });
   it("says «sin número» for a file without number and null when there is no OC; no money row stays «sin dato»", () => {
