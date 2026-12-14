@@ -418,3 +418,35 @@ def test_an_order_and_a_din_left_unlinked_still_carry_the_review_with_their_ids(
     assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
     [review] = [r for r in f["reviews"] if r.get("kind") == "aduana"]
     assert [o["id"] for o in review["orders"]] == ["oa", "ob"] and [d["id"] for d in review["documents"]] == ["din"]
+
+def _shared(net, iva, share, before, **kw):
+    return _doc("mercaderia", net, iva, share, supplier="Proveedor Uno S.A.", share_before=Decimal(before), **kw)
+
+
+def test_an_order_equal_to_an_invoice_allocated_share_within_rounding_is_replaced() -> None:
+    # An invoice of 1.000.001 neto shared 24 % / 76 %: this case's part is 240.000 neto + 45.600 iva (rounded per column), the
+    # order was typed as 285.602 (a peso or two off the rounded share).
+    order = _order("Proveedor Uno S.A.", 285_602, id="o1")
+    share = _shared(1_000_001, 190_000, "0.24", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[share]))
+    assert f["cost"]["neto"] == 240_002 and f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
+    # still only the 1 % band, not within rounding: counted and warned
+    far = _shared(1_000_001, 190_000, "0.24", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[_order("Proveedor Uno S.A.", 290_000, id="o1")], allocations=[far]))
+    assert len(f["reviews"]) == 1
+
+
+def test_an_order_typed_from_the_true_proportion_matches_a_share_stored_to_four_decimals() -> None:
+    # 595.000 shared 53/60 (0,88333…) but stored as 0,8833: the stored share gives 525.564, the person typed 525.580.
+    order = _order("Proveedor Uno S.A.", 525_580, id="o1")
+    share = _shared(500_000, 95_000, "0.8833", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[share]))
+    assert f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
+
+
+def test_partial_shared_invoices_summing_within_rounding_replace_the_order_too() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    a = _shared(1_000_001, 190_000, "0.5", "0", id="d1", folio=1111111)  # 500.001 + 95.000 = 595.001
+    b = _shared(999_999, 190_000, "0.5", "0", id="d2", folio=2222222)  # 499.999 + 95.000 = 594.999 -> sums to 1.190.000
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
+    assert f["reviews"] == [] and f["cost"]["neto"] == 1_000_000

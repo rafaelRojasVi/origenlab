@@ -305,3 +305,6 @@ def test_a_clp_unit_price_with_decimals_is_dropped_but_its_line_and_document_are
 
     written, _, _ = document_lines(_reader_extraction(unit_price="1666.67", line_total="10000", qty="6"), "CLP", extractor="x")
     assert written[0]["unit_price"] is None and written[0]["line_total"] == 10000  # 10.000 / 6: no fractional pesos stored
+    assert written[0]["unit_price_dropped"] is True  # visible on the line, not a silent null
+    clean, _, _ = document_lines(_reader_extraction(), "CLP", extractor="x")
+    assert clean[0]["unit_price_dropped"] is False
