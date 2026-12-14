@@ -26,7 +26,7 @@ describe("supplier orders to pay", () => {
 describe("what a negative means", () => {
   it("says it in one sentence and links to the rows without a payer", () => {
     const onFalta = vi.fn();
-    render(<TatianaStrip data={{ tatiana: { corresponde: -1200875, retiros: 0, queda: -1200875 } } as unknown as MiPlata} onFalta={onFalta} />);
+    render(<TatianaStrip data={{ tatiana: { corresponde: -1500000, retiros: 0, queda: -1500000 } } as unknown as MiPlata} onFalta={onFalta} />);
     expect(screen.getByText(/no es plata que ella deba/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Asignar las compras sin dato" }));
     expect(onFalta).toHaveBeenCalled();

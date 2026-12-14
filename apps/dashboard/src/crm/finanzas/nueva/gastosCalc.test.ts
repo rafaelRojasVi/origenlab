@@ -12,8 +12,8 @@ const row = (over: Partial<GastoRow> = {}): GastoRow => ({
 
 describe("gastosCalc", () => {
   it("gives every expense a short supplier · document name", () => {
-    expect(shortName(row({ source: "sii", supplier: "Importadora Demoquim Limitada", description: "mercaderia folio 383292" }))).toBe("Demoquim · factura 383292");
-    expect(shortName(row({ supplier: "OHAUS — pedido 002-26", description: "Parte Ejemplo del pedido 002-26: kit" }))).toBe("OHAUS · pedido 002-26");
+    expect(shortName(row({ source: "sii", supplier: "Importadora Demoquim Limitada", description: "mercaderia folio 987655" }))).toBe("Demoquim · factura 987655");
+    expect(shortName(row({ supplier: "OHAUS — pedido 091-26", description: "Parte Ejemplo del pedido 091-26: kit" }))).toBe("OHAUS · pedido 091-26");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada" }))).toBe("Demoquim · pedido 990.001");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada", description: "Parte Ejemplo del carrito web: puntas" }))).toBe("Demoquim · pedido, parte Ejemplo");
     expect(shortName(row({ source: "sii", supplier: "DHL EXPRESS (CHILE) LIMITADA", description: "flete folio 4812851" }))).toBe("Dhl Express (Chile) · flete 4812851");
@@ -42,7 +42,7 @@ describe("gastosCalc", () => {
   });
   it("the «quién pagó» line adds up to the headline «Plata que salió»", () => {
     const m = (total: number) => ({ total, count: 1 });
-    const t = { dinero_salido: m(16643526), paid_by: { sebastian: m(37834), tatiana: m(1188572), sin_dato: m(15417120) } };
+    const t = { dinero_salido: m(10000000), paid_by: { sebastian: m(100000), tatiana: m(900000), sin_dato: m(9000000) } };
     const l = paidByLine(t);
     expect(l.sum).toBe(t.dinero_salido.total);
     expect(l.agrees).toBe(true);

@@ -8,13 +8,13 @@ export const CATEGORY_LABEL: Record<string, string> = { arriendo: "Arriendo", se
 const LEGAL = /\s+(Limitada|Ltda\.?|S\.A\.?|SpA|SA)\b\.?/gi;
 const CLASS: Record<string, string> = { mercaderia: "factura", nota_credito: "nota de crédito", flete: "flete", importacion: "importación" };
 
-/** «Importadora Demoquim Limitada» → «Demoquim»; «OHAUS — pedido 002-26» → «OHAUS»; ALL CAPS → Title Case. */
+/** «Importadora Demoquim Limitada» → «Demoquim»; «OHAUS — pedido 091-26» → «OHAUS»; ALL CAPS → Title Case. */
 export function shortSupplier(name: string): string {
   const base = name.split(" — ")[0].replace(LEGAL, "").replace(/^Importadora\s+/i, "").trim();
   return base === base.toUpperCase() && base.length > 5 ? base.toLowerCase().replace(/(?<![\p{L}\d])\p{L}/gu, (c) => c.toUpperCase()) : base;
 }
 
-/** What document the row is: «factura 383292», «pedido 002-26», «flete 13538668». The long note stays in the row detail. */
+/** What document the row is: «factura 987655», «pedido 091-26», «flete 12345670». The long note stays in the row detail. */
 function docName(r: GastoRow): string {
   const d = r.description ?? "";
   const sii = d.match(/^(\w+) folio (\d+)$/);
