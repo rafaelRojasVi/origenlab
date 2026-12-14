@@ -100,8 +100,8 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
 
   const cols: Col<GastoRow>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
-    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[17rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
-    { key: "para", label: "Para", cell: (r) => (r.case ? <span className={`inline-block max-w-[12rem] truncate align-middle ${client(r) ? "" : "text-ink-faint"}`} title={r.case.title}>{client(r) ?? "Cliente sin identificar"}</span> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
+    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[15rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "para", label: "Para", cell: (r) => (r.case ? <span className={`inline-block max-w-[10rem] truncate align-middle ${client(r) ? "" : "text-ink-faint"}`} title={r.case.title}>{client(r) ?? "Cliente sin identificar"}</span> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
       { key: "exento", label: "Exento", align: "right" as const, cell: (r: GastoRow) => (r.exento === null ? <span className="text-ink-faint">sin dato</span> : clp(r.exento)) },

@@ -32,12 +32,12 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
   const sinOc = rows.filter((r) => r.docs.length === 0).length;
   const viewerRow = viewer ? rows.find((r) => r.id === viewer.rowId) ?? null : null;
   const cols: Col<VentaRow>[] = [
-    { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[22rem] truncate align-middle font-semibold text-accent-strong" title={r.client}>{r.client}{r.quote ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{r.quote}</span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[15rem] truncate align-middle font-semibold text-accent-strong" title={r.client}>{r.client}{r.quote ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{r.quote}</span> : null}</span>, total: `Total (${shown.length})` },
     { key: "oc", label: "OC", width: "9rem", cell: (r) => (r.oc === null ? <Badge tone="bad">falta</Badge> : r.oc === "sin número" ? <Badge tone="warn">sin número</Badge> : <Badge tone="good">{r.oc}</Badge>) },
     { key: "vendido", label: "Vendido con IVA", align: "right", cell: (r) => money(r.total), total: clp(sum(shown, (r) => r.total)) },
     { key: "cobrado", label: "Cobrado con IVA", align: "right", cell: (r) => money(r.cobrado), total: <>{clp(sum(shown, (r) => r.cobrado))}{sinDato ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{sinDato} sin dato</span> : null}</> },
     { key: "cobrar", label: "Por cobrar con IVA", align: "right", cell: (r) => money(r.porCobrar), total: clp(sum(shown, (r) => r.porCobrar)) },
-    { key: "falta", label: "Qué falta", cell: (r) => <span className="inline-block max-w-[18rem] truncate align-middle" title={r.falta}>{r.falta || "—"}</span> },
+    { key: "falta", label: "Qué falta", cell: (r) => <span className="inline-block max-w-[13rem] truncate align-middle" title={r.falta}>{r.falta || "—"}</span> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.docs} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} /> },
   ];
   return (
