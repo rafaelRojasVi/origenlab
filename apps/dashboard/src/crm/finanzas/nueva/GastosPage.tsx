@@ -14,7 +14,9 @@ import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
-import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type PaidSubject, type GastosData, type PaidBy } from "./gastosApi";
+import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, restoreSupplierOrder, removeSupplierOrder, addRowPayment, removeRowPayment, type RowPayment, type PaymentLine, setPaidBy, setPaidOn, type GastoRow, type PaidSubject, type GastosData, type PaidBy } from "./gastosApi";
+import { PaymentSheet, type PaymentArgs } from "./PaymentSheet";
+import { payable } from "./paymentCalc";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
@@ -41,6 +43,10 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
   const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
   const [registro, setRegistro] = useState<{ subject?: { kind: string; id: string }; title?: string } | null>(null);
   const [removing, setRemoving] = useState<GastoRow | null>(null);
+  const [paying, setPaying] = useState<GastoRow | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [removingOrder, setRemovingOrder] = useState<GastoRow | null>(null);
+  const [removingPay, setRemovingPay] = useState<{ r: GastoRow; group: string } | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: GastoRow; d: FinDocument } | null>(null);
   const rows = data.rows;
   const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
@@ -84,6 +90,34 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
     setSaving(false);
     if (err) setSheetError(err); else setSheet(null);
   };
+  const withPaid = (r: GastoRow, payments: RowPayment[]): GastoRow => {
+    const paid = Math.min(r.total, payments.reduce((a, p) => a + p.amount_clp, 0));
+    return { ...r, payments, pagado_clp: paid, pagado_en_parte: paid > 0 && paid < r.total };
+  };
+  const pay = async (a: PaymentArgs) => {
+    const lines = a.lines;
+    const temp = (l: PaymentLine): RowPayment => ({ id: `tmp-${Date.now()}-${l.subject_id}`, payment_group: `tmp-${Date.now()}`, paid_on: a.paid_on, amount_clp: l.amount_clp, paid_by: a.paid_by ?? null, document_id: null, subject_kind: l.subject_kind, subject_id: l.subject_id });
+    const optimistic = (d: GastosData): GastosData => ({ ...d, rows: d.rows.map((r) => { const l = lines.find((x) => x.subject_id === docSubject(r)?.id); return l ? withPaid(r, [...(r.payments ?? []), temp(l)]) : r; }) });
+    setSaving(true); setPayError(null);
+    const first = docSubject(a.firstRow)!;
+    const err = await run("pay", optimistic, async () => {
+      // The receipt must be on one of the rows before the payment can point at it.
+      const doc = a.file ? await attachDocument(first.kind, first.id, a.file, "comprobante") : null;
+      await addRowPayment({ paid_on: a.paid_on, ...(a.paid_by ? { paid_by: a.paid_by } : {}), ...(doc ? { finance_document_id: doc.id } : {}), lines });
+    }, lines.length > 1 ? `Pago guardado en ${lines.length} filas.` : "Pago guardado.", { inline: true });
+    setSaving(false);
+    if (err) setPayError(err); else setPaying(null);
+  };
+  const dropPayment = (r: GastoRow, group: string) => {
+    setRemovingPay(null);
+    void run(r.id, mapRow(r.id, (x) => withPaid(x, (x.payments ?? []).filter((p) => p.payment_group !== group))), () => removeRowPayment(group), "Pago quitado.");
+  };
+  const dropOrder = (r: GastoRow, reason: string) => {
+    setRemovingOrder(null); setOpenId(null);
+    const id = r.refs.supplier_order_id!;
+    const undo = { label: "Deshacer", run: () => void run(r.id, (d) => d, () => restoreSupplierOrder(id, r.version + 1), "Pedido devuelto.") };
+    void run(r.id, (d) => ({ ...d, rows: d.rows.filter((x) => x.id !== r.id) }), () => removeSupplierOrder(id, r.version, reason), "Pedido quitado.", { undo });
+  };
   const remove = (r: GastoRow, reason: string) => {
     setRemoving(null); setOpenId(null);
     const undo = { label: "Deshacer", run: () => void run(r.id, (d) => d, () => restoreExpense(r.refs.expense_id!, r.version + 1), "Gasto devuelto.") };
@@ -99,7 +133,7 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
 
   const cols: Col<GastoRow>[] = [
     { key: "fecha", label: "Fecha", width: "6.5rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
-    { key: "que", label: "Qué", cell: (r) => <span className="inline-flex max-w-[10rem] flex-col align-middle leading-tight"><span className="truncate" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}</span>{r.estado === "estimado" || r.estado === "aduana" || r.estado === "por_pagar" || reviewOf(r) ? <span className="mt-0.5 flex gap-1">{r.estado === "estimado" ? <Badge tone="warn">estimado</Badge> : r.estado === "aduana" ? <Badge tone="warn">aduana</Badge> : r.estado === "por_pagar" ? <Badge tone="warn">por pagar</Badge> : null}{reviewOf(r) ? <Badge tone="warn">¿misma compra?</Badge> : null}</span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "que", label: "Qué", cell: (r) => <span className="inline-flex max-w-[10rem] flex-col align-middle leading-tight"><span className="truncate" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}</span>{r.estado === "estimado" || r.estado === "aduana" || r.estado === "por_pagar" || r.pagado_en_parte || reviewOf(r) ? <span className="mt-0.5 flex gap-1">{r.estado === "estimado" ? <Badge tone="warn">estimado</Badge> : r.estado === "aduana" ? <Badge tone="warn">aduana</Badge> : r.estado === "por_pagar" ? <Badge tone="warn">por pagar</Badge> : null}{r.pagado_en_parte ? <Badge tone="warn">pagado en parte</Badge> : null}{reviewOf(r) ? <Badge tone="warn">¿misma compra?</Badge> : null}</span> : null}</span>, total: `Total (${shown.length})` },
     { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[6rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : r.kind === "caso" ? <Badge tone="bad">sin caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
@@ -177,11 +211,16 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
         <GastoDetail r={open} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
-          onCase={(id) => navigate("fin-venta", id)} />
+          onCase={(id) => navigate("fin-venta", id)}
+          onPay={payable(open) ? () => { setPayError(null); setPaying(open); setOpenId(null); } : undefined} onRemovePayment={(g) => setRemovingPay({ r: open, group: g })}
+          onRemoveOrder={open.refs.supplier_order_id ? () => setRemovingOrder(open) : undefined} />
       ) : null}
       {viewerRow ? <DocViewer title={shortName(viewerRow)} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
         onAttach={docSubject(viewerRow) ? (f) => attach(viewerRow, f) : undefined} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}
       {registro ? <RegistroPanel subject={registro.subject} title={registro.title} onClose={() => setRegistro(null)} onRestored={reload} /> : null}
+      {paying ? <PaymentSheet today={todayISO()} first={paying} rows={rows} busy={saving} error={payError} onClose={() => setPaying(null)} onSave={(a) => void pay(a)} /> : null}
+      {removingOrder ? <ConfirmDialog title="Quitar pedido" lines={[shortName(removingOrder), "Si tiene plata separada, enlaces o pagos, no se puede quitar: el sistema dice cuál.", "Queda en el Registro y se puede devolver."]} requireReason reasonMax={500} confirmLabel="Quitar pedido" onCancel={() => setRemovingOrder(null)} onConfirm={(r) => dropOrder(removingOrder, r)} /> : null}
+      {removingPay ? <ConfirmDialog title="Quitar pago" lines={[shortName(removingPay.r), "Se quita todo el pago, también de las otras filas que pagaba. Para devolverlo, regístralo de nuevo."]} confirmLabel="Quitar pago" onCancel={() => setRemovingPay(null)} onConfirm={() => dropPayment(removingPay.r, removingPay.group)} /> : null}
       {removing ? <ConfirmDialog title="Quitar gasto" lines={[shortName(removing), "La fila no se borra: queda con quién la quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => remove(removing, r)} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
     </>

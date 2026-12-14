@@ -1,5 +1,5 @@
 /** A refused button, in words the owner and Tatiana read: never raw JSON, always «no se cambió nada». */
-import { refusalOfError } from "../../../api/refusalEnvelope";
+import { envelopeOfError, refusalOfError } from "../../../api/refusalEnvelope";
 
 const TEXT: Record<string, string> = {
   stale_version: "Otra persona cambió esta fila mientras la editabas. Ya cargué lo último; lo que escribiste sigue aquí. Revísalo y vuelve a Guardar.",
@@ -12,6 +12,17 @@ const TEXT: Record<string, string> = {
   partner_transfer_not_entrega: "Solo una entrega se puede separar.",
   allocation_over_transfer: "Lo separado pasa del monto de la entrega.",
   allocation_target_not_found: "Esa compra ya no existe. Recarga y elige otra.",
+  payment_exceeds_row: "Ese pago pasa de lo que falta pagar en una de las filas.",
+  row_has_no_total: "Una de las filas no tiene monto: no se le puede registrar un pago.",
+  document_not_on_row: "El comprobante debe estar adjunto a una de las filas del pago.",
+  duplicate_payment_row: "Una fila aparece dos veces en el pago. Junta los montos en una sola línea.",
+  payment_already_removed: "Ese pago ya estaba quitado.",
+  supplier_order_holds_allocation: "Este pedido tiene plata separada de una entrega. Vacía primero lo separado.",
+  supplier_order_has_links: "Este pedido está enlazado a una factura. Quita primero el enlace.",
+  supplier_order_has_payments: "Este pedido tiene pagos registrados. Quita primero los pagos.",
+  supplier_order_removed: "Ese pedido ya está quitado.",
+  supplier_order_not_removed: "Ese pedido no está quitado.",
+  supplier_order_not_found: "Ese pedido ya no existe.",
   expense_not_removed: "Ese gasto ya está devuelto.",
   document_not_removed: "Ese archivo ya está devuelto.",
   purchase_allocation_not_removed: "Esa asignación ya está devuelta.",
@@ -31,6 +42,12 @@ const TEXT: Record<string, string> = {
 export function plainError(err: unknown): string {
   const r = refusalOfError(err);
   if (!r) return "No se pudo guardar. Revisa la conexión; no se cambió nada.";
+  const details = envelopeOfError(err).details;
+  if (r.code === "payment_exceeds_row" && details && typeof details.total_clp === "number" && typeof details.paid_clp === "number") {
+    const f = (n: number) => `$ ${n.toLocaleString("es-CL")}`;
+    return `Ese pago pasa de lo que falta en una fila: vale ${f(details.total_clp)} y ya tiene ${f(details.paid_clp)} pagados.`;
+  }
+  if (r.code.endsWith("_removed") && !TEXT[r.code]) return "Una de las filas está quitada: recarga la página.";
   if (TEXT[r.code]) return TEXT[r.code];
   if (r.status === 415) return "Solo se aceptan archivos PDF, JPG o PNG, o un aviso del banco como texto (.txt o .eml). Un texto solo va como comprobante.";
   if (r.status === 413) return "El archivo pesa más de 20 MB.";

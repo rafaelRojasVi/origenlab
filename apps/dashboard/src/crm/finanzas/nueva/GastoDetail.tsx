@@ -12,7 +12,7 @@ const money = (n: number | null) => (n === null ? <span className="text-ink-fain
 /** Pagó con / Pagado el live on an order, a manual expense or an SII purchase document (not a credit note, not a tax giro). */
 export const canSetPaidBy = (r: GastoRow) => !r.nota_credito && !!docSubject(r) && docSubject(r)!.kind !== "tax_giro";
 
-export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase }: {
+export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase, onPay, onRemovePayment, onRemoveOrder }: {
   r: GastoRow;
   review?: GastoReview;
   pending: boolean;
@@ -26,6 +26,9 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
   onRemoveDoc: (d: FinDocument) => void;
   onReview: (kind: "factura" | "distinta") => void;
   onCase: (id: string) => void;
+  onPay?: () => void;
+  onRemovePayment?: (group: string) => void;
+  onRemoveOrder?: () => void;
 }) {
   const pick = useRef<HTMLInputElement>(null);
   const subject = docSubject(r);
@@ -68,6 +71,24 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
           <div className="mt-2 flex gap-2"><Button variant="primary" onClick={() => onReview("factura")} disabled={pending}>Es la misma compra</Button><Button onClick={() => onReview("distinta")} disabled={pending}>Son compras distintas</Button></div>
         </section>
       ) : r.match === "enlace" ? <p className="text-[12px] text-ink-muted">Pedido y factura enlazados por una persona.</p> : null}
+      <section aria-label="Pagos">
+        <div className="mb-1 flex items-center justify-between">
+          <h3 className="text-[13px] font-bold text-ink">Pagos</h3>
+          {onPay ? <button type="button" onClick={onPay} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">+ Registrar pago</button> : null}
+        </div>
+        <p className="mb-1 text-[12px] text-ink-muted">{r.pagado_en_parte ? <Badge tone="warn">pagado en parte</Badge> : null} Pagado {clp(r.pagado_clp ?? 0)} de {clp(r.total)}.</p>
+        {(r.payments ?? []).length === 0 ? <p className="text-[12px] text-ink-faint">Sin pagos registrados.</p> : (
+          <ul className="divide-y divide-line rounded-md border border-line text-[13px]">
+            {(r.payments ?? []).map((p) => (
+              <li key={p.id} className="flex items-center gap-2 px-3 py-1.5">
+                <span className="min-w-0 flex-1">{fmtDate(p.paid_on)} · <span className="tabular-nums">{clp(p.amount_clp)}</span><span className="text-ink-muted"> · {p.paid_by ? PAID.find((x) => x.value === p.paid_by)?.label : "falta dato"}</span></span>
+                {onRemovePayment ? <button type="button" aria-label={`Quitar el pago del ${fmtDate(p.paid_on)}`} onClick={() => onRemovePayment(p.payment_group)} disabled={pending} className="h-8 w-8 shrink-0 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {onRemoveOrder ? <p className="mt-2"><button type="button" onClick={onRemoveOrder} disabled={pending} className="text-[12px] text-ink-muted underline underline-offset-2 hover:text-bad">Quitar este pedido</button></p> : null}
+      </section>
       <section aria-label="Archivos">
         <div className="mb-1 flex items-center justify-between">
           <h3 className="text-[13px] font-bold text-ink">Archivos</h3>

@@ -12,6 +12,14 @@ describe("plainError", () => {
     expect(plainError(refusal("stale_version", 409))).toMatch(/Otra persona cambió.*sigue aquí/);
     expect(plainError(refusal("date_in_future", 422))).toMatch(/futura/);
   });
+  it("says in words why a payment or a supplier order was refused", () => {
+    const withDetails = new OperatorApiError(JSON.stringify({ error: { code: "conflict", message: "x", details: { code: "payment_exceeds_row", message: "x", total_clp: 616420, paid_clp: 100000 } } }), 409);
+    expect(plainError(withDetails)).toMatch(/616\.420.*100\.000/);
+    expect(plainError(refusal("supplier_order_has_links", 409))).toMatch(/enlazado/);
+    expect(plainError(refusal("supplier_order_has_payments", 409))).toMatch(/pagos/);
+    expect(plainError(refusal("supplier_order_holds_allocation", 409))).toMatch(/separada/);
+    expect(plainError(refusal("expense_removed", 409))).toMatch(/quitada/);
+  });
   it("never shows raw JSON for an unknown refusal or a dead network", () => {
     expect(plainError(refusal("something_new", 500))).toBe("No se pudo guardar. No se cambió nada.");
     expect(plainError(new TypeError("Failed to fetch"))).toBe("No se pudo guardar. Revisa la conexión; no se cambió nada.");

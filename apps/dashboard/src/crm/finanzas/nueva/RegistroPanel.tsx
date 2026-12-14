@@ -5,7 +5,7 @@ import { useResource } from "../../useResource";
 import { refusalOfError } from "../../../api/refusalEnvelope";
 import { DayInput } from "./DayInput";
 import { fetchRegistro, type RegistroItem } from "./docsApi";
-import { restoreAllocation, restoreDocument, restoreExpense } from "./gastosApi";
+import { restoreAllocation, restoreDocument, restoreExpense, restoreSupplierOrder } from "./gastosApi";
 import { plainError } from "./plainError";
 
 /** The ONE place that turns the API's raw registro values into Spanish, until the API does it. */
@@ -15,7 +15,7 @@ export const show = (v: unknown): string => (v === null || v === undefined || v 
 /** Removals the API cannot undo from here: a removed link (it is decided again with «es la misma compra»). A removed entrega is restored in Mi plata. */
 export const cannotUndo = (type: string) => type === "supplier_order_document.unlinked";
 /** Removals the Registro can bring back, with the command that does it. */
-export const RESTORABLE = new Set(["expense.removed", "finance_document.removed", "purchase_allocation.removed"]);
+export const RESTORABLE = new Set(["expense.removed", "finance_document.removed", "purchase_allocation.removed", "supplier_order.removed"]);
 
 /**
  * Restores what an event removed. The Registro does not carry a row's version, and `restore-expense` needs it:
@@ -25,9 +25,10 @@ export async function restoreFrom(it: RegistroItem): Promise<void> {
   if (it.event_type === "finance_document.removed") await restoreDocument(it.subject.id);
   else if (it.event_type === "purchase_allocation.removed") await restoreAllocation(it.subject.id);
   else {
-    try { await restoreExpense(it.subject.id, 1); } catch (err) {
+    const restore = it.event_type === "supplier_order.removed" ? restoreSupplierOrder : restoreExpense;
+    try { await restore(it.subject.id, 1); } catch (err) {
       const found = Number(/it is at (\d+)/.exec(refusalOfError(err)?.message ?? "")?.[1]);
-      if (refusalOfError(err)?.code === "stale_version" && found > 0) await restoreExpense(it.subject.id, found); else throw err;
+      if (refusalOfError(err)?.code === "stale_version" && found > 0) await restore(it.subject.id, found); else throw err;
     }
   }
 }
