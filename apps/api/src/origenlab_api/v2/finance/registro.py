@@ -54,7 +54,8 @@ def _change(field: str, before: Any, after: Any) -> dict[str, Any]:
 
 def _changes(p: dict[str, Any]) -> list[dict[str, Any]]:
     before, after = p.get("before"), p.get("after")
-    if isinstance(before, dict) and isinstance(after, dict):
+    if isinstance(after, dict):
+        before = before if isinstance(before, dict) else {}
         return [_change(f, before.get(f), after.get(f)) for f in FIELD_LABELS if f in after and before.get(f) != after.get(f)]
     if p.get("field") in FIELD_LABELS:
         return [_change(p["field"], before, after)]

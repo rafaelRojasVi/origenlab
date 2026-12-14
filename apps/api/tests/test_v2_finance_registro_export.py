@@ -29,6 +29,11 @@ def test_an_edit_shows_only_the_fields_that_changed_with_before_and_after_and_th
     assert i["at"] == "2026-11-12T15:30:00+00:00"
 
 
+def test_a_registration_with_only_an_after_shows_every_field_it_set() -> None:
+    [i] = registro([_ev("partner_transfer", "partner_transfer.registered", {"after": {"partner": "partner_b", "amount_clp": 5, "notes": None}, "note": "alta"})])["items"]
+    assert {(c["field"], c["before"], c["after"]) for c in i["changes"]} == {("amount_clp", None, 5), ("partner", None, "sebastian")}
+
+
 def test_a_removal_a_single_field_change_and_a_creation_read_in_plain_spanish() -> None:
     out = registro([
         _ev("expense", "expense.removed", {"reason": "duplicado", "note": "n"}, "e1"),
