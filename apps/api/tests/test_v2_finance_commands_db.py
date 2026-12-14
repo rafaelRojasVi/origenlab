@@ -236,6 +236,39 @@ def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
 
 
 @needs_db
+def test_a_purchase_credit_note_reduces_the_gasto_it_cancels_once(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    head = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+            "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n")
+    gasto = "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;0;378151;71849;0;450000\n"
+    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+
+    def upload(rows: str, sha: str):
+        parsed = parse_purchase_register((head + rows).encode())
+        fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+                  "documents": [d.as_fields() for d in parsed.documents], "sha256": sha, "note": "prueba"}
+        return repo.execute(command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=fields,
+                            idempotency_key=f"pytest-finance-{next(_KEYS)}", digest=sha * 64)
+
+    amount = lambda: _owner(world["db"], "select amount_clp, removed_at is not null from crm.expense "  # noqa: E731
+                                         "where external_ref = '33:76543210-K:98765'")
+    upload(gasto, "a")
+    credit = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;55;11/10/2026;0;100000;19000;0;119000\n"
+    upload(gasto + credit, "b")
+    assert amount() == [(278151, False)]  # the neto less the credited neto
+    upload(gasto + credit, "c")
+    assert amount() == [(278151, False)]  # the same credit note is never applied twice
+    whole = "3;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;56;12/10/2026;0;278151;52849;0;331000\n"
+    upload(gasto + credit + whole, "d")
+    assert amount() == [(278151, True)]  # credited in full: the gasto is removed
+
+
+@needs_db
 def test_a_partner_payer_is_stored_generically_and_read_back_in_the_dashboards_name(world) -> None:
     out = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
         month=date(2026, 11, 1), category="arriendo", amount_clp=300000, paid_by="tatiana", note="arriendo"))
@@ -710,10 +743,10 @@ def test_the_ficha_counts_an_allocated_share_of_the_documents_and_a_usd_order_at
     for doc in (din, flete):
         _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=doc, allocations=[{"opportunity_id": case, "share": 0.5}], note="x"))
     f = read_venta(_reads(world), case)
-    # order 4000 × 960,25 = 3.841.000 net; DIN neto not added (order exists), its IVA 285.000; flete 100.000 + IVA 19.000.
-    assert (f["cost"]["neto"], f["cost"]["iva"]) == (3_841_000 + 100_000, 285_000 + 19_000)
+    # order 4000 × 960,25 = 3.841.000 is inside the DIN (its neto, half: 1.500.000, is the cost; IVA 285.000); flete 100.000 + IVA 19.000.
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_500_000 + 100_000, 285_000 + 19_000)
     assert f["cost"]["lines"][0]["fx"]["kind"] == "dolar_del_dia" and f["cost"]["kind"] == "real"
-    assert any("ya cuenta en el pedido" in l["source"] for l in f["cost"]["lines"])
+    assert any("ya cuenta en el valor aduanero" in l["source"] for l in f["cost"]["lines"])
 
 
 # ------------------------------------------------------------------ «Monto según la OC»

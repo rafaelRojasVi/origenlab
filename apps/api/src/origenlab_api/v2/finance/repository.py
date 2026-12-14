@@ -358,6 +358,8 @@ class FinanceCommandRepository(CommandTransaction):
                 stored_already += 1
                 continue
             stored += 1
+            if d["doc_type"] == 61:
+                event_ids += self._net_credit_note(cur, operator, receipt_id, d)
             event_ids.append(self._append_event(
                 cur, aggregate_kind="purchase_document", aggregate_id=row[0], event_type="purchase_document.imported",
                 payload={"external_ref": d["external_ref"], "issued_on": d["issued_on"],
@@ -374,6 +376,31 @@ class FinanceCommandRepository(CommandTransaction):
             "skipped": fields["skipped"],
             "event_ids": event_ids,
         }
+
+    def _net_credit_note(self, cur: Any, operator: OperatorIdentity, receipt_id: str, d: dict[str, Any]) -> list[str]:
+        """A newly stored purchase nota de crédito lowers the newest live SII gasto of its supplier that can bear it
+        (the file names no original document); one that cancels the gasto whole removes it. Only runs for a nota
+        stored now, so a re-upload never applies it twice. shortcut: no match = the nota changes no gasto."""
+        credit = int(d["total_amount"]) - int(d["vat_recoverable"])
+        cur.execute("select id::text, amount_clp, version from crm.expense where source = 'sii_purchase' and removed_at is null "
+                    "and supplier_rut = %s and amount_clp >= %s and month <= %s order by month desc, created_at desc limit 1 for update",
+                    (d["supplier_rut"], credit, d["issued_on"]))
+        found = cur.fetchone()
+        if credit <= 0 or found is None:
+            return []
+        expense_id, amount, _version = found
+        left = int(amount) - credit
+        cur.execute("update crm.expense set amount_clp = case when %s > 0 then %s else amount_clp end, "
+                    "removed_at = case when %s > 0 then null else now() end, "
+                    "removed_by_operator_id = case when %s > 0 then null else %s::uuid end, "
+                    "remove_reason = case when %s > 0 then null else 'nota de crédito' end, "
+                    "version = version + 1, updated_at = now() where id = %s",
+                    (left, left, left, left, operator.operator_id, left, expense_id))
+        return [self._append_event(
+            cur, aggregate_kind="expense", aggregate_id=expense_id,
+            event_type="expense.updated" if left > 0 else "expense.removed",
+            payload={"amount_clp": left, "credit_note": d["external_ref"], "reason": "nota de crédito"},
+            operator=operator, receipt_id=receipt_id)]
 
     def _record_tax_period(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
