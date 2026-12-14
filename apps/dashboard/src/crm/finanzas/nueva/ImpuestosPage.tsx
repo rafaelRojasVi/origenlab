@@ -10,6 +10,7 @@ import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, fmtDate, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { fetchFinanceIva, type IvaData, type IvaGiro, type IvaMonth } from "../financeApi";
+import { F29Sheet } from "./F29Sheet";
 import { FinTable, type Col } from "./FinTable";
 import { dueText, hasMovement, periodText, resultOf } from "./impuestosCalc";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
@@ -18,7 +19,8 @@ import { RegistroPanel } from "./RegistroPanel";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
-function Body({ data, navigate }: { data: IvaData; navigate: Navigate }) {
+function Body({ data, navigate, reload }: { data: IvaData; navigate: Navigate; reload: () => void }) {
+  const [f29, setF29] = useState<IvaMonth | null>(null);
   // The files of a giro live on its row in Gastos (refs.tax_giro_id); Impuestos reads them from there.
   const [gastos, reloadG, , patchG] = useResource(fetchGastos);
   const rowsG = gastos.kind === "ready" ? gastos.data.rows : [];
@@ -71,8 +73,9 @@ function Body({ data, navigate }: { data: IvaData; navigate: Navigate }) {
         <p className="text-[22px] font-bold tabular-nums leading-tight text-bad">{clp(overdue.reduce((a, g) => a + g.balance, 0))}</p>
         <p className="text-[11px] text-ink-faint">{overdue.length} cobros, con IVA</p>
       </section>
-      <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">IVA por mes <span className="text-[12px] font-normal text-ink-muted">si un mes queda a favor, ese crédito se descuenta el mes siguiente; un F29 presentado manda sobre el cálculo</span></h3>
-      <FinTable label="IVA por mes" cols={monthCols} rows={months} rowKey={(m) => m.period} maxHeight="40vh" empty="Todavía no hay meses con IVA." />
+      <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">IVA por mes <span className="text-[12px] font-normal text-ink-muted">toca un mes para anotar su F29; si un mes queda a favor, ese crédito se descuenta el mes siguiente; un F29 presentado manda sobre el cálculo</span></h3>
+      <FinTable label="IVA por mes" cols={monthCols} rows={months} rowKey={(m) => m.period} onOpen={(m) => setF29(m)} maxHeight="40vh" empty="Todavía no hay meses con IVA." />
+      {f29 ? <F29Sheet month={f29} today={data.today} onClose={() => setF29(null)} onSaved={reload} /> : null}
       <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">Todos los cobros del SII <span className="text-[12px] font-normal text-ink-muted">pagados y por pagar</span></h3>
       <FinTable label="Cobros del SII" cols={giroCols} rows={giros} rowKey={(g) => String(g.folio)} onOpen={(g) => navigate("fin-gastos", g.id)} maxHeight="40vh" rowClass={(g) => (g.overdue ? "bg-bad-bg/40" : "")} empty="No hay cobros del SII." />
       {viewer ? <DocViewer title={`Cobro del SII ${data.giros.find((g) => g.id === viewer.giro)?.folio ?? ""}`} docs={docsOf(viewer.giro)} docId={viewer.docId} busy={pending.has(viewer.giro)} onSelect={(docId) => setViewer({ giro: viewer.giro, docId })} onClose={() => setViewer(null)}
@@ -89,7 +92,7 @@ export function ImpuestosPage({ navigate }: { navigate: Navigate }) {
     <div className={FIN_ROOT}>
       <NuevaHeader active="impuestos" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
-      <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudo cargar Impuestos">{(d) => <Body data={d} navigate={navigate} />}</ResourceGate>
+      <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudo cargar Impuestos">{(d) => <Body data={d} navigate={navigate} reload={reload} />}</ResourceGate>
     </div>
   );
 }

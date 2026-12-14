@@ -12,7 +12,7 @@ const money = (n: number | null) => (n === null ? <span className="text-ink-fain
 /** Pagó con / Pagado el live on an order, a manual expense or an SII purchase document (not a credit note, not a tax giro). */
 export const canSetPaidBy = (r: GastoRow) => !r.nota_credito && !!docSubject(r) && docSubject(r)!.kind !== "tax_giro";
 
-export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase, onPay, onRemovePayment, onRemoveOrder }: {
+export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase, onPay, onRealOrder, onRemovePayment, onRemoveOrder }: {
   r: GastoRow;
   review?: GastoReview;
   pending: boolean;
@@ -27,6 +27,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
   onReview: (kind: "factura" | "distinta") => void;
   onCase: (id: string) => void;
   onPay?: () => void;
+  onRealOrder?: () => void;
   onRemovePayment?: (group: string) => void;
   onRemoveOrder?: () => void;
 }) {
@@ -71,6 +72,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
           <div className="mt-2 flex gap-2"><Button variant="primary" onClick={() => onReview("factura")} disabled={pending}>Es la misma compra</Button><Button onClick={() => onReview("distinta")} disabled={pending}>Son compras distintas</Button></div>
         </section>
       ) : r.match === "enlace" ? <p className="text-[12px] text-ink-muted">Pedido y factura enlazados por una persona.</p> : null}
+      {onRealOrder ? <section aria-label="Pedido estimado" className="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-[13px]"><p className="font-semibold text-warn">Este costo es una estimación de la cotización.</p><button type="button" onClick={onRealOrder} className="mt-1 text-[12px] font-medium text-accent underline underline-offset-2">Registrar el pedido real</button></section> : null}
       <section aria-label="Pagos">
         <div className="mb-1 flex items-center justify-between">
           <h3 className="text-[13px] font-bold text-ink">Pagos</h3>

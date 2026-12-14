@@ -4,9 +4,9 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
-import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
+import { Badge, ConfirmDialog, Drawer, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { allocatePurchase, fetchFinanceOcs, removeExpense, upsertExpense, type UpsertExpenseArgs } from "../financeApi";
+import { allocatePurchase, fetchFinanceOcs, removeExpense, upsertExpense, upsertSupplierOrder, type UpsertExpenseArgs, type UpsertSupplierOrderArgs } from "../financeApi";
 import { applyBulk, undoBulk, type BulkRow } from "./bulkApply";
 import { BulkBar, type BulkFailure } from "./BulkBar";
 import { plainError } from "./plainError";
@@ -18,6 +18,8 @@ import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
 import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, restoreSupplierOrder, removeSupplierOrder, addRowPayment, removeRowPayment, type RowPayment, type PaymentLine, setPaidBy, setPaidOn, type GastoRow, type PaidSubject, type GastosData, type PaidBy } from "./gastosApi";
+import { ImportacionesSection } from "../FinanzasImportaciones";
+import { PedidoSheet, type PedidoInit } from "./PedidoSheet";
 import { PaymentSheet, type PaymentArgs } from "./PaymentSheet";
 import { payable } from "./paymentCalc";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
@@ -60,6 +62,8 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
   const [registro, setRegistro] = useState<{ subject?: { kind: string; id: string }; title?: string } | null>(null);
   const [removing, setRemoving] = useState<GastoRow | null>(null);
+  const [pedido, setPedido] = useState<PedidoInit | null>(null);
+  const [importaciones, setImportaciones] = useState(false);
   const [paying, setPaying] = useState<GastoRow | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
   const [removingOrder, setRemovingOrder] = useState<GastoRow | null>(null);
@@ -88,7 +92,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   const picked = rows.filter((r) => sel.has(r.id));
   const purchaseOf = (r: GastoRow) => (!r.case && r.refs.purchase_document_ids[0]) || null;
   const assignable = picked.filter((r) => purchaseOf(r)).length;
-  useEffect(() => { if (assignable > 0 && !caseChoices) void fetchFinanceOcs().then((d) => setCaseChoices(d.items.map((c) => ({ id: c.opportunity_id, label: `${c.org_name ?? c.title}${quoteRef(c.title) ? ` · ${quoteRef(c.title)}` : ""}` })))).catch(() => setCaseChoices([])); }, [assignable, caseChoices]);
+  useEffect(() => { if ((assignable > 0 || pedido) && !caseChoices) void fetchFinanceOcs().then((d) => setCaseChoices(d.items.map((c) => ({ id: c.opportunity_id, label: `${c.org_name ?? c.title}${quoteRef(c.title) ? ` · ${quoteRef(c.title)}` : ""}` })))).catch(() => setCaseChoices([])); }, [assignable, pedido, caseChoices]);
   const toggleRow = (r: GastoRow) => setSel((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; });
   const toggleAll = () => setSel((s) => { const ids = shown.filter(pickable).map((r) => r.id); const all = ids.every((i) => s.has(i)); const n = new Set(s); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); return n; });
   const bulkPay = async (by: PaidBy | undefined, on: string | undefined) => {
@@ -154,6 +158,12 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     const err = await run(id, optimistic, () => upsertExpense(args), existing ? "Gasto guardado." : "Gasto agregado.", { inline: true });
     setSaving(false);
     if (err) setSheetError(err); else setSheet(null);
+  };
+  const savePedido = async (args: UpsertSupplierOrderArgs) => {
+    setSaving(true); setSheetError(null);
+    const err = await run("pedido", (d) => d, () => upsertSupplierOrder(args), "Pedido guardado.", { inline: true });
+    setSaving(false);
+    if (err) setSheetError(err); else setPedido(null);
   };
   const withPaid = (r: GastoRow, payments: RowPayment[]): GastoRow => {
     const paid = Math.min(r.total, payments.reduce((a, p) => a + p.amount_clp, 0));
@@ -229,7 +239,14 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
         <label className="flex items-center gap-1.5 text-[12px] text-ink-muted"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} /> Ver neto, exento e IVA</label>
         <span className="flex-1" />
         <SearchInput value={q} onChange={setQ} label="Buscar un gasto" placeholder="Buscar…" className="!h-9 sm:!w-64" />
-        <Button variant="primary" onClick={() => { setSheetError(null); setSheet({}); }}>+ Agregar gasto</Button>
+        <details className="relative">
+          <summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-md bg-brand-600 px-3 text-[13px] font-semibold text-on-solid hover:bg-brand-700">+ Agregar</summary>
+          <div className="absolute right-0 z-30 mt-1 flex w-60 flex-col rounded-md border border-line bg-canvas-raised p-1 shadow-lg text-[13px]">
+            {([["Gasto de la empresa", () => { setSheetError(null); setSheet({}); }], ["Pedido a proveedor", () => { setSheetError(null); setPedido({}); }], ["Importación (asignar a ventas)", () => setImportaciones(true)]] as Array<[string, () => void]>).map(([l, f]) => (
+              <button key={l} type="button" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; f(); }} className="rounded px-3 py-2 text-left hover:bg-canvas-sunken">{l}</button>
+            ))}
+          </div>
+        </details>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar gastos">
         {CHIPS.map(([id, label]) => (
@@ -286,12 +303,15 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
           onCase={(id) => navigate("fin-casos", id)}
+          onRealOrder={open.estado === "estimado" && open.case ? () => { setSheetError(null); setPedido({ caseId: open.case!.id, amountClp: open.total }); setOpenId(null); } : undefined}
           onPay={payable(open) ? () => { setPayError(null); setPaying(open); setOpenId(null); } : undefined} onRemovePayment={(g) => setRemovingPay({ r: open, group: g })}
           onRemoveOrder={open.refs.supplier_order_id ? () => setRemovingOrder(open) : undefined} />
       ) : null}
       {viewerRow ? <DocViewer title={shortName(viewerRow)} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
         onAttach={docSubject(viewerRow) ? (f) => attach(viewerRow, f) : undefined} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}
       {registro ? <RegistroPanel subject={registro.subject} title={registro.title} onClose={() => setRegistro(null)} onRestored={reload} /> : null}
+      {pedido ? <PedidoSheet today={todayISO()} init={pedido} cases={caseChoices} busy={saving} error={sheetError} onClose={() => setPedido(null)} onSave={(a) => void savePedido(a)} /> : null}
+      {importaciones ? <Drawer open onClose={() => setImportaciones(false)} width="wide" title="Importación" subtitle="Asigna las facturas de una importación a las ventas que pagaron."><ImportacionesSection /></Drawer> : null}
       {paying ? <PaymentSheet today={todayISO()} first={paying} rows={rows} busy={saving} error={payError} onClose={() => setPaying(null)} onSave={(a) => void pay(a)} /> : null}
       {removingOrder ? <ConfirmDialog title="Quitar pedido" lines={[shortName(removingOrder), "Si tiene plata separada, enlaces o pagos, no se puede quitar: el sistema dice cuál.", "Queda en el Registro y se puede devolver."]} requireReason reasonMax={500} confirmLabel="Quitar pedido" onCancel={() => setRemovingOrder(null)} onConfirm={(r) => dropOrder(removingOrder, r)} /> : null}
       {removingPay ? <ConfirmDialog title="Quitar pago" lines={[shortName(removingPay.r), "Se quita todo el pago, también de las otras filas que pagaba. Para devolverlo, regístralo de nuevo."]} confirmLabel="Quitar pago" onCancel={() => setRemovingPay(null)} onConfirm={() => dropPayment(removingPay.r, removingPay.group)} /> : null}
