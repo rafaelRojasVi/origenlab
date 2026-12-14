@@ -105,6 +105,8 @@ EXPECTED_EXTRA_TABLES = {
     "partner_transfer",
     "partner_transfer_allocation",
     "finance_document",
+    # 20261215110000_slice9_supplier_order_document.sql — DOMAIN.md §8 #84.
+    "supplier_order_document",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -440,6 +442,12 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.partner_transfer_allocation.partner_transfer_allocation_removed_by_operator_id_fkey",
     "crm.finance_document.finance_document_attached_by_operator_id_fkey",
     "crm.finance_document.finance_document_removed_by_operator_id_fkey",
+    # 20261215110000_slice9_supplier_order_document.sql — four, all covered by plain unconditional indexes: the order, the
+    # document and the two operators of a link.
+    "crm.supplier_order_document.supplier_order_document_supplier_order_id_fkey",
+    "crm.supplier_order_document.supplier_order_document_purchase_document_id_fkey",
+    "crm.supplier_order_document.supplier_order_document_linked_by_operator_id_fkey",
+    "crm.supplier_order_document.supplier_order_document_removed_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -452,7 +460,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 91
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 95
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
@@ -460,18 +468,18 @@ EXPECTED_COVERED_UNCONDITIONALLY = (
 
 EXPECTED_SUMMARIES = {
     "a04": {
-        "relation_count": 81,
+        "relation_count": 82,
     },
     "a05": {
         "function_count": EXPECTED_FUNCTION_COUNT,
         "security_definer_count": len(EXPECTED_SECURITY_DEFINERS),
     },
     "a08": {
-        "table_count": 79,
+        "table_count": 80,
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 270,
+        "policy_count": 273,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,
@@ -586,8 +594,8 @@ def main() -> int:
     if unreviewed_tables:
         refuse(f"a08 names unreviewed tables: {unreviewed_tables!r}")
 
-    if "46 entr(y|ies) are present here and not in the baseline" not in a08_text:
-        refuse("a08 does not report exactly forty-six extra tables")
+    if "47 entr(y|ies) are present here and not in the baseline" not in a08_text:
+        refuse("a08 does not report exactly forty-seven extra tables")
 
     # The 93 policy additions must belong to those same twenty-nine reviewed tables, plus one each on
     # two existing tables (crm.quote_line and procurement.notice, below):
@@ -642,8 +650,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "145 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and forty-five extra policies")
+    if "148 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and forty-eight extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must
@@ -667,7 +675,7 @@ def main() -> int:
     # reviewed one would each add or change an a05 finding, and an uncovered
     # foreign key an a10 finding.
     expected_findings = {
-        "a04": ["relations in scope: observed 81, expected 34"],
+        "a04": ["relations in scope: observed 82, expected 34"],
         "a05": [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             f"{len(EXPECTED_SECURITY_DEFINERS)} entr(y|ies) are present here and not in the baseline: "

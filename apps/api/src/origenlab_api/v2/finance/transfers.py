@@ -9,6 +9,9 @@ transaction with its receipt and its `crm.domain_event`s, and a refusal rolls al
   transaction under a row lock on the transfer; the old rows stay, removed «reasignada». The database guard
   (`crm.partner_transfer_allocation_guard`) refuses a split above the transfer even if this check were skipped.
 * `paid_by` of a supplier order or an expense — one column, its own event with before and after.
+* `crm.supplier_order_document` — the person's link between a purchase document and the supplier order(s) it invoices
+  or clears through customs (or the decision that they are not the same purchase); linked once per live pair, unlinked
+  with a reason at the version read.
 * `crm.finance_document` — a stored file on any of six kinds of finance row; the route stores the object first.
 
 Every event carries `before` and `after` so «Registro» can say what changed.
@@ -23,10 +26,12 @@ from origenlab_api.v2.finance.commands import (
     ALLOCATE_PARTNER_TRANSFER,
     ATTACH_FINANCE_DOCUMENT,
     CONFIRM_PARTNER_TRANSFER,
+    LINK_ORDER_DOCUMENT,
     REMOVE_FINANCE_DOCUMENT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
     SET_PAID_BY,
+    UNLINK_ORDER_DOCUMENT,
     UPSERT_PARTNER_TRANSFER,
 )
 from origenlab_api.v2.identity import OperatorIdentity
@@ -287,3 +292,47 @@ class TransferCommands:
             payload={"subject_kind": document["subject_kind"], "subject_id": document["subject_id"], "reason": fields["note"]},
             operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_FINANCE_DOCUMENT, "document": _iso(document)}
+
+
+    def _link_order_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select 1 from crm.supplier_order where id = %s", (fields["supplier_order_id"],))
+        if cur.fetchone() is None:
+            raise CommandRefused(404, "supplier_order_not_found", "no such supplier order")
+        cur.execute("select 1 from crm.purchase_document where id = %s", (fields["purchase_document_id"],))
+        if cur.fetchone() is None:
+            raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
+        cur.execute("select id::text from crm.supplier_order_document where supplier_order_id = %s and purchase_document_id = %s "
+                    "and removed_at is null", (fields["supplier_order_id"], fields["purchase_document_id"]))
+        if (existing := cur.fetchone()) is not None:
+            raise CommandRefused(409, "link_exists", f"this order and document are already linked ({existing[0]}); unlink it first to change it")
+        cur.execute("insert into crm.supplier_order_document (supplier_order_id, purchase_document_id, kind, linked_by_operator_id) "
+                    "values (%s, %s, %s, %s) returning id::text, version",
+                    (fields["supplier_order_id"], fields["purchase_document_id"], fields["kind"], operator.operator_id))
+        link_id, version = cur.fetchone()
+        self._append_event(
+            cur, aggregate_kind="supplier_order_document", aggregate_id=link_id, event_type="supplier_order_document.linked",
+            payload={"supplier_order_id": fields["supplier_order_id"], "purchase_document_id": fields["purchase_document_id"],
+                     "kind": fields["kind"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": LINK_ORDER_DOCUMENT, "link_id": link_id, "version": int(version), "kind": fields["kind"],
+                "event_type": "supplier_order_document.linked"}
+
+    def _unlink_order_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select supplier_order_id::text, purchase_document_id::text, kind, version, removed_at "
+                    "from crm.supplier_order_document where id = %s for update", (fields["link_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "link_not_found", "no such link")
+        order_id, document_id, kind, version, removed_at = row
+        if removed_at is not None:
+            raise CommandRefused(409, "link_already_removed", "this link was already removed")
+        if int(version) != fields["expected_version"]:
+            raise _stale("link", fields["expected_version"], int(version))
+        cur.execute("update crm.supplier_order_document set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s, "
+                    "version = version + 1 where id = %s returning version", (operator.operator_id, fields["reason"], fields["link_id"]))
+        new_version = cur.fetchone()[0]
+        self._append_event(
+            cur, aggregate_kind="supplier_order_document", aggregate_id=fields["link_id"], event_type="supplier_order_document.unlinked",
+            payload={"supplier_order_id": order_id, "purchase_document_id": document_id, "kind": kind, "reason": fields["reason"],
+                     "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": UNLINK_ORDER_DOCUMENT, "link_id": fields["link_id"], "version": int(new_version),
+                "event_type": "supplier_order_document.unlinked"}

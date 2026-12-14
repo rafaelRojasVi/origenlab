@@ -43,8 +43,8 @@ def _alloc(target_kind, target_id, amount, transfer="t1"):
             "target_kind": target_kind, "target_id": target_id}
 
 
-def _build(orders=(), docs=(), expenses=(), giros=(), retiros=(), allocs=(), files=(), period="2026-11"):
-    return gastos(list(orders), list(docs), list(expenses), list(giros), list(retiros), list(allocs), list(files), period_bounds(period))
+def _build(orders=(), docs=(), expenses=(), giros=(), retiros=(), allocs=(), files=(), period="2026-11", links=()):
+    return gastos(list(orders), list(docs), list(expenses), list(giros), list(retiros), list(allocs), list(files), period_bounds(period), list(links))
 
 
 def test_a_period_is_a_month_or_a_year() -> None:
@@ -117,3 +117,45 @@ def test_compras_lists_each_sii_document_once_with_the_order_and_expense_it_matc
     assert (rows["d1"]["supplier_order_id"], rows["d1"]["total"], rows["d1"]["classification"]) == ("o1", 119_000, "mercaderia")
     assert (rows["d4"]["expense_id"], rows["d4"]["exento"]) == ("e1", 875_000)
     assert out["totals"]["total"] == 119_000 + 875_000 and out["totals"]["neto"] == 100_000
+
+
+# -- the person's links decide what the guess only supposes --------------------------------------------------------
+
+def _lnk(order_id, doc_id, kind, link_id=None):
+    return {"id": link_id or f"l-{order_id}-{doc_id}", "supplier_order_id": order_id, "purchase_document_id": doc_id, "kind": kind}
+
+
+def test_a_linked_invoice_merges_into_its_order_even_when_the_supplier_name_differs_and_says_it_was_linked() -> None:
+    out = _build([_order("o1")], [_doc("d1", supplier="Otra Razón Ltda")], links=[_lnk("o1", "d1", "factura")])
+    [row] = out["rows"]
+    assert (row["match"], row["total"], row["refs"]["purchase_document_ids"]) == ("enlace", 119_000, ["d1"])
+    assert row["links"] == [{"id": "l-o1-d1", "kind": "factura", "supplier_order_id": "o1", "purchase_document_id": "d1"}]
+    assert out["reviews"] == []
+
+
+def test_a_guessed_merge_is_marked_and_offered_for_review_with_both_ids() -> None:
+    out = _build([_order("o1")], [_doc("d1")])
+    [row] = out["rows"]
+    assert row["match"] == "supuesto" and out["reviews"] == [
+        {"order_id": "o1", "purchase_document_id": "d1", "supplier": "Proveedor Uno", "order_total": 119_000, "document_total": 119_000, "folio": 10}]
+
+
+def test_a_not_the_same_decision_keeps_two_rows_and_stops_the_review() -> None:
+    out = _build([_order("o1")], [_doc("d1")], links=[_lnk("o1", "d1", "distinta")])
+    assert sorted(r["refs"]["supplier_order_id"] is not None for r in out["rows"]) == [False, True] and len(out["rows"]) == 2
+    assert out["reviews"] == [] and all(r["match"] is None for r in out["rows"])
+    assert out["totals"]["caso"]["total"] == 119_000 + 119_000
+
+
+def test_one_invoice_linked_to_two_orders_counts_once() -> None:
+    out = _build([_order("o1", amount=59_500), _order("o2", amount=59_500)], [_doc("d1")],
+                 links=[_lnk("o1", "d1", "factura"), _lnk("o2", "d1", "factura")])
+    assert out["totals"]["caso"]["total"] == 119_000 and out["totals"]["caso"]["count"] == 2
+    by = {r["refs"]["supplier_order_id"]: r for r in out["rows"]}
+    assert by["o2"]["amount_kind"] == "incluido" and by["o2"]["refs"]["purchase_document_ids"] == ["d1"]
+
+
+def test_a_customs_link_keeps_both_outflows_and_shows_the_link_on_each() -> None:
+    din = _doc("d9", "importacion", "Aduana Ficticia", 1234567, neto=900_000, iva=171_000, doc_type=914)
+    out = _build([_order("o1", currency="USD", amount=1_000, amount_clp=950_000)], [din], links=[_lnk("o1", "d9", "aduana")])
+    assert len(out["rows"]) == 2 and all(r["links"] and r["links"][0]["kind"] == "aduana" for r in out["rows"])

@@ -45,6 +45,10 @@ _RETIROS_SQL = """
 select t.id::text as id, t.transferred_on, t.amount_clp, t.notes, t.version from crm.partner_transfer t
  where t.removed_at is null and t.partner = 'partner_a' and t.direction = 'out'
 """
+_LINKS_SQL = """
+select l.id::text as id, l.supplier_order_id::text as supplier_order_id, l.purchase_document_id::text as purchase_document_id, l.kind
+  from crm.supplier_order_document l where l.removed_at is null order by l.linked_at
+"""
 _ALLOCS_SQL = """
 select a.id::text as id, a.transfer_id::text as transfer_id, t.transferred_on as transfer_date, a.amount_clp,
        case when a.supplier_order_id is not null then 'supplier_order' when a.purchase_document_id is not null then 'purchase_document'
@@ -97,13 +101,14 @@ def _order_amounts(o: dict[str, Any]) -> dict[str, int | None]:
     return {"neto": neto, "exento": 0, "iva": total - neto, "total": total}
 
 
-def _match(orders: list[dict[str, Any]], d: dict[str, Any]) -> dict[str, Any] | None:
-    """The CLP order of the same case and supplier that this local mercadería invoice restates (venta.py's rule)."""
+def _match(orders: list[dict[str, Any]], d: dict[str, Any], distinta: frozenset[tuple[str, str]] = frozenset()) -> dict[str, Any] | None:
+    """The CLP order of the same case and supplier that this local mercadería invoice restates (venta.py's rule: a GUESS,
+    unless a person linked them; a pair a person called «distinta» is never matched)."""
     if d.get("classification") not in (None, "mercaderia") or d["doc_type"] == 61 or not d.get("opportunity_id"):
         return None
     key = _supplier_key(d["supplier_name"])
     return next((o for o in orders if o["currency"] == "CLP" and o["opportunity_id"] == d["opportunity_id"]
-                 and _supplier_key(o["supplier_name"]) == key), None)
+                 and _supplier_key(o["supplier_name"]) == key and (o["id"], d["id"]) not in distinta), None)
 
 
 def _row(*, kind: str, date_: date | None, supplier: str | None, description: str, amounts: dict[str, int | None], refs: dict[str, Any],
@@ -121,7 +126,15 @@ def _refs(**kw: Any) -> dict[str, Any]:
 
 def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: list[dict[str, Any]], giros: list[dict[str, Any]],
            retiros: list[dict[str, Any]], allocs: list[dict[str, Any]], files: list[dict[str, Any]],
-           bounds: tuple[date, date] | None) -> dict[str, Any]:
+           bounds: tuple[date, date] | None, links: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    links = links or []
+    distinta = frozenset((l["supplier_order_id"], l["purchase_document_id"]) for l in links if l["kind"] == "distinta")
+    invoiced: dict[str, list[str]] = {}  # document -> the orders a person linked it to as their factura
+    for l in links:
+        if l["kind"] == "factura":
+            invoiced.setdefault(l["purchase_document_id"], []).append(l["supplier_order_id"])
+    order_ids = {o["id"] for o in orders}
+    reviews: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     by_expense = {e["id"]: e for e in expenses}
     matched: dict[str, list[dict[str, Any]]] = {}
@@ -130,17 +143,27 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
     for d in docs:
         if d["expense_id"] and d["expense_id"] in by_expense:
             expense_docs.setdefault(d["expense_id"], []).append(d)
-        elif (o := _match(orders, d)) is not None:
+        elif (linked := [i for i in invoiced.get(d["id"], []) if i in order_ids]):
+            matched.setdefault(linked[0], []).append(d)
+        elif (o := _match(orders, d, distinta)) is not None:
             matched.setdefault(o["id"], []).append(d)
+            reviews.append({"order_id": o["id"], "purchase_document_id": d["id"], "supplier": o["supplier_name"],
+                            "order_total": _order_amounts(o)["total"], "document_total": _amounts(d)["total"], "folio": d["folio"]})
         elif d.get("classification") != "gasto":
             own_docs.append(d)
+    shared = {d["id"]: d for d in docs if len([i for i in invoiced.get(d["id"], []) if i in order_ids]) > 1}
+    carried = {d_id: [i for i in invoiced[d_id] if i in order_ids][0] for d_id in shared}
     for o in orders:
         ds = matched.get(o["id"], [])
+        also = [d for d_id, d in shared.items() if o["id"] in invoiced[d_id] and carried[d_id] != o["id"]]  # carried by another order's row
         amounts, kind_ = (_order_amounts(o), "calculado") if not ds else (
             {k: sum(_amounts(d)[k] for d in ds) for k in ("neto", "exento", "iva", "total")}, "documento")
+        if also and not ds:
+            amounts, kind_ = {"neto": 0, "exento": 0, "iva": 0, "total": 0}, "incluido"
         rows.append(_row(kind="caso", date_=ds[0]["issued_on"] if ds else o["ordered_on"], supplier=o["supplier_name"],
                          description=o["notes"] or "Pedido al proveedor", amounts=amounts,
-                         refs=_refs(supplier_order_id=o["id"], purchase_document_ids=[d["id"] for d in ds]), source="pedido+sii" if ds else "pedido",
+                         refs=_refs(supplier_order_id=o["id"], purchase_document_ids=[d["id"] for d in [*ds, *also]]),
+                         source="pedido+sii" if ds or also else "pedido",
                          amount_kind=kind_, case=_case(o["opportunity_id"], o["case_title"]), paid_by=o["paid_by"], paid_on=o["paid_on"],
                          version=o["version"], currency=o["currency"], amount_original=int(o["amount_original"]) if o["amount_original"] is not None else None))
     for d in own_docs:
@@ -167,6 +190,21 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         rows.append(_row(kind="retiro", date_=t["transferred_on"], supplier=None, description=t["notes"] or "Retiro",
                          amounts={"neto": None, "exento": None, "iva": None, "total": int(t["amount_clp"])}, refs=_refs(transfer_id=t["id"]),
                          source="transferencia", amount_kind="transferencia", paid_by="partner_a", version=t["version"]))
+    by_order: dict[str, list[dict[str, Any]]] = {}
+    by_doc: dict[str, list[dict[str, Any]]] = {}
+    for l in links:
+        item = {"id": l["id"], "kind": l["kind"], "supplier_order_id": l["supplier_order_id"], "purchase_document_id": l["purchase_document_id"]}
+        by_order.setdefault(l["supplier_order_id"], []).append(item)
+        by_doc.setdefault(l["purchase_document_id"], []).append(item)
+    guessed = {(x["order_id"], x["purchase_document_id"]) for x in reviews}
+    for row in rows:
+        x = row["refs"]
+        mine = [*by_order.get(x["supplier_order_id"], []), *(i for d in x["purchase_document_ids"] for i in by_doc.get(d, [])
+                                                              if i["supplier_order_id"] != x["supplier_order_id"] or not x["supplier_order_id"])]
+        row["links"] = list({i["id"]: i for i in mine}.values())
+        row["match"] = ("enlace" if any(i["kind"] == "factura" for i in row["links"]) else
+                        "supuesto" if any((x["supplier_order_id"], d) in guessed for d in x["purchase_document_ids"]) else None)
+    reviews = [x for x in reviews if any(r["refs"]["supplier_order_id"] == x["order_id"] for r in rows)]
     rows = [r for r in rows if _in(bounds, date.fromisoformat(r["date"]) if r["date"] else None)]
 
     allocated: dict[tuple[str, str], int] = {}
@@ -189,10 +227,14 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(sel),
                 "sin_dato": sum(1 for r in sel if r["neto"] is None)}
 
-    return {"rows": rows, "totals": {**{k: total(lambda r, k=k: r["kind"] == k) for k in KINDS}, "all": total(lambda r: True)}}
+    return {"rows": rows, "reviews": reviews,
+            "totals": {**{k: total(lambda r, k=k: r["kind"] == k) for k in KINDS}, "all": total(lambda r: True)}}
 
 
-def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: list[dict[str, Any]], bounds: tuple[date, date] | None) -> dict[str, Any]:
+def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: list[dict[str, Any]], bounds: tuple[date, date] | None,
+            links: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    links = links or []
+    distinta = frozenset((l["supplier_order_id"], l["purchase_document_id"]) for l in links if l["kind"] == "distinta")
     docs_of: dict[str, list[dict[str, Any]]] = {}
     for f in files:
         if f["subject_kind"] == "purchase_document":
@@ -201,11 +243,14 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
     for d in docs:
         if not _in(bounds, d["issued_on"]):
             continue
-        o = _match(orders, d)
+        linked = [l for l in links if l["purchase_document_id"] == d["id"] and l["kind"] != "distinta"]
+        o = next((o for o in orders if linked and o["id"] == linked[0]["supplier_order_id"]), None) or _match(orders, d, distinta)
         rows.append({"id": d["id"], "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],
                      "supplier_rut": d["supplier_rut"], "classification": d["classification"], **_amounts(d),
                      "iva_no_recuperable": _sign(d) * int(d["vat_non_recoverable"]), "case": _case(d["opportunity_id"], d["case_title"]),
-                     "supplier_order_id": o["id"] if o else None, "expense_id": d["expense_id"], "documents": docs_of.get(d["id"], [])})
+                     "supplier_order_id": o["id"] if o else None, "expense_id": d["expense_id"], "documents": docs_of.get(d["id"], []),
+                     "links": [{"id": l["id"], "kind": l["kind"], "supplier_order_id": l["supplier_order_id"]} for l in links
+                               if l["purchase_document_id"] == d["id"]]})
     rows.sort(key=lambda r: (r["date"] or "", r["folio"]), reverse=True)
     return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total")} | {"count": len(rows)}}
 
@@ -213,18 +258,18 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
 def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
     with repo._read() as cur:
         return tuple(run_batch(cur, [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None), (_RETIROS_SQL, None),
-                                     (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None)]))
+                                     (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None), (_LINKS_SQL, None)]))
 
 
 def read_gastos(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/gastos?period=YYYY-MM|YYYY` (no period = everything)."""
     with repo.one_connection():
-        orders, docs, expenses, giros, retiros, allocs, files = _load(repo)
-    return {"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, period_bounds(period))}
+        orders, docs, expenses, giros, retiros, allocs, files, links = _load(repo)
+    return {"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, period_bounds(period), links)}
 
 
 def read_compras(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/compras?period=`: the SII purchase documents."""
     with repo.one_connection():
-        orders, docs, _e, _g, _r, _a, files = _load(repo)
-    return {"period": period, **compras(orders, docs, files, period_bounds(period))}
+        orders, docs, _e, _g, _r, _a, files, links = _load(repo)
+    return {"period": period, **compras(orders, docs, files, period_bounds(period), links)}

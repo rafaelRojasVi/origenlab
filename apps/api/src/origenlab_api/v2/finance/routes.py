@@ -30,6 +30,7 @@
 | `GET /v2/workspace/finance/export.xlsx` | one workbook, one sheet per section and the Registro (`?period=`) |
 | `GET /v2/workspace/finance/finance-documents/{id}/url` | a signed link to a finance document |
 | `POST /v2/commands/{upsert,confirm,remove,restore,allocate}-partner-transfer` | register / edit, confirm, remove, restore, split a transfer |
+| `POST /v2/commands/link-order-document`, `unlink-order-document` | a purchase document is (or is not) the invoice / customs document of a supplier order |
 | `POST /v2/commands/set-paid-by` | who paid a supplier order or an expense |
 | `POST /v2/commands/attach-finance-document`, `remove-finance-document` | a file on any finance row (multipart), and its removal |
 
@@ -59,6 +60,10 @@ from origenlab_api.v2.finance.commands import (
     ALLOCATE_PARTNER_TRANSFER,
     ATTACH_FINANCE_DOCUMENT,
     CONFIRM_PARTNER_TRANSFER,
+    LINK_ORDER_DOCUMENT,
+    UNLINK_ORDER_DOCUMENT,
+    LinkOrderDocumentBody,
+    UnlinkOrderDocumentBody,
     DOCUMENT_KINDS,
     DOCUMENT_SUBJECT_KINDS,
     REMOVE_FINANCE_DOCUMENT,
@@ -507,6 +512,19 @@ def allocate_partner_transfer(body: AllocatePartnerTransferBody, operator: Decid
 def set_paid_by(body: SetPaidByBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """Who paid a supplier order or an expense."""
     return _run(command_name=SET_PAID_BY, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/link-order-document")
+def link_order_document(body: LinkOrderDocumentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«Es la misma compra»: a purchase document is the invoice (`factura`) or the customs document (`aduana`) of a supplier order, or
+    «son compras distintas» (`distinta`). The cost of the sale follows what a person linked."""
+    return _run(command_name=LINK_ORDER_DOCUMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/unlink-order-document")
+def unlink_order_document(body: UnlinkOrderDocumentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a link (or a «not the same» decision) back, with a reason; the row stays."""
+    return _run(command_name=UNLINK_ORDER_DOCUMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
 
 
 @finance_command_router.post("/remove-finance-document")

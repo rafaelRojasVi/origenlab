@@ -581,8 +581,10 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/allocate-partner-transfer",
       "/v2/commands/set-paid-by",
       "/v2/commands/remove-finance-document",
+      "/v2/commands/link-order-document",
+      "/v2/commands/unlink-order-document",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(50);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(52);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);

@@ -64,6 +64,8 @@ ALLOCATE_PARTNER_TRANSFER = "allocate_partner_transfer"
 SET_PAID_BY = "set_paid_by"
 ATTACH_FINANCE_DOCUMENT = "attach_finance_document"
 REMOVE_FINANCE_DOCUMENT = "remove_finance_document"
+LINK_ORDER_DOCUMENT = "link_order_document"
+UNLINK_ORDER_DOCUMENT = "unlink_order_document"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -85,6 +87,8 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     SET_PAID_BY,
     ATTACH_FINANCE_DOCUMENT,
     REMOVE_FINANCE_DOCUMENT,
+    LINK_ORDER_DOCUMENT,
+    UNLINK_ORDER_DOCUMENT,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -339,6 +343,23 @@ class SetPaidByBody(DecisionBody):
     paid_by: str
 
 
+class LinkOrderDocumentBody(DecisionBody):
+    """Say that a purchase document is the invoice (`factura`) of a supplier order, or the customs document that cleared it
+    (`aduana`), or that they are NOT the same purchase (`distinta`: the «revisar» warning stops). The operator is the session's."""
+
+    supplier_order_id: str
+    purchase_document_id: str
+    kind: Literal["factura", "aduana", "distinta"]
+
+
+class UnlinkOrderDocumentBody(DecisionBody):
+    """Take a link (or a «not the same» decision) back, at the version read; the reason stays in the Registro."""
+
+    link_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -535,6 +556,13 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             raise CommandRefused(422, "paid_by_invalid", f"paid_by must be one of {sorted(PAID_BY_VALUES)}")
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
                        "expected_version": body.expected_version, "paid_by": paid_by})
+
+    elif isinstance(body, LinkOrderDocumentBody):
+        fields.update({"supplier_order_id": str(as_uuid(body.supplier_order_id, "supplier_order_id")),
+                       "purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")), "kind": body.kind})
+
+    elif isinstance(body, UnlinkOrderDocumentBody):
+        fields.update({"link_id": str(as_uuid(body.link_id, "link_id")), "expected_version": body.expected_version, "reason": body.reason})
 
     elif isinstance(body, RemoveFinanceDocumentBody):
         fields.update({"document_id": str(as_uuid(body.document_id, "document_id"))})

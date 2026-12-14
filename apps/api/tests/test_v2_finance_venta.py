@@ -358,3 +358,63 @@ def test_partial_invoices_not_adding_exactly_count_everything_and_name_order_and
     assert f["cost"]["neto"] == 1_000_000 + 900_000
     assert f["reviews"] == [{"order": {"id": "o1", "supplier": "Proveedor Uno S.A.", "total": 1_190_000},
                              "documents": [{"id": "d1", "folio": 111, "total": 595_000}, {"id": "d2", "folio": 112, "total": 476_000}]}]
+
+
+# -- the explicit order <-> document link decides; unlinked rows keep the guesses --------------------------------------
+
+def _link(order_id, doc_id, kind, link_id=None):
+    return {"id": link_id or f"l-{order_id}-{doc_id}", "supplier_order_id": order_id, "purchase_document_id": doc_id, "kind": kind}
+
+
+def test_a_linked_invoice_replaces_its_orders_goods_with_its_own_amounts_and_the_capital_paid_stays() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1", paid_on=date(2026, 11, 5))
+    inv = _doc("mercaderia", 1_050_000, 199_500, folio=555, supplier="Otra Razón Social Ltda.", id="d1")  # no name or total match: a guess would miss
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv], links=[_link("o1", "d1", "factura")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_050_000, 199_500)
+    assert f["cost"]["lines"][0]["neto"] == 0 and "enlazada" in f["cost"]["lines"][0]["source"]
+    assert f["sebastian"]["capital_puesto"] == 1_190_000  # what was paid to the supplier stays put
+    assert f["reviews"] == [] and not any("revisar" in w for w in f["warnings"])
+
+
+def test_one_invoice_linked_to_two_orders_replaces_both_and_counts_once() -> None:
+    o1, o2 = _order("Proveedor Uno S.A.", 595_000, id="o1"), _order("Proveedor Uno S.A.", 595_000, id="o2")
+    inv = _doc("mercaderia", 1_000_000, 190_000, folio=556, supplier="Proveedor Uno S.A.", id="d1")
+    f = ficha(_inp(sale_net=3_000_000, orders=[o1, o2], allocations=[inv], links=[_link("o1", "d1", "factura"), _link("o2", "d1", "factura")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000, 190_000)
+
+
+def test_a_linked_customs_document_replaces_exactly_the_orders_linked_to_it_and_a_shared_din_counts_by_share() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "0.5", doc_type=914, folio=1234567, supplier="Aduana Ficticia", id="din")
+    a = _usd(1_000, date(2026, 11, 3)) | {"id": "oa", "paid_on": date(2026, 11, 5)}
+    b = _usd(500, date(2026, 11, 4)) | {"id": "ob", "paid_on": None}
+    f = ficha(_inp(sale_net=5_000_000, orders=[a, b], fx=FX, allocations=[din], links=[_link("oa", "din", "aduana")]))
+    lines = f["cost"]["lines"]
+    assert lines[0]["neto"] == 0 and "enlazado" in lines[0]["source"]      # A: replaced by its customs document
+    assert lines[1]["neto"] > 0                                            # B: not linked, still its own cost
+    assert lines[2]["neto"] == 2_000_000                                   # the DIN, by this case's 50 % share
+    assert f["sebastian"]["capital_puesto"] == 960_200                     # A was paid to the supplier
+    assert not any("pueden estar contando lo mismo" in w for w in f["warnings"])  # the DIN is settled: no guess on B
+
+
+def test_a_link_to_a_document_this_case_does_not_hold_changes_nothing_and_says_so() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], links=[_link("o1", "elsewhere", "factura")]))
+    assert f["cost"]["neto"] == 1_000_000
+    assert any("enlazado a un documento que no es de este caso" in w for w in f["warnings"])
+
+
+def test_a_decision_that_they_are_not_the_same_purchase_stops_the_guess_and_the_warning() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    same = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")  # an exact total would have matched
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[same], links=[_link("o1", "d1", "distinta")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (2_000_000, 380_000)  # two purchases, both count
+    assert f["reviews"] == [] and not any("revisar" in w for w in f["warnings"])
+
+
+def test_an_order_and_a_din_left_unlinked_still_carry_the_review_with_their_ids() -> None:
+    din = _doc("importacion", 1_200_000, 228_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia", id="din")
+    orders = [_usd(1_000, date(2026, 11, 3)) | {"id": "oa"}, _usd(1_000, date(2026, 11, 4)) | {"id": "ob"}]
+    f = ficha(_inp(sale_net=5_000_000, orders=orders, fx=FX, allocations=[din]))
+    assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
+    [review] = [r for r in f["reviews"] if r.get("kind") == "aduana"]
+    assert [o["id"] for o in review["orders"]] == ["oa", "ob"] and [d["id"] for d in review["documents"]] == ["din"]
