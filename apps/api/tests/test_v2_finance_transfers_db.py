@@ -297,14 +297,14 @@ def test_paid_by_is_set_on_an_order_and_on_an_expense_with_before_and_after(worl
     event = _events(world, "supplier_order", order["order_id"])[-1]
     assert (event[1]["before"], event[1]["after"], event[1]["field"]) == (None, "partner_b", "paid_by")
     assert _refused(world, SET_PAID_BY, SetPaidByBody(subject_kind="supplier_order", subject_id=order["order_id"],
-                                                      expected_version=1, paid_by="empresa", note="x")) == (409, "stale_version")
+                                                      expected_version=1, paid_by="sebastian", note="x")) == (409, "stale_version")
     expense = _expense(world)
     _run(world, SET_PAID_BY, SetPaidByBody(subject_kind="expense", subject_id=expense, expected_version=1,
                                            paid_by="tatiana", note="la pagó ella"))
     [(paid_by,)] = _owner(world["db"], "select paid_by from crm.expense where id = %s", expense)
     assert paid_by == "partner_a"
     assert _refused(world, SET_PAID_BY, SetPaidByBody(subject_kind="expense", subject_id=str(uuid.uuid4()),
-                                                      expected_version=1, paid_by="empresa", note="x")) == (404, "subject_not_found")
+                                                      expected_version=1, paid_by="sebastian", note="x")) == (404, "subject_not_found")
 
 
 # ------------------------------------------------------------------ documents

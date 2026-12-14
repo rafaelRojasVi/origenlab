@@ -32,7 +32,7 @@ def test_an_edit_shows_only_the_fields_that_changed_with_before_and_after_and_th
 
 def test_a_registration_with_only_an_after_shows_every_field_it_set() -> None:
     [i] = registro([_ev("partner_transfer", "partner_transfer.registered", {"after": {"partner": "partner_b", "amount_clp": 5, "notes": None}, "note": "alta"})])["items"]
-    assert {(c["field"], c["before"], c["after"]) for c in i["changes"]} == {("amount_clp", None, 5), ("partner", None, "sebastian")}
+    assert {(c["field"], c["before"], c["after"]) for c in i["changes"]} == {("amount_clp", None, 5), ("partner", None, "Sebastián")}
 
 
 def test_a_removal_a_single_field_change_and_a_creation_read_in_plain_spanish() -> None:
@@ -42,7 +42,7 @@ def test_a_removal_a_single_field_change_and_a_creation_read_in_plain_spanish() 
         _ev("expense", "expense.created", {"month": "2026-11-01", "category": "arriendo", "amount_clp": 5, "paid_by": "empresa", "note": "alta"}, "e2")])
     by = {i["subject"]["id"]: i for i in out["items"]}
     assert (by["e1"]["what"], by["e1"]["reason"], by["e1"]["changes"]) == ("Quitó un gasto", "duplicado", [])
-    assert by["o1"]["changes"] == [{"field": "paid_by", "label": "Pagó", "before": "empresa", "after": "sebastian"}]
+    assert by["o1"]["changes"] == [{"field": "paid_by", "label": "Pagó", "before": "La empresa", "after": "Sebastián"}]
     assert {c["field"] for c in by["e2"]["changes"]} == {"month", "category", "amount_clp", "paid_by"} and all(c["before"] is None for c in by["e2"]["changes"])
     assert by["e2"]["what"] == "Registró un gasto"
 
@@ -105,8 +105,8 @@ def test_a_removal_lists_what_was_taken_out_with_before_and_a_null_after() -> No
     snap = {"partner": "partner_b", "direction": "in", "transferred_on": "2026-11-10", "amount_clp": 100_000, "paid_to": "empresa", "notes": None}
     changes = _changes_of("partner_transfer", "partner_transfer.removed", {"before": snap, "after": None, "reason": "dup", "note": "x"})
     assert {(c["field"], c["before"], c["after"]) for c in changes} == {
-        ("partner", "sebastian", None), ("direction", "in", None), ("transferred_on", "2026-11-10", None), ("amount_clp", 100_000, None),
-        ("paid_to", "empresa", None)}
+        ("partner", "Sebastián", None), ("direction", "Entrega a la empresa", None), ("transferred_on", "2026-11-10", None), ("amount_clp", 100_000, None),
+        ("paid_to", "La empresa", None)}
     gone = _changes_of("expense", "expense.removed", {"before": {"month": "2026-11-01", "category": "arriendo", "amount_clp": 5}, "after": None, "reason": "r"})
     assert {c["field"] for c in gone} == {"month", "category", "amount_clp"}
 
@@ -125,7 +125,7 @@ def test_a_confirmation_and_a_paid_by_changed_through_the_order_form_show_before
     assert (c["field"], c["label"], c["before"], c["after"]) == ("confirmed", "Confirmada", False, True)
     [p] = _changes_of("supplier_order", "supplier_order.updated", {"before": {"supplier_name": "X", "paid_by": "empresa"},
                                                                  "after": {"supplier_name": "X", "paid_by": "partner_b"}, "note": "n"})
-    assert (p["field"], p["before"], p["after"]) == ("paid_by", "empresa", "sebastian")
+    assert (p["field"], p["before"], p["after"]) == ("paid_by", "La empresa", "Sebastián")
 
 
 def test_the_f29_a_person_recorded_shows_its_figures() -> None:

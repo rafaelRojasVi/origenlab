@@ -33,7 +33,7 @@ REPARTO = {"entro": 595_000, "capital": 297_500, "reserva": 1_250, "ganancia": 2
            "sebastian": {"capital": 297_500, "mitad": 114_375, "reembolso": 5_000, "total": 416_875}, "sebastian_antes": 422_500,
            "tatiana": {"mitad": 114_375, "reembolso": 0, "total": 114_375}, "split_pct": 0.5, "warnings": ["«Balanza»: costo estimado, no real"],
            "sin_ficha": [], "ventas": [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real",
-                                        "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875}]}
+                                        "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875, "compra_clp": 595_000}]}
 
 
 def _read(transfers, allocations, documents=(), reparto=REPARTO, shares=()):
@@ -47,7 +47,7 @@ def test_the_four_figures_entregado_is_separado_plus_por_separar_and_te_volvio_c
     allocations = [_a("a1", "e1", 40_000, "expense", "ex1", "servidores"),
                    _a("a2", "e1", 30_000, "supplier_order", "so1", "Proveedor Uno", "c1", "Balanza")]
     out = _read(transfers, allocations)
-    assert out["figures"] == {"entregado": 170_000, "separado": 120_000, "por_separar": 50_000, "te_volvio": 60_000}
+    assert out["figures"] == {"entregado": 150_000, "separado": 120_000, "por_separar": 30_000, "te_volvio": 60_000}  # e3 (20.000) is only «por confirmar»
     assert out["figures"]["entregado"] == out["figures"]["separado"] + out["figures"]["por_separar"]
     assert out["por_confirmar"] == {"entregas": {"count": 1, "clp": 20_000}, "pagos": {"count": 1, "clp": 60_000}}
     kinds = {t["id"]: t["kind"] for t in out["transfers"]}
@@ -111,3 +111,30 @@ def test_the_advance_a_client_paid_is_collected_money_and_a_case_with_only_an_ad
     out = _read([], [], reparto=adv)
     assert out["falta_entregar"]["cobrado_clp"] == 795_000
     assert {c["case_id"]: c["cobrado_clp"] for c in out["por_caso"]} == {"c1": 595_000, "c3": 200_000}
+
+
+def test_a_case_with_only_an_advance_and_no_computable_cost_still_shows_in_por_caso() -> None:
+    adv = {"folio": "anticipo", "case_id": "c9", "paid_on": "2026-11-20", "amount": 700_000, "reason": "sin costo", "title": "Estufa", "org_name": "Instituto Ficticio"}
+    out = _read([], [], reparto={**REPARTO, "sin_ficha": [adv]})
+    assert {c["case_id"]: (c["title"], c["org_name"], c["cobrado_clp"]) for c in out["por_caso"]}["c9"] == ("Estufa", "Instituto Ficticio", 700_000)
+
+
+def test_an_unconfirmed_entrega_is_only_in_por_confirmar_never_also_in_the_figures() -> None:
+    out = _read([_t("e1", amount=250_000)], [])
+    assert out["figures"] == {"entregado": 0, "separado": 0, "por_separar": 0, "te_volvio": 0}
+    assert out["por_confirmar"]["entregas"] == {"count": 1, "clp": 250_000}
+
+
+def test_a_case_shows_its_purchase_cost_and_a_company_expense_paid_by_sebastian_is_an_alert() -> None:
+    out = _read([], [], reparto=REPARTO)
+    assert {c["case_id"]: c["compra_clp"] for c in out["por_caso"]}["c1"] == 595_000
+    out = mi_plata([], [], [], REPARTO, TODAY, [], [{"id": "x1", "label": "arriendo", "amount_clp": 875_000}])
+    assert out["alerts"] == [{"kind": "seba_pago_gasto_empresa", "expense_id": "x1", "amount_clp": 875_000, "label": "arriendo"}]
+
+
+def test_the_how_it_is_calculated_steps_add_up_to_his_total_halving_included() -> None:
+    steps = _read([], [])["falta_entregar"]["steps"]
+    assert [x["key"] for x in steps] == ["capital", "ganancia", "gastos", "a_repartir", "mitad", "reembolso", "total"]
+    by = {x["key"]: x["amount_clp"] for x in steps}
+    assert by["a_repartir"] == by["ganancia"] - by["gastos"] and by["capital"] + by["mitad"] + by["reembolso"] == by["total"] == 416_875
+    assert by["mitad"] == round(by["a_repartir"] * 0.5)

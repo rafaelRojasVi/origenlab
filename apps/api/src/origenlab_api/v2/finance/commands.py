@@ -41,6 +41,7 @@ from origenlab_api.v2.commands import CommandRefused, DecisionBody, as_uuid
 from origenlab_api.v2.finance.partners import (
     LEGACY_PARTNER_A_SALARY,
     LEGACY_PARTNER_B_RATE,
+    PAID_BY_REFUSAL,
     PAID_BY_VALUES,
     paid_by_from_json,
 )
@@ -100,7 +101,7 @@ EXPENSE_CATEGORIES = frozenset({
     "viajes", "sueldos", "honorarios", "otros",
 })
 
-EXPENSE_PAID_BY = PAID_BY_VALUES  # what the column holds: empresa, partner_a, partner_b
+EXPENSE_PAID_BY = PAID_BY_VALUES  # what the column holds: partner_a, partner_b
 
 PARTNER_RULE_NAMES = frozenset({
     "actual_50_50", "opcion_a", "opcion_b", "opcion_c", "opcion_d",
@@ -117,7 +118,9 @@ class UpsertExpenseBody(DecisionBody):
     expense_id: str | None = None
     #: The version the operator saw; required with `expense_id`.
     expected_version: Annotated[int, Field(ge=1)] | None = None
-    month: date  # e.g. 2026-11-01
+    month: date  # e.g. 2026-11-01 (replaced by the month of `spent_on` when that is given)
+    #: The day it was paid; omitted = only the month is known. Not in the future.
+    spent_on: date | None = None
     category: str
     amount_clp: Annotated[int, Field(gt=0)]
     #: Omitted = nobody chose yet (a new expense), or keep what is stored (an edit).
@@ -338,7 +341,7 @@ class AllocatePartnerTransferBody(DecisionBody):
 
 
 class SetPaidByBody(DecisionBody):
-    """Who paid a supplier order or an expense: `empresa`, `sebastian` or `tatiana` (or `partner_b` / `partner_a`)."""
+    """Who paid a supplier order or an expense: `sebastian` or `tatiana` (or `partner_b` / `partner_a`); never `empresa`."""
 
     subject_kind: Literal["supplier_order", "expense"]
     subject_id: str
@@ -386,17 +389,19 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         if body.category not in EXPENSE_CATEGORIES:
             raise CommandRefused(422, "expense_category_invalid",
                                  f"category must be one of {sorted(EXPENSE_CATEGORIES)}")
-        paid_by = paid_by_from_json(body.paid_by) if body.paid_by is not None else None
-        if body.paid_by is not None and paid_by is None:
-            raise CommandRefused(422, "expense_paid_by_invalid",
-                                 f"paid_by must be one of {sorted(EXPENSE_PAID_BY)}")
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None  # "" = nobody chose
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "expense_paid_by_invalid", PAID_BY_REFUSAL)
         _require_version(body.expense_id, body.expected_version)
+        if body.spent_on is not None:
+            body.month = body.spent_on.replace(day=1)
         if body.month.day != 1:
             raise CommandRefused(422, "expense_month_not_first_day",
                                  "month must be the first day of the month (e.g. 2026-11-01)")
         fields.update({
             "expense_id": str(body.expense_id) if body.expense_id else None,
             "month": body.month,
+            "spent_on": body.spent_on,
             "category": body.category,
             "expected_version": body.expected_version,
             "amount_clp": body.amount_clp,
@@ -474,7 +479,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         _require_version(body.order_id, body.expected_version)
         paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
         if body.paid_by and paid_by is None:
-            raise CommandRefused(422, "paid_by_invalid", f"paid_by must be one of {sorted(PAID_BY_VALUES)}")
+            raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
         if body.currency.upper() == "CLP" and body.amount_clp is None and round(body.amount_original) < 1:
             raise CommandRefused(422, "amount_clp_required", "a CLP order is at least one peso")
         if body.currency != "CLP" and body.amount_clp is None:
@@ -558,7 +563,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
     elif isinstance(body, SetPaidByBody):
         paid_by = paid_by_from_json(body.paid_by)
         if paid_by is None:
-            raise CommandRefused(422, "paid_by_invalid", f"paid_by must be one of {sorted(PAID_BY_VALUES)}")
+            raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
                        "expected_version": body.expected_version, "paid_by": paid_by})
 

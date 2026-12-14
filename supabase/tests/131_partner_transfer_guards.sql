@@ -2,7 +2,7 @@
 -- Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(21);
 
 grant origenlab_api to session_user with set true, inherit false;
 
@@ -76,7 +76,9 @@ select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer_allocat
   || pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer_allocation set removed_at = null, removed_by_operator_id = null, remove_reason = null
   where id = '99000000-0000-4000-8000-0000000000d7' $$), 'okok', 'allocation: swapping which one is live stays within the transfer');
 
--- paid_by: nobody chose
+-- paid_by: nobody chose, and no company payer
+select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, category, amount_clp, paid_by) values (date '2026-11-01', 'otros', 5, 'empresa') $$), 5), '23514', 'expense.paid_by: empresa is refused');
+select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_order (supplier_name, ordered_on, amount_original, amount_clp, paid_by) values ('Proveedor Ficticio', date '2026-11-02', 11, 11, 'empresa') $$), 5), '23514', 'supplier_order.paid_by: empresa is refused');
 select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, category, amount_clp, paid_by) values (date '2026-11-01', 'otros', 5, null) $$),
   'ok', 'expense.paid_by: nobody chose is representable');
 select is(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_order (supplier_name, ordered_on, amount_original, amount_clp)

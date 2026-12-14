@@ -126,7 +126,7 @@ interface FormState {
 }
 
 function blankForm(month: string): FormState {
-  return { month, category: "otros", amount_clp: "", paid_by: "empresa", expense_notes: "" };
+  return { month, category: "otros", amount_clp: "", paid_by: "", expense_notes: "" };
 }
 
 function ExpenseForm({

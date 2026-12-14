@@ -79,6 +79,10 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         """Insert a new expense or update an existing manual one."""
         expense_id = fields.get("expense_id")
         before = None
+        cur.execute("select (now() at time zone 'America/Santiago')::date")
+        today = cur.fetchone()[0]
+        if (fields.get("spent_on") or fields["month"]) > today:  # as a transfer: nothing is paid in the future
+            raise CommandRefused(422, "expense_in_future", "un gasto no puede tener fecha futura")
         if expense_id:
             # Update path: load the existing row and check it is a manual entry
             cur.execute(
@@ -100,12 +104,12 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             cur.execute(
                 """
                 update crm.expense
-                   set month = %s, category = %s, amount_clp = %s, paid_by = coalesce(%s, paid_by),
+                   set month = %s, spent_on = %s, category = %s, amount_clp = %s, paid_by = coalesce(%s, paid_by),
                        notes = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
                 """,
-                (fields["month"], fields["category"], fields["amount_clp"], fields["paid_by"],
+                (fields["month"], fields.get("spent_on"), fields["category"], fields["amount_clp"], fields["paid_by"],
                  fields["expense_notes"], expense_id, fields["expected_version"]),
             )
             row = cur.fetchone()
@@ -118,11 +122,11 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             cur.execute(
                 """
                 insert into crm.expense
-                    (month, category, amount_clp, paid_by, notes, source, created_by_operator_id)
-                values (%s, %s, %s, %s, %s, 'manual', %s)
+                    (month, spent_on, category, amount_clp, paid_by, notes, source, created_by_operator_id)
+                values (%s, %s, %s, %s, %s, %s, 'manual', %s)
                 returning id::text, version
                 """,
-                (fields["month"], fields["category"], fields["amount_clp"], fields["paid_by"],
+                (fields["month"], fields.get("spent_on"), fields["category"], fields["amount_clp"], fields["paid_by"],
                  fields["expense_notes"], operator.operator_id),
             )
             expense_id, version = cur.fetchone()

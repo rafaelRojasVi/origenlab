@@ -35,7 +35,7 @@ def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> N
     f = _ficha()
     assert f["ganancia_real"] == 497_500
     exp = [{"category": "arriendo", "amount_clp": 400_000, "paid_by": "partner_a"},   # counts 200.000, reimbursed to Tatiana
-           {"category": "otros", "amount_clp": 20_000, "paid_by": "empresa"}]
+           {"category": "otros", "amount_clp": 20_000, "paid_by": None}]
     r = reparto("2026-11", [_pay(595_000)], {"c1": f}, exp, RULE)
     assert (r["entro"], r["iva"], r["capital"], r["reserva"]) == (595_000, 47_500, 297_500, 1_250)
     assert r["ganancia"] == 248_750
@@ -43,9 +43,10 @@ def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> N
     assert r["a_repartir"] == 28_750
     assert r["sebastian"] == {"capital": 297_500, "mitad": 14_375, "reembolso": 0, "total": 311_875}
     assert r["tatiana"] == {"mitad": 14_375, "reembolso": 200_000, "total": 214_375}
+    assert "1 gasto(s) sin «pagó con»: restan de la ganancia, no se reembolsan a nadie" in r["warnings"]  # nobody's money
     # Before the company's expenses and the PPM reserve: capital + half of (ganancia + reserva) = 297.500 + 125.000.
     assert r["sebastian_antes"] == 422_500
-    assert r["ventas"] == [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real",
+    assert r["ventas"] == [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real", "compra_clp": 595_000,
                             "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875}]
 
 
@@ -67,7 +68,7 @@ def test_two_payments_of_the_same_sale_count_the_sale_once_in_total() -> None:
 
 
 def test_rent_counts_in_full_without_a_company_share_and_a_partner_b_expense_goes_to_sebastian() -> None:
-    exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": "empresa"},
+    exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": None},
            {"category": "otros", "amount_clp": 10_000, "paid_by": "partner_b"}]
     r = reparto("2026-11", [], {}, exp, {"arriendo_pct_empresa": Decimal("0"), "split_pct": Decimal("0.5")})
     assert r["gastos"] == 110_000 and r["a_repartir"] == -110_000
@@ -125,7 +126,7 @@ def test_the_loader_statements_run(db) -> None:
                 "values (%s, '2026-11-12', 119, %s)", (inv_id, operator_id))
     cur.execute("insert into crm.invoice (doc_type, folio, issued_on, paid_on, client_rut, client_name, net_amount, vat_amount, "
                 "total_amount) values (33, 987102, '2026-10-05', '2026-11-20', '76000000-1', 'CLIENTE FICTICIO SPA', 200, 38, 238)")
-    cur.execute("insert into crm.expense (month, category, amount_clp, paid_by) values ('2026-11-01', 'otros', 5000, 'empresa')")
+    cur.execute("insert into crm.expense (month, category, amount_clp, paid_by) values ('2026-11-01', 'otros', 5000, null)")
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: date(2026, 12, 4))
     r = read_reparto(repo, "2026-11")
     assert r["entro"] == 357 and len(r["sin_ficha"]) == 2 and r["gastos"] == 5000
@@ -153,7 +154,7 @@ def _with_advance(clp=500_000, case_id="c1"):
 def test_a_received_advance_counts_as_collected_the_same_cobrado_the_ventas_screen_reports() -> None:
     f = _with_advance()
     assert f["cobrado"] == 500_000
-    assert advance_payments({"c1": f}, []) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000}]
+    assert advance_payments({"c1": f}, []) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000, "title": "Balanza", "org_name": "Instituto Ficticio"}]
     r = reparto("todo", advance_payments({"c1": f}, []), {"c1": f}, [], RULE)
     assert (r["entro"], [v["case_id"] for v in r["ventas"]]) == (500_000, ["c1"])
     assert r["capital"] > 0 and r["sebastian_antes"] > r["capital"]

@@ -41,18 +41,28 @@ _SQL = """
 select e.recorded_at, e.aggregate_kind, e.aggregate_id::text as aggregate_id, e.event_type, e.payload, op.display_name as operator
   from crm.domain_event e left join platform.operator op on op.id = e.actor_operator_id
  where e.aggregate_kind = any(%(kinds)s)
+   and (%(event_kind)s::text is null or e.aggregate_kind = %(event_kind)s)
+   and (%(operator)s::text is null or op.display_name ilike '%%' || %(operator)s || '%%')
+   and (%(date_from)s::date is null or (e.recorded_at at time zone 'America/Santiago')::date >= %(date_from)s::date)
+   and (%(date_to)s::date is null or (e.recorded_at at time zone 'America/Santiago')::date <= %(date_to)s::date)
    and (%(kind)s::text is null
         or (e.aggregate_kind = %(kind)s and e.aggregate_id::text = %(id)s)
         or (e.aggregate_kind = 'finance_document' and e.payload ->> 'subject_kind' = %(kind)s and e.payload ->> 'subject_id' = %(id)s)
         or (e.aggregate_kind = 'supplier_order_document'
             and ((%(kind)s = 'supplier_order' and e.payload ->> 'supplier_order_id' = %(id)s)
                  or (%(kind)s = 'purchase_document' and e.payload ->> 'purchase_document_id' = %(id)s))))
- order by e.stream_position desc limit %(limit)s
+ order by e.stream_position desc limit %(limit)s offset %(offset)s
 """
 
 
+_WORDS = {"sebastian": "Sebastián", "tatiana": "Tatiana", "in": "Entrega a la empresa", "out": "Pago al socio", "empresa": "La empresa",
+          "proveedor": "El proveedor"}
+
+
 def _show(field: str, value: Any) -> Any:
-    return paid_by_to_json(value) if field in _PARTNER_FIELDS and isinstance(value, str) else value
+    if field in _PARTNER_FIELDS and isinstance(value, str):
+        value = paid_by_to_json(value)
+    return _WORDS.get(value, value) if field in _PARTNER_FIELDS | {"direction", "paid_to"} and isinstance(value, str) else value
 
 
 def _change(field: str, before: Any, after: Any) -> dict[str, Any]:
@@ -97,10 +107,15 @@ def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = Non
     return {"items": items}
 
 
-def read_registro(repo: Any, subject_kind: str | None, subject_id: str | None, limit: int = 200) -> dict[str, Any]:
-    """`GET /v2/workspace/finance/registro[?subject_kind=&subject_id=]`: newest first, at most `limit` events."""
+def read_registro(repo: Any, subject_kind: str | None, subject_id: str | None, limit: int = 200, *, event_kind: str | None = None,
+                  operator: str | None = None, date_from: Any = None, date_to: Any = None, offset: int = 0) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/registro[?subject_kind=&subject_id=]`: newest first, `limit` events from `offset`, optionally only
+    one kind of row (`event_kind`), one operator (name contains) or a Santiago-day range; `has_more` says another page exists."""
     with repo._read() as cur:
-        cur.execute(_SQL, {"kinds": list(AGGREGATES), "kind": subject_kind, "id": subject_id, "limit": limit})
+        cur.execute(_SQL, {"kinds": list(AGGREGATES), "kind": subject_kind, "id": subject_id, "limit": limit + 1, "offset": offset,
+                           "event_kind": event_kind, "operator": operator, "date_from": date_from, "date_to": date_to})
         cols = [c.name for c in cur.description]
         events = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
-    return registro(events)
+    out = registro(events[:limit])
+    out["has_more"] = len(events) > limit
+    return out

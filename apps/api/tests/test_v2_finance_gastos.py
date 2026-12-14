@@ -13,7 +13,7 @@ from origenlab_api.v2.finance.gastos import compras, gastos, period_bounds
 C1, C2 = "c1", "c2"
 
 
-def _order(oid, supplier="Proveedor Uno", amount=119_000, currency="CLP", amount_clp=None, case=C1, paid_by="empresa", day=3, paid_on=None):
+def _order(oid, supplier="Proveedor Uno", amount=119_000, currency="CLP", amount_clp=None, case=C1, paid_by=None, day=3, paid_on=None):
     return {"id": oid, "version": 1, "supplier_name": supplier, "ordered_on": date(2026, 11, day), "paid_on": paid_on,
             "amount_original": amount, "currency": currency, "amount_clp": amount if amount_clp is None and currency == "CLP" else amount_clp,
             "paid_by": paid_by, "opportunity_id": case, "case_title": {C1: "Balanza", C2: "Estufa"}.get(case), "notes": None}
@@ -27,7 +27,7 @@ def _doc(did, cls="mercaderia", supplier="Proveedor Uno", folio=10, neto=100_000
             "case_title": {C1: "Balanza", C2: "Estufa"}.get(case), "alloc_cases": list(cases)}
 
 
-def _expense(eid, amount=45_000, source="manual", paid_by="empresa", month=date(2026, 11, 1), category="servidores"):
+def _expense(eid, amount=45_000, source="manual", paid_by=None, month=date(2026, 11, 1), category="servidores"):
     return {"id": eid, "version": 1, "month": month, "category": category, "amount_clp": amount, "paid_by": paid_by, "notes": None,
             "source": source, "external_ref": None}
 
@@ -234,13 +234,14 @@ def test_compras_names_the_case_of_an_allocated_document() -> None:
 
 def test_nobody_chose_is_null_and_the_totals_count_it_apart_from_each_payer_without_a_period() -> None:
     out = _build([_order("o1", paid_by=None), _order("o2", supplier="Dos", amount=238_000, paid_by="partner_b", case=C2)],
-                 expenses=[_expense("e1", paid_by="empresa"), _expense("e2", 10_000, paid_by="partner_a"), _expense("e3", 7_000, paid_by=None)],
+                 expenses=[_expense("e1", paid_by="partner_b"), _expense("e2", 10_000, paid_by="partner_a"), _expense("e3", 7_000, paid_by=None)],
                  giros=[GIRO], period=None)
     assert {r["refs"]["supplier_order_id"]: r["paid_by"] for r in out["rows"] if r["refs"]["supplier_order_id"]} == {"o1": None, "o2": "sebastian"}
     t = out["totals"]
     assert t["total"] == t["all"]["total"] == 119_000 + 238_000 + 45_000 + 10_000 + 7_000 + 300_000 and t["count"] == 6
-    assert t["paid_by"] == {"sebastian": {"total": 238_000, "count": 1}, "empresa": {"total": 45_000, "count": 1},
-                            "tatiana": {"total": 10_000, "count": 1}, "sin_dato": {"total": 119_000 + 7_000, "count": 2}}  # a giro has no payer to choose
+    assert t["paid_by"] == {"sebastian": {"total": 238_000 + 45_000, "count": 2}, "tatiana": {"total": 10_000, "count": 1},
+                            "sin_dato": {"total": 119_000 + 7_000, "count": 2}}  # a giro has no payer to choose; no «empresa» key
+    assert sum(v["total"] for v in t["paid_by"].values()) == t["total"] - 300_000
 
 
 def test_a_case_carries_the_client_name() -> None:

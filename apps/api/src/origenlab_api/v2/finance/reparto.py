@@ -8,8 +8,9 @@ payment received in the month counts its share of the sale (payment / sale total
   marked paid with `paid_on` and no payment rows, as `INVOICE_BALANCE_SQL` counts it);
 * a payment whose factura has no case, or whose ficha cannot be computed, is listed «sin ficha»: shown, not split;
 * ganancia de lo cobrado = sum of the shares of ganancia; capital = shares of the cost with IVA (to Sebastián);
-* gastos del mes = `crm.expense` (not removed) of the month. paid_by `empresa` reduces the profit; paid_by a
-  partner is reimbursed to that partner first: it reduces the profit and is added to his / her amount;
+* gastos del mes = `crm.expense` (not removed) of the month. paid_by NULL (nobody chose) reduces the profit and is nobody's money (a warning counts them); paid_by a
+  partner (Sebastián or Tatiana; there is no «empresa» payer) is reimbursed to that partner first: it reduces the profit and is
+  added to his / her amount;
 * the rent (category `arriendo`) counts only the company's part: × `arriendo_pct_empresa` of the latest
   `crm.partner_rule` (0 is the column's default and is read as «not set» = 100 %). The rest stays personal;
 * a repartir = ganancia − gastos counted (negative is shown as is, with a warning);
@@ -100,7 +101,8 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
         else:
             reason = None
         if reason:
-            sin_ficha.append({"folio": p["folio"], "case_id": p["case_id"], "paid_on": p["paid_on"].isoformat(), "amount": amount, "reason": reason})
+            sin_ficha.append({"folio": p["folio"], "case_id": p["case_id"], "paid_on": p["paid_on"].isoformat(), "amount": amount, "reason": reason,
+                              "title": p.get("title"), "org_name": p.get("org_name")})
             continue
         # The payments of one sale (earlier months included) count it once in all; a sale of 0 has nothing to split.
         total = f["sale"]["total"]
@@ -113,7 +115,7 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
         v = ventas.setdefault(p["case_id"], {"case_id": p["case_id"], "title": f["title"], "org_name": f["org_name"],
-                                             "cost_kind": f["cost"]["kind"], "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0)})
+                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"]), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0)})
         v["entro"] += amount
         v["ganancia"] += part["ganancia"]
         v["capital"] += part["capital"]
@@ -125,7 +127,7 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     if sin_ficha:
         warnings.append(f"{len(sin_ficha)} cobro(s) sin ficha: se muestran pero no se reparten")
 
-    gastos = reembolso_a = reembolso_b = 0
+    gastos = reembolso_a = reembolso_b = sin_pagador = 0
     gastos_total = 0
     for e in expenses:
         amount = int(e["amount_clp"])
@@ -136,6 +138,10 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
             reembolso_a += counted
         elif e["paid_by"] == "partner_b":
             reembolso_b += counted
+        else:
+            sin_pagador += 1
+    if sin_pagador:
+        warnings.append(f"{sin_pagador} gasto(s) sin «pagó con»: restan de la ganancia, no se reembolsan a nadie")
     a_repartir = _r(ganancia) - gastos
     if a_repartir < 0:
         warnings.append("el mes no alcanza a cubrir los gastos")
@@ -172,7 +178,7 @@ def advance_payments(fichas: dict[str, dict[str, Any]], payments: list[dict[str,
         extra = cobrado(paid.get(case_id, 0), int(f["advance_received"]["clp"])) - paid.get(case_id, 0)
         if extra > 0:
             out.append({"case_id": case_id, "invoice_id": None, "folio": "anticipo", "paid_on": date.fromisoformat(f["advance_received"]["on"]),
-                        "amount": extra})
+                        "amount": extra, "title": f.get("title"), "org_name": f.get("org_name")})
     return out
 
 

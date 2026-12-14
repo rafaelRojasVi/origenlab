@@ -18,7 +18,7 @@ from origenlab_api.v2.finance.registro import read_registro
 
 SHEETS = ("Mi plata", "Entregas", "Gastos", "Facturas de compra", "Facturas de venta", "Impuestos", "Registro")
 _KIND = {"caso": "Compra de caso", "empresa": "Empresa", "impuesto": "Impuesto", "retiro": "Retiro"}
-_PAID = {"empresa": "Empresa", "tatiana": "Tatiana", "sebastian": "Sebastián"}
+_PAID = {"tatiana": "Tatiana", "sebastian": "Sebastián"}
 _MONEY = '#,##0;[Red]-#,##0'
 
 

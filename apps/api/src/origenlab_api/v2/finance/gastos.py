@@ -41,7 +41,7 @@ select d.id::text as id, d.doc_type, d.supplier_rut, d.supplier_name, d.folio, d
   left join crm.organization org on org.id = o.organization_id
 """
 _EXPENSES_SQL = """
-select e.id::text as id, e.version, e.month, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
+select e.id::text as id, e.version, e.month, e.spent_on, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
   from crm.expense e where e.removed_at is null
 """
 _GIROS_SQL = """
@@ -232,7 +232,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
             amounts, kind_, day, supplier = ({k: sum(_amounts(d)[k] for d in ds) for k in ("neto", "exento", "iva", "total")}, "documento",
                                              ds[0]["issued_on"], ds[0]["supplier_name"])
         else:
-            amounts, kind_, day, supplier = ({"neto": None, "exento": None, "iva": None, "total": int(e["amount_clp"])}, "manual", e["month"], None)
+            amounts, kind_, day, supplier = ({"neto": None, "exento": None, "iva": None, "total": int(e["amount_clp"])}, "manual", e.get("spent_on") or e["month"], None)
         row = _row(kind="empresa", date_=day, supplier=supplier, description=e["notes"] or e["category"], amounts=amounts,
                    refs=_refs(expense_id=e["id"], purchase_document_ids=list(dict.fromkeys(d["id"] for d in ds))), source="sii" if ds else "manual",
                    amount_kind=kind_, paid_by=e["paid_by"], version=e["version"])
@@ -285,8 +285,8 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
     def total(keep: Any) -> dict[str, int]:
         sel = [r for r in rows if keep(r)]
         s = lambda k: sum(r[k] or 0 for r in sel)  # noqa: E731
-        payers = {k: [r for r in sel if r["paid_by"] == k and r["kind"] != "impuesto"] for k in ("sebastian", "empresa", "tatiana")}
-        payers["sin_dato"] = [r for r in sel if r["paid_by"] not in ("sebastian", "empresa", "tatiana") and r["kind"] != "impuesto"]
+        payers = {k: [r for r in sel if r["paid_by"] == k and r["kind"] != "impuesto"] for k in ("sebastian", "tatiana")}
+        payers["sin_dato"] = [r for r in sel if r["paid_by"] not in ("sebastian", "tatiana") and r["kind"] != "impuesto"]
         return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(sel),
                 "sin_dato": sum(1 for r in sel if r["neto"] is None),
                 # «falta dato» is `paid_by.sin_dato`: rows nobody said who paid (a tax giro has no payer to choose)

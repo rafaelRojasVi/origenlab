@@ -110,7 +110,7 @@ select is(left(pg_temp.run_as('origenlab_api', format($$ insert into crm.finance
 select is(left(pg_temp.run_as('origenlab_api', $$ update crm.finance_document set sha256 = repeat('c', 64) $$), 5), '42501', 'document: the API may update only the removal columns');
 
 -- supplier_order.paid_by and events
-select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set paid_by = 'nadie' $$), 5), '23514', 'supplier_order.paid_by: empresa, partner_a or partner_b');
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set paid_by = 'nadie' $$), 5), '23514', 'supplier_order.paid_by: partner_a, partner_b or null (no empresa)');
 set local role origenlab_owner;
 select lives_ok($$ insert into crm.domain_event (aggregate_kind, aggregate_id, seq, event_type, payload_version, payload, actor_kind)
   values ('partner_transfer', '99000000-0000-4000-8000-0000000000e6', 1, 'partner_transfer.registered', 1, '{}'::jsonb, 'migrator'),

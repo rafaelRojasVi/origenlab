@@ -10,25 +10,26 @@
 --     set (no back-dating) and moves only with its confirmer, any change to what the transfer says (partner, direction,
 --     date, amount, paid_to, notes) clears the confirmation, and a date cannot be in the Santiago future.
 
---   * «Nobody chose» is representable: crm.expense.paid_by and crm.supplier_order.paid_by are nullable with no default. A row
---     whose «empresa» no command ever set (no expense.updated / supplier_order.updated event with field = paid_by) goes to null;
---     a partner value stays (a person chose it). A manual expense created with an explicit «empresa» also goes to null:
---     the history cannot tell it from the old default, and choosing again costs one click.
+--   * «Pagó con» is a partner or nobody. There is no «empresa» payer (the company has no account of its own, decision 24):
+--     crm.expense.paid_by and crm.supplier_order.paid_by take 'partner_a' / 'partner_b' or NULL (nobody chose), with no default.
+--     Every existing 'empresa' was the column default, never a choice, so it becomes NULL (a partner value stays: a person set it).
 
 set role origenlab_owner;
 
 alter table crm.expense alter column paid_by drop not null, alter column paid_by drop default;
 alter table crm.supplier_order alter column paid_by drop not null, alter column paid_by drop default;
-update crm.expense e set paid_by = null
- where e.paid_by = 'empresa' and not exists (
-   select 1 from crm.domain_event ev where ev.aggregate_kind = 'expense' and ev.aggregate_id::text = e.id::text
-      and ev.event_type = 'expense.updated' and ev.payload ->> 'field' = 'paid_by');
-update crm.supplier_order o set paid_by = null
- where o.paid_by = 'empresa' and not exists (
-   select 1 from crm.domain_event ev where ev.aggregate_kind = 'supplier_order' and ev.aggregate_id::text = o.id::text
-      and ev.event_type = 'supplier_order.updated' and ev.payload ->> 'field' = 'paid_by');
-comment on column crm.expense.paid_by is 'Who paid: empresa, partner_a or partner_b; null = nobody chose yet.';
-comment on column crm.supplier_order.paid_by is 'Who paid the order: the company or a partner, as crm.expense.paid_by; null = nobody chose yet.';
+alter table crm.expense drop constraint expense_paid_by_check;
+alter table crm.supplier_order drop constraint supplier_order_paid_by_check;
+update crm.expense set paid_by = null where paid_by = 'empresa';
+update crm.supplier_order set paid_by = null where paid_by = 'empresa';
+alter table crm.expense add constraint expense_paid_by_check check (paid_by in ('partner_a', 'partner_b'));
+alter table crm.supplier_order add constraint supplier_order_paid_by_check check (paid_by in ('partner_a', 'partner_b'));
+comment on column crm.expense.paid_by is 'Who paid: partner_a or partner_b; null = nobody chose yet. There is no company payer.';
+comment on column crm.supplier_order.paid_by is 'Who paid the order: partner_a or partner_b; null = nobody chose yet.';
+
+alter table crm.expense add column spent_on date;
+alter table crm.expense add constraint expense_spent_on_in_month check (spent_on is null or date_trunc('month', spent_on)::date = month);
+comment on column crm.expense.spent_on is 'The day the expense was paid, when someone said it; null = only the month is known.';
 
 alter table crm.partner_transfer add column updated_by_operator_id uuid references platform.operator (id);
 update crm.partner_transfer set updated_by_operator_id = registered_by_operator_id;

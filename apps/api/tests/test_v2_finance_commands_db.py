@@ -123,7 +123,7 @@ def _events(world, kind, aggregate_id):
 @needs_db
 def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> None:
     created = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
-        month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by="empresa", note="hosting"))
+        month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by=None, note="hosting"))
     assert (created["event_type"], created["version"]) == ("expense.created", 1)
     [(event, payload)] = _events(world, "expense", created["expense_id"])
     assert (event, payload["amount_clp"]) == ("expense.created", 45000)
@@ -1243,9 +1243,9 @@ def test_a_won_usd_quote_with_an_oc_amount_gets_its_estimated_cost_unscaled_by_t
 @needs_db
 def test_the_expenses_of_a_mid_month_date_are_the_whole_months(world) -> None:
     _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
-        month=date(2027, 5, 1), category="servidores", amount_clp=12000, paid_by="empresa", note="hosting"))
-    out = _reads(world).expenses(month="2027-05-15")
-    assert (out["month"], out["total_clp"]) == ("2027-05-01", 12000)
+        month=date(2025, 5, 1), category="servidores", amount_clp=12000, paid_by=None, note="hosting"))
+    out = _reads(world).expenses(month="2025-05-15")
+    assert (out["month"], out["total_clp"]) == ("2025-05-01", 12000)
 
 
 @needs_db

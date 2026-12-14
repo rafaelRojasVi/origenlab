@@ -293,3 +293,54 @@ def test_gastos_and_mi_plata_follow_a_document_to_its_case_through_its_allocatio
     assert len(mine) == 1 and mine[0]["refs"] == {**mine[0]["refs"], "supplier_order_id": order, "purchase_document_ids": [doc]}  # one purchase, one row
     assert mine[0]["total"] == 119_000 and mine[0]["allocated_clp"] == 10_000
     assert {c["case_id"]: c["gastado_clp"] for c in read_mi_plata(repo)["por_caso"]}[case] == 10_000
+
+
+@needs_db
+def test_there_is_no_company_payer_empresa_is_refused_by_every_command(world) -> None:
+    from origenlab_api.v2.finance.commands import SET_PAID_BY, SetPaidByBody, UPSERT_EXPENSE, UpsertExpenseBody
+
+    expense = _expense(world)["expense_id"]
+    with pytest.raises(CommandRefused) as a:
+        _run(world, SET_PAID_BY, SetPaidByBody(subject_kind="expense", subject_id=expense, expected_version=1, paid_by="empresa", note="x"))
+    with pytest.raises(CommandRefused) as b:
+        _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=date(2026, 11, 1), category="otros", amount_clp=5, paid_by="empresa", note="x"))
+    assert (a.value.status_code, a.value.code) == (422, "paid_by_invalid") and (b.value.status_code, b.value.code) == (422, "expense_paid_by_invalid")
+    assert _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=date(2026, 11, 1), category="otros", amount_clp=5, note="sin pagador"))["expense_id"]
+
+
+@needs_db
+def test_an_expense_keeps_the_day_it_was_paid_and_a_future_day_is_refused(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.gastos import read_gastos
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    made = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=date(2026, 11, 1), spent_on=date(2026, 11, 12), category="otros", amount_clp=119_000, note="dia"))
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    mine = [r for r in read_gastos(repo, None)["rows"] if r["refs"]["expense_id"] == made["expense_id"]]
+    assert [r["date"] for r in mine] == ["2026-11-12"]
+    with pytest.raises(CommandRefused) as late:
+        _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=date(2099, 1, 1), spent_on=date(2099, 1, 15), category="otros", amount_clp=1, note="futuro"))
+    assert (late.value.status_code, late.value.code) == (422, "expense_in_future")
+
+
+@needs_db
+def test_the_registro_filters_by_operator_kind_and_date_and_pages(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.registro import read_registro
+
+    _expense(world, 41_001)
+    _entrega(world, 77_000, transferred_on=TODAY)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    everything = read_registro(repo, None, None, 1000)["items"]
+    only_expenses = read_registro(repo, None, None, 1000, event_kind="expense")["items"]
+    assert only_expenses and {i["subject"]["kind"] for i in only_expenses} == {"expense"} and len(only_expenses) < len(everything)
+    who = only_expenses[0]["who"]
+    assert read_registro(repo, None, None, 1000, operator=who[:4].lower())["items"]
+    assert read_registro(repo, None, None, 1000, operator="nadie-así")["items"] == []
+    assert read_registro(repo, None, None, 1000, date_from=date(2099, 1, 1))["items"] == []
+    page1 = read_registro(repo, None, None, 2)
+    page2 = read_registro(repo, None, None, 2, offset=2)
+    assert len(page1["items"]) == 2 and page1["has_more"] and not {i["at"] + i["event_type"] for i in page1["items"]} & {i["at"] + i["event_type"] for i in page2["items"]}

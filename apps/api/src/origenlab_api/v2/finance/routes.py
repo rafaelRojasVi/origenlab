@@ -274,11 +274,17 @@ def finance_registro(
     subject_kind: Annotated[Literal[AGGREGATES] | None, Query()] = None,  # type: ignore[valid-type]
     subject_id: Annotated[UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    event_kind: Annotated[Literal[AGGREGATES] | None, Query()] = None,  # type: ignore[valid-type]
+    operator: Annotated[str | None, Query(max_length=80)] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
 ) -> dict[str, Any]:
     """«Registro»: who changed what, when and why; of one row with `subject_kind` + `subject_id`, else of everything."""
     if (subject_kind is None) != (subject_id is None):
         raise HTTPException(422, detail={"code": "subject_incomplete", "message": "give both subject_kind and subject_id, or neither"})
-    return read_registro(repo, subject_kind, str(subject_id) if subject_id else None, limit)
+    return read_registro(repo, subject_kind, str(subject_id) if subject_id else None, limit, event_kind=event_kind, operator=operator,
+                         date_from=date_from, date_to=date_to, offset=offset)
 
 
 @finance_read_router.get("/export.xlsx")
