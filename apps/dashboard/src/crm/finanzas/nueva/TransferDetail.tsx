@@ -42,7 +42,7 @@ export function TransferDetail({ t, pending, canConfirm, onClose, onConfirm, onS
         <dd><Badge tone={removed ? "bad" : t.status === "confirmada" ? "good" : "warn"}>{STATUS_TEXT[t.status]}</Badge></dd>
         <dt className="text-ink-muted">Anotada por</dt><dd>{t.registered_by.name}</dd>
         {t.confirmed ? (<><dt className="text-ink-muted">Confirmada por</dt><dd>{t.confirmed.by.name}</dd></>) : null}
-        {t.status === "por_confirmar" && !canConfirm ? <><dt /><dd className="text-[12px] text-ink-muted">La confirma otra persona, no quien la anotó.</dd></> : null}
+        {t.status === "por_confirmar" && !canConfirm ? <><dt /><dd className="text-[12px] text-ink-muted">Todavía no cuenta (por eso Mi plata la deja en $0): la tiene que confirmar otra persona, no quien la anotó. Con un solo usuario, pídele a Tatiana o a Sebastián que entre y la confirme.</dd></> : null}
         {t.kind === "entrega" ? (<><dt className="text-ink-muted">Se pagó</dt><dd>{t.paid_to === "proveedor" ? "Directo al proveedor" : "A la empresa"}</dd></>) : null}
         <dt className="text-ink-muted">Nota</dt><dd className={t.notes ? "" : "text-ink-faint"}>{t.notes ?? "sin nota"}</dd>
         {t.removed ? (<><dt className="text-ink-muted">Quitada</dt><dd>{who(t.removed.by)}: «{t.removed.reason}»</dd></>) : null}

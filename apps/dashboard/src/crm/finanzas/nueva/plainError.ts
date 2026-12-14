@@ -4,7 +4,7 @@ import { envelopeOfError, refusalOfError } from "../../../api/refusalEnvelope";
 const TEXT: Record<string, string> = {
   amount_clp_required: "No hay dólar del día para calcular los pesos. Escribe lo que costó en pesos y vuelve a guardar.",
   stale_version: "Otra persona cambió esta fila mientras la editabas. Ya cargué lo último; lo que escribiste sigue aquí. Revísalo y vuelve a Guardar.",
-  confirmation_by_registrant: "La confirma otra persona, no quien la registró.",
+  confirmation_by_registrant: "No la puedes confirmar tú: la tiene que confirmar otra persona, no quien la anotó. Hasta entonces no cuenta en Mi plata (queda en $0).",
   partner_transfer_confirmed: "Ya está confirmada.",
   partner_transfer_removed: "Esa fila está quitada.",
   partner_transfer_not_removed: "Esa fila no está quitada.",

@@ -53,5 +53,5 @@ export interface RegistroItem {
   reason: string | null;
 }
 /** The whole financial history, newest first, or one row's history when a subject is given. */
-export const fetchRegistro = (subject?: { kind: string; id: string }) =>
-  fetchJsonGet<{ items: RegistroItem[] }>(operatorApiUrl("/v2/workspace/finance/registro", subject ? { subject_kind: subject.kind, subject_id: subject.id, limit: "200" } : { limit: "300" }));
+export const fetchRegistro = (subject?: { kind: string; id: string }, offset = 0) =>
+  fetchJsonGet<{ items: RegistroItem[]; total?: number; has_more?: boolean }>(operatorApiUrl("/v2/workspace/finance/registro", { ...(subject ? { subject_kind: subject.kind, subject_id: subject.id, limit: "200" } : { limit: "300" }), ...(offset ? { offset: String(offset) } : {}) }));

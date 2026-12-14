@@ -20,7 +20,7 @@ export function Equation({ data }: { data: MiPlata }) {
   const pc = data.por_confirmar;
   return (
     <section aria-label="Cuentas de Sebastián" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 rounded-lg border border-line bg-canvas-raised px-5 py-4">
-      <Tile big label="Entregado" value={f.entregado} sub={pc.entregas.count ? `+ ${clp(pc.entregas.clp)} por confirmar` : data.transfers.some((t) => t.direction === "in" && t.status !== "quitada") ? "todo confirmado" : "todavía no hay entregas"} />
+      <Tile big label="Entregado" value={f.entregado} sub={pc.entregas.count ? `+ ${clp(pc.entregas.clp)} sin confirmar: cuenta cuando la confirma otra persona (no quien la anotó)` : data.transfers.some((t) => t.direction === "in" && t.status !== "quitada") ? "todo confirmado" : "todavía no hay entregas"} />
       <Op c="=" />
       <Tile label="Ya en gastos" value={f.separado} />
       <Op c="+" />
