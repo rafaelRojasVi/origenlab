@@ -75,6 +75,8 @@ describe("clpTextToInt", () => {
     expect(clpTextToInt("1.250.000")).toBe(1_250_000);
     expect(clpTextToInt("$ 1.250.000")).toBe(1_250_000);
     expect(clpTextToInt("1250000")).toBe(1_250_000);
+    expect(clpTextToInt("1250,00")).toBe(1250);
+    expect(clpTextToInt("1.250.000,00")).toBe(1_250_000);
   });
   it("refuses decimals, zero, empty and text instead of guessing", () => {
     for (const t of ["1250000.50", "1.250.000,50", "1250000,5", "0", "", "abc", "-5"]) expect(clpTextToInt(t)).toBeNull();

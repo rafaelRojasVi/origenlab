@@ -140,7 +140,7 @@ function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: Pedido
         </p>
       </section>
       {confirming ? (
-        <ConfirmarPedidoDrawer item={confirming} onClose={() => setConfirming(null)} onDone={onConfirmed} />
+        <ConfirmarPedidoDrawer key={confirming.opportunity_id} item={confirming} onClose={() => setConfirming(null)} onDone={onConfirmed} />
       ) : null}
     </>
   );
