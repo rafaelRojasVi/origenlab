@@ -125,7 +125,11 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
             row["anulada_por"] = {"id": n[0]["id"], "folio": n[0]["folio"]}
         if target is not None:
             row["anula"] = {"id": target["id"], "folio": target["folio"]}
-            tpaid = sum(p["amount_clp"] for p in pays.get(target["id"], []))
+            # a ceded invoice was paid to the factor: a client payment row on it is not cash the seller holds (see above), so nothing is
+            # «money that has to go back» from it; the factor settles a credit note with the seller
+            tpaid = 0 if target["id"] in ceded else sum(p["amount_clp"] for p in pays.get(target["id"], []))
+            if target["id"] in ceded:
+                row["alertas"].append("nota_sobre_factura_cedida")
             row["devuelve_clp"] = max(0, min(total, tpaid - (int(target["total_amount"]) - sum(int(n["total_amount"]) for n in notes.get(target["id"], [])))))  # money that really has to go back
         if any(date.fromisoformat(p["paid_on"]) < i["issued_on"] for p in got) or (i["paid_on"] and i["paid_on"] < i["issued_on"]):
             row["alertas"].append("pago_antes_de_emitir")

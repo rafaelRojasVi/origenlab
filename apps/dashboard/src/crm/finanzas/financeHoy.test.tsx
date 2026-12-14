@@ -144,7 +144,7 @@ describe("Finanzas «Hoy»", () => {
     renderPage();
     const tat = await screen.findByRole("article", { name: /Tatiana/ });
     expect(within(tat).getByText("En convenio de pago (res. 300001, 300002) · se paga en cuotas en la TGR")).toBeInTheDocument();
-    expect(within(tat).getByText("Además $ 500.000 en convenio de pago")).toBeInTheDocument();
+    expect(within(tat).getByText("Incluye $ 500.000 en convenio de pago")).toBeInTheDocument();
     expect(within(tat).getAllByRole("link", { name: /Pagar giro/ })).toHaveLength(1);
     expect(within(tat).getAllByText(/Vencido hace/)).toHaveLength(1);
   });

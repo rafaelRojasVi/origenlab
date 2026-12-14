@@ -223,6 +223,8 @@ class TransferCommands:
         self._not_removed(t)
         if t["direction"] != "in":
             raise CommandRefused(409, "partner_transfer_not_entrega", "only money a partner handed over is split")
+        if t["partner"] != "partner_b":  # Gastos and Mi plata credit a split to Sebastián: an aporte of Tatiana would be credited to him
+            raise CommandRefused(409, "allocation_not_sebastian", "solo la plata que entregó Sebastián se separa en gastos; el aporte de Tatiana no")
         self._at_version(t, fields["expected_version"])
         wanted = fields["allocations"]
         if sum(a["amount_clp"] for a in wanted) > t["amount_clp"]:
@@ -231,7 +233,7 @@ class TransferCommands:
         for a in wanted:
             for column, table in _TARGET_TABLES.items():
                 if a[column]:
-                    cur.execute(f"select {'removed_at is not null' if table == 'crm.expense' else 'false'} from {table} where id = %s", (a[column],))
+                    cur.execute(f"select {'removed_at is not null' if table in ('crm.expense', 'crm.supplier_order') else 'false'} from {table} where id = %s for share", (a[column],))
                     found = cur.fetchone()
                     if found is None:
                         raise CommandRefused(404, "allocation_target_not_found", f"no such {column[:-3].replace('_', ' ')}")
@@ -365,6 +367,8 @@ class TransferCommands:
     def _add_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         self._not_in_future(cur, fields["paid_on"])
         lines = sorted(fields["lines"], key=lambda x: (x["subject_kind"], x["subject_id"]))  # one lock order for every caller
+        if len({(x["subject_kind"], x["subject_id"]) for x in lines}) != len(lines):  # two lines of one row would each pass the «fits» check alone
+            raise CommandRefused(422, "duplicate_payment_line", "una fila aparece dos veces en el mismo pago: junta los montos en una sola línea")
         for x in lines:
             cur.execute(self._ROW_TOTALS[x["subject_kind"]], (x["subject_id"],))
             row = cur.fetchone()
@@ -565,6 +569,10 @@ class TransferCommands:
         return {"command": RECORD_CESSION_PAYOUT if fields["kind"] == "payout" else RECORD_CESSION_RELEASE, "payout_id": payout_id, "cession_id": c[0], "event_type": event}
 
     def _remove_cession_payout(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        # The cession is locked first (as `record-cession-payout` does), so a release and the removal of the payout it rests on take turns.
+        cur.execute("select cession_id::text from crm.invoice_cession_payout where id = %s", (fields["payout_id"],))
+        if (owner := cur.fetchone()) is not None:
+            cur.execute("select 1 from crm.invoice_cession where id = %s for update", (owner[0],))
         cur.execute("select p.id::text, p.cession_id::text, p.kind, p.retained_amount, p.removed_at, c.invoice_id::text from crm.invoice_cession_payout p "
                     "join crm.invoice_cession c on c.id = p.cession_id where p.id = %s for update of p", (fields["payout_id"],))
         p = cur.fetchone()
@@ -591,7 +599,7 @@ class TransferCommands:
             raise CommandRefused(404, "document_not_found", "no such document")
         if document["removed_at"] is None:
             raise CommandRefused(409, "document_not_removed", "this document is not removed")
-        self.check_subject(cur, document["subject_kind"], document["subject_id"])  # not onto a row that is gone
+        self.check_subject(cur, document["subject_kind"], document["subject_id"], lock=True)  # not onto a row that is gone
         cur.execute(f"update crm.finance_document d set removed_at = null, removed_by_operator_id = null, remove_reason = null "
                     f"where d.id = %s returning {_DOCUMENT_COLUMNS}", (fields["document_id"],))
         document = self._row(cur)
@@ -602,10 +610,11 @@ class TransferCommands:
         return {"command": RESTORE_FINANCE_DOCUMENT, "document": _iso(document)}
 
     @staticmethod
-    def check_subject(cur: Any, kind: str, subject_id: str) -> None:
+    def check_subject(cur: Any, kind: str, subject_id: str, lock: bool = False) -> None:
         """The row a document attaches to exists and is not removed (404 / 409); also the route's check BEFORE it stores the object."""
         removed = "removed_at is not null" if kind in (*_SOFT_REMOVED, "partner_transfer") else "false"
-        cur.execute(f"select {removed} from {SUBJECT_TABLES[kind]} where id = %s", (subject_id,))
+        # lock = a command: a removal committing between this check and the insert waits for it (the route's read-only check cannot lock)
+        cur.execute(f"select {removed} from {SUBJECT_TABLES[kind]} where id = %s{' for share' if lock else ''}", (subject_id,))
         found = cur.fetchone()
         if found is None:
             raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
@@ -614,7 +623,7 @@ class TransferCommands:
 
     def _attach_finance_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         kind, subject_id = fields["subject_kind"], fields["subject_id"]
-        self.check_subject(cur, kind, subject_id)
+        self.check_subject(cur, kind, subject_id, lock=True)
         cur.execute("select id::text from crm.finance_document where subject_kind = %s and subject_id = %s and sha256 = %s and removed_at is null",
                     (kind, subject_id, fields["sha256"]))
         existing = cur.fetchone()
@@ -653,16 +662,18 @@ class TransferCommands:
 
 
     def _link_order_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
-        cur.execute("select supplier_name, currency, amount_clp, opportunity_id::text from crm.supplier_order where id = %s", (fields["supplier_order_id"],))
+        cur.execute("select supplier_name, currency, amount_clp, opportunity_id::text, removed_at from crm.supplier_order where id = %s for share", (fields["supplier_order_id"],))
         order = cur.fetchone()
         if order is None:
             raise CommandRefused(404, "supplier_order_not_found", "no such supplier order")
+        if order[4] is not None:
+            raise CommandRefused(409, "supplier_order_removed", "this supplier order was removed: restore it before linking a document")
         cur.execute("select doc_type, supplier_name, net_amount, vat_recoverable from crm.purchase_document where id = %s", (fields["purchase_document_id"],))
         doc = cur.fetchone()
         if doc is None:
             raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
         if fields["kind"] != "distinta":
-            self._check_linkable(cur, fields, order, doc)
+            self._check_linkable(cur, fields, order[:4], doc)
         cur.execute("select id::text from crm.supplier_order_document where supplier_order_id = %s and purchase_document_id = %s "
                     "and removed_at is null", (fields["supplier_order_id"], fields["purchase_document_id"]))
         if (existing := cur.fetchone()) is not None:

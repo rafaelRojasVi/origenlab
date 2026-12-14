@@ -168,7 +168,7 @@ def read_only_transaction(conn: Any, statement_timeout_ms: int) -> Iterator[Any]
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
-            cur.execute(f"begin read only; set local statement_timeout = {int(statement_timeout_ms)}")
+            cur.execute(f"begin isolation level repeatable read read only; set local statement_timeout = {int(statement_timeout_ms)}")
             try:
                 yield cur
             finally:
@@ -179,7 +179,7 @@ def read_only_transaction(conn: Any, statement_timeout_ms: int) -> Iterator[Any]
 
 
 def read_only_batch(conn: Any, statement_timeout_ms: int, queries: list[tuple[str, Any]]) -> list[tuple[list[str], list[Any]]]:
-    """`begin read only`, the timeout, every query and `rollback`, sent as one pipeline: ONE round trip in all.
+    """`begin` (repeatable read, read only: ONE snapshot for every statement), the timeout, every query and `rollback`, sent as one pipeline: ONE round trip in all.
 
     Returns `(column names, rows)` per query. Use it for a read whose statements are known up front;
     `read_only_transaction` is the one for a read that decides its next statement from the last result.
@@ -189,7 +189,7 @@ def read_only_batch(conn: Any, statement_timeout_ms: int, queries: list[tuple[st
         cursors = []
         try:
             with conn.pipeline():
-                conn.execute("begin read only")
+                conn.execute("begin isolation level repeatable read read only")
                 conn.execute(f"set local statement_timeout = {int(statement_timeout_ms)}")
                 cursors = [conn.execute(sql, params) for sql, params in queries]
                 conn.execute("rollback")
