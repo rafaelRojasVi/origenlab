@@ -5,7 +5,7 @@ import type { AuthSessionState } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import { clearResourceCache } from "../useResource";
 import type { VentaFicha } from "./financeApi";
-import { FinanzasVentaPage } from "./FinanzasVentaPage";
+import { VentaFichaDrawer } from "./nueva/VentaFicha";
 
 // Every value below is invented; the repository is public.
 const ID = "0b6c1e2a-0000-4000-8000-00000000000b";
@@ -33,10 +33,10 @@ describe("a sale with a real order and an estimated import", () => {
       const body = url.includes("/finance/venta/") ? FICHA : { items: [{ opportunity_id: ID, title: "Balanza", org_name: "Instituto Ficticio", closed_on: "2026-12-01", purchase_orders: [], supplier_orders: [], steps: [], falta: null, terminada: true, total_con_iva: 1_190_000, ganancia_real: 400_000, cost_kind: "mixto" }] };
       return Promise.resolve(new Response(JSON.stringify(body), { status: known ? 200 : 404, headers: { "Content-Type": "application/json" } }));
     }));
-    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><FinanzasVentaPage id={ID} navigate={() => undefined} /></AuthSessionContext.Provider>);
+    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><VentaFichaDrawer id={ID} navigate={() => undefined} onClose={() => undefined} /></AuthSessionContext.Provider>);
     expect(await screen.findByText(/Costo mixto: pedido real, importación estimada/)).toBeInTheDocument();
     expect(screen.getByText("Fletes y aduana (estimado)")).toBeInTheDocument();
-    expect(screen.getByText(/falta el costo real de importación: la ganancia/)).toBeInTheDocument();
+    expect(screen.getByText(/Falta el costo real de la importación/)).toBeInTheDocument();
     expect(screen.getByText("estimado", { selector: "span" })).toBeInTheDocument();
   });
 });

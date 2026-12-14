@@ -4,20 +4,20 @@
  * thing and the documents come with the sale from `finance/ocs.py`. Nothing is computed here.
  */
 import { useRef, useState, type ReactNode } from "react";
-import { crmHash, type CrmSection } from "../crmRoute";
-import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../caseCommands";
-import { Badge, Button, EmptyState, ResourceGate, fmtDate, toast } from "../ui";
-import { useResource } from "../useResource";
-import { fetchFinanceOcs, fetchFinanceVenta, financeRefusal, setCaseDistributed, type OcCase, type VentaFicha } from "./financeApi";
-import { PayForm } from "./HoyPay";
-import { FinanzasHeader } from "./FinanzasTabs";
-import { clp } from "./hoyFormat";
-import { PipelineVertical } from "./VentaPipeline";
-import { AttachButton, VentaDocs } from "./VentaDocs";
-import { AdvanceReceived } from "./AdvanceReceived";
-import { WonAmount } from "./WonAmount";
-import { ivaLine, reservaNote } from "./ventaFicha";
-import { SRC, costSources, costSplit, profitIsFinal, saleName, saleSource, type Source } from "./ventasView";
+import type { CrmSection } from "../../crmRoute";
+import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../../caseCommands";
+import { Badge, Button, Drawer, EmptyState, ResourceGate, fmtDate, toast } from "../../ui";
+import { faltasOf } from "./ventaFalta";
+import { useResource } from "../../useResource";
+import { fetchFinanceOcs, fetchFinanceVenta, financeRefusal, setCaseDistributed, type OcCase, type VentaFicha } from "../financeApi";
+import { PayForm } from "../HoyPay";
+import { clp } from "../hoyFormat";
+import { PipelineVertical } from "../VentaPipeline";
+import { AttachButton, VentaDocs } from "../VentaDocs";
+import { AdvanceReceived } from "../AdvanceReceived";
+import { WonAmount } from "../WonAmount";
+import { ivaLine, reservaNote } from "../ventaFicha";
+import { SRC, costSources, costSplit, profitIsFinal, saleName, saleSource, type Source } from "../ventasView";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -172,7 +172,7 @@ function Reparto({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
   );
 }
 
-function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
+function Falta({ c, onChanged, navigate }: { c: OcCase; onChanged: () => void; navigate: Navigate }) {
   const [error, setError] = useState<string | null>(null);
   const f = c.falta;
   if (!f) return null;
@@ -185,10 +185,10 @@ function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
           <AttachButton c={c} kind={f.action === "attach_oc" ? "purchase_order" : "supplier_order"} label={f.action === "attach_oc" ? "Adjuntar OC del cliente" : "Adjuntar pedido a proveedor"}
             ariaLabel={aria} onChanged={onChanged} onError={setError} variant="primary" />
         ) : f.action === "go_hoy" ? (
-          <a href={crmHash("fin-hoy")} className="inline-flex h-10 items-center rounded-md bg-brand-700 px-4 text-[13px] font-medium text-white hover:bg-brand-900">Hacerlo en Hoy</a>
+          <button type="button" onClick={() => navigate("fin-facturas")} className="inline-flex h-10 items-center rounded-md bg-brand-700 px-4 text-[13px] font-medium text-white hover:bg-brand-900">Ir a Facturas</button>
         ) : null}
       </div>
-      {f.action === "go_hoy" ? <p className="mt-1.5 text-xs text-ink-muted">Transferir y cobrar se marcan desde «Qué hacer hoy».</p> : null}
+      {f.action === "go_hoy" ? <p className="mt-1.5 text-xs text-ink-muted">Lo que falta se marca en Facturas (cobros) y en Mi plata (transferencias).</p> : null}
       {f.action === "mark_distributed" ? <p className="mt-1.5 text-xs text-ink-muted">Cuando Sebastián y Tatiana se repartan la plata, márcalo abajo, en «Reparto de la ganancia».</p> : null}
       {error ? <p role="alert" className="mt-1.5 text-xs text-bad">{error}</p> : null}
     </Panel>
@@ -198,8 +198,6 @@ function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
 function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: () => void; navigate: Navigate }) {
   return (
     <div className="flex flex-col gap-4">
-      <a href={crmHash("fin-ventas")} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-ventas"); }}
-        className="inline-flex h-10 w-fit items-center rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-medium text-ink hover:bg-canvas-sunken">← Todas las ventas</a>
       <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
         <div className="min-w-0">
           <h2 className="text-[22px] font-bold leading-tight tracking-tight">{saleName(c)}</h2>
@@ -207,7 +205,7 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
         </div>
         {c.terminada ? <Badge tone="good">Terminada</Badge> : <Badge tone="info">En curso</Badge>}
       </div>
-      <Falta c={c} onChanged={reload} />
+      <Falta c={c} onChanged={reload} navigate={navigate} />
       <div className="grid items-start gap-4 min-[900px]:grid-cols-[1.25fr_1fr]">
         <div className="grid min-w-0 gap-4">
           <LaPlata f={f} c={c} reload={reload} />
@@ -231,34 +229,42 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
           </ol>
         </details>
       ) : null}
-      {f.warnings.length > 0 ? (
-        <ul className="flex flex-col gap-1 text-[13px] text-warn" aria-label="Avisos" data-testid="venta-warnings">
-          {f.warnings.map((w) => <li key={w}>{w}</li>)}
-        </ul>
+      {faltasOf(f.warnings, f.cost.kind).length > 0 ? (
+        <Panel title="Qué falta en las cuentas">
+          <ul className="space-y-2" data-testid="venta-warnings">
+            {faltasOf(f.warnings, f.cost.kind).map((x) => (
+              <li key={x.text} className="rounded-md border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[13px]">
+                <p className="font-semibold text-warn">{x.text}</p>
+                {x.fix ? <p className="text-[12px] text-ink-muted">{x.fix}</p> : null}
+                {x.go ? <button type="button" onClick={() => navigate(x.go === "gastos" ? "fin-gastos" : "fin-facturas")} className="mt-1 text-[12px] font-medium text-accent underline underline-offset-2">{x.go === "gastos" ? "Ir a Gastos" : "Ir a Facturas"}</button> : null}
+              </li>
+            ))}
+          </ul>
+        </Panel>
       ) : null}
     </div>
   );
 }
 
-export function FinanzasVentaPage({ id, navigate }: { id: string | null; navigate: Navigate }) {
-  const [ficha, reloadFicha] = useResource(() => (id ? fetchFinanceVenta(id) : Promise.reject(new Error("sin caso"))), [id]);
+/** A sale opened over the new tabs: the whole ficha (money, share-out, path, documents) in one side sheet. */
+export function VentaFichaDrawer({ id, navigate, onClose }: { id: string; navigate: Navigate; onClose: () => void }) {
+  const [ficha, reloadFicha] = useResource(() => fetchFinanceVenta(id), [id]);
   const [sales, reloadSales] = useResource(fetchFinanceOcs);
   const reload = () => { reloadFicha(); reloadSales(); };
+  const f = ficha.kind === "ready" ? ficha.data : null;
+  const c = sales.kind === "ready" ? sales.data.items.find((x) => x.opportunity_id === id) : undefined;
   return (
-    <div className="flex flex-col gap-3.5 pb-10">
-      <FinanzasHeader active="fin-ventas" navigate={navigate} />
-      {id === null ? <EmptyState title="Falta el caso">Abre la venta desde la lista de Ventas.</EmptyState> : (
-        <ResourceGate state={ficha} reload={reloadFicha} errorTitle="No se pudo cargar la venta (¿ya está ganada?)">
-          {(f) => (
-            <ResourceGate state={sales} reload={reloadSales} errorTitle="No se pudieron cargar los pasos de la venta">
-              {(data) => {
-                const c = data.items.find((x) => x.opportunity_id === id);
-                return c ? <Sale f={f} c={c} reload={reload} navigate={navigate} /> : <EmptyState title="Esta venta no está en la lista">Solo aparecen las ventas ganadas.</EmptyState>;
-              }}
-            </ResourceGate>
-          )}
-        </ResourceGate>
-      )}
-    </div>
+    <Drawer open onClose={onClose} width="wide" title={c ? saleName(c) : f?.org_name ?? "Venta"} subtitle={f ? `${f.title}${f.closed_on ? ` · ganada el ${fmtDate(f.closed_on)}` : ""}` : undefined}>
+      <ResourceGate state={ficha} reload={reloadFicha} errorTitle="No se pudo cargar la venta (¿ya está ganada?)">
+        {(fi) => (
+          <ResourceGate state={sales} reload={reloadSales} errorTitle="No se pudieron cargar los pasos de la venta">
+            {(data) => {
+              const cc = data.items.find((x) => x.opportunity_id === id);
+              return cc ? <Sale f={fi} c={cc} reload={reload} navigate={navigate} /> : <EmptyState title="Esta venta no está en la lista">Solo aparecen las ventas ganadas.</EmptyState>;
+            }}
+          </ResourceGate>
+        )}
+      </ResourceGate>
+    </Drawer>
   );
 }

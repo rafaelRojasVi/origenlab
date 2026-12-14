@@ -12,7 +12,7 @@ const money = (n: number | null) => (n === null ? <span className="text-ink-fain
 /** Pagó con / Pagado el live on an order, a manual expense or an SII purchase document (not a credit note, not a tax giro). */
 export const canSetPaidBy = (r: GastoRow) => !r.nota_credito && !!docSubject(r) && docSubject(r)!.kind !== "tax_giro";
 
-export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase, onPay, onRealOrder, onRemovePayment, onRemoveOrder }: {
+export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase, onPay, onRealOrder, onEditOrder, onRemovePayment, onRemoveOrder }: {
   r: GastoRow;
   review?: GastoReview;
   pending: boolean;
@@ -28,6 +28,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
   onCase: (id: string) => void;
   onPay?: () => void;
   onRealOrder?: () => void;
+  onEditOrder?: () => void;
   onRemovePayment?: (group: string) => void;
   onRemoveOrder?: () => void;
 }) {
@@ -89,6 +90,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
             ))}
           </ul>
         )}
+        {onEditOrder ? <p className="mt-2"><button type="button" onClick={onEditOrder} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">Editar este pedido</button></p> : null}
         {onRemoveOrder ? <p className="mt-2"><button type="button" onClick={onRemoveOrder} disabled={pending} className="text-[12px] text-ink-muted underline underline-offset-2 hover:text-bad">Quitar este pedido</button></p> : null}
       </section>
       <section aria-label="Archivos">

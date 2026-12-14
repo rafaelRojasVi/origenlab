@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, Drawer, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { allocatePurchase, fetchFinanceOcs, removeExpense, upsertExpense, upsertSupplierOrder, type UpsertExpenseArgs, type UpsertSupplierOrderArgs } from "../financeApi";
+import { allocatePurchase, fetchFinanceOcs, fetchFinanceSupplierOrders, removeExpense, upsertExpense, upsertSupplierOrder, type UpsertExpenseArgs, type UpsertSupplierOrderArgs } from "../financeApi";
 import { applyBulk, undoBulk, type BulkRow } from "./bulkApply";
 import { BulkBar, type BulkFailure } from "./BulkBar";
 import { plainError } from "./plainError";
@@ -303,6 +303,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
           onCase={(id) => navigate("fin-casos", id)}
+          onEditOrder={open.refs.supplier_order_id ? () => { const id = open.refs.supplier_order_id!; setOpenId(null); void fetchFinanceSupplierOrders().then((l) => { const o = l.items.find((x) => x.order_id === id); if (o) setPedido({ existing: o }); else toast("No se pudo cargar el pedido.", "bad"); }).catch(() => toast("No se pudo cargar el pedido.", "bad")); } : undefined}
           onRealOrder={open.estado === "estimado" && open.case ? () => { setSheetError(null); setPedido({ caseId: open.case!.id, amountClp: open.total }); setOpenId(null); } : undefined}
           onPay={payable(open) ? () => { setPayError(null); setPaying(open); setOpenId(null); } : undefined} onRemovePayment={(g) => setRemovingPay({ r: open, group: g })}
           onRemoveOrder={open.refs.supplier_order_id ? () => setRemovingOrder(open) : undefined} />

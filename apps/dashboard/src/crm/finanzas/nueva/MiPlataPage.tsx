@@ -13,6 +13,7 @@ import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { MiPlataDeuda } from "./MiPlataDeuda";
+import { MiPlataResumen } from "./MiPlataResumen";
 import { Equation, TatianaStrip } from "./MiPlataTiles";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
@@ -213,6 +214,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         </aside>
       </div>
 
+      <MiPlataResumen navigate={navigate} today={data.today} />
       {sheet ? <TransferSheet key={sheet.edit ?? `${sheet.mode}${sheet.partner ?? ""}`} mode={sheet.mode} initialPartner={sheet.partner} today={data.today} existing={sheetTransfer ?? undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
       {sepTransfer ? <SepararLoader transfer={sepTransfer} busy={saving} error={sheetError} onClose={() => setSepararId(null)} onSave={(lines) => void saveSplit(sepTransfer, lines)} /> : null}
       {detail && !sheet && !sepTransfer ? (

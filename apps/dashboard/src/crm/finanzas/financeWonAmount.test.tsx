@@ -5,7 +5,7 @@ import type { AuthSessionState } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import { clearResourceCache } from "../useResource";
 import type { VentaFicha } from "./financeApi";
-import { FinanzasVentaPage } from "./FinanzasVentaPage";
+import { VentaFichaDrawer } from "./nueva/VentaFicha";
 import { wonAmountLine } from "./WonAmount";
 
 // Every value below is invented; the repository is public.
@@ -45,7 +45,7 @@ const session = {
 } as AuthSessionState;
 
 const page = () => render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}>
-  <FinanzasVentaPage id="0b6c1e2a-0000-4000-8000-00000000000a" navigate={() => undefined} /></AuthSessionContext.Provider>);
+  <VentaFichaDrawer id="0b6c1e2a-0000-4000-8000-00000000000a" navigate={() => undefined} onClose={() => undefined} /></AuthSessionContext.Provider>);
 
 afterEach(() => { vi.unstubAllGlobals(); clearResourceCache(); });
 

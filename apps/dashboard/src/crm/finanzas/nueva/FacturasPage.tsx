@@ -15,6 +15,10 @@ import { clientName } from "./gastosCalc";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
+import { SiiUpload } from "./SiiUpload";
+import { fetchInvoices } from "../../pagos/invoiceApi";
+import { PorFacturar, casesToInvoice } from "../../pagos/PorFacturar";
+import { fetchPipeline } from "../../crmApi";
 import { RegistroPanel } from "./RegistroPanel";
 import { useWrites } from "./useWrites";
 
@@ -78,10 +82,19 @@ function Body({ data, patch, reload, navigate }: { navigate: Navigate; data: Com
   );
 }
 
+/** «Por facturar»: won cases with a client OC and no factura yet (owner request 2026-10-28). Same two reads the old Pagos page used. */
+function PorFacturarStrip({ navigate }: { navigate: Navigate }) {
+  const [inv] = useResource(fetchInvoices);
+  const [pipe] = useResource(fetchPipeline);
+  if (inv.kind !== "ready" || pipe.kind !== "ready") return null;
+  return <div className="mt-4"><PorFacturar cases={casesToInvoice(pipe.data.items, inv.data.items)} navigate={navigate} /></div>;
+}
+
 export function FacturasPage({ navigate }: { navigate: Navigate; id?: string | null }) {
   const [state, reload, , patch] = useResource(fetchCompras);
   const [side, setSide] = useState<"compra" | "venta">("venta");
   const [all, setAll] = useState(false);
+  const [bump, setBump] = useState(0);
   return (
     <div className={FIN_ROOT}>
       <NuevaHeader active="facturas" navigate={navigate} onRegistro={() => setAll(true)} />
@@ -89,8 +102,11 @@ export function FacturasPage({ navigate }: { navigate: Navigate; id?: string | n
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Facturas</h2>
         <Segmented<"compra" | "venta"> label="Tipo de factura" value={side} onChange={setSide} options={[{ value: "venta", label: "De venta" }, { value: "compra", label: "De compra" }]} />
+        <span className="flex-1" />
+        <SiiUpload side={side} onDone={() => { reload(); setBump((n) => n + 1); }} />
       </div>
-      {side === "venta" ? <FacturasVenta navigate={navigate} /> : (
+      {side === "venta" ? <PorFacturarStrip key={`pf${bump}`} navigate={navigate} /> : null}
+      {side === "venta" ? <FacturasVenta key={bump} navigate={navigate} /> : (
         <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las facturas">
           {(d) => <Body data={d} patch={patch} reload={reload} navigate={navigate} />}
         </ResourceGate>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AREAS } from "./nav";
-import { COTIZADOR_PREFERENCES, COTIZADOR_RENTABILIDAD, CRM_NAV, crmHash, FINANZAS_LEGACY_PANE, FINANZAS_LEGACY_REDIRECT, sectionTitle } from "./crmRoute";
+import { COTIZADOR_PREFERENCES, COTIZADOR_RENTABILIDAD, CRM_NAV, crmHash, FINANZAS_LEGACY_REDIRECT, sectionTitle } from "./crmRoute";
 import { LEGACY_REDIRECTS, parseShellHash, redirectHash, SHELL_HOME_HASH } from "./shellRoute";
 
 describe("shell route", () => {
@@ -140,16 +140,19 @@ describe("five-area redirects", () => {
     [`#/crm/personas/${id}`, `#/ventas/clientes/personas/${id}`],
     ["#/crm/marketing", "#/ventas/listas/campanas"],
     ["#/crm/pagos", "#/finanzas/por-cobrar"],
-    ["#/finanzas/resumen", "#/finanzas/hoy"],
-    ["#/finanzas/ocs", "#/finanzas/ventas"],
-    ["#/finanzas/contabilidad", "#/finanzas/impuestos"],
-    ["#/finanzas/cobrar", "#/finanzas/movimientos/cobrar"],
-    ["#/finanzas/pagar", "#/finanzas/movimientos/pagar"],
+    ["#/finanzas/resumen", "#/finanzas/mi-plata"],
+    ["#/finanzas/ocs", "#/finanzas/casos"],
+    ["#/finanzas/contabilidad", "#/finanzas/iva"],
+    ["#/finanzas/cobrar", "#/finanzas/facturas"],
+    ["#/finanzas/pagar", "#/finanzas/gastos"],
     ["#/crm/catalogo?s=hielscher&q=up", "#/catalogo?s=hielscher&q=up"],
     ["#/crm/catalogo-web/up400st", "#/catalogo/web/up400st"],
     ["#/crm/datos/drive", "#/ajustes/operaciones/drive"],
     ["#/crm/drive", "#/ajustes/operaciones/drive"],
     ["#/crm/revision", "#/ajustes/historial"],
+    ["#/finanzas/hoy", "#/finanzas/mi-plata"],
+    ["#/finanzas/movimientos/cobrar", "#/finanzas/calendario"],
+    [`#/finanzas/venta/${id}`, `#/finanzas/casos/${id}`],
     [`#/pipeline?opportunity=${id}`, `#/ventas/pipeline/${id}`],
   ])("redirects %s to %s", (from, to) => expect(redirectHash(from)).toBe(to));
 
@@ -158,8 +161,8 @@ describe("five-area redirects", () => {
       const legacyTarget = FINANZAS_LEGACY_REDIRECT[s];
       if (legacyTarget) {
         // Legacy finanzas sections redirect once to their v3 target, which is itself final.
-        expect(redirectHash(crmHash(s)), s).toBe(crmHash(legacyTarget, FINANZAS_LEGACY_PANE[s]));
-        expect(redirectHash(crmHash(legacyTarget, FINANZAS_LEGACY_PANE[s])), `loop for ${s}`).toBeNull();
+        expect(redirectHash(crmHash(s)), s).toBe(crmHash(legacyTarget));
+        expect(redirectHash(crmHash(legacyTarget)), `loop for ${s}`).toBeNull();
       } else {
         expect(redirectHash(crmHash(s)), s).toBeNull();
       }
@@ -180,8 +183,8 @@ describe("five-area redirects", () => {
     expect(redirectHash("#/catalogo")).toBeNull();
     expect(redirectHash("#/ventas/nope")).toBe("#/ventas/pipeline");
     expect(redirectHash("#/ventas/foo/bar")).toBe("#/ventas/pipeline");
-    expect(redirectHash("#/finanzas/hoy")).toBeNull();  // a known path
-    expect(redirectHash("#/finanzas/mes")).toBe("#/finanzas/hoy");  // an old path → its new tab
+    expect(redirectHash("#/finanzas/mi-plata")).toBeNull();  // a known path
+    expect(redirectHash("#/finanzas/mes")).toBe("#/finanzas/mi-plata");  // an old path → its new tab
     expect(redirectHash("#/ajustes/perfiles")).toBe("#/ajustes/operaciones");
     // Every redirect target is itself final.
     for (const h of ["#/ventas", "#/finanzas", "#/ajustes", "#/ventas/nope", "#/Ventas/Nope", "#/crm/catalogo?q=x", "#/today"]) {
@@ -192,7 +195,7 @@ describe("five-area redirects", () => {
   it("reads an area path without regard to case, keeping the query as typed", () => {
     expect(redirectHash("#/Ventas/Pipeline")).toBe("#/ventas/pipeline");
     expect(redirectHash("#/VENTAS")).toBe("#/ventas/pipeline");
-    expect(redirectHash("#/Finanzas/Resumen")).toBe("#/finanzas/hoy");  // case normalization, then the old page's new tab
+    expect(redirectHash("#/Finanzas/Resumen")).toBe("#/finanzas/mi-plata");  // case normalization, then the old page's new tab
     expect(redirectHash("#/HOY")).toBe("#/hoy");
     expect(redirectHash("#/Catalogo?q=UP400St")).toBe("#/catalogo?q=UP400St");
     expect(redirectHash(`#/Ventas/Clientes/Personas/${id}`)).toBe(`#/ventas/clientes/personas/${id}`);

@@ -1,6 +1,6 @@
 /**
  * The head of the new Finanzas: title, the six tabs (Mi plata · Gastos · Ventas · Facturas · Impuestos · Calendario),
- * «Registro» and «Descargar Excel». «Vista anterior» leads to the old Hoy and its pages; «Registro» shows only when its panel exists.
+ * «Registro» and «Descargar Excel». «Registro» shows only when its panel exists.
  */
 import type { ReactNode } from "react";
 import { operatorApiUrl } from "../../../api/operatorClient";
@@ -36,23 +36,12 @@ export function NuevaHeader({ active, navigate, actions, onRegistro }: { active:
           ))}
         </nav>
         <div className="flex items-center gap-2 py-1">
-          <a className="inline-flex items-center px-1 max-sm:min-h-11 text-[12px] text-ink-faint underline-offset-2 hover:text-ink hover:underline" href={crmHash("fin-hoy")} onClick={(e) => { e.preventDefault(); navigate("fin-hoy"); }}>Vista anterior</a>
           {onRegistro ? <button type="button" className={buttonClass("secondary")} onClick={onRegistro}>Registro</button> : null}
           <a className={`${buttonClass("primary")} max-sm:min-h-11`} href={operatorApiUrl("/v2/workspace/finance/export.xlsx")} download>Descargar Excel</a>
           {actions}
         </div>
       </div>
     </header>
-  );
-}
-
-/** The quiet link on every old page back to the new Finanzas. */
-export function VistaAnteriorNote({ navigate }: { navigate: Navigate }) {
-  return (
-    <p className="mb-2 text-[12px] text-ink-faint">
-      Vista anterior ·{" "}
-      <a className="font-medium text-accent underline underline-offset-2" href={crmHash("fin-plata")} onClick={(e) => { e.preventDefault(); navigate("fin-plata"); }}>ir a la nueva Finanzas</a>
-    </p>
   );
 }
 

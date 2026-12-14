@@ -68,9 +68,6 @@ describe("section paths", () => {
     expect(parseCrmHash("#/catalogo/web")).toEqual({ section: "catalogo-web", id: null });
     expect(parseCrmHash("#/catalogo/web/up400st")).toEqual({ section: "catalogo-web", id: "up400st" });
     expect(parseCrmHash(`#/ventas/licitaciones/mp-${ID}`).id).toBe(`mp-${ID}`);
-    expect(parseCrmHash("#/finanzas/movimientos/cobrar")).toEqual({ section: "fin-movimientos", id: null, pane: "cobrar" });
-    expect(parseCrmHash("#/finanzas/movimientos/nope")).toEqual({ section: "fin-movimientos", id: null });
-    expect(crmHash("fin-movimientos", "pagar")).toBe("#/finanzas/movimientos/pagar");
     expect(parseCrmHash("#/ventas/cotizaciones/rentabilidad")).toEqual({ section: "cotizador", id: null, pane: "rentabilidad" });
   });
 

@@ -5,7 +5,7 @@ import { Skeleton, Toaster } from "./ui";
 import { googleLoginUrl } from "../api/authClient";
 import { useAuthSession } from "../context/AuthSessionContext";
 import { REDACTION_NOTICE, contactAddressesRedacted } from "./redaction";
-import { AREA_HOME, FINANZAS_LEGACY_REDIRECT, areaOf, crmHash, sectionTitle, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab, type MovimientosPane } from "./crmRoute";
+import { AREA_HOME, FINANZAS_LEGACY_REDIRECT, areaOf, crmHash, sectionTitle, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab } from "./crmRoute";
 import { AREAS, visibleTabs, type AreaTab, type NavAccess } from "./nav";
 import type { ShellRoute } from "./shellRoute";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -26,18 +26,13 @@ const ModelSheetPage = lazyPage(() => import("./pages/ModelSheetPage").then((m) 
 const CotizadorModulePage = lazyPage(() => import("./pages/CotizadorModulePage").then((m) => m.CotizadorModulePage));
 const LicitacionesPage = lazyPage(() => import("./tenders/LicitacionesPage").then((m) => m.LicitacionesPage));
 const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then((m) => m.ProspectosPage));
-// Finanzas: Hoy · Ventas · Impuestos · Movimientos
+// Finanzas: Mi plata · Gastos · Ventas · Facturas · Impuestos · Calendario
 const MiPlataPage = lazyPage(() => import("./finanzas/nueva/MiPlataPage").then((m) => m.MiPlataPage));
 const GastosPage = lazyPage(() => import("./finanzas/nueva/GastosPage").then((m) => m.GastosPage));
 const VentasPage = lazyPage(() => import("./finanzas/nueva/VentasPage").then((m) => m.VentasPage));
 const FacturasPage = lazyPage(() => import("./finanzas/nueva/FacturasPage").then((m) => m.FacturasPage));
 const ImpuestosPage = lazyPage(() => import("./finanzas/nueva/ImpuestosPage").then((m) => m.ImpuestosPage));
 const CalendarioPage = lazyPage(() => import("./finanzas/nueva/CalendarioPage").then((m) => m.CalendarioPage));
-const FinanzasHoyPage = lazyPage(() => import("./finanzas/FinanzasHoyPage").then((m) => m.FinanzasHoyPage));
-const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
-const FinanzasVentaPage = lazyPage(() => import("./finanzas/FinanzasVentaPage").then((m) => m.FinanzasVentaPage));
-const FinanzasContabilidadPage = lazyPage(() => import("./finanzas/FinanzasContabilidadPage").then((m) => m.FinanzasContabilidadPage));
-const FinanzasMovimientosPage = lazyPage(() => import("./finanzas/FinanzasMovimientosPage").then((m) => m.FinanzasMovimientosPage));
 const MarketingPage = lazyPage(() => import("./pages/MarketingPage").then((m) => m.MarketingPage));
 const HistoryPage = lazyPage(() => import("./pages/HistoryPage").then((m) => m.HistoryPage));
 const OperacionesPage = lazyPage(() => import("./pages/OperacionesPage").then((m) => m.OperacionesPage));
@@ -127,7 +122,7 @@ function Section({
   section: CrmSection;
   id: string | null;
   tab?: DatosTab;
-  pane?: CotizadorPane | MovimientosPane;
+  pane?: CotizadorPane;
   navigate: (s: CrmSection, id?: string | null, tab?: DatosTab) => void;
 }) {
   // An old Finanzas page: the shell has already replaced the hash with its new tab (`redirectHash`).
@@ -165,16 +160,6 @@ function Section({
       return <ImpuestosPage navigate={navigate} />;
     case "fin-calendario":
       return <CalendarioPage navigate={navigate} />;
-    case "fin-hoy":
-      return <FinanzasHoyPage navigate={navigate} />;
-    case "fin-ventas":
-      return <FinanzasOcsPage navigate={navigate} />;
-    case "fin-impuestos":
-      return <FinanzasContabilidadPage navigate={navigate} />;
-    case "fin-movimientos":
-      return <FinanzasMovimientosPage navigate={navigate} pane={(pane as MovimientosPane | undefined) ?? "calendario"} />;
-    case "fin-venta":
-      return <FinanzasVentaPage key={id ?? "none"} id={id} navigate={navigate} />;
     case "marketing":
       return <MarketingPage />;
     case "historial":

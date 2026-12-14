@@ -11,7 +11,7 @@ import { DocViewer } from "./DocViewer";
 import { FinTable, type Col } from "./FinTable";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
-import { VentaDrawer } from "./VentaDrawer";
+import { VentaFichaDrawer } from "./VentaFicha";
 import { RegistroPanel } from "./RegistroPanel";
 import { filterVentas, ventaRows, type VentaChip, type VentaMoney, type VentaRow } from "./ventasCalc";
 
@@ -59,7 +59,7 @@ function Body({ rows, navigate, routeId }: { rows: VentaRow[]; navigate: Navigat
         <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. «Cobrado» incluye los anticipos de casos sin factura, por eso es más que el cobrado de Facturas. Haz clic en la fila.</p>
       </section>
       <div className="mt-3"><FinTable label="Ventas" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-casos", r.id)} maxHeight="calc(100vh - 26rem)" empty="No hay ventas con ese filtro." /></div>
-      {routeId ? <VentaDrawer id={routeId} navigate={navigate} onClose={() => navigate("fin-casos")} /> : null}
+      {routeId ? <VentaFichaDrawer id={routeId} navigate={navigate} onClose={() => navigate("fin-casos")} /> : null}
       {viewerRow ? <DocViewer title={viewerRow.client} docs={viewerRow.docs} docId={viewer!.docId} getUrl={(id) => fetchCaseDocumentUrl(viewerRow.id, id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)} /> : null}
     </>
   );
