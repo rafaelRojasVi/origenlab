@@ -12,6 +12,7 @@ import { useResource } from "../../useResource";
 import { fetchFinanceIva, type IvaData, type IvaGiro, type IvaMonth } from "../financeApi";
 import { F29Sheet } from "./F29Sheet";
 import { FinTable, type Col } from "./FinTable";
+import { RevisionContador } from "./RevisionContador";
 import { dueText, hasMovement, periodText, resultOf } from "./impuestosCalc";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
@@ -78,6 +79,7 @@ function Body({ data, navigate, reload }: { data: IvaData; navigate: Navigate; r
       {f29 ? <F29Sheet month={f29} today={data.today} onClose={() => setF29(null)} onSaved={reload} /> : null}
       <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">Todos los cobros del SII <span className="text-[12px] font-normal text-ink-muted">pagados y por pagar</span></h3>
       <FinTable label="Cobros del SII" cols={giroCols} rows={giros} rowKey={(g) => String(g.folio)} onOpen={(g) => navigate("fin-gastos", g.id)} maxHeight="40vh" rowClass={(g) => (g.overdue ? "bg-bad-bg/40" : "")} empty="No hay cobros del SII." />
+      <RevisionContador navigate={navigate} />
       {viewer ? <DocViewer title={`Cobro del SII ${data.giros.find((g) => g.id === viewer.giro)?.folio ?? ""}`} docs={docsOf(viewer.giro)} docId={viewer.docId} busy={pending.has(viewer.giro)} onSelect={(docId) => setViewer({ giro: viewer.giro, docId })} onClose={() => setViewer(null)}
         onAttach={(f) => attach(viewer.giro, f)} onRemove={(d) => setRemovingDoc({ giro: viewer.giro, d })} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.giro, removingDoc.d, r)} /> : null}

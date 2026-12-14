@@ -26,7 +26,7 @@ export function MiPlataDeuda({ data, navigate }: { data: MiPlata; navigate: (s: 
           <p className="text-[12px] text-ink-muted">{d.probado !== null ? "Le debes a Sebastián, con respaldo" : "Le debes a Sebastián, estimado"}</p>
           <p className={`text-[30px] font-bold leading-tight tabular-nums ${headline < 0 ? "text-bad" : "text-accent-strong"}`}>{clp(headline)}</p>
           <p className="max-w-xs text-[12px] text-ink-muted">{d.probado !== null ? "Solo cuenta las compras que se probó que pagó él. Después de gastos de la empresa y PPM." : "Supone que Sebastián pagó todas las compras sin «pagó con». Después de gastos de la empresa y PPM."}</p>
-          {headline < 0 ? <p className="mt-1 max-w-xs text-[12px] text-bad">Negativo: según lo cobrado, ya se le devolvió de más.</p> : null}
+          {headline < 0 ? <p className="mt-1 max-w-xs text-[12px] text-bad">Negativo quiere decir que, con lo que está probado, ya se le devolvió más de lo que puso. Para saber la cifra real, dile a cada compra «sin dato» quién la pagó. <button type="button" className={link} onClick={() => gastos("paga_falta")}>Asignar las compras sin dato</button></p> : null}
         </div>
         {d.siTodoFueraSuyo !== null ? (
           <div>

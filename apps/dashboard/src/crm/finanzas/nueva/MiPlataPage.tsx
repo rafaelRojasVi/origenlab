@@ -210,7 +210,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
             <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-casos", c.case_id)} maxHeight="50vh"
               empty="Todavía no hay entregas repartidas en compras de un cliente." />
           </section>
-          <TatianaStrip data={data} />
+          <TatianaStrip data={data} onFalta={() => { window.location.hash = "#/finanzas/gastos?ver=paga_falta"; }} />
         </aside>
       </div>
 

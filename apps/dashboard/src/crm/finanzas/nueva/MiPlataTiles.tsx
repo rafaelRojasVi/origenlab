@@ -60,12 +60,12 @@ export function Falta({ data }: { data: MiPlata }) {
   );
 }
 
-export function TatianaStrip({ data }: { data: MiPlata }) {
+export function TatianaStrip({ data, onFalta }: { data: MiPlata; onFalta?: () => void }) {
   const t = data.tatiana;
   return (
     <p className="text-[13px] text-ink-muted">
       <b className="text-ink">Tatiana</b>: le corresponde {clp(t.corresponde)} · retiros {clp(t.retiros)} · queda {clp(t.queda)}
-      {t.corresponde < 0 ? <span className="block text-[12px]">Negativo: su mitad de la ganancia no alcanza a cubrir los gastos de la empresa.</span> : null}
+      {t.corresponde < 0 ? <span className="block text-[12px]">Negativo quiere decir que su mitad de la ganancia todavía no alcanza a cubrir los gastos de la empresa; no es plata que ella deba. {onFalta ? <button type="button" className="font-medium text-accent underline underline-offset-2" onClick={onFalta}>Asignar las compras sin dato</button> : null}</span> : null}
     </p>
   );
 }

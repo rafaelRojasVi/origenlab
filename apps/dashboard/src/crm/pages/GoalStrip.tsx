@@ -183,12 +183,12 @@ function MetaTile({ today, navigate, tileBase }: { today: string; navigate: Navi
 
   return (
     <a
-      href={crmHash("fin-hoy")}
+      href={crmHash("fin-plata")}
       data-testid="goal-vendido"
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
-        navigate("fin-hoy");
+        navigate("fin-plata");
       }}
       className={`${tileBase} block`}
     >
