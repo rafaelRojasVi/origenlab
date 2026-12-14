@@ -16,6 +16,7 @@ describe("section paths", () => {
       prospectos: "ventas/listas",
       marketing: "ventas/listas/campanas",
       licitaciones: "ventas/licitaciones",
+      "fin-plata": "finanzas/mi-plata",
       "fin-hoy": "finanzas/hoy",
       "fin-venta": "finanzas/venta",
       "fin-ventas": "finanzas/ventas",

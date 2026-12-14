@@ -1,6 +1,7 @@
 /** The head of every Finanzas page: the title and its four tabs, Hoy · Ventas · Impuestos · Movimientos. */
 import type { KeyboardEvent } from "react";
 import { crmHash, type CrmSection } from "../crmRoute";
+import { VistaAnteriorNote } from "./nueva/NuevaHeader";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 export type FinanzasTab = "fin-hoy" | "fin-ventas" | "fin-impuestos" | "fin-movimientos";
@@ -58,6 +59,7 @@ export function FinanzasTabs({ active, navigate, count }: { active: FinanzasTab;
 export function FinanzasHeader({ active, navigate, count }: { active: FinanzasTab; navigate: Navigate; count?: number }) {
   return (
     <header className="flex flex-col gap-3">
+      <VistaAnteriorNote navigate={navigate} />
       <div>
         <h1 className="text-[22px] font-bold leading-tight tracking-tight text-ink">Finanzas</h1>
         <p className="mt-1 text-[13px] text-ink-muted">Qué hacer hoy, de dónde viene cada número y dónde está cada venta.</p>

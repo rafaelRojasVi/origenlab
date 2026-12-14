@@ -14,6 +14,7 @@ export type CrmSection =
   | "licitaciones"
   | "prospectos"
   // ── Finanzas: Hoy · Ventas · Impuestos · Movimientos (+ the ficha of one sale) ─
+  | "fin-plata"
   | "fin-hoy"
   | "fin-ventas"
   | "fin-impuestos"
@@ -60,6 +61,7 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "prospectos", label: "Prospectos" },
   { id: "marketing", label: "Campañas" },
   { id: "licitaciones", label: "Licitaciones" },
+  { id: "fin-plata", label: "Mi plata" },
   { id: "fin-hoy", label: "Hoy" },
   { id: "fin-ventas", label: "Ventas" },
   { id: "fin-impuestos", label: "Impuestos" },
@@ -106,6 +108,7 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   prospectos: "ventas/listas",
   marketing: "ventas/listas/campanas",
   licitaciones: "ventas/licitaciones",
+  "fin-plata": "finanzas/mi-plata",
   "fin-hoy": "finanzas/hoy",
   "fin-ventas": "finanzas/ventas",
   "fin-impuestos": "finanzas/impuestos",
@@ -136,7 +139,7 @@ export const SECTION_PATH: Record<CrmSection, string> = {
 export const AREA_HOME: Record<AreaKey, CrmSection> = {
   hoy: "resumen",
   ventas: "oportunidades",
-  finanzas: "fin-hoy",
+  finanzas: "fin-plata",
   catalogo: "catalogo",
   ajustes: "datos",
 };

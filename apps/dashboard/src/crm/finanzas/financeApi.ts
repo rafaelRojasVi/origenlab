@@ -494,7 +494,7 @@ export const fetchFinanceSettings = () =>
 
 // ── commands ──────────────────────────────────────────────────────────────────
 
-async function post(path: string, body: Record<string, unknown> | FormData, idempotencyKey: string): Promise<Record<string, unknown>> {
+export async function post(path: string, body: Record<string, unknown> | FormData, idempotencyKey: string): Promise<Record<string, unknown>> {
   const isForm = body instanceof FormData;
   const res = await fetch(operatorApiUrl(path), {
     method: "POST",

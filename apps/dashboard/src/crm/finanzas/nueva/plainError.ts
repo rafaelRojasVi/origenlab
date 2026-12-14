@@ -1,0 +1,30 @@
+/** A refused button, in words the owner and Tatiana read: never raw JSON, always «no se cambió nada». */
+import { refusalOfError } from "../../../api/refusalEnvelope";
+import { STALE_FINANCE_TEXT } from "../financeApi";
+
+const TEXT: Record<string, string> = {
+  stale_version: `${STALE_FINANCE_TEXT}. Mira cómo quedó y vuelve a intentar.`,
+  confirmation_by_registrant: "La confirma otra persona, no quien la registró.",
+  partner_transfer_confirmed: "Ya está confirmada.",
+  partner_transfer_removed: "Esa fila está quitada.",
+  partner_transfer_not_removed: "Esa fila no está quitada.",
+  partner_transfer_has_allocations: "Esta entrega ya está separada en gastos. Vacía primero lo separado.",
+  transfer_below_allocated: "El monto no puede ser menor que lo ya separado.",
+  partner_transfer_not_entrega: "Solo una entrega se puede separar.",
+  allocation_over_transfer: "Lo separado pasa del monto de la entrega.",
+  allocation_target_not_found: "Esa compra ya no existe. Recarga y elige otra.",
+  date_in_future: "La fecha no puede ser futura.",
+  document_already_attached: "Ese archivo ya está en esta fila.",
+  document_already_removed: "Ese archivo ya estaba quitado.",
+  storage_unavailable: "Aquí no está configurado el almacenamiento de archivos.",
+};
+
+export function plainError(err: unknown): string {
+  const r = refusalOfError(err);
+  if (!r) return "No se pudo guardar. Revisa la conexión; no se cambió nada.";
+  if (TEXT[r.code]) return TEXT[r.code];
+  if (r.status === 415) return "Solo se aceptan archivos PDF, JPG o PNG.";
+  if (r.status === 413) return "El archivo pesa más de 20 MB.";
+  if (r.status === 403) return "Tu usuario no puede hacer este cambio.";
+  return "No se pudo guardar. No se cambió nada.";
+}

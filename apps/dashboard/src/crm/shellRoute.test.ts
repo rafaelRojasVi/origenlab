@@ -176,7 +176,7 @@ describe("five-area redirects", () => {
   it("sends an area root, and a path no page of the area has, to the area's first page", () => {
     expect(redirectHash("#/ventas")).toBe("#/ventas/pipeline");
     expect(redirectHash("#/ventas/")).toBe("#/ventas/pipeline");
-    expect(redirectHash("#/finanzas")).toBe("#/finanzas/hoy");  // first tab is Hoy
+    expect(redirectHash("#/finanzas")).toBe("#/finanzas/mi-plata");  // first tab is Mi plata
     expect(redirectHash("#/ajustes")).toBe("#/ajustes/operaciones");
     expect(redirectHash("#/hoy")).toBeNull();
     expect(redirectHash("#/catalogo")).toBeNull();

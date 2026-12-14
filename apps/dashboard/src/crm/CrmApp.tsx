@@ -27,6 +27,7 @@ const CotizadorModulePage = lazyPage(() => import("./pages/CotizadorModulePage")
 const LicitacionesPage = lazyPage(() => import("./tenders/LicitacionesPage").then((m) => m.LicitacionesPage));
 const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then((m) => m.ProspectosPage));
 // Finanzas: Hoy · Ventas · Impuestos · Movimientos
+const MiPlataPage = lazyPage(() => import("./finanzas/nueva/MiPlataPage").then((m) => m.MiPlataPage));
 const FinanzasHoyPage = lazyPage(() => import("./finanzas/FinanzasHoyPage").then((m) => m.FinanzasHoyPage));
 const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
 const FinanzasVentaPage = lazyPage(() => import("./finanzas/FinanzasVentaPage").then((m) => m.FinanzasVentaPage));
@@ -147,6 +148,8 @@ function Section({
       return <LicitacionesPage key={id ?? "all"} id={id} navigate={navigate} />;
     case "prospectos":
       return <ProspectosPage key={id ?? "all"} id={id} navigate={navigate} />;
+    case "fin-plata":
+      return <MiPlataPage navigate={navigate} />;
     case "fin-hoy":
       return <FinanzasHoyPage navigate={navigate} />;
     case "fin-ventas":

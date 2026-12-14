@@ -38,6 +38,7 @@ export const AREAS: Area[] = [
     key: "finanzas",
     label: "Finanzas",
     tabs: [
+      { label: "Mi plata", sections: ["fin-plata"] },
       { label: "Hoy", sections: ["fin-hoy"] },
       { label: "Ventas", sections: ["fin-ventas"] },
       { label: "Impuestos", sections: ["fin-impuestos"] },

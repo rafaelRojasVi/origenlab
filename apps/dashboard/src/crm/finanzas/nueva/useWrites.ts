@@ -1,0 +1,39 @@
+import { useCallback, useRef, useState } from "react";
+import { toast } from "../../ui";
+import { plainError } from "./plainError";
+
+/**
+ * A button that changes at once: `run` applies its effect to the page, sends the command, and puts the page
+ * back if the API refuses; it answers null, or the plain message (shown as a toast unless `inline`). A row with a write in flight cannot be pressed twice.
+ */
+export function useWrites<T>(data: T | undefined, patch: (change: (d: T) => T) => void, reload: () => void) {
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const inFlight = useRef(new Set<string>());
+  const latest = useRef(data);
+  latest.current = data;
+
+  const run = useCallback(async (id: string, optimistic: (d: T) => T, command: () => Promise<unknown>, done: string, opts: { undo?: { label: string; run: () => void }; inline?: boolean } = {}): Promise<string | null> => {
+    if (inFlight.current.has(id)) return "Ya se está guardando.";
+    const before = latest.current;
+    inFlight.current.add(id);
+    setPending(new Set(inFlight.current));
+    patch(optimistic);
+    try {
+      await command();
+      toast(done, "good", opts.undo ? { action: { label: opts.undo.label, onClick: opts.undo.run } } : {});
+      reload();
+      return null;
+    } catch (err) {
+      if (before !== undefined) patch(() => before);
+      const text = plainError(err);
+      if (!opts.inline) toast(text, "bad");
+      reload();
+      return text;
+    } finally {
+      inFlight.current.delete(id);
+      setPending(new Set(inFlight.current));
+    }
+  }, [patch, reload]);
+
+  return { run, pending };
+}
