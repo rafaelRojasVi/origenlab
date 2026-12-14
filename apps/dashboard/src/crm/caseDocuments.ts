@@ -195,7 +195,7 @@ export async function fetchCaseDocumentUrl(opportunityId: string, documentId: st
     throw new OperatorApiError(await res.text().catch(() => res.statusText), res.status);
   }
   const body = (await res.json()) as { url?: unknown };
-  if (typeof body.url !== "string" || !/^https:\/\//.test(body.url)) throw new OperatorApiError("no url", 502);
+  if (typeof body.url !== "string" || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(body.url)) throw new OperatorApiError("no url", 502);
   return body.url;
 }
 
