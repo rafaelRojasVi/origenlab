@@ -154,12 +154,14 @@ def _instant(value: Any) -> datetime:
     return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(UTC)
 
 
-def apply_sent_campaign(conn: Any, campaign: SentCampaign, *, dry_run: bool = True) -> ImportResult:
+def apply_sent_campaign(conn: Any, campaign: SentCampaign, *, dry_run: bool = True,
+                        mailbox_address: str | None = None) -> ImportResult:
     """Load ``campaign`` through ``conn`` in one transaction; roll it back when ``dry_run``.
 
     ``conn`` is a psycopg connection with autocommit off whose login may ``set role``
     :data:`IMPORT_ROLE`. Inserts only what the target lacks; refuses when anything stored
-    disagrees with the extraction.
+    disagrees with the extraction. ``mailbox_address`` names the CRM mailbox the campaign went out
+    through when its sender is a send-as alias of it (a marketing subdomain address).
     """
     result = ImportResult(dry_run=dry_run)
     try:
@@ -171,7 +173,7 @@ def apply_sent_campaign(conn: Any, campaign: SentCampaign, *, dry_run: bool = Tr
                     f"cannot take the {IMPORT_ROLE} role on this target ({exc.__class__.__name__}); connect as a "
                     "login holding SET membership of it (origenlab_migrator)") from exc
             cur.execute("select pg_advisory_xact_lock(hashtext(%s))", (campaign.dedupe_key(),))
-            _apply(cur, campaign, result)
+            _apply(cur, campaign, result, (mailbox_address or campaign.sender_email).strip().lower())
     except Exception:
         conn.rollback()
         raise
@@ -182,11 +184,12 @@ def apply_sent_campaign(conn: Any, campaign: SentCampaign, *, dry_run: bool = Tr
     return result
 
 
-def _apply(cur: Any, campaign: SentCampaign, result: ImportResult) -> None:
-    cur.execute("select id from comms.mailbox where address_norm = %s", (campaign.sender_email,))
+def _apply(cur: Any, campaign: SentCampaign, result: ImportResult, mailbox_address: str) -> None:
+    cur.execute("select id from comms.mailbox where address_norm = %s", (mailbox_address,))
     mailbox = cur.fetchone()
     if mailbox is None:
-        raise SentCampaignRefused("the campaign's sender mailbox is not in the target")
+        raise SentCampaignRefused("the campaign's sender mailbox is not in the target; "
+                                  "an alias sender needs --mailbox <the account it sends from>")
     mailbox_id = mailbox[0]
     cur.execute(
         "select c.id from outbound.campaign c join evidence.source_record s on s.id = c.origin_source_record_id "
@@ -215,14 +218,17 @@ def _apply(cur: Any, campaign: SentCampaign, result: ImportResult) -> None:
     else:
         source_id = found[0]
 
-    cur.execute("select id, name, status from outbound.campaign where origin_source_record_id = %s", (source_id,))
+    cur.execute("select id, name, status, mailbox_id from outbound.campaign where origin_source_record_id = %s",
+                (source_id,))
     rows = cur.fetchall()
     if len(rows) > 1:
         raise SentCampaignRefused("the target holds two campaigns for this manifest")
     if rows:
-        campaign_id, name, status = rows[0]
+        campaign_id, name, status, stored_mailbox = rows[0]
         if (name, status) != (campaign.name, "archived"):
             raise SentCampaignRefused("the stored campaign differs from the extraction (name or status)")
+        if stored_mailbox != mailbox_id:  # a later wave must go under the mailbox its first wave went under
+            raise SentCampaignRefused("the stored campaign was imported under another mailbox")
     else:
         # The September V1 campaigns came in through the Wave importer, whose manifest names no
         # single campaign: a same-named campaign is that import, and a second copy is refused.
