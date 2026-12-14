@@ -38,7 +38,7 @@ def test_the_remanente_crosses_the_new_year() -> None:
 
 
 def test_status_is_pagado_when_the_payment_is_recorded_and_vencido_after_the_20th() -> None:
-    paid = {"paid_on": "2026-11-18", "paid_amount": 90, "source": "f29", "carried_credit": None}
+    paid = {"paid_on": "2026-11-18", "paid_amount": 100, "source": "f29", "carried_credit": None}
     rows = _by(iva_months(TODAY, {date(2026, 9, 1): 100, date(2026, 10, 1): 100}, {},
                           {date(2026, 10, 1): paid}))
     assert rows["2026-09"]["status"] == "vencido"  # due 2026-10-20, nothing recorded
@@ -60,3 +60,9 @@ def test_a_due_date_on_a_weekend_moves_to_the_next_monday() -> None:
     # 20 Dec 2026 is a Sunday, 20 Nov 2026 a Friday, 20 Feb 2027 a Saturday.
     assert (rows["2026-11"]["due_on"], rows["2026-10"]["due_on"]) == ("2026-12-21", "2026-11-20")
     assert iva_months(date(2027, 2, 10), {}, {}, {}, from_year=2027)[0]["due_on"] == "2027-02-22"
+
+
+def test_a_payment_below_what_is_due_leaves_the_month_unpaid_for_the_rest() -> None:
+    part = {"paid_on": "2026-11-18", "paid_amount": 300, "source": "f29", "carried_credit": None}
+    [row] = [r for r in iva_months(TODAY, {date(2026, 10, 1): 800}, {}, {date(2026, 10, 1): part}) if r["period"] == "2026-10"]
+    assert row["status"] == "vencido" and row["to_pay"] == 800

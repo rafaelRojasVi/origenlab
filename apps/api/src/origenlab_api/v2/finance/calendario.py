@@ -235,7 +235,7 @@ def iva_movements(
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
         if month < current:
-            amount, estimated = row["to_pay"], False
+            amount, estimated = row["to_pay"] - int((row.get("recorded") or {}).get("paid_amount") or 0), False  # a part-payment came off
         elif month == current:
             net = row["vat_debit"] + debit.get(month, 0) - row["vat_credit"] - credit.get(month, 0) - row["carried_credit"]
             amount, estimated, carry = max(0, net), True, max(0, -net)

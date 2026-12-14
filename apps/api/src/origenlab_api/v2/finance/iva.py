@@ -110,7 +110,8 @@ def iva_months(
         d, c = int(debit.get(month, 0)), int(credit.get(month, 0))
         net = d - c - carried
         due_on = iva_due_on(month)
-        paid = recorded is not None and recorded.get("paid_on") is not None
+        # A payment below what is due leaves the rest owed (`paid_amount` is the F29 payment: IVA plus PPM, so never below the IVA when settled).
+        paid = recorded is not None and recorded.get("paid_on") is not None and int(recorded.get("paid_amount") or 0) >= max(0, net)
         status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
         if month.year >= (from_year or today.year):
             rows.append({

@@ -398,3 +398,10 @@ def test_an_advance_larger_than_the_open_factura_is_not_counted_again_on_the_rem
 def test_an_exempt_won_case_projects_no_iva_debit() -> None:
     won = [_won(delivery=date(2027, 1, 10), amount=1_000) | {"tax_rate": Decimal("0")}]
     assert iva_movements(TODAY, _iva_rows(), won, [], set(), 120) == []
+
+
+def test_a_partly_paid_month_still_owes_the_rest_in_the_calendar() -> None:
+    row = _iva_rows(debit=800, period="2026-11")[0] | {"status": "por_pagar", "due_on": "2026-12-21",
+                                                       "recorded": {"paid_on": "2026-12-01", "paid_amount": 300}}
+    [m] = iva_movements(TODAY, [row], [], [], set(), 120)
+    assert m["amount_clp"] == 500
