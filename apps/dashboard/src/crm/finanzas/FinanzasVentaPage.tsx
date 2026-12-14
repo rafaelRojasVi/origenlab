@@ -50,7 +50,9 @@ function VentaSinIvaRow({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: ()
   return <MoneyRow label="Venta sin IVA" note={<WonAmount f={f} onDone={reload} />} value={f.sale ? clp(f.sale.neto) : "-"} sources={[saleSource(c)]} />;
 }
 
-function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
+type PatchFicha = (change: (f: VentaFicha) => VentaFicha) => void;
+
+function LaPlata({ f, c, reload, patch }: { f: VentaFicha; c: OcCase; reload: () => void; patch: PatchFicha }) {
   const split = costSplit(f);
   const final = profitIsFinal(f, c);
   const freightSources: Source[] = f.cost.lines.some((l) => l.kind === "est_import") ? [SRC.est] : split.hasFreight ? [SRC.sii] : [];
@@ -67,7 +69,7 @@ function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
       </dl>
       <p className="mt-3 text-[13px]" data-testid="venta-iva">{ivaLine(f, clp)}</p>
       <p className="mt-1 text-xs text-ink-faint">El IVA no es ganancia. Cobrado {clp(f.cobrado)}{f.por_cobrar !== null ? ` · por cobrar ${clp(Math.max(f.por_cobrar, 0))}` : ""}.</p>
-      <AdvanceReceived f={f} onDone={reload} />
+      <AdvanceReceived f={f} onDone={reload} patch={patch} />
       {f.cost.lines.length > 0 ? (
         <details className="mt-3 text-[13px]">
           <summary className="cursor-pointer font-semibold text-accent">Detalle del costo</summary>
@@ -93,21 +95,24 @@ const REFUSED: Record<string, string> = {
 };
 
 /** «Marcar repartida»: the day the profit was shared out, by hand. Only a sale collected in full with a real cost; it can be undone. */
-function Repartida({ f, final, reload }: { f: VentaFicha; final: boolean; reload: () => void }) {
+function Repartida({ f, final, reload, patch }: { f: VentaFicha; final: boolean; reload: () => void; patch: PatchFicha }) {
   const may = useMayRunCaseCommands();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const key = useRef(newCaseCommandKey());
   const version = f.won_amount?.case_version ?? null;
   async function send(day: string | null) {
-    if (version === null) return;
+    if (version === null || busy) return;
     setBusy(true);
+    setOpen(false);
+    // Shown at once; the command moves the case to the next version. A refusal puts the ficha back.
+    patch((x) => ({ ...x, distributed_on: day, distributed: day ? x.distributed : null, won_amount: { ...x.won_amount, case_version: version + 1 } }));
     try {
       await setCaseDistributed({ opportunity_id: f.case_id, opportunity_version: version, distributed_on: day }, key.current);
       key.current = newCaseCommandKey();
       toast(day ? "Venta marcada como repartida." : "La venta vuelve a estar sin repartir.", "good");
-      setOpen(false);
     } catch (err) {
+      patch(() => f);
       key.current = keyAfterFailure(err, key.current);
       toast(REFUSED[financeRefusal(err)?.code ?? ""] ?? "No se pudo guardar. Revisa la conexión y vuelve a intentar.", "bad");
     } finally {
@@ -139,7 +144,7 @@ function Repartida({ f, final, reload }: { f: VentaFicha; final: boolean; reload
   );
 }
 
-function Reparto({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
+function Reparto({ f, c, reload, patch }: { f: VentaFicha; c: OcCase; reload: () => void; patch: PatchFicha }) {
   const final = profitIsFinal(f, c);
   const why = f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
   return (
@@ -161,7 +166,7 @@ function Reparto({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
           <p className="mt-2.5 text-[12.5px] text-ink-muted">
             {final ? "Cifras finales: el cliente pagó la venta completa." : `Estimado: ${why}. Se reparte cuando el cliente pague.`}
           </p>
-          <Repartida f={f} final={final} reload={reload} />
+          <Repartida f={f} final={final} reload={reload} patch={patch} />
         </>
       )}
     </Panel>
@@ -191,7 +196,7 @@ function Falta({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
   );
 }
 
-function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: () => void; navigate: Navigate }) {
+function Sale({ f, c, reload, patch, navigate }: { f: VentaFicha; c: OcCase; reload: () => void; patch: PatchFicha; navigate: Navigate }) {
   return (
     <div className="flex flex-col gap-4">
       <a href={crmHash("fin-ventas")} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate("fin-ventas"); }}
@@ -206,8 +211,8 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
       <Falta c={c} onChanged={reload} />
       <div className="grid items-start gap-4 min-[900px]:grid-cols-[1.25fr_1fr]">
         <div className="grid min-w-0 gap-4">
-          <LaPlata f={f} c={c} reload={reload} />
-          <Reparto f={f} c={c} reload={reload} />
+          <LaPlata f={f} c={c} reload={reload} patch={patch} />
+          <Reparto f={f} c={c} reload={reload} patch={patch} />
         </div>
         <div className="grid min-w-0 gap-4">
           <Panel title="Camino de la venta"><PipelineVertical steps={c.steps} /></Panel>
@@ -237,19 +242,19 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
 }
 
 export function FinanzasVentaPage({ id, navigate }: { id: string | null; navigate: Navigate }) {
-  const [ficha, reloadFicha] = useResource(() => (id ? fetchFinanceVenta(id) : Promise.reject(new Error("sin caso"))), [id]);
+  const [ficha, reloadFicha, refreshing, patchFicha] = useResource(() => (id ? fetchFinanceVenta(id) : Promise.reject(new Error("sin caso"))), [id]);
   const [sales, reloadSales] = useResource(fetchFinanceOcs);
   const reload = () => { reloadFicha(); reloadSales(); };
   return (
     <div className="flex flex-col gap-3.5 pb-10">
-      <FinanzasHeader active="fin-ventas" navigate={navigate} />
+      <FinanzasHeader active="fin-ventas" navigate={navigate} refreshing={refreshing} />
       {id === null ? <EmptyState title="Falta el caso">Abre la venta desde la lista de Ventas.</EmptyState> : (
         <ResourceGate state={ficha} reload={reloadFicha} errorTitle="No se pudo cargar la venta (¿ya está ganada?)">
           {(f) => (
             <ResourceGate state={sales} reload={reloadSales} errorTitle="No se pudieron cargar los pasos de la venta">
               {(data) => {
                 const c = data.items.find((x) => x.opportunity_id === id);
-                return c ? <Sale f={f} c={c} reload={reload} navigate={navigate} /> : <EmptyState title="Esta venta no está en la lista">Solo aparecen las ventas ganadas.</EmptyState>;
+                return c ? <Sale f={f} c={c} reload={reload} patch={patchFicha} navigate={navigate} /> : <EmptyState title="Esta venta no está en la lista">Solo aparecen las ventas ganadas.</EmptyState>;
               }}
             </ResourceGate>
           )}

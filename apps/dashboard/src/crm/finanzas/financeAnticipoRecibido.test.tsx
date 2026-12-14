@@ -33,7 +33,7 @@ function stubPost() {
   return posts;
 }
 const show = (f: VentaFicha, onDone = vi.fn()) =>
-  render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><AdvanceReceived f={f} onDone={onDone} /></AuthSessionContext.Provider>);
+  render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><AdvanceReceived f={f} onDone={onDone} patch={vi.fn()} /></AuthSessionContext.Provider>);
 
 afterEach(() => vi.unstubAllGlobals());
 

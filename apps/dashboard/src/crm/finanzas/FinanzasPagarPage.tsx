@@ -95,7 +95,7 @@ function ConfirmarPedidoDrawer({
   );
 }
 
-function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: PedidoEstimado[]; navigate: Navigate; onConfirmed: () => void }) {
+function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: PedidoEstimado[]; navigate: Navigate; onConfirmed: (opportunityId: string) => void }) {
   const [confirming, setConfirming] = useState<PedidoEstimado | null>(null);
   if (items.length === 0) return null;
   return (
@@ -140,7 +140,7 @@ function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: Pedido
         </p>
       </section>
       {confirming ? (
-        <ConfirmarPedidoDrawer key={confirming.opportunity_id} item={confirming} onClose={() => setConfirming(null)} onDone={onConfirmed} />
+        <ConfirmarPedidoDrawer key={confirming.opportunity_id} item={confirming} onClose={() => setConfirming(null)} onDone={() => onConfirmed(confirming.opportunity_id)} />
       ) : null}
     </>
   );
@@ -148,7 +148,8 @@ function PedidosEstimadosStrip({ items, navigate, onConfirmed }: { items: Pedido
 
 export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
   const [pane, setPane] = useState<Pane>("pedidos");
-  const [resState, reloadRes] = useResource(fetchFinanceResumen);
+  const [resState, reloadRes, , patchRes] = useResource(fetchFinanceResumen);
+  const [orders, setOrders] = useState(0); // a confirmed order remounts the list below: it reads again
 
   const pedidosEstimados = resState.kind === "ready" ? resState.data.pedidos_estimados : [];
 
@@ -160,7 +161,11 @@ export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
         resState.kind === "loading" ? (
           <Skeleton rows={2} />
         ) : pedidosEstimados.length > 0 ? (
-          <PedidosEstimadosStrip items={pedidosEstimados} navigate={navigate} onConfirmed={reloadRes} />
+          <PedidosEstimadosStrip items={pedidosEstimados} navigate={navigate} onConfirmed={(id) => {
+            patchRes((d) => ({ ...d, pedidos_estimados: d.pedidos_estimados.filter((p) => p.opportunity_id !== id) }));  // off the strip at once
+            setOrders((n) => n + 1);
+            reloadRes();
+          }} />
         ) : null
       )}
 
@@ -187,7 +192,7 @@ export function FinanzasPagarPage({ navigate }: { navigate: Navigate }) {
       </div>
 
       {pane === "pedidos" ? (
-        <FinanzasPorPagarPage />
+        <FinanzasPorPagarPage key={orders} />
       ) : (
         <FinanzasGastosPage />
       )}

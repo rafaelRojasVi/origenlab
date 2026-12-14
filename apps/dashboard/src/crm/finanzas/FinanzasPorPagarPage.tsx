@@ -27,7 +27,7 @@ import {
   toast,
 } from "../ui";
 import { useResource } from "../useResource";
-import type { SupplierOrder } from "./financeApi";
+import type { SupplierOrder, SupplierOrderList } from "./financeApi";
 import { STALE_FINANCE_TEXT, fetchFinanceSupplierOrders, isStaleFinanceEdit, upsertSupplierOrder } from "./financeApi";
 
 const clp = (n: number | null) => (n != null ? (formatMoney(String(n), "CLP") ?? "—") : "—");
@@ -206,12 +206,22 @@ function OrderForm({ initial, onDone }: { initial: FormState; onDone: () => void
 
 // ── mark received helper ──────────────────────────────────────────────────────
 
-function MarkReceivedButton({ order, onDone }: { order: SupplierOrder; onDone: () => void }) {
+/** The list with `order` swapped in, the in-transit figures following (what `useResource.patch` takes). */
+function withOrder(d: SupplierOrderList, order: SupplierOrder): SupplierOrderList {
+  const items = d.items.map((o) => (o.order_id === order.order_id ? order : o));
+  const inFlight = items.filter((o) => o.received_on == null);
+  return { ...d, items, in_flight_count: inFlight.length, in_flight_total: inFlight.reduce((n, o) => n + (o.amount_clp ?? 0), 0) };
+}
+
+function MarkReceivedButton({ order, onDone, patch }: { order: SupplierOrder; onDone: () => void; patch: (change: (d: SupplierOrderList) => SupplierOrderList) => void }) {
   const [busy, setBusy] = useState(false);
   const keyRef = useRef(newCaseCommandKey());
 
   async function handleClick() {
+    if (busy) return;
     setBusy(true);
+    const day = todayStr();
+    patch((d) => withOrder(d, { ...order, received_on: day, version: order.version + 1 })); // leaves «en tránsito» at once; a refusal puts it back
     try {
       // The API writes every field of the order: send them as read, with only the reception day new.
       await upsertSupplierOrder(
@@ -227,7 +237,7 @@ function MarkReceivedButton({ order, onDone }: { order: SupplierOrder; onDone: (
           currency: order.currency,
           ...(order.amount_clp != null ? { amount_clp: order.amount_clp } : {}),
           ...(order.expected_arrival_on ? { expected_arrival_on: order.expected_arrival_on } : {}),
-          received_on: todayStr(),
+          received_on: day,
           ...(order.notes ? { order_notes: order.notes } : {}),
         },
         keyRef.current,
@@ -236,13 +246,14 @@ function MarkReceivedButton({ order, onDone }: { order: SupplierOrder; onDone: (
       toast("Pedido marcado como recibido");
       onDone();
     } catch (err) {
+      patch((d) => withOrder(d, order));
       keyRef.current = keyAfterFailure(err, keyRef.current);
       if (isStaleFinanceEdit(err)) {
         toast(STALE_FINANCE_TEXT, "bad");
         onDone();
         return;
       }
-      toast(err instanceof Error ? err.message : "Error al marcar recibido", "bad");
+      toast("No se pudo marcar como recibido. Revisa la conexión y vuelve a intentar.", "bad");
     } finally {
       setBusy(false);
     }
@@ -266,10 +277,12 @@ function OrderRow({
   order,
   onEdit,
   onDone,
+  patch,
 }: {
   order: SupplierOrder;
   onEdit: (o: SupplierOrder) => void;
   onDone: () => void;
+  patch: (change: (d: SupplierOrderList) => SupplierOrderList) => void;
 }) {
   const inFlight = order.received_on == null;
   return (
@@ -293,7 +306,7 @@ function OrderRow({
       </td>
       <td className="py-2 text-right">
         <div className="flex items-center justify-end gap-2">
-          {inFlight && <MarkReceivedButton order={order} onDone={onDone} />}
+          {inFlight && <MarkReceivedButton order={order} onDone={onDone} patch={patch} />}
           <button
             type="button"
             onClick={() => onEdit(order)}
@@ -310,7 +323,7 @@ function OrderRow({
 // ── main page ─────────────────────────────────────────────────────────────────
 
 export function FinanzasPorPagarPage() {
-  const [state, reload] = useResource(fetchFinanceSupplierOrders);
+  const [state, reload, , patch] = useResource(fetchFinanceSupplierOrders);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<FormState | null>(null);
 
@@ -373,7 +386,7 @@ export function FinanzasPorPagarPage() {
                   </thead>
                   <tbody>
                     {data.items.map((o) => (
-                      <OrderRow key={o.order_id} order={o} onEdit={openEdit} onDone={reload} />
+                      <OrderRow key={o.order_id} order={o} onEdit={openEdit} onDone={reload} patch={patch} />
                     ))}
                   </tbody>
                 </table>
