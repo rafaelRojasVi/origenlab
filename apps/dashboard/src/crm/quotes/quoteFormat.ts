@@ -69,6 +69,15 @@ export function amountTextToDecimal(text: string): string | null {
   return out === null ? raw : out.replace(/^0+(?=\d)/, "");
 }
 
+/**
+ * Whole pesos typed by the operator («1.250.000», «$ 1.250.000»), or null when it is empty, zero,
+ * negative, text, or has decimals: pesos have none, so «1250000,50» is refused, never stored as 125000050.
+ */
+export function clpTextToInt(text: string): number | null {
+  const d = amountTextToDecimal(text);
+  return d !== null && /^\d+$/.test(d) && Number(d) > 0 ? Number(d) : null;
+}
+
 /** A typed price in the quote's currency: see `amountTextToDecimal`. */
 export const priceTextToDecimal = amountTextToDecimal;
 

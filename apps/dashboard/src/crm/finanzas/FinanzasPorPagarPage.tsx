@@ -134,7 +134,8 @@ function OrderForm({ initial, onDone }: { initial: FormState; onDone: () => void
           ...(form.paid_on ? { paid_on: form.paid_on } : {}),
           amount_original: amount,
           currency: form.currency,
-          ...(form.amount_clp ? { amount_clp: Math.round(parseFloat(form.amount_clp.replace(",", "."))) } : {}),
+          // A CLP order has no separate equivalent field: it is its own amount (an edit would keep the stale one).
+          ...(form.currency === "CLP" ? { amount_clp: Math.round(amount) } : form.amount_clp ? { amount_clp: Math.round(parseFloat(form.amount_clp.replace(",", "."))) } : {}),
           ...(form.expected_arrival_on ? { expected_arrival_on: form.expected_arrival_on } : {}),
           ...(form.received_on ? { received_on: form.received_on } : {}),
           ...(form.order_notes.trim() ? { order_notes: form.order_notes.trim() } : {}),

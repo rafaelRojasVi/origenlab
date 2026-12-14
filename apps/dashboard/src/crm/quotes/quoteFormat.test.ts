@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountTextToDecimal, decimalEditText, decimalToPercentText, formatPct, percentTextToDecimal, priceTextToDecimal, readQuantity } from "./quoteFormat";
+import { amountTextToDecimal, decimalEditText, decimalToPercentText, formatPct, percentTextToDecimal, priceTextToDecimal, readQuantity, clpTextToInt } from "./quoteFormat";
 
 describe("quote number formatting", () => {
   it("prints an API ratio as a percentage with one decimal, es-CL", () => {
@@ -67,5 +67,16 @@ describe("decimalEditText", () => {
     expect(decimalEditText("45000")).toBe("45000");
     expect(decimalEditText("")).toBe("");
     expect(decimalEditText("x")).toBe("x");
+  });
+});
+
+describe("clpTextToInt", () => {
+  it("reads whole pesos typed any usual way", () => {
+    expect(clpTextToInt("1.250.000")).toBe(1_250_000);
+    expect(clpTextToInt("$ 1.250.000")).toBe(1_250_000);
+    expect(clpTextToInt("1250000")).toBe(1_250_000);
+  });
+  it("refuses decimals, zero, empty and text instead of guessing", () => {
+    for (const t of ["1250000.50", "1.250.000,50", "1250000,5", "0", "", "abc", "-5"]) expect(clpTextToInt(t)).toBeNull();
   });
 });
