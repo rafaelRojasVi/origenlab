@@ -10,10 +10,16 @@ export type DocKind = "factura" | "boleta" | "comprobante" | "oc" | "aduana" | "
 export const MAX_DOC_BYTES = 20 * 1024 * 1024;
 export const DOC_TYPES = ["application/pdf", "image/jpeg", "image/png"];
 
+/** What the file picker offers: PDF and images for every kind, plus a bank notice as text or e-mail (a comprobante). */
+export const DOC_ACCEPT = "application/pdf,image/jpeg,image/png,.txt,.eml,text/plain,message/rfc822";
+export const MAX_TEXT_BYTES = 256 * 1024;
+export const NOT_ALLOWED = "Solo se aceptan archivos PDF, JPG o PNG, o un aviso del banco como texto (.txt o .eml).";
+/** A bank notice saved as text or as an e-mail: the API takes it only as a comprobante. */
+export const isTextFile = (f: { type: string; name?: string }) => f.type === "text/plain" || f.type === "message/rfc822" || /\.(txt|eml)$/i.test(f.name ?? "");
+
 /** A plain reason to refuse a file before it leaves the browser; null when it can go. */
-/** A bank notice saved as text or an e-mail (.txt, .eml, .html) is refused here and by the API alike. */
-export const NOT_ALLOWED = "Solo se aceptan archivos PDF, JPG o PNG. Si es un correo o un texto del banco, guárdalo como PDF y adjúntalo.";
-export function docProblem(file: { size: number; type: string }): string | null {
+export function docProblem(file: { size: number; type: string; name?: string }): string | null {
+  if (isTextFile(file)) return file.size > MAX_TEXT_BYTES ? "El aviso en texto pesa más de 256 KB." : null;
   if (!DOC_TYPES.includes(file.type)) return NOT_ALLOWED;
   if (file.size > MAX_DOC_BYTES) return "El archivo pesa más de 20 MB.";
   return null;
@@ -23,7 +29,7 @@ export async function attachDocument(subject: DocSubject, subjectId: string, fil
   const form = new FormData();
   form.append("subject_kind", subject);
   form.append("subject_id", subjectId);
-  form.append("kind", kind);
+  form.append("kind", isTextFile(file) ? "comprobante" : kind); // text is accepted only as a comprobante
   form.append("note", file.name); // the API still requires a note: the file name stands in until it is optional
   form.append("file", file, file.name);
   const out = (await post("/v2/commands/attach-finance-document", form, key)) as { document: Record<string, unknown> };

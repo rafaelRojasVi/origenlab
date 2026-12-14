@@ -1,10 +1,12 @@
 /** The ONE document viewer: the files of one row in a side panel (PDF or image), previous / next, download, attach, remove. */
 import { useEffect, useRef, useState } from "react";
 import { Button, Drawer } from "../../ui";
-import { documentUrl } from "./docsApi";
+import { documentUrl, DOC_ACCEPT } from "./docsApi";
 import type { FinDocument } from "./plataApi";
 
 const isImage = (d: FinDocument) => d.content_type.startsWith("image/");
+/** A bank notice as text is downloaded, never opened in the browser. */
+const isText = (d: FinDocument) => /^(text|message)\//.test(d.content_type);
 
 export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onRemove, busy, getUrl = (id) => documentUrl(id).then((r) => r.url) }: {
   title: string;
@@ -55,13 +57,14 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
           {ready && "url" in ready ? <a href={ready.url} download={d.filename} className="inline-flex h-11 sm:h-9 items-center rounded-md border border-line px-3 text-[13px] font-semibold hover:bg-canvas-sunken">Descargar</a> : null}
           <span className="flex-1" />
           {onAttach ? <><Button variant="secondary" onClick={() => pick.current?.click()} disabled={busy}>+ Adjuntar otro</Button>
-            <input ref={pick} type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} /></> : null}
+            <input ref={pick} type="file" accept={DOC_ACCEPT} className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} /></> : null}
           {onRemove ? <Button variant="danger" onClick={() => onRemove(d)} disabled={busy}>Quitar</Button> : null}
         </div>
       }>
       <div className="-m-5 h-[calc(100%+2.5rem)] min-h-[60vh] bg-canvas-sunken">
         {!ready ? <p role="status" className="p-6 text-[13px] text-ink-muted">{d.id.startsWith("tmp-") ? "Subiendo el archivo…" : "Abriendo el archivo…"}</p>
           : "error" in ready ? <p role="alert" className="p-6 text-[13px] text-bad">No se pudo abrir el archivo. Prueba de nuevo en un momento.</p>
+          : isText(d) ? <div className="p-6 text-[13px] text-ink-muted"><p className="mb-3">Es un aviso en texto: se descarga, no se abre aquí.</p><a href={ready.url} download={d.filename} className="inline-flex h-11 items-center rounded-md border border-line bg-canvas-raised px-4 font-semibold text-ink hover:bg-canvas-sunken">Descargar {d.filename}</a></div>
           : isImage(d) ? <img src={ready.url} alt={d.filename} className="mx-auto max-h-full max-w-full object-contain" />
           : <iframe title={d.filename} src={ready.url} className="h-full min-h-[60vh] w-full border-0" />}
       </div>

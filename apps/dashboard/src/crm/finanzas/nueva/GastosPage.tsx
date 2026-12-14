@@ -14,7 +14,7 @@ import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
-import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
+import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type PaidSubject, type GastosData, type PaidBy } from "./gastosApi";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
@@ -25,8 +25,8 @@ import { useWrites } from "./useWrites";
 type Navigate = (section: CrmSection, id?: string | null) => void;
 const PAID_LABEL: Record<PaidBy, string> = { sebastian: "Sebastián", tatiana: "Tatiana" };
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-const subjectKind = (r: GastoRow) => (r.refs.supplier_order_id ? "supplier_order" as const : "expense" as const);
-const subjectId = (r: GastoRow) => r.refs.supplier_order_id ?? r.refs.expense_id!;
+const subjectKind = (r: GastoRow) => docSubject(r)!.kind as PaidSubject;
+const subjectId = (r: GastoRow) => docSubject(r)!.id;
 const isManual = (r: GastoRow) => r.source === "manual" && !!r.refs.expense_id;
 
 function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQuitadas: () => void; data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {

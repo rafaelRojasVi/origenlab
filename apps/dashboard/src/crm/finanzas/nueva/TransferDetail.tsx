@@ -1,4 +1,5 @@
 /** One transfer opened: its facts, who registered and confirmed it, its split, its documents, and every action. */
+import { DOC_ACCEPT } from "./docsApi";
 import { useRef } from "react";
 import { Badge, Button, Drawer, fmtDate } from "../../ui";
 import { clp, STATUS_TEXT, transferTitle } from "./plataCalc";
@@ -61,7 +62,7 @@ export function TransferDetail({ t, pending, canConfirm, onClose, onConfirm, onS
         <div className="mb-1 flex items-center justify-between">
           <h3 className="text-[13px] font-bold text-ink">Comprobantes</h3>
           <button type="button" onClick={() => pick.current?.click()} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">+ Adjuntar</button>
-          <input ref={pick} type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" aria-label="Adjuntar comprobante"
+          <input ref={pick} type="file" accept={DOC_ACCEPT} className="hidden" aria-label="Adjuntar comprobante"
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} />
         </div>
         {t.documents.length === 0 ? <p className={`text-[12px] ${t.kind === "entrega" || t.kind === "te_volvio" ? "text-warn" : "text-ink-faint"}`}>Sin comprobante.</p> : (

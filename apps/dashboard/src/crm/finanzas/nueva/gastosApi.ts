@@ -20,6 +20,11 @@ export interface GastoRow {
   estado: Estado;
   group: Group;
   estimado: boolean;
+  /** What was paid so far (capped at the total), the payments, and «hay pagos pero no llegan al total». */
+  pagado_clp?: number;
+  pagado_en_parte?: boolean;
+  payments?: RowPayment[];
+  nota_credito?: boolean;
   version: number;
   source: string;
   refs: { supplier_order_id: string | null; purchase_document_ids: string[]; expense_id: string | null; tax_giro_id: string | null; transfer_id: string | null };
@@ -29,6 +34,8 @@ export interface GastoRow {
   links?: Array<{ id: string; kind: string; supplier_order_id: string; purchase_document_id: string; version?: number }>;
   match?: "enlace" | "supuesto" | null;
 }
+export interface RowPayment { id: string; payment_group: string; paid_on: string; amount_clp: number; paid_by: PaidBy | null; document_id: string | null; subject_kind: string; subject_id: string }
+export type PaidSubject = "supplier_order" | "expense" | "purchase_document";
 export type Estado = "pagado" | "sin_fecha_de_pago" | "por_pagar" | "estimado" | "aduana";
 export type Group = "caso" | "falta_el_caso" | "empresa" | "impuestos" | "retiros" | "estimado" | "aduana";
 export interface GastoReview { order_id: string; purchase_document_id: string; supplier: string; order_total: number; document_total: number; folio: number | string | null }
@@ -44,7 +51,7 @@ import { post } from "../financeApi";
 export type PaidBy = "sebastian" | "tatiana";
 
 /** «Pagó con»: who paid a supplier order or a manual expense. Creates and moves no transfer. */
-export const setPaidBy = (kind: "supplier_order" | "expense", id: string, version: number, paidBy: PaidBy | null, key = newCaseCommandKey()) =>
+export const setPaidBy = (kind: PaidSubject, id: string, version: number, paidBy: PaidBy | null, key = newCaseCommandKey()) =>
   post("/v2/commands/set-paid-by", { subject_kind: kind, subject_id: id, expected_version: version, paid_by: paidBy, note: "Cambiado desde Gastos." }, key);
 
 /** «Es la misma compra» (factura) / «Son compras distintas» (distinta): one explicit link decides the sale's cost. */
@@ -56,7 +63,7 @@ export const unlinkOrderDocument = (linkId: string, version: number, key = newCa
   post("/v2/commands/unlink-order-document", { link_id: linkId, expected_version: version, reason: "Deshecho desde Gastos.", note: "Deshecho desde Gastos." }, key);
 
 /** «Pagado el»: the day a supplier order or a manual expense was paid; null clears it. */
-export const setPaidOn = (kind: "supplier_order" | "expense", id: string, version: number, paidOn: string | null, key = newCaseCommandKey()) =>
+export const setPaidOn = (kind: PaidSubject, id: string, version: number, paidOn: string | null, key = newCaseCommandKey()) =>
   post("/v2/commands/set-paid-on", { subject_kind: kind, subject_id: id, expected_version: version, paid_on: paidOn, note: "Fecha de pago cambiada desde Gastos." }, key);
 
 /** The undo of every removal. `version` is the row's version AFTER it was removed. */
@@ -66,3 +73,15 @@ export const restoreDocument = (id: string, key = newCaseCommandKey()) =>
   post("/v2/commands/restore-finance-document", { document_id: id, note: "Devuelto desde Finanzas." }, key);
 export const restoreAllocation = (id: string, key = newCaseCommandKey()) =>
   post("/v2/commands/restore-purchase-allocation", { allocation_id: id, note: "Devuelta desde Finanzas." }, key);
+
+export interface PaymentLine { subject_kind: PaidSubject; subject_id: string; amount_clp: number }
+/** One payment (a transfer) that covers one or several rows; the lines add up to what was paid. */
+export const addRowPayment = (a: { paid_on: string; paid_by?: PaidBy; finance_document_id?: string; lines: PaymentLine[] }, key = newCaseCommandKey()) =>
+  post("/v2/commands/add-row-payment", { ...a, note: "Pago registrado desde Gastos." }, key);
+export const removeRowPayment = (paymentGroup: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/remove-row-payment", { payment_group: paymentGroup, note: "Pago quitado desde Gastos." }, key);
+/** «Quitar pedido»: the reason is the note. */
+export const removeSupplierOrder = (id: string, version: number, reason: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/remove-supplier-order", { order_id: id, expected_version: version, note: reason }, key);
+export const restoreSupplierOrder = (id: string, version: number, key = newCaseCommandKey()) =>
+  post("/v2/commands/restore-supplier-order", { order_id: id, expected_version: version, note: "Devuelto desde Gastos." }, key);

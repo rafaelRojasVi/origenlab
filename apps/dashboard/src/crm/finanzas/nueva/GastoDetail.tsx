@@ -4,11 +4,13 @@ import { Badge, Button, Drawer, fmtDate } from "../../ui";
 import { clp } from "./plataCalc";
 import { clientName, docSubject, shortName, sourceText } from "./gastosCalc";
 import type { GastoReview, GastoRow, PaidBy } from "./gastosApi";
+import { DOC_ACCEPT } from "./docsApi";
 import type { FinDocument } from "./plataApi";
 
 const PAID: Array<{ value: PaidBy; label: string }> = [{ value: "sebastian", label: "Sebastián" }, { value: "tatiana", label: "Tatiana" }];
 const money = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
-export const canSetPaidBy = (r: GastoRow) => !!(r.refs.supplier_order_id || r.refs.expense_id);
+/** Pagó con / Pagado el live on an order, a manual expense or an SII purchase document (not a credit note, not a tax giro). */
+export const canSetPaidBy = (r: GastoRow) => !r.nota_credito && !!docSubject(r) && docSubject(r)!.kind !== "tax_giro";
 
 export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onRemove, onAttach, onOpenDoc, onHistory, onRemoveDoc, onReview, onCase }: {
   r: GastoRow;
@@ -70,7 +72,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
         <div className="mb-1 flex items-center justify-between">
           <h3 className="text-[13px] font-bold text-ink">Archivos</h3>
           {subject ? <button type="button" onClick={() => pick.current?.click()} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">+ Adjuntar</button> : null}
-          <input ref={pick} type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} />
+          <input ref={pick} type="file" accept={DOC_ACCEPT} className="hidden" aria-label="Adjuntar archivo" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onAttach(f); }} />
         </div>
         {r.documents.length === 0 ? <p className="text-[12px] text-ink-faint">{subject ? "Falta el archivo." : "No se puede adjuntar aquí."}</p> : (
           <ul className="divide-y divide-line rounded-md border border-line text-[13px]">

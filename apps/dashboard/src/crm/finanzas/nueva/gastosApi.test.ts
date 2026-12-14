@@ -16,3 +16,14 @@ describe("gastosApi commands", () => {
     expect(post).toHaveBeenLastCalledWith("/v2/commands/set-paid-by", expect.objectContaining({ paid_by: null, expected_version: 3 }), expect.any(String));
   });
 });
+
+import { docProblem, isTextFile } from "./docsApi";
+describe("attach a bank notice", () => {
+  it("accepts a small .txt or .eml (sent as a comprobante), refuses a big one and any other type", () => {
+    expect(isTextFile({ type: "", name: "aviso.eml" })).toBe(true);
+    expect(docProblem({ type: "text/plain", name: "aviso.txt", size: 2000 })).toBeNull();
+    expect(docProblem({ type: "text/plain", name: "aviso.txt", size: 300 * 1024 })).toMatch(/256 KB/);
+    expect(docProblem({ type: "text/html", name: "a.pdf.html", size: 10 })).toMatch(/Solo se aceptan/);
+    expect(docProblem({ type: "application/pdf", name: "a.pdf", size: 10 })).toBeNull();
+  });
+});
