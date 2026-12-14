@@ -1544,7 +1544,7 @@ with IVA) − (IVA venta − IVA compra)**, i.e. net − net: the IVA is not inc
 | 78 | `crm.tax_period` | one row per month (`period` = its first day): what the owner recorded of that month's F29 — PPM (`ppm_rate`, `ppm_amount`), `f29_total`, `paid_on` + `paid_amount`, `source` (`estimado` or `f29`), and the F29's own débito / crédito / remanente when typed | `period` unique and a first day; `paid_on` and `paid_amount` together; `ppm_rate` in [0, 1]; `version` ≥ 1; written only by `record-tax-period` (`tax_period.recorded`); the IVA estimate itself is computed on read, never stored |
 
 `GET /v2/workspace/finance/iva` (`apps/api` `v2/finance/iva.py`) sums, per month of the year, `crm.invoice.vat_amount` (33/34/56 add, 61
-subtracts) and `crm.purchase_document.vat_recoverable` (61 subtracts); the remanente of a month is the previous month's unused crédito,
+subtracts) and `crm.purchase_document.vat_recoverable` (61 subtracts); a document counts in its `sii_period` (the register month, 2026-12-16) when known, else in the month of `issued_on`; the remanente of a month is the previous month's unused crédito,
 chained from the first month on record (a typed `carried_credit` replaces it); `to_pay` = max(0, débito − crédito − remanente). The
 import stores a document as `purchase_document.imported`; migration `20261205100000_slice9_purchase_register_tax_period.sql`; pgTAP
 `122_purchase_register_tax_period.sql`.

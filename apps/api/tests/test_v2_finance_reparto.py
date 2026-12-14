@@ -47,7 +47,7 @@ def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> N
     # Before the company's expenses and the PPM reserve: capital + half of (ganancia + reserva) = 297.500 + 125.000.
     assert r["sebastian_antes"] == 422_500
     assert r["ventas"] == [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real", "compra_clp": 595_000,
-                            "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 422_500}]
+                            "estimado_clp": 0, "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 422_500}]
 
 
 def test_a_sale_total_of_zero_splits_nothing_and_a_payment_above_the_sale_counts_the_sale_once() -> None:
@@ -129,8 +129,16 @@ def test_the_loader_statements_run(db) -> None:
     cur.execute("insert into crm.expense (month, category, amount_clp, paid_by) values ('2026-11-01', 'otros', 5000, null)")
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: date(2026, 12, 4))
     r = read_reparto(repo, "2026-11")
-    assert r["entro"] == 357 and len(r["sin_ficha"]) == 2 and r["gastos"] == 5000
+    assert r["entro"] == 119 and len(r["sin_ficha"]) == 1  # 987102 is only marked paid: no cobro and r["gastos"] == 5000
     assert read_reparto(repo, None)["month"] == "2026-12"
+    assert r["facturas"]["pagos_de_facturas_del_mes"] == 119 and r["facturas"]["cobrado_en_facturas_del_mes"] == 119
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+
+    mi = read_mi_plata(repo, "2026-11")  # the period reaches the reparto figures and the capital split adds up
+    f = mi["falta_entregar"]
+    assert mi["period"] == "2026-11" and mi["facturas"]["pagos_de_facturas_del_mes"] == 119
+    assert f["capital_probado"] + f["capital_de_tatiana"] + f["capital_sin_respaldo"] + f["capital_estimado"] == f["capital"]
+    assert read_mi_plata(repo)["period"] is None
 
 
 def test_payments_above_the_sale_in_one_month_split_the_sale_once_and_warn_about_the_excess() -> None:
@@ -172,3 +180,12 @@ def test_the_per_case_te_devuelve_adds_up_to_the_headline_to_the_peso() -> None:
     fs = {f"c{i}": _ficha(f"c{i}", net=1_000_003 + 7 * i, cost=333_337 + 11 * i, ppm=Decimal("0.0025")) for i in range(3)}
     r = reparto("2026-11", [_pay(333_333 + i, f"c{i}", i) for i in range(3)], fs, [], RULE)
     assert sum(v["sebastian"] for v in r["ventas"]) == r["sebastian_antes"]
+
+
+def test_expenses_before_the_first_collected_sale_are_flagged_not_silently_netted() -> None:
+    exp = [{"category": "arriendo", "amount_clp": 875_000, "paid_by": None, "month": date(2026, 1, 1)},
+           {"category": "otros", "amount_clp": 20_000, "paid_by": None, "month": date(2026, 11, 1)}]
+    r = reparto("todo", [_pay(595_000)], {"c1": _ficha()}, exp, None)
+    assert r["gastos_antes_de_la_primera_venta"] == {"first_sale_month": "2026-11", "count": 1, "total": 875_000}
+    assert any("anteriores a la primera venta" in w for w in r["warnings"])
+    assert reparto("2026-11", [_pay(595_000)], {"c1": _ficha()}, exp, None)["gastos_antes_de_la_primera_venta"]["count"] == 0  # only the all-time view

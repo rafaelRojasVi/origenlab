@@ -4,9 +4,8 @@ For each factura (`doc_type` 33 or 34) of `crm.invoice`:
 
 * **billed** — its total, plus the notas de débito (56) and less the notas de crédito (61) that
   reference it (`reference_doc_type`, `reference_folio`);
-* **paid** — the sum of its live payments (`crm.invoice_payment`, `removed_at is null`); a factura
-  marked «Pagada» before payments were recorded one by one (`paid_on` set, no live payment) counts
-  as paid in full;
+* **paid** — the sum of its live payments (`crm.invoice_payment`, `removed_at is null`) and nothing else (K4, 2026-12-15): a factura the
+  SII or an old edit marks «Pagada» (`paid_on` set) with no payment row is NOT collected: there is no cobro to show, so every tab agrees;
 * **ceded** to a factoring company (a live `crm.invoice_cession`): the client pays the factor, never the seller, so its client
   payment rows and `paid_on` do not count. **paid** is the cash the factor really paid (payouts and releases, `crm.invoice_cession_payout`)
   and **balance** is what the factor still holds back (retention not yet released); the discount is neither: it is a cost of the sale.
@@ -44,9 +43,6 @@ select i.id as invoice_id, a.billed, a.live_paid, p.paid,
                 else coalesce((select sum(pay.amount) from crm.invoice_payment pay
                                 where pay.invoice_id = i.id and pay.removed_at is null), 0) end as live_paid
   ) a
-  cross join lateral (
-    select case when c.id is null and i.paid_on is not null and a.live_paid = 0 then greatest(a.billed, 0)
-                else a.live_paid end as paid
-  ) p
+  cross join lateral (select a.live_paid as paid) p
  where i.doc_type in (33, 34)
 """

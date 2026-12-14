@@ -353,3 +353,25 @@ def test_every_command_refuses_a_boolean_or_a_string_for_an_amount_and_a_day_bef
         UpsertSupplierOrderBody(supplier_name="P", ordered_on=date(2026, 11, 1), amount_original=True, note="x")
     with pytest.raises(ValidationError):
         UpsertExpenseBody(amount_clp=5, month=date(1900, 1, 1), category="otros", note="x")
+
+
+def test_the_headline_can_leave_out_what_is_not_an_outflow_and_the_payer_counts_use_the_money_out_rows() -> None:
+    din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
+    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_129_405, day=4)
+    note = _doc("n1", "mercaderia", "Tres", 8, neto=10_000, iva=1_900, doc_type=61, case=C2)
+    out = _build([usd, _order("o1", paid_on=date(2026, 11, 6))], [din, note, _doc("d5", "mercaderia", "Tres", 7, case=C2)])
+    t = out["totals"]
+    assert t["total_sin_duplicar"] == t["total"] - 1_190_000 - 3_129_405 and t["total"] == sum(r["total"] for r in out["rows"])
+    assert t["aduana_iva_pagado"] == {"total": 190_000, "count": 1}
+    assert max(p["count"] for p in t["paid_by"].values()) <= t["dinero_salido"]["count"]  # a credit note is not a payment in either count
+
+
+def test_a_row_paid_by_date_with_no_payment_rows_is_paid_in_full_and_never_offered_to_separar() -> None:
+    from origenlab_api.v2.finance.gastos import separar_candidatos
+
+    out = _build([_order("o1", paid_on=date(2026, 11, 6)), _order("o2", supplier="Dos")])
+    by = {r["id"]: r for r in out["rows"]}
+    paid = by["supplier_order_id:o1"]
+    assert (paid["pagado_clp"], paid["pagado_en_parte"], paid["pagado_por"]) == (paid["total"], False, "fecha_a_mano")
+    assert by["supplier_order_id:o2"]["pagado_clp"] == 0 and by["supplier_order_id:o2"]["pagado_por"] is None
+    assert [e["target_id"] for e in separar_candidatos(out["rows"])] == ["o2"]  # the paid one is not offered

@@ -347,6 +347,12 @@ def test_the_registro_filters_by_operator_kind_and_date_and_pages(world) -> None
     page1 = read_registro(repo, None, None, 2)
     page2 = read_registro(repo, None, None, 2, offset=2)
     assert len(page1["items"]) == 2 and page1["has_more"] and not {i["at"] + i["event_type"] for i in page1["items"]} & {i["at"] + i["event_type"] for i in page2["items"]}
+    # every entry names its row and says where to open it; `total` counts all the matches, so the last page ends the list (K8/L8)
+    assert all(i["link"]["kind"] and i["link"]["id"] for i in everything) and all(i["name"] for i in only_expenses)
+    full = read_registro(repo, None, None, 1000)
+    assert full["total"] == len(full["items"]) and not full["has_more"] and page1["total"] == full["total"]
+    last = read_registro(repo, None, None, 2, offset=full["total"] - 1)
+    assert len(last["items"]) == 1 and last["has_more"] is False
 
 
 # ------------------------------------------------------------------ undo for every removal, and the day it was paid

@@ -26,7 +26,7 @@ select date_trunc('month', issued_on)::date as month,
   from crm.invoice where doc_type in (33, 34, 56, 61) group by 1
 """
 _CREDIT_SQL = """
-select date_trunc('month', issued_on)::date as month,
+select coalesce(sii_period, date_trunc('month', issued_on)::date) as month,
        sum(case doc_type when 61 then -vat_recoverable else vat_recoverable end)::bigint as amount
   from crm.purchase_document group by 1
 """
@@ -116,25 +116,46 @@ def _is_paid(recorded: dict[str, Any] | None, to_pay: int) -> bool:
     return recorded.get("paid_on") is not None and iva_paid_part(recorded) >= to_pay
 
 
+def _ppm(recorded: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The PPM of a recorded F29 and whether it is paid. An F29 whose total is only its PPM paid it by filing (the IVA it
+    postponed is a giro): paid, with no payment day of its own."""
+    if recorded is None or not recorded.get("ppm_amount"):
+        return None
+    ppm = int(recorded["ppm_amount"])
+    on_filing = recorded.get("source") == "f29" and recorded.get("f29_total") is not None and int(recorded["f29_total"]) <= ppm
+    paid = on_filing or (recorded.get("paid_on") is not None and int(recorded.get("paid_amount") or 0) >= ppm)
+    return {"amount": ppm, "paid": paid, "paid_on": recorded.get("paid_on"), "al_presentar": on_filing}
+
+
 def iva_months(
     today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]],
-    *, from_year: int | None = None,
+    *, from_year: int | None = None, giros: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """One row per month from `from_year` (default: today's year) up to today's month; the remanente is chained
     from the first month on record. The forecast asks for last year too, so a December still unpaid in January
     keeps its payment.
 
+    The crédito of a month is never negative (K2): the F29 does not turn a purchase nota de crédito with no invoice of the month into
+    IVA to pay. A month with an official F29 that states its débito and crédito shows THOSE figures (so the row adds up to its own
+    remanente: opening + crédito − débito) and keeps the documents' own sums in `estimated`. `giros` (the SII's) are matched by period:
+    the IVA the F29 postponed is that giro's debt, not a second one (`giro`, `cubierto_por_giro`).
+
     A recorded `carried_credit` replaces the chained remanente of that month (the owner's own opening figure).
     """
     first = min([*debit, *credit, *periods, date(today.year, 1, 1)])
     rows: list[dict[str, Any]] = []
-    carried, carried_from = 0, "estimado"
+    carried, carried_from, left_before = 0, "estimado", 0
     month = first
     while month <= today.replace(day=1):
         recorded = periods.get(month)
         if recorded is not None and recorded.get("carried_credit") is not None:
             carried, carried_from = int(recorded["carried_credit"]), "f29" if recorded.get("source") == "f29" else "estimado"
-        d, c = int(debit.get(month, 0)), int(credit.get(month, 0))
+        est_d, est_c = int(debit.get(month, 0)), max(0, int(credit.get(month, 0)))
+        d, c = est_d, est_c
+        official = (recorded is not None and recorded.get("source") == "f29" and recorded.get("vat_debit") is not None
+                    and recorded.get("vat_credit") is not None)
+        if official:
+            d, c = int(recorded["vat_debit"]), int(recorded["vat_credit"])
         net = d - c - carried
         due_on = iva_due_on(month)
         paid = _is_paid(recorded, max(0, net))
@@ -146,6 +167,8 @@ def iva_months(
                          and recorded.get("vat_credit") is not None else None)
         left = max(0, -net) if official_left is None else official_left
         status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
+        giro = next((g for g in giros or [] if g["period"] == month), None)
+        opening_gap = (carried - left_before) if official and carried_from == "f29" and rows else 0
         if month.year >= (from_year or today.year):
             rows.append({
                 "period": month.strftime("%Y-%m"), "vat_debit": d, "vat_credit": c, "difference": d - c,
@@ -153,7 +176,15 @@ def iva_months(
                 "due_on": due_on.isoformat(), "status": status,
                 "recorded": recorded,
                 "official": recorded if recorded is not None and recorded.get("source") == "f29" else None,
+                # what the documents alone add up to (the row shows the F29's own figures when it has them)
+                "estimated": {"vat_debit": est_d, "vat_credit": est_c},
+                # the typed opening credit of an F29 may differ from the previous month's remanente (the SII revalues it)
+                "opening_gap": opening_gap,
+                "ppm": _ppm(recorded),
+                "giro": {"folio": giro["folio"], "balance": int(giro["balance"]), "due_on": giro["due_on"].isoformat()} if giro else None,
+                "cubierto_por_giro": giro is not None,
             })
+        left_before = left
         carried, carried_from = left, "estimado" if official_left is None else "f29"
         month = _next_month(month)
     return rows
@@ -181,7 +212,12 @@ def read_iva(repo: Any) -> dict[str, Any]:
         *iva_rows, giros_rows, giros_read = run_batch(cur, [*IVA_QUERIES, *GIROS_QUERIES])
         debit, credit, periods = iva_inputs_from(*iva_rows)
         giros, _ = giros_from(giros_rows, giros_read)
-    return {"today": today.isoformat(), "months": iva_months(today, debit, credit, periods),
+    months = iva_months(today, debit, credit, periods, giros=giros)
+    giros_total = sum(int(g["balance"]) for g in giros)
+    unpaid = sum(m["to_pay"] for m in months if m["status"] in ("vencido", "por_pagar") and not m["cubierto_por_giro"])
+    return {"today": today.isoformat(), "months": months,
+            # a month covered by a giro is the same debt as the giro: only one of the two counts
+            "deuda": {"giros": giros_total, "meses_sin_giro": unpaid, "total": giros_total + unpaid},
             "giros": [{"id": g["id"], "folio": g["folio"], "period": g["period"].strftime("%Y-%m"), "form": g["form"],
                        "issued_on": g["issued_on"].isoformat(), "due_on": g["due_on"].isoformat(),
                        "balance": int(g["balance"]), "overdue": g["due_on"] < today,

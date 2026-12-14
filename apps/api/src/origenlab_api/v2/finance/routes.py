@@ -140,7 +140,7 @@ from origenlab_api.v2.finance.mi_plata import read_mi_plata
 from origenlab_api.v2.finance.registro import AGGREGATES, read_registro
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
-from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+from origenlab_api.v2.finance.sii_compras import parse_purchase_register, register_period
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.repository import FinanceCommandRepository
 from origenlab_api.v2.cockpit_routes import Operator
@@ -280,9 +280,9 @@ _PERIOD = Annotated[str | None, Query(pattern=r"^20[0-9]{2}(-(0[1-9]|1[0-2]))?$"
 
 
 @finance_read_router.get("/mi-plata")
-def finance_mi_plata(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+def finance_mi_plata(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -> dict[str, Any]:
     """«Mi plata» (`finance/mi_plata.py`): the four figures, what is still owed to Sebastián (an estimate), Tatiana's share, the transfers."""
-    return read_mi_plata(repo)
+    return read_mi_plata(repo, period)
 
 
 @finance_read_router.get("/gastos")
@@ -455,7 +455,7 @@ _IMPORT_OPENAPI = {"requestBody": {"required": True, "content": {"multipart/form
 }}}}}
 
 
-def _execute_import(request: Request, operator: Any, key: str, data: bytes) -> dict[str, Any]:
+def _execute_import(request: Request, operator: Any, key: str, data: bytes, name: str | None = None) -> dict[str, Any]:
     try:
         if len(data) > MAX_CSV_BYTES:
             raise CommandRefused(413, "sii_file_too_large", "the file is larger than 2 MiB")
@@ -463,7 +463,7 @@ def _execute_import(request: Request, operator: Any, key: str, data: bytes) -> d
         sha256 = hashlib.sha256(data).hexdigest()
         fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
                   "documents": [d.as_fields() for d in parsed.documents],
-                  "sha256": sha256, "note": IMPORT_NOTE}
+                  "sha256": sha256, "note": IMPORT_NOTE, "register_period": register_period(name)}
         digest = hashlib.sha256(json.dumps({"command": IMPORT_SII_PURCHASES, "body": {"sha256": sha256}},
                                            sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
         return get_finance_command_repository(request).execute(
@@ -481,8 +481,8 @@ async def import_sii_purchases(request: Request, operator: Deciding,
         key = require_idempotency_key(idempotency_key)
     except CommandRefused as exc:
         raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
-    _, data, _name = await read_document_form(request, ImportSiiPurchasesForm)
-    return await run_in_threadpool(_execute_import, request, operator, key, data)
+    _, data, name = await read_document_form(request, ImportSiiPurchasesForm)
+    return await run_in_threadpool(_execute_import, request, operator, key, data, name)
 
 
 @finance_command_router.post("/upsert-supplier-order")

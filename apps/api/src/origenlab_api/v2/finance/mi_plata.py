@@ -22,8 +22,8 @@ from typing import Any
 
 from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.reparto import reparto_total
-from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, shared_part
+from origenlab_api.v2.finance.reparto import reparto_period, reparto_total
+from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, _r, shared_part
 
 _TRANSFERS_SQL = """
 select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.version,
@@ -119,9 +119,42 @@ def _spent_per_case(a: dict[str, Any], shares: dict[str, list[dict[str, Any]]]) 
     return [(a["case_id"], a["case_title"], a.get("case_org"), amount)] if a["case_id"] else []
 
 
+def capital_split(repart: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Who PROVES having paid the cost the reparto calls «capital» (K1: it is the cost of the sales, not money he put in).
+    The four parts add up to `repart["capital"]` to the peso. Per sale, in this order: estimado (the quote's estimate, or an order
+    not paid yet), probado (the `paid.sebastian` of the sale's Gastos rows: his entregas' allocations and rows he paid), de Tatiana
+    (`paid.tatiana`), sin respaldo (the rest: no payer proof). Each is scaled by the share of the sale collected."""
+    seen: dict[str, list[int]] = {}
+    for r in rows:
+        if r["kind"] != "caso" or r.get("descuento") or r["nota_credito"] or not r["case"]:
+            continue
+        c = seen.setdefault(r["case"]["id"], [0, 0, 0])
+        if r["estado"] in ("pagado", "sin_fecha_de_pago") and r["paid"]:
+            c[0] += r["paid"]["sebastian"]
+            c[1] += r["paid"]["tatiana"]
+        elif r["estado"] in ("por_pagar", "estimado"):
+            c[2] += max(r["total"] or 0, 0)
+    out = {"probado": 0, "de_tatiana": 0, "sin_respaldo": 0, "estimado": 0}
+    for v in repart["ventas"]:
+        full, cap = int(v.get("compra_clp") or 0), int(v["capital"])
+        if full <= 0 or cap <= 0:
+            out["sin_respaldo"] += cap
+            continue
+        seba, tat, unpaid = seen.get(v["case_id"], [0, 0, 0])
+        est = min(full, int(v.get("estimado_clp") or 0) + unpaid)
+        pro = min(full - est, max(seba, 0))
+        tati = min(full - est - pro, max(tat, 0))
+        k = Decimal(cap) / full
+        b1, b2, b3 = _r(est * k), _r((est + pro) * k), _r((est + pro + tati) * k)
+        for key, x in (("estimado", b1), ("probado", b2 - b1), ("de_tatiana", b3 - b2), ("sin_respaldo", cap - b3)):
+            out[key] += x
+    out["sin_respaldo"] += int(repart["capital"]) - sum(out.values())  # the rounding of the whole against the sum of the sales
+    return out
+
+
 def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]], documents: list[dict[str, Any]],
              repart: dict[str, Any], today: date, shares: list[dict[str, Any]] | None = None,
-             seba_expenses: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+             seba_expenses: list[dict[str, Any]] | None = None, gastos_rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     by_transfer: dict[str, list[dict[str, Any]]] = {}
     for a in allocations:
         by_transfer.setdefault(a["transfer_id"], []).append(a)
@@ -168,6 +201,22 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
             c = por_caso.setdefault(case_id, {"case_id": case_id, "title": title, "org_name": org,
                                               "cobrado_clp": 0, "compra_clp": None, "gastado_clp": 0, "devuelto_estimado_clp": 0})
             c["gastado_clp"] += amount
+    cap = capital_split(repart, gastos_rows or [])
+    mitad, reembolso = int(repart["sebastian"]["mitad"]), int(repart["sebastian"]["reembolso"])
+
+    def calc(capital: int, label: str) -> dict[str, Any]:
+        despues = capital + mitad + reembolso
+        return {"capital": capital, "antes_de_gastos_y_ppm": int(repart["sebastian_antes"]) - (int(repart["capital"]) - capital),
+                "despues_de_gastos": despues,
+                "falta_antes": int(repart["sebastian_antes"]) - (int(repart["capital"]) - capital) - te_volvio, "falta_despues": despues - te_volvio,
+                "steps": [{"key": k, "label": lab, "amount_clp": int(v)} for k, lab, v in (
+                    ("capital", label, capital), ("ganancia", "Ganancia de lo cobrado, después de PPM", repart["ganancia"]),
+                    ("gastos", "Gastos de la empresa", repart["gastos"]), ("a_repartir", "A repartir (ganancia menos gastos)", repart["a_repartir"]),
+                    ("mitad", "Su mitad de lo que se reparte", mitad), ("reembolso", "Reembolsos de gastos que pagó él", reembolso),
+                    ("total", "Su total", despues))]}
+
+    probado = calc(cap["probado"], "Capital que se prueba que puso (pagado con su plata)")
+    todo = calc(int(repart["capital"]), "Costo de las compras, como si todo fuera suyo")
     return {
         "today": today.isoformat(),
         "figures": {"entregado": entregado, "separado": separado, "por_separar": entregado - separado, "te_volvio": te_volvio},
@@ -175,6 +224,13 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
         # An estimate: it rests on what was collected and on the costs known today (`warnings` say which are estimated).
         "falta_entregar": {
             "estimado": True, "cobrado_clp": int(repart["entro"]), "capital": int(repart["capital"]),
+            # K1: «capital» is the cost of what was collected, not proof of whose money paid it. The four parts add up to it.
+            "capital_probado": cap["probado"], "capital_de_tatiana": cap["de_tatiana"],
+            "capital_sin_respaldo": cap["sin_respaldo"], "capital_estimado": cap["estimado"],
+            "probado": probado, "si_todo_fuera_suyo": todo,
+            "aviso_capital": (f"Solo ${_es(cap['probado'])} se prueba pagado con plata de Sebastián. Otros ${_es(cap['de_tatiana'])} los pagó Tatiana, "
+                              f"${_es(cap['sin_respaldo'])} no tienen quién pagó y ${_es(cap['estimado'])} son estimados o aún no se pagan: "
+                              f"lo que se le debe depende de una regla del negocio, y esta cifra no la elige."),
             "antes_de_gastos_y_ppm": int(repart["sebastian_antes"]), "despues_de_gastos": int(repart["sebastian"]["total"]),
             "reembolso": int(repart["sebastian"]["reembolso"]), "te_volvio": te_volvio,
             "falta_antes": int(repart["sebastian_antes"]) - te_volvio, "falta_despues": int(repart["sebastian"]["total"]) - te_volvio,
@@ -201,12 +257,25 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
     }
 
 
-def read_mi_plata(repo: Any) -> dict[str, Any]:
-    """`GET /v2/workspace/finance/mi-plata`."""
+def read_mi_plata(repo: Any, period: str | None = None) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/mi-plata?period=YYYY[-MM]`: the transfers and the reparto figures of that period (default: everything)."""
+    from origenlab_api.v2.finance.gastos import _load, build_gastos_and_compras  # gastos imports this module
+
     with repo.one_connection():
-        repart = reparto_total(repo)
+        repart = reparto_period(repo, period) if period else reparto_total(repo)
+        rows = build_gastos_and_compras(_load(repo), None)[0]["rows"]  # proof of payment is all-time: a cost paid in another month still backs this one
         with repo._read() as cur:
             today = repo._today(cur)
             transfers, allocations, documents, shares, seba = run_batch(
                 cur, [(_TRANSFERS_SQL, None), (_ALLOCATIONS_SQL, None), (DOCUMENTS_SQL, None), (DOC_SHARES_SQL, None), (_SEBA_EXPENSES_SQL, None)])
-        return mi_plata(transfers, allocations, documents, repart, today, shares, seba)
+        if period:  # the transfers of the period; the allocations follow their transfer
+            from origenlab_api.v2.finance.gastos import _in, period_bounds
+
+            bounds = period_bounds(period)
+            transfers = [t for t in transfers if _in(bounds, t["transferred_on"])]
+        out = mi_plata(transfers, allocations, documents, repart, today, shares, seba, rows)
+        out["period"] = period
+        out["falta_entregar"]["gastos_antes_de_la_primera_venta"] = repart["gastos_antes_de_la_primera_venta"]
+        if "facturas" in repart:
+            out["facturas"] = repart["facturas"]
+        return out

@@ -138,3 +138,28 @@ def test_the_how_it_is_calculated_steps_add_up_to_his_total_halving_included() -
     by = {x["key"]: x["amount_clp"] for x in steps}
     assert by["a_repartir"] == by["ganancia"] - by["gastos"] and by["capital"] + by["mitad"] + by["reembolso"] == by["total"] == 416_875
     assert by["mitad"] == round(by["a_repartir"] * 0.5)
+
+
+def _row(case, estado, total, seba=0, tat=0):
+    return {"kind": "caso", "descuento": False, "nota_credito": False, "case": {"id": case}, "estado": estado, "total": total,
+            "paid": {"sebastian": seba, "tatiana": tat, "sin_dato": total - seba - tat}}
+
+
+def test_capital_is_split_into_what_is_proved_his_tatianas_unproved_and_estimated_and_the_four_add_up_to_it() -> None:
+    # One sale, half collected: cost 1.000.000 = 200.000 estimated + 300.000 Tatiana paid + 100.000 his entrega + 400.000 nobody proves
+    rep = {**REPARTO, "capital": 500_000, "sebastian_antes": 700_000, "sebastian": {**REPARTO["sebastian"], "capital": 500_000, "total": 619_375},
+           "ventas": [{**REPARTO["ventas"][0], "capital": 500_000, "compra_clp": 1_000_000, "estimado_clp": 200_000}]}
+    rows = [_row("c1", "pagado", 300_000, tat=300_000), _row("c1", "sin_fecha_de_pago", 100_000, seba=100_000), _row("c1", "sin_fecha_de_pago", 400_000)]
+    f = mi_plata([], [], [], rep, TODAY, [], None, rows)["falta_entregar"]
+    assert (f["capital_estimado"], f["capital_probado"], f["capital_de_tatiana"], f["capital_sin_respaldo"]) == (100_000, 50_000, 150_000, 200_000)
+    assert f["capital_estimado"] + f["capital_probado"] + f["capital_de_tatiana"] + f["capital_sin_respaldo"] == f["capital"] == 500_000
+    assert f["si_todo_fuera_suyo"]["despues_de_gastos"] == f["despues_de_gastos"] == 619_375
+    assert f["probado"]["capital"] == 50_000 and f["probado"]["despues_de_gastos"] == 50_000 + 114_375 + 5_000
+    assert [s["key"] for s in f["probado"]["steps"]] == [s["key"] for s in f["steps"]] and "Tatiana" in f["aviso_capital"]
+    assert f["probado"]["falta_despues"] == f["probado"]["despues_de_gastos"] - f["te_volvio"]
+
+
+def test_a_row_that_overshoots_the_cost_never_makes_the_parts_exceed_the_capital() -> None:
+    rows = [_row("c1", "pagado", 900_000, seba=900_000), _row("c1", "pagado", 900_000, tat=900_000)]
+    f = mi_plata([], [], [], REPARTO, TODAY, [], None, rows)["falta_entregar"]
+    assert (f["capital_probado"], f["capital_de_tatiana"], f["capital_sin_respaldo"], f["capital_estimado"]) == (297_500, 0, 0, 0)

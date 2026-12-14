@@ -337,6 +337,11 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         # person set it); less than that is «pagado en parte» and the row stays in the bucket of its total.
         r["pagado_clp"] = min(sum(p["amount_clp"] for p in r["payments"]), max(r["total"] or 0, 0))
         full = bool(r["payments"]) and r["total"] and r["pagado_clp"] >= r["total"]
+        # `set-paid-on` says «paid in full that day» with no transfer to show: the drawer must say the same, never «pagado $0 de X»
+        by_date = not r["payments"] and bool(r["paid_on"]) and r["kind"] in ("caso", "empresa") and (r["total"] or 0) > 0
+        if by_date:
+            r["pagado_clp"], full = int(r["total"]), True
+        r["pagado_por"] = "fecha_a_mano" if by_date else "pagos" if r["payments"] else None
         r["pagado_en_parte"] = bool(r["payments"]) and not full
         if full and not r["paid_on"]:
             r["paid_on"], r["paid_on_source"] = max(p["paid_on"] for p in r["payments"]), "pagos"
@@ -365,12 +370,19 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         s = lambda k: sum(r[k] or 0 for r in sel)  # noqa: E731
         counted = lambda rs: [r for r in rs if r["total"] and not r["nota_credito"]]  # noqa: E731  a 0-peso row and a credit note are not counted
         out_ = [r for r in sel if r["estado"] in ("pagado", "sin_fecha_de_pago") and not r["descuento"]]  # the money-out rows: what paid_by is computed over
-        payers = {k: [r for r in out_ if r["paid"] and r["paid"][k]] for k in ("sebastian", "tatiana", "sin_dato")}
+        # the counts of paid_by use the same rows as dinero_salido.count: a credit note and a 0-peso row move pesos (or nothing) but are not a payment
+        payers = {k: counted([r for r in out_ if r["paid"] and r["paid"][k]]) for k in ("sebastian", "tatiana", "sin_dato")}
         return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(counted(sel)),
                 "sin_dato": sum(1 for r in sel if r["neto"] is None),
                 # dinero_salido = pagado + sin_fecha_de_pago; `paid_by` covers exactly those rows (never estimado nor aduana, no giros)
                 "dinero_salido": {"total": sum(r["total"] or 0 for r in out_), "count": len(counted(out_))},
-                "paid_by": {k: {"total": sum(r["paid"][k] for r in rs), "count": len(rs)} for k, rs in payers.items()},
+                "paid_by": {k: {"total": sum(r["paid"][k] for r in out_ if r["paid"]), "count": len(rs)} for k, rs in payers.items()},
+                # K6: `total` adds every row, the customs row of goods an order already holds included; this one leaves out what is not an outflow
+                # (a customs value and an estimate): the figure to compare with the money that left
+                "total_sin_duplicar": sum(r["total"] or 0 for r in sel if r["estado"] not in ("aduana", "estimado")),
+                # the IVA a customs entry carries was paid in cash at the border (it is in the F29's crédito): money out, shown apart
+                "aduana_iva_pagado": {"total": sum(r["iva"] or 0 for r in sel if r["estado"] == "aduana"),
+                                      "count": sum(1 for r in sel if r["estado"] == "aduana" and r["iva"])},
                 "notas_credito": {"total": sum(r["total"] or 0 for r in sel if r["nota_credito"]), "count": sum(1 for r in sel if r["nota_credito"])},
                 "estado": {e: {"total": sum(r["total"] or 0 for r in sel if r["estado"] == e), "count": len(counted([r for r in sel if r["estado"] == e]))}
                            for e in ("pagado", "sin_fecha_de_pago", "por_pagar", "estimado", "aduana")}}
@@ -439,7 +451,7 @@ def separar_candidatos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
         x = r["refs"]
-        if r["kind"] not in ("caso", "empresa") or r["estado"] == "aduana" or (r["total"] or 0) <= 0:
+        if r["kind"] not in ("caso", "empresa") or r["estado"] in ("aduana", "pagado") or (r["total"] or 0) <= 0 or r["pagado_clp"] >= r["total"]:
             continue
         if x["supplier_order_id"]:
             key = ("supplier_order", x["supplier_order_id"])

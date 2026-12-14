@@ -468,3 +468,23 @@ def test_a_real_order_replaces_only_the_estimated_goods_and_the_estimated_import
     # no estimated import costs: nothing to keep
     h = ficha(_inp(sale_net=5_000_000, estimate={**est, "import_costs": 0}, orders=[order]))
     assert h["cost"]["kind"] == "real"
+
+
+def test_the_ficha_says_what_the_screen_needs_to_word_a_paid_order_inside_customs_a_final_profit_and_an_advance() -> None:
+    import copy
+
+    from origenlab_api.v2.finance.venta import ficha
+
+    base = {"case": {"id": "c1", "title": "Estufa", "org_name": "Instituto Ficticio", "advance_received_on": date(2026, 11, 3), "advance_received_clp": 500_000},
+            "closed_on": date(2026, 11, 2), "quote_currency": "CLP", "tax_rate": Decimal("0.19"), "sale_net": 1_000_000, "estimate": None, "payments": [],
+            "orders": [{"id": "o1", "supplier_name": "Proveedor Uno", "currency": "USD", "amount_original": 1000, "amount_clp": 900_000, "paid_on": date(2026, 11, 1),
+                        "received_on": None, "expected_arrival_on": None, "ordered_on": date(2026, 11, 1)}],
+            "docs": [{"id": "d1", "doc_type": 33, "supplier_name": "Aduana", "folio": 5, "classification": "importacion", "net_amount": 950_000, "vat_recoverable": 180_500,
+                      "issued_on": date(2026, 11, 5), "share": 1}], "invoices": [], "ppm_rate": None, "split_pct": Decimal("0.5"), "oc_on": None, "movements": None}
+    f = ficha(copy.deepcopy(base))
+    order = next(x for x in f["cost"]["lines"] if x["kind"] == "pedido")
+    assert (order["total"], order["incluido_en"], order["pagado"]) == (0, "aduana", 900_000)  # not «cost 0»: it is inside the customs value
+    assert (f["estado_cobro"], f["estado_factura"], f["ganancia_final"]) == ("parcial", "sin_factura", False)
+    assert any(t["kind"] == "anticipo" and t["amount"] == 500_000 for t in ficha({**copy.deepcopy(base), "movements": []})["timeline"])
+    paid = ficha({**copy.deepcopy(base), "case": {**base["case"], "advance_received_clp": 1_190_000}, "sale_net": 1_000_000})
+    assert paid["estado_cobro"] == "completo" and paid["ganancia_final"] is True

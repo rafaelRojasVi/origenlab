@@ -180,7 +180,7 @@ def test_the_period_limits_the_entregas_the_registro_and_the_figures_and_a_credi
     wb = _book("2026-11", [inside, outside, back], [credit], reg)
     assert wb["Entregas"].max_row == 3 and wb["Registro"].max_row == 2
     assert [wb["Mi plata"][f"B{r}"].value for r in (2, 3, 4, 5)] == [100, 30, 70, 5]
-    assert [c.value for c in wb["Facturas de venta"][2]][4:8] == [-1_000, 0, -190, -1_190]
+    assert [c.value for c in wb["Facturas de venta"][2]][5:9] == [-1_000, 0, -190, -1_190]
 
 
 def test_the_workbook_speaks_spanish_has_estado_and_who_paid_in_pesos_and_writes_chile_time() -> None:
@@ -198,3 +198,27 @@ def test_the_workbook_speaks_spanish_has_estado_and_who_paid_in_pesos_and_writes
     assert (row["Estado"], row["Pagó Sebastián"], row["Pagó Tatiana"], row["Pagó con"], row["Origen"]) == ("Pagado", 119_000, 0, "Sebastián", "Pedido")
     assert [c.value for c in wb["Entregas"][2]][1:3] == ["Pago a Sebastián", "Sebastián"] and wb["Entregas"]["E2"].value == "Por confirmar"
     assert wb["Registro"]["A2"].value.isoformat() == "2026-11-10T21:23:00"
+
+
+def test_the_workbook_answers_the_owners_questions_the_debt_ventas_iva_calendario_pdf_and_overdue_giros() -> None:
+    mi = {"figures": {}, "transfers": [], "today": "2026-12-14", "falta_entregar": {
+        "cobrado_clp": 1_000, "capital": 600, "capital_probado": 100, "capital_de_tatiana": 200, "capital_sin_respaldo": 250, "capital_estimado": 50,
+        "aviso_capital": "Solo $100 se prueba.", "si_todo_fuera_suyo": {"despues_de_gastos": 900, "falta_despues": 800, "steps": [{"label": "Su capital", "amount_clp": 600}]},
+        "probado": {"despues_de_gastos": 400, "falta_despues": 300, "steps": [{"label": "Su capital", "amount_clp": 100}]}}}
+    b = period_bounds(None)
+    ficha = {"title": "Estufa", "org_name": "Instituto Ficticio", "sale": {"total": 1_190}, "cost": {"total": 595, "kind": "real"}, "ganancia_real": 400,
+             "ganancia_final": False, "cobrado": 100, "por_cobrar": 1_090}
+    giro = {"folio": 9, "form": 29, "period": date(2026, 5, 1), "issued_on": date(2026, 6, 8), "due_on": date(2026, 8, 20), "balance": 239_400, "status": "vigente"}
+    iva = [{"period": "2026-05", "vat_debit": 239_400, "vat_credit": 0, "carried_credit": 0, "to_pay": 239_400, "leftover_credit": 0, "due_on": "2026-06-22",
+            "status": "vencido", "giro": {"folio": 9}, "ppm": {"amount": 1_575, "paid": True}}]
+    cal = [{"date": "2026-12-20", "label": "IVA", "direction": "sale", "amount_clp": 5, "estimated": True, "overdue": False}]
+    gas = gastos([], [], [], [], [], [], [], b)
+    wb = load_workbook(io.BytesIO(workbook(None, mi, gas, compras([], [], [], b), [_venta(date(2026, 11, 3), 33, 1, "Cliente Uno", 119)], [giro],
+                                           {"items": []}, fichas=[ficha], iva=iva, calendario=cal, today=date(2026, 12, 14))))
+    assert wb.sheetnames == list(SHEETS)
+    labels = [r[0].value for r in wb["Mi plata"].iter_rows(min_row=2)]
+    assert "  probado con plata de Sebastián" in labels and "Solo $100 se prueba." in labels
+    assert [c.value for c in wb["Ventas"][2]][:2] == ["Estufa", "Instituto Ficticio"] and wb["Ventas"]["G2"].value == "Estimada"
+    assert wb["Impuestos"]["G2"].value == "Vencido" and wb["IVA por mes"]["A2"].value == "2026-05" and wb["Calendario"]["B2"].value == "IVA"
+    assert wb["Facturas de venta"]["L2"].value == "No" and wb["Facturas de venta"].auto_filter.ref
+    assert _venta(date(2026, 11, 3), 914, 2, "Aduana", 119)["doc_type"] == 914

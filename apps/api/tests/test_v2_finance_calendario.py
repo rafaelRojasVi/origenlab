@@ -206,11 +206,11 @@ def test_a_case_with_a_purchase_allocated_to_it_has_a_real_cost_so_no_estimate(d
         assert cur.fetchone()[0] is False  # a removed allocation is no cost
 
 
-def test_a_giro_in_a_convenio_makes_no_pay_today_movement() -> None:
+def test_a_giro_with_a_convenio_typed_by_hand_is_still_owed() -> None:
     plain = _giro(900301, 210_000, date(2026, 10, 1), date(2026, 11, 20))
     plan = {**_giro(900302, 540_000, date(2026, 9, 1), date(2026, 10, 20)), "convenio": "300001"}
     moves = iva_movements(TODAY, [], [], [], set(), 120, giros=[plain, plan], giro_cutoff=date(2026, 10, 1))
-    assert [m["folio"] for m in moves] == [900301]
+    assert sorted(m["folio"] for m in moves) == [900301, 900302]
 
 
 def test_the_month_rows_of_the_calendar_are_the_forecast_rows_overdue_counted_on_today() -> None:
@@ -423,3 +423,11 @@ def test_a_foreign_currency_order_is_marked_estimado_and_carries_its_original_am
     assert moves["Proveedor Uno · pedido a proveedor"]["estimado"] is True
     assert moves["Proveedor Uno · pedido a proveedor"]["original"] == {"amount": 3_054.0, "currency": "USD"}
     assert "estimado" not in moves["Proveedor Dos · pedido a proveedor"]
+
+
+def test_every_past_due_giro_is_a_calendar_movement_so_it_adds_up_to_what_impuestos_and_hoy_say() -> None:
+    giros = [{**_giro(900401, 239_400, date(2026, 5, 1), date(2026, 8, 20)), "convenio": "300001, 300002"},
+             {**_giro(900402, 555_345, date(2026, 7, 1), date(2026, 10, 20)), "convenio": "300003"},
+             _giro(900403, 1_230_701, date(2026, 8, 1), date(2026, 11, 20))]
+    moves = iva_movements(TODAY, [], [], [], set(), 120, giros=giros, giro_cutoff=date(2026, 8, 1))
+    assert sum(m["amount_clp"] for m in moves if m["overdue"]) == 2_025_446

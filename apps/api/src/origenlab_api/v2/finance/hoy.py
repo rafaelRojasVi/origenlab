@@ -201,12 +201,12 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
         giro_items = [{"folio": g["folio"], "label": f"Giro IVA · {g['period']:%Y-%m}", "period": g["period"].isoformat(),
                        "amount_clp": int(g["balance"]), "due_on": g["due_on"].isoformat(),
                        "overdue_days": _days_over(today, g["due_on"]), "estimated": False,
-                       "convenio": g.get("convenio")} for g in giros]
+                       "convenio": g.get("convenio"), "convenio_a_mano": bool(g.get("convenio"))} for g in giros]
     else:  # no giro ever imported: the IVA estimates (the overdue ones and the next), flagged
         shown = [m for m in ivas if m["overdue"]] + [m for m in ivas if not m["overdue"]][:1]
         giro_items = [{"folio": None, "label": m["label"], "period": None, "amount_clp": m["amount_clp"], "due_on": m["date"],
                        "overdue_days": _days_over(today, date.fromisoformat(m["date"])), "estimated": True,
-                       "convenio": None} for m in shown]
+                       "convenio": None, "convenio_a_mano": False} for m in shown]
     giro_items.sort(key=lambda g: (g["due_on"], g["label"]))
     deben = [{"kind": "factura", "invoice_id": m["invoice_id"], "invoice_version": m["invoice_version"], "label": m["label"],
               "amount_clp": m["amount_clp"], "due_on": m["date"], "overdue_days": _days_over(today, date.fromisoformat(m["date"])),
@@ -226,7 +226,8 @@ def tatiana(today: date, giros: list[dict[str, Any]], giro_cutoff: date | None, 
         d["apartar_iva"] = apartar_iva(d["amount_clp"], by_case.get(d["case_id"]))
     deben.sort(key=lambda d: (d["due_on"], d["label"]))
     upcoming = [m for m in ivas if not m["overdue"]]
-    return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items if not g["convenio"]),
+    return {"giros": giro_items, "giros_total": sum(g["amount_clp"] for g in giro_items),
+            # K2: a «convenio» is a note typed by hand (not in the SII giros file); the SII still shows the whole saldo, so it is inside giros_total
             "giros_convenio_total": sum(g["amount_clp"] for g in giro_items if g["convenio"]),
             "le_deben": deben, "le_deben_total": sum(d["amount_clp"] for d in deben),
             "anticipos_recibidos": recibidos, "por_emitir_count": len(won),
@@ -256,7 +257,7 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
         "contador": {**contador(today, {**facts, "moves": moves, "giros": data["giros"], "orders": [
             {"supplier": o["supplier_name"], "ordered_on": o["ordered_on"], "amount_clp": int(o["amount_clp"]),
              "paid_on": o["paid_on"], "case_id": o["case_id"]} for o in orders]}, anticipo_min_net), "checked_at": read_at},
-        "pending_count": len(seb["transferir"]) + sum(1 for g in tat["giros"] if not g["convenio"]) + len(tat["le_deben"]) + len(tat["anticipos_recibidos"]),
+        "pending_count": len(seb["transferir"]) + len(tat["giros"]) + len(tat["le_deben"]) + len(tat["anticipos_recibidos"]),
     }
 
 

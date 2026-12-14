@@ -390,17 +390,21 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 insert into crm.purchase_document
                     (doc_type, supplier_rut, supplier_name, folio, issued_on, exempt_amount, net_amount,
                      vat_recoverable, vat_non_recoverable, total_amount, classification, expense_id,
-                     source_file_sha256, imported_by_operator_id)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     source_file_sha256, imported_by_operator_id, sii_period)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 on conflict (doc_type, supplier_rut, folio) do nothing
                 returning id::text
                 """,
                 (d["doc_type"], d["supplier_rut"], d["supplier_name"], d["folio"], d["issued_on"],
                  d["exempt_amount"], d["net_amount"], d["vat_recoverable"], d["vat_non_recoverable"],
-                 d["total_amount"], d["classification"], expense_id, fields["sha256"], operator.operator_id),
+                 d["total_amount"], d["classification"], expense_id, fields["sha256"], operator.operator_id,
+                 fields.get("register_period")),
             )
             row = cur.fetchone()
             if row is None:
+                if fields.get("register_period"):  # a document stored before the period was read learns it; one already known keeps it
+                    cur.execute("update crm.purchase_document set sii_period = %s where doc_type = %s and supplier_rut = %s and folio = %s "
+                                "and sii_period is null", (fields["register_period"], d["doc_type"], d["supplier_rut"], d["folio"]))
                 stored_already += 1
                 continue
             stored += 1
