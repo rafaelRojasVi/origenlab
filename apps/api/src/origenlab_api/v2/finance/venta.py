@@ -25,6 +25,7 @@ document with no order is not netted against the quote; upgrade when a real case
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -103,11 +104,11 @@ def _supplier_key(name: str | None) -> str:
     return " ".join((name or "").casefold().split())
 
 
-def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> dict[str, Any]:
+def _doc_line(d: dict[str, Any]) -> dict[str, Any]:
     """One purchase document's share of a case. A customs declaration (DIN) states CIF (goods + freight +
     insurance) + duty: its whole neto is the cost, and the foreign order's goods are inside it (`_cost` zeroes
-    that order line); its IVA is a purchase IVA (recovered). A local purchase invoice from a supplier the case already has an
-    order with is that order's invoice: the order (taken with IVA) already holds its neto and IVA."""
+    that order line); its IVA is a purchase IVA (recovered). Whether a local purchase invoice is the invoice of one of the
+    case's orders is decided in `_cost`, never by the supplier name alone."""
     share = Decimal(str(d.get("share", 1)))
     sign = -1 if d["doc_type"] == 61 else 1
     # Shared documents take the DIFFERENCE of the running rounded totals, so the cases add up to the whole to the peso.
@@ -117,9 +118,6 @@ def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> 
     note = ""
     if d.get("classification") == "importacion":
         note = " · valor aduanero (mercadería, flete, seguro y arancel)"
-    elif d.get("classification") in (None, "mercaderia"):
-        if _supplier_key(d.get("supplier_name")) in ordered_from:
-            neto, iva, note = 0, 0, " · factura del pedido: ya cuenta en el pedido"
     label = {"importacion": "DIN", "flete": "flete"}.get(d.get("classification") or "", "compra")
     pct = f" · {_es(share * 100, 0 if share * 100 == int(share * 100) else 1)} %"
     return {"supplier": d["supplier_name"], "currency": "CLP", "total": neto + iva, "neto": neto, "iva": iva,
@@ -131,8 +129,10 @@ def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> 
 
 def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     lines: list[dict[str, Any]] = []
+    order_lines: list[dict[str, Any] | None] = []
     for o in inp["orders"]:
         line = _order_line(o, inp, warnings)
+        order_lines.append(line)
         if line is None:
             warnings.append(f"el pedido a {o['supplier_name']} no tiene monto en pesos; no se cuenta")
         else:
@@ -150,9 +150,29 @@ def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
                 line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
         else:
             warnings.append("revisar: pedido y aduana pueden estar contando lo mismo")
-    ordered_from = frozenset(_supplier_key(o["supplier_name"]) for o in inp["orders"] if o.get("currency") == "CLP")
     # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
-    lines += [_doc_line(d, ordered_from) for d in docs]
+    doc_lines = [(d, _doc_line(d)) for d in docs]
+    lines += [line for _, line in doc_lines]
+    # An invoice replaces an order (the order, taken with IVA, already holds its neto and IVA) only when it is demonstrably
+    # that order: its folio in the order's note, else the same supplier and a total within 1 %; one invoice per order.
+    # shortcut: orders carry no supplier RUT, so the name (spelling-tolerant: case and spaces) stands in for it.
+    clp_orders = [(o, line) for o, line in zip(inp["orders"], order_lines, strict=True) if line is not None and o.get("currency") == "CLP"]
+    open_orders = list(clp_orders)
+    for d, line in doc_lines:
+        if d.get("classification") not in (None, "mercaderia") or line["neto"] + line["iva"] == 0:
+            continue
+        same = lambda o: _supplier_key(o["supplier_name"]) == _supplier_key(d.get("supplier_name"))  # noqa: E731
+        if not any(same(o) for o, _ in clp_orders):
+            continue
+        mine = [(o, ol) for o, ol in open_orders if same(o)]
+        total = line["neto"] + line["iva"]
+        hit = next(((o, ol) for o, ol in mine if d.get("folio") and re.search(rf"(?<!\d){d['folio']}(?!\d)", o.get("notes") or "")), None) \
+            or next(((o, ol) for o, ol in mine if abs(total - ol["total"]) <= ol["total"] * Decimal("0.01")), None)
+        if hit is None:
+            warnings.append(f"revisar: ¿esta factura es el mismo pedido? ({d['supplier_name']}" + (f" folio {d['folio']})" if d.get("folio") else ")"))
+            continue
+        open_orders.remove(hit)
+        line.update(total=0, neto=0, iva=0, source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
     if lines:
         kind = "real"
     elif inp["estimate"] is not None and inp["estimate"]["coverage"] == "full":
@@ -286,7 +306,7 @@ select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as 
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
 _ORDERS_BY_CASE_SQL = """
-select opportunity_id::text as case_id, supplier_name, currency, amount_original, amount_clp, ordered_on, paid_on,
+select opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, ordered_on, paid_on,
        received_on, expected_arrival_on
   from crm.supplier_order where opportunity_id::text = any(%(ids)s) order by ordered_on
 """

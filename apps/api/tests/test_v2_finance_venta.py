@@ -294,3 +294,29 @@ def test_a_document_shared_between_cases_adds_up_to_the_whole_to_the_peso() -> N
         d = _doc("mercaderia", 100, 19, share) | {"share_before": Decimal(before)}
         parts.append(ficha(_inp(allocations=[d]))["cost"]["lines"][0])
     assert sum(p["neto"] for p in parts) == 100 and sum(p["iva"] for p in parts) == 19
+
+
+def test_a_second_invoice_of_the_same_supplier_is_a_cost_and_asks_for_a_review() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000)
+    same = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.")  # the order's invoice: same total
+    other = _doc("mercaderia", 160_000, 30_400, folio=222, supplier="PROVEEDOR UNO s.a.")  # another purchase of the supplier
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[same, other]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 160_000, 190_000 + 30_400)
+    assert "revisar: ¿esta factura es el mismo pedido? (PROVEEDOR UNO s.a. folio 222)" in f["warnings"]
+    assert sum("¿esta factura es el mismo pedido?" in w for w in f["warnings"]) == 1
+
+
+def test_an_invoice_replaces_an_order_by_its_total_within_one_percent_and_each_order_only_once() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000)
+    close = _doc("mercaderia", 1_005_000, 190_950, folio=111, supplier="Proveedor Uno S.A.")  # 1.195.950, +0,5 %
+    twin = _doc("mercaderia", 1_005_000, 190_950, folio=112, supplier="Proveedor Uno S.A.")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[close, twin]))
+    assert f["cost"]["lines"][1]["neto"] == 0 and f["cost"]["lines"][2]["neto"] == 1_005_000  # the twin does not match a used order
+    assert any("folio 112" in w for w in f["warnings"])
+
+
+def test_an_invoice_whose_folio_is_written_in_the_order_note_is_that_order_whatever_the_amount() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, notes="Pedido para la OC 2783, factura 333")
+    inv = _doc("mercaderia", 900_000, 171_000, folio=333, supplier="Proveedor Uno S.A.")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv]))
+    assert f["cost"]["neto"] == 1_000_000 and not any("mismo pedido" in w for w in f["warnings"])
