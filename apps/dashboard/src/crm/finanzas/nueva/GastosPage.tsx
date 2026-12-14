@@ -69,9 +69,9 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
     const existing = sheet?.edit ? rows.find((r) => r.id === sheet.edit) : undefined;
     const id = existing?.id ?? `tmp-${Date.now()}`;
     setSaving(true); setSheetError(null);
-    const fields = { description: args.category, total: args.amount_clp, paid_by: (args.paid_by ?? "empresa") as PaidBy, date: args.month };
+    const fields = { description: args.expense_notes ?? args.category, total: args.amount_clp, paid_by: (args.paid_by ?? "empresa") as PaidBy, date: args.month };
     const optimistic = existing ? mapRow(id, (x) => ({ ...x, ...fields, version: x.version + 1 })) : (d: GastosData): GastosData => ({
-      ...d, rows: [{ id, kind: "empresa", date: args.month, supplier: null, description: args.category, currency: "CLP", neto: null, exento: null, iva: null, total: args.amount_clp,
+      ...d, rows: [{ id, kind: "empresa", date: args.month, supplier: null, description: args.expense_notes ?? args.category, currency: "CLP", neto: null, exento: null, iva: null, total: args.amount_clp,
         amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, version: 1, source: "manual",
         refs: { supplier_order_id: null, purchase_document_ids: [], expense_id: id, tax_giro_id: null, transfer_id: null }, allocated_clp: 0, pending_clp: args.amount_clp, documents: [] }, ...d.rows] });
     const err = await run(id, optimistic, () => upsertExpense(args), existing ? "Gasto guardado." : "Gasto agregado.", { inline: true });

@@ -15,6 +15,7 @@ describe("gastosCalc", () => {
     expect(shortName(row())).toBe("Importadora Demo · Pedido 170.041 del 03-12");
     expect(shortName(row({ source: "sii", supplier: "Chilexpress SA", description: "flete folio 13538668" }))).toBe("Chilexpress SA · flete folio 13538668");
     expect(shortName(row({ supplier: null, description: "Arriendo oficina" }))).toBe("Arriendo oficina");
+    expect(shortName(row({ supplier: null, source: "manual", description: "servidores" }))).toBe("Servidores");
   });
   it("says who an expense is for, by client name first", () => {
     expect(caseLabel("Cotización 01112-26 — Cliente Demo S.A.")).toBe("Cliente Demo S.A.");

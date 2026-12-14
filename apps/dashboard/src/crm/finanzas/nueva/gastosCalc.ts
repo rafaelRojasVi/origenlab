@@ -3,10 +3,14 @@ import type { DocSubject } from "./docsApi";
 import type { GastoRow } from "./gastosApi";
 import { searchRows } from "./separar";
 
+/** The categories the API accepts for a manual expense (`upsert-expense`), as the owner reads them. */
+export const CATEGORY_LABEL: Record<string, string> = { arriendo: "Arriendo", servidores: "Servidores", contador: "Contador", telefono: "Teléfono", software: "Software", viajes: "Viajes", sueldos: "Sueldos", honorarios: "Honorarios", otros: "Otros" };
+
 const LEGAL = /\s+(Limitada|Ltda\.?|S\.A\.?|SpA|SA)\b\.?/gi;
 
 export function shortName(r: GastoRow): string {
-  const desc = (r.description ?? "").split(/[:(.]\s|:|\s\(/)[0].trim();
+  const raw = r.description ?? "";
+  const desc = (r.source === "manual" ? CATEGORY_LABEL[raw] ?? raw : raw).split(/[:(.]\s|:|\s\(/)[0].trim();
   const what = desc.length > 44 ? `${desc.slice(0, 43)}…` : desc;
   if (!r.supplier) return what || "Gasto";
   // A pedido or an expense gets the supplier without its legal tail; an SII document keeps the name as printed.
