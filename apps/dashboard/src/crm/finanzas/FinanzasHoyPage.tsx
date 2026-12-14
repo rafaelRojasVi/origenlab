@@ -45,7 +45,7 @@ function Freshness({ sources, today }: { sources: HoyData["sources"]; today: str
   );
 }
 
-function Body({ data, reload, navigate }: { data: HoyData; reload: () => void; navigate: Navigate }) {
+function Body({ data, reload, patch, navigate }: { data: HoyData; reload: () => void; patch: (change: (d: HoyData) => HoyData) => void; navigate: Navigate }) {
   const sii = data.sources[0];
   return (
     <>
@@ -59,8 +59,8 @@ function Body({ data, reload, navigate }: { data: HoyData; reload: () => void; n
         <span className="text-[13px] text-ink-muted">{longDate(data.today)} · lo más urgente primero</span>
       </div>
       <div className="grid items-start gap-4 min-[1000px]:grid-cols-2">
-        <SebastianColumn data={data.sebastian} today={data.today} navigate={navigate} reload={reload} />
-        <TatianaColumn data={data.tatiana} today={data.today} sii={sii} navigate={navigate} reload={reload} />
+        <SebastianColumn data={data.sebastian} today={data.today} navigate={navigate} reload={reload} patch={patch} />
+        <TatianaColumn data={data.tatiana} today={data.today} sii={sii} navigate={navigate} reload={reload} patch={patch} />
       </div>
       <ContadorPanel data={data.contador} today={data.today} navigate={navigate} />
     </>
@@ -68,12 +68,12 @@ function Body({ data, reload, navigate }: { data: HoyData; reload: () => void; n
 }
 
 export function FinanzasHoyPage({ navigate }: { navigate: Navigate }) {
-  const [state, reload] = useResource(fetchFinanceHoy);
+  const [state, reload, refreshing, patch] = useResource(fetchFinanceHoy);
   return (
     <div className="pb-10">
-      <FinanzasHeader active="fin-hoy" navigate={navigate} count={state.kind === "ready" ? state.data.pending_count : undefined} />
+      <FinanzasHeader active="fin-hoy" navigate={navigate} count={state.kind === "ready" ? state.data.pending_count : undefined} refreshing={refreshing} />
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} cards /></div>} errorTitle="No se pudo cargar Hoy">
-        {(data) => <Body data={data} reload={reload} navigate={navigate} />}
+        {(data) => <Body data={data} reload={reload} patch={patch} navigate={navigate} />}
       </ResourceGate>
     </div>
   );

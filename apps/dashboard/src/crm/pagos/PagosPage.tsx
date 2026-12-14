@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useMayRunCaseCommands } from "../caseCommands";
+import { intentKey, settleIntent, useMayRunCaseCommands } from "../caseCommands";
 import { fetchPipeline } from "../crmApi";
 import { crmHash, type CrmSection } from "../crmRoute";
 import type { OpportunityCardData } from "../crmTypes";
@@ -19,6 +19,8 @@ import {
   type Invoice,
   type InvoiceList,
   type InvoiceStatus,
+  withInvoice,
+  withPayment,
 } from "./invoiceApi";
 import { shortDate } from "../finanzas/hoyFormat";
 import { InvoiceSheet, purchaseOrders } from "./InvoiceSheet";
@@ -276,7 +278,7 @@ function daysBetween(start: string, end: string): number {
 }
 
 export function PagosPage({ navigate }: { navigate: Navigate }) {
-  const [state, reload] = useResource(fetchInvoices);
+  const [state, reload, , patch] = useResource(fetchInvoices);
   const [pipeline] = useResource(fetchPipeline);
   const may = useMayRunCaseCommands();
   const [filter, setFilter] = useState<Filter>("por_cobrar");
@@ -368,7 +370,7 @@ export function PagosPage({ navigate }: { navigate: Navigate }) {
         ) : null}
       </p>
       <ResourceGate state={state} reload={reload} skeleton={<Skeleton rows={6} />}>
-        {(data) => <Register data={data} filter={filter} setFilter={setFilter} cases={cases} may={may} reload={reload} navigate={navigate} />}
+        {(data) => <Register data={data} filter={filter} setFilter={setFilter} cases={cases} may={may} reload={reload} patch={patch} navigate={navigate} />}
       </ResourceGate>
     </div>
   );
@@ -394,6 +396,7 @@ function Register({
   cases,
   may,
   reload,
+  patch,
   navigate,
 }: {
   data: InvoiceList;
@@ -402,6 +405,7 @@ function Register({
   cases: OpportunityCardData[];
   may: boolean;
   reload: () => void;
+  patch: (change: (list: InvoiceList) => InvoiceList) => void;
   navigate: Navigate;
 }) {
   const { summary } = data;
@@ -525,6 +529,7 @@ function Register({
                 card={cardOf(i)}
                 may={may}
                 reload={reload}
+                patch={(change) => patch((list) => withInvoice(list, i.invoice_id, change))}
                 navigate={navigate}
                 onOpen={() => setOpenId(i.invoice_id)}
               />
@@ -533,7 +538,7 @@ function Register({
         )}
       </Panel>
       {opened ? (
-        <InvoiceSheet invoice={opened} card={cardOf(opened)} today={data.today} may={may} onClose={() => setOpenId(null)} onChanged={reload} navigate={navigate} />
+        <InvoiceSheet invoice={opened} card={cardOf(opened)} today={data.today} may={may} onClose={() => setOpenId(null)} onChanged={reload} patch={(change) => patch((list) => withInvoice(list, opened.invoice_id, change))} navigate={navigate} />
       ) : null}
     </>
   );
@@ -547,6 +552,7 @@ function InvoiceRow({
   card,
   may,
   reload,
+  patch,
   navigate,
   onOpen,
 }: {
@@ -558,6 +564,8 @@ function InvoiceRow({
   card: OpportunityCardData | null;
   may: boolean;
   reload: () => void;
+  /** This factura on the list, changed at once (see `PayForm`). */
+  patch: (change: (i: Invoice) => Invoice) => void;
   navigate: Navigate;
   onOpen: () => void;
 }) {
@@ -575,12 +583,15 @@ function InvoiceRow({
   // Primary action label changes when overdue
   const isOverdue = i.status === "unpaid" && i.days_open > avgDays;
 
-  async function run(action: () => Promise<unknown>, done: string) {
+  async function run(action: () => Promise<unknown>, done: string, effect?: (x: Invoice) => Invoice) {
+    if (busy) return;
     setBusy(true);
+    if (effect) patch(effect);
     try {
       await action();
       toast(done);
     } catch (err) {
+      if (effect) patch(() => i);
       toast(refusalText(err), "bad");
     } finally {
       setBusy(false);
@@ -590,9 +601,13 @@ function InvoiceRow({
   }
 
   async function payAll() {
+    const intent = `pay|${i.invoice_id}|${i.version}|${today}`; // the same key as the payment form's «Todo»: one intent
     await run(
-      () => markInvoicePaid({ invoice_id: i.invoice_id, invoice_version: i.version, paid_on: today }),
+      () => markInvoicePaid({ invoice_id: i.invoice_id, invoice_version: i.version, paid_on: today }, intentKey(intent)).then(
+        () => settleIntent([intent]),
+        (err: unknown) => { settleIntent([intent], err); throw err; }),
       `${label} pagada hoy`,
+      (x) => withPayment(x, today),
     );
   }
 
@@ -743,6 +758,7 @@ function InvoiceRow({
                 invoice={i}
                 today={today}
                 onDone={reload}
+                patch={patch}
                 triggerLabel={isOverdue ? "Recordar pago…" : "Registrar pago…"}
               />
               <OverflowMenu items={menuItems} />
