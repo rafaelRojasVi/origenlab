@@ -28,8 +28,8 @@ const DATA: IvaData = {
 };
 
 const GIROS: IvaData["giros"] = [
-  { folio: 900501, period: "2026-10", form: 29, issued_on: "2026-11-02", due_on: "2026-11-20", balance: 123456, overdue: true },
-  { folio: 900502, period: "2026-11", form: 29, issued_on: "2026-12-02", due_on: "2026-12-20", balance: 80000, overdue: false },
+  { id: "g1", folio: 900501, period: "2026-10", form: 29, issued_on: "2026-11-02", due_on: "2026-11-20", balance: 123456, overdue: true },
+  { id: "g2", folio: 900502, period: "2026-11", form: 29, issued_on: "2026-12-02", due_on: "2026-12-20", balance: 80000, overdue: false },
 ];
 
 const clp = (n: number) => `$ ${n.toLocaleString("es-CL")}`;

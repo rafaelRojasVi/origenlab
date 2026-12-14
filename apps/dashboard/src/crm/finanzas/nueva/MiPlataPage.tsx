@@ -234,7 +234,7 @@ export function MiPlataPage({ navigate }: { navigate: Navigate }) {
   return (
     <div className="pb-10">
       <NuevaHeader active="plata" navigate={navigate} onRegistro={() => setAll(true)} />
-      {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
+      {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} cards /></div>} errorTitle="No se pudo cargar Mi plata">
         {(data) => <Body data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
       </ResourceGate>

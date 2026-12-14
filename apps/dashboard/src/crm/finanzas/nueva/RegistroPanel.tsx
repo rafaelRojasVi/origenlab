@@ -1,21 +1,51 @@
 /** «Registro»: who did what, when and why. Global from the header, or the history of one row. Read-only. */
 import { useState } from "react";
-import { Button, Drawer, fmtDateTime, ResourceGate, Skeleton } from "../../ui";
+import { Button, Drawer, fmtDateTime, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
+import { refusalOfError } from "../../../api/refusalEnvelope";
 import { fetchRegistro, type RegistroItem } from "./docsApi";
+import { restoreAllocation, restoreDocument, restoreExpense } from "./gastosApi";
+import { plainError } from "./plainError";
 
 /** The ONE place that turns the API's raw registro values into Spanish, until the API does it. */
 const WORDS: Record<string, string> = { empresa: "falta dato", sebastian: "Sebastián", tatiana: "Tatiana", partner_a: "Sebastián", partner_b: "Tatiana", entrega: "Entrega", pago: "Pago", factura: "Factura", boleta: "Boleta", comprobante: "Comprobante", oc: "OC", aduana: "Aduana", otro: "Otro", manual: "A mano", otros: "Otros" };
 export const show = (v: unknown): string => (v === null || v === undefined || v === "" ? "—" : typeof v === "number" ? v.toLocaleString("es-CL") : typeof v === "boolean" ? (v ? "Sí" : "No") : WORDS[String(v)] ?? String(v));
 
-/** Removals the API cannot undo: there is no restore command for them (restoring a removed entrega exists, in Mi plata). */
-export const cannotUndo = (type: string) => /\.(removed|unlinked)$/.test(type) && type !== "partner_transfer.removed";
+/** Removals the API cannot undo from here: a removed link (it is decided again with «es la misma compra»). A removed entrega is restored in Mi plata. */
+export const cannotUndo = (type: string) => type === "supplier_order_document.unlinked";
+/** Removals the Registro can bring back, with the command that does it. */
+export const RESTORABLE = new Set(["expense.removed", "finance_document.removed", "purchase_allocation.removed"]);
 
-function Item({ it }: { it: RegistroItem }) {
+/**
+ * Restores what an event removed. The Registro does not carry a row's version, and `restore-expense` needs it:
+ * shortcut: ask with version 1 and read the real one from the stale answer, once; delete when the registro item has `version`.
+ */
+export async function restoreFrom(it: RegistroItem): Promise<void> {
+  if (it.event_type === "finance_document.removed") await restoreDocument(it.subject.id);
+  else if (it.event_type === "purchase_allocation.removed") await restoreAllocation(it.subject.id);
+  else {
+    try { await restoreExpense(it.subject.id, 1); } catch (err) {
+      const found = Number(/it is at (\d+)/.exec(refusalOfError(err)?.message ?? "")?.[1]);
+      if (refusalOfError(err)?.code === "stale_version" && found > 0) await restoreExpense(it.subject.id, found); else throw err;
+    }
+  }
+}
+
+function Item({ it, onRestored }: { it: RegistroItem; onRestored: () => void }) {
+  const [state, setState] = useState<"idle" | "busy" | "done" | string>("idle");
+  const restore = async () => {
+    setState("busy");
+    try { await restoreFrom(it); setState("done"); toast("Devuelto.", "good"); onRestored(); } catch (err) { setState(plainError(err)); }
+  };
   return (
     <li className="px-4 py-2.5 text-[13px]">
       <p><b className="font-semibold text-ink">{it.what}</b> <span className="text-ink-muted">· {it.who} · {fmtDateTime(it.at)}</span></p>
-      {cannotUndo(it.event_type) ? <p className="mt-0.5 text-[12px] text-ink-faint">No se puede deshacer desde aquí.</p> : it.event_type === "partner_transfer.removed" ? <p className="mt-0.5 text-[12px] text-ink-faint">Se restaura en Mi plata, con «Mostrar quitadas».</p> : null}
+      {RESTORABLE.has(it.event_type) ? (
+        <p className="mt-1 text-[12px]">
+          {state === "done" ? <span className="text-good">Devuelto.</span> : <button type="button" disabled={state === "busy"} onClick={() => void restore()} className="font-semibold text-accent underline underline-offset-2">Restaurar</button>}
+          {state !== "idle" && state !== "busy" && state !== "done" ? <span role="alert" className="ml-2 text-bad">{state}</span> : null}
+        </p>
+      ) : cannotUndo(it.event_type) ? <p className="mt-0.5 text-[12px] text-ink-faint">No se puede deshacer desde aquí.</p> : it.event_type === "partner_transfer.removed" ? <p className="mt-0.5 text-[12px] text-ink-faint">Se restaura en Mi plata, con «Mostrar quitadas».</p> : null}
       {it.reason ? <p className="mt-0.5 text-ink-muted">Motivo: {it.reason}</p> : null}
       {it.changes.length ? (
         <ul className="mt-1 space-y-0.5 text-[12px] text-ink-muted">
@@ -37,7 +67,7 @@ export function filterRegistro(items: RegistroItem[], f: RegistroFilter): Regist
 const PAGE = 50;
 const field = "h-9 rounded-md border border-line bg-canvas-raised px-2 text-[13px]";
 
-function List({ items }: { items: RegistroItem[] }) {
+function List({ items, onRestored }: { items: RegistroItem[]; onRestored: () => void }) {
   const [f, setF] = useState<RegistroFilter>({ who: "", what: "", from: "", to: "" });
   const [shown, setShown] = useState(PAGE);
   const set = (p: Partial<RegistroFilter>) => { setF({ ...f, ...p }); setShown(PAGE); };
@@ -52,18 +82,18 @@ function List({ items }: { items: RegistroItem[] }) {
         <label className="text-[12px] text-ink-muted">Hasta<input type="date" className={`${field} block`} value={f.to} onChange={(e) => set({ to: e.target.value })} /></label>
       </div>
       <p className="mb-1 text-[12px] text-ink-muted" role="status">{rows.length} de {items.length} movimientos</p>
-      {rows.length === 0 ? <p className="text-[13px] text-ink-muted">No hay movimientos con ese filtro.</p> : <ul className="-mx-5 divide-y divide-line">{rows.slice(0, shown).map((it, n) => <Item key={`${it.at}-${n}`} it={it} />)}</ul>}
+      {rows.length === 0 ? <p className="text-[13px] text-ink-muted">No hay movimientos con ese filtro.</p> : <ul className="-mx-5 divide-y divide-line">{rows.slice(0, shown).map((it, n) => <Item key={`${it.at}-${n}`} it={it} onRestored={onRestored} />)}</ul>}
       {rows.length > shown ? <div className="mt-3 text-center"><Button variant="secondary" onClick={() => setShown(shown + PAGE)}>Mostrar {Math.min(PAGE, rows.length - shown)} más</Button></div> : null}
     </>
   );
 }
 
-export function RegistroPanel({ subject, title, onClose }: { subject?: { kind: string; id: string }; title?: string; onClose: () => void }) {
+export function RegistroPanel({ subject, title, onClose, onRestored }: { subject?: { kind: string; id: string }; title?: string; onClose: () => void; onRestored?: () => void }) {
   const [state, reload] = useResource(() => fetchRegistro(subject), [subject?.kind, subject?.id]);
   return (
     <Drawer open onClose={onClose} width="wide" title={subject ? "Historial de esta fila" : "Registro"} subtitle={subject ? title : "Todo lo que se hizo en Finanzas, lo más nuevo primero."}>
       <ResourceGate state={state} reload={reload} skeleton={<Skeleton rows={6} />} errorTitle="No se pudo cargar el registro">
-        {(d) => d.items.length === 0 ? <p className="text-[13px] text-ink-muted">Todavía no hay movimientos.</p> : <List items={d.items} />}
+        {(d) => d.items.length === 0 ? <p className="text-[13px] text-ink-muted">Todavía no hay movimientos.</p> : <List items={d.items} onRestored={() => { reload(); onRestored?.(); }} />}
       </ResourceGate>
     </Drawer>
   );

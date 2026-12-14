@@ -1,7 +1,13 @@
 /** «Impuestos» · Finanzas desde cero: IVA month by month and the SII giros, from `GET /iva`. Read-only for now. */
 import { useState } from "react";
+import { DocCell } from "./DocCell";
+import { DocViewer } from "./DocViewer";
+import { attachDocument, docProblem, removeDocument } from "./docsApi";
+import { fetchGastos, restoreDocument, type GastosData } from "./gastosApi";
+import type { FinDocument } from "./plataApi";
+import { useWrites } from "./useWrites";
 import type { CrmSection } from "../../crmRoute";
-import { Badge, fmtDate, ResourceGate, Skeleton } from "../../ui";
+import { Badge, ConfirmDialog, fmtDate, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { fetchFinanceIva, type IvaData, type IvaGiro, type IvaMonth } from "../financeApi";
 import { FinTable, type Col } from "./FinTable";
@@ -13,6 +19,24 @@ import { RegistroPanel } from "./RegistroPanel";
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
 function Body({ data }: { data: IvaData }) {
+  // The files of a giro live on its row in Gastos (refs.tax_giro_id); Impuestos reads them from there.
+  const [gastos, reloadG, , patchG] = useResource(fetchGastos);
+  const rowsG = gastos.kind === "ready" ? gastos.data.rows : [];
+  const { run, pending } = useWrites<GastosData>(gastos.kind === "ready" ? gastos.data : undefined, patchG, reloadG);
+  const [viewer, setViewer] = useState<{ giro: string; docId: string } | null>(null);
+  const [removingDoc, setRemovingDoc] = useState<{ giro: string; d: FinDocument } | null>(null);
+  const docsOf = (giro: string): FinDocument[] => rowsG.find((r) => r.refs.tax_giro_id === giro)?.documents ?? [];
+  const setDocs = (giro: string, f: (d: FinDocument[]) => FinDocument[]) => (g: GastosData): GastosData => ({ ...g, rows: g.rows.map((r) => (r.refs.tax_giro_id === giro ? { ...r, documents: f(r.documents) } : r)) });
+  const attach = (giro: string, file: File) => {
+    const problem = docProblem(file);
+    if (problem) { toast(problem, "bad"); return; }
+    const temp: FinDocument = { id: `tmp-${Date.now()}`, kind: "comprobante", filename: file.name, content_type: file.type, byte_size: file.size, attached_at: new Date().toISOString(), attached_by: "" };
+    void run(giro, setDocs(giro, (d) => [...d, temp]), () => attachDocument("tax_giro", giro, file, "comprobante"), "Archivo adjuntado.");
+  };
+  const dropDoc = (giro: string, d: FinDocument, reason: string) => {
+    setRemovingDoc(null);
+    void run(giro, setDocs(giro, (x) => x.filter((y) => y.id !== d.id)), () => removeDocument(d.id, reason), "Archivo quitado.", { undo: { label: "Deshacer", run: () => void run(giro, (g) => g, () => restoreDocument(d.id), "Archivo devuelto.") } });
+  };
   const months = data.months.filter(hasMovement).slice().reverse();
   const giros = data.giros.slice().sort((a, b) => a.due_on.localeCompare(b.due_on));
   const overdue = giros.filter((g) => g.overdue);
@@ -31,6 +55,7 @@ function Body({ data }: { data: IvaData }) {
     { key: "monto", label: "Monto", align: "right", cell: (g) => clp(g.balance), total: clp(giros.reduce((a, g) => a + g.balance, 0)) },
     { key: "vence", label: "Vence", cell: (g) => fmtDate(g.due_on) },
     { key: "estado", label: "Estado", cell: (g) => <Badge tone={g.overdue ? "bad" : "warn"}>{dueText(g.due_on, data.today)}</Badge> },
+    { key: "doc", label: "Comprobante", cell: (g) => <DocCell docs={docsOf(g.id)} onOpen={(d) => setViewer({ giro: g.id, docId: d.id })} onAttach={(f) => attach(g.id, f)} disabled={pending.has(g.id)} /> },
   ];
   return (
     <>
@@ -49,6 +74,9 @@ function Body({ data }: { data: IvaData }) {
       <FinTable label="IVA por mes" cols={monthCols} rows={months} rowKey={(m) => m.period} maxHeight="40vh" empty="Todavía no hay meses con IVA." />
       <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">Todos los cobros del SII <span className="text-[12px] font-normal text-ink-muted">pagados y por pagar</span></h3>
       <FinTable label="Cobros del SII" cols={giroCols} rows={giros} rowKey={(g) => String(g.folio)} maxHeight="40vh" rowClass={(g) => (g.overdue ? "bg-bad-bg/40" : "")} empty="No hay cobros del SII." />
+      {viewer ? <DocViewer title={`Cobro del SII ${data.giros.find((g) => g.id === viewer.giro)?.folio ?? ""}`} docs={docsOf(viewer.giro)} docId={viewer.docId} busy={pending.has(viewer.giro)} onSelect={(docId) => setViewer({ giro: viewer.giro, docId })} onClose={() => setViewer(null)}
+        onAttach={(f) => attach(viewer.giro, f)} onRemove={(d) => setRemovingDoc({ giro: viewer.giro, d })} /> : null}
+      {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.giro, removingDoc.d, r)} /> : null}
     </>
   );
 }

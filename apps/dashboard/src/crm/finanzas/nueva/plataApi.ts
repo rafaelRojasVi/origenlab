@@ -33,6 +33,8 @@ export interface MiPlata {
     estimado: boolean; cobrado_clp: number; capital: number; antes_de_gastos_y_ppm: number; despues_de_gastos: number;
     reembolso: number; te_volvio: number; falta_antes: number; falta_despues: number; gastos_clp: number; ppm_clp: number;
     warnings: string[]; sin_ficha: unknown[];
+    /** The calculation, line by line, written by the API: the screen prints it and does not repeat the rule. */
+    steps?: Array<{ key: string; label: string; amount_clp: number }>;
   };
   tatiana: { corresponde: number; retiros: number; queda: number };
   alerts: Array<{ kind: string; allocation_id: string; transfer_id: string; amount_clp: number; expense_id: string | null; label: string }>;

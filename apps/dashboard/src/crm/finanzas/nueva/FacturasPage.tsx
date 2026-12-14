@@ -9,6 +9,7 @@ import { DocCell } from "./DocCell";
 import { DocViewer } from "./DocViewer";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { classText, filterCompras, supplierText, typeText, type Compra, type ComprasData, type FacturaChip } from "./facturasCalc";
+import { FacturasVenta } from "./FacturasVenta";
 import { FinTable, type Col } from "./FinTable";
 import { clientName } from "./gastosCalc";
 import { NuevaHeader } from "./NuevaHeader";
@@ -79,7 +80,7 @@ function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: Compr
 
 export function FacturasPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, , patch] = useResource(fetchCompras);
-  const [side, setSide] = useState<"compra" | "venta">("compra");
+  const [side, setSide] = useState<"compra" | "venta">("venta");
   const [all, setAll] = useState(false);
   return (
     <div className="pb-10">
@@ -89,9 +90,7 @@ export function FacturasPage({ navigate }: { navigate: Navigate }) {
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Facturas</h2>
         <Segmented<"compra" | "venta"> label="Tipo de factura" value={side} onChange={setSide} options={[{ value: "venta", label: "De venta" }, { value: "compra", label: "De compra" }]} />
       </div>
-      {side === "venta" ? (
-        <p className="mt-4 rounded-lg border border-line bg-canvas-raised px-4 py-6 text-[13px] text-ink-muted">Las facturas de venta todavía no están disponibles en la nueva Finanzas: falta su lectura en la API. Mientras tanto están en «Vista anterior».</p>
-      ) : (
+      {side === "venta" ? <FacturasVenta /> : (
         <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las facturas">
           {(d) => <Body data={d} patch={patch} reload={reload} />}
         </ResourceGate>

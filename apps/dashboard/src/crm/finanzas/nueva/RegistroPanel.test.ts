@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cannotUndo, filterRegistro, show } from "./RegistroPanel";
+import { cannotUndo, filterRegistro, RESTORABLE, show } from "./RegistroPanel";
 
 describe("Registro wording", () => {
   it("reads raw values in Spanish, in one place", () => {
@@ -10,9 +10,10 @@ describe("Registro wording", () => {
     expect(show("Arriendo oficina")).toBe("Arriendo oficina");
   });
   it("says which removals cannot be undone from here", () => {
-    expect(cannotUndo("expense.removed")).toBe(true);
-    expect(cannotUndo("finance_document.removed")).toBe(true);
     expect(cannotUndo("supplier_order_document.unlinked")).toBe(true);
+    expect(cannotUndo("expense.removed")).toBe(false);
+    expect(RESTORABLE.has("expense.removed") && RESTORABLE.has("finance_document.removed") && RESTORABLE.has("purchase_allocation.removed")).toBe(true);
+    expect(RESTORABLE.has("partner_transfer.removed")).toBe(false);
     expect(cannotUndo("partner_transfer.removed")).toBe(false);
     expect(cannotUndo("expense.created")).toBe(false);
   });

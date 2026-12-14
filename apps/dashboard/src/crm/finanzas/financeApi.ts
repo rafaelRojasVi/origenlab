@@ -389,6 +389,7 @@ export interface IvaMonth {
 
 /** A giro vigente: what the SII itself says is owed (read daily by the local robot; CLP). */
 export interface IvaGiro {
+  id: string;
   folio: number;
   period: string; // "2026-10"
   form: number;

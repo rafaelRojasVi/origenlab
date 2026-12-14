@@ -33,11 +33,7 @@ export function Equation({ data }: { data: MiPlata }) {
 
 export function Falta({ data }: { data: MiPlata }) {
   const f = data.falta_entregar;
-  const rows: Array<[string, number]> = [
-    ["Cobrado a clientes hasta hoy", f.cobrado_clp], ["Su capital", f.capital], ["Su total antes de gastos y PPM", f.antes_de_gastos_y_ppm],
-    ["Gastos de la empresa", -f.gastos_clp], ["PPM", -f.ppm_clp], ["Su total después de gastos", f.despues_de_gastos],
-    ["Ya le volvió", -f.te_volvio], ["Falta entregarle antes de gastos y PPM", f.falta_antes], ["Falta entregarle después de gastos y PPM", f.falta_despues],
-  ];
+  const rows: Array<[string, number]> = (f.steps ?? []).map((s) => [s.label, s.amount_clp]);
   return (
     <section aria-label="Ya cobrado, falta entregártelo" className="rounded-lg border border-brand-600/30 bg-brand-50 px-5 py-4">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
