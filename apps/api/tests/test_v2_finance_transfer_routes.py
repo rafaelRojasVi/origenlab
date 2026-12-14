@@ -206,3 +206,10 @@ def test_a_bank_notice_as_text_is_a_comprobante_only_stored_as_text_and_always_d
         assert _upload(client, bad).status_code == 415, bad[:20]
     link = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS).json()["url"]
     assert link.endswith("&download=aviso%201.eml")
+
+
+def test_the_sii_cession_notice_and_the_settlement_attach_to_an_invoice_cession() -> None:
+    app, client = _client()
+    assert _upload(client, NOTICE, subject_kind="invoice_cession").status_code == 200  # the SII notice as a text comprobante
+    assert _upload(client, PDF, subject_kind="invoice_cession", kind="otro").status_code == 200  # the factor's settlement
+    assert [c["fields"]["subject_kind"] for c in app.state.v2_finance_command_repository.calls] == ["invoice_cession", "invoice_cession"]

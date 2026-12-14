@@ -79,6 +79,11 @@ from origenlab_api.v2.finance.commands import (
     RESTORE_SUPPLIER_ORDER,
     ADD_ROW_PAYMENT,
     REMOVE_ROW_PAYMENT,
+    CEDE_INVOICE,
+    UNDO_INVOICE_CESSION,
+    RECORD_CESSION_PAYOUT,
+    RECORD_CESSION_RELEASE,
+    REMOVE_CESSION_PAYOUT,
     SET_PAID_BY,
     UPSERT_PARTNER_TRANSFER,
     AllocatePartnerTransferBody,
@@ -94,6 +99,11 @@ from origenlab_api.v2.finance.commands import (
     RestoreSupplierOrderBody,
     AddRowPaymentBody,
     RemoveRowPaymentBody,
+    CedeInvoiceBody,
+    UndoInvoiceCessionBody,
+    RecordCessionPayoutBody,
+    RecordCessionReleaseBody,
+    RemoveCessionPayoutBody,
     SetPaidByBody,
     UpsertPartnerTransferBody,
     ALLOCATE_PURCHASE,
@@ -730,3 +740,33 @@ def add_row_payment(body: AddRowPaymentBody, operator: Deciding, repo: FinanceCo
 def remove_row_payment(body: RemoveRowPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """Remove a payment (all the rows of its group) with a reason."""
     return _run(command_name=REMOVE_ROW_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/cede-invoice")
+def cede_invoice(body: CedeInvoiceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A sales invoice was ceded to a factoring company: from now on only what the factor pays counts as collected."""
+    return _run(command_name=CEDE_INVOICE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/undo-invoice-cession")
+def undo_invoice_cession(body: UndoInvoiceCessionBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a cession back with a reason (409 while it has payouts)."""
+    return _run(command_name=UNDO_INVOICE_CESSION, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-cession-payout")
+def record_cession_payout(body: RecordCessionPayoutBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """What the factor paid the seller for a cession (and what it retains)."""
+    return _run(command_name=RECORD_CESSION_PAYOUT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-cession-release")
+def record_cession_release(body: RecordCessionReleaseBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The factor released part of a retention."""
+    return _run(command_name=RECORD_CESSION_RELEASE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-cession-payout")
+def remove_cession_payout(body: RemoveCessionPayoutBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Remove a payout or release recorded by mistake, with a reason."""
+    return _run(command_name=REMOVE_CESSION_PAYOUT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

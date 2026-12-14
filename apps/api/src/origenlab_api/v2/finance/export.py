@@ -26,7 +26,7 @@ _SANTIAGO = ZoneInfo("America/Santiago")
 _TIPO_TRANSFER = {"entrega": "Entrega de Sebastián", "te_volvio": "Pago a Sebastián", "retiro": "Retiro de Tatiana", "aporte": "Aporte de Tatiana"}
 _ESTADO_TRANSFER = {"por_confirmar": "Por confirmar", "confirmada": "Confirmada", "quitada": "Quitada"}
 _ESTADO = {"pagado": "Pagado", "sin_fecha_de_pago": "Sin fecha de pago", "por_pagar": "Por pagar", "estimado": "Estimado", "aduana": "Valor de aduana"}
-_ORIGEN = {"pedido": "Pedido", "pedido+sii": "Pedido y factura SII", "sii": "Factura SII", "manual": "A mano", "tgr": "Giro de la TGR", "transferencia": "Transferencia"}
+_ORIGEN = {"factoring": "Descuento de factoring", "pedido": "Pedido", "pedido+sii": "Pedido y factura SII", "sii": "Factura SII", "manual": "A mano", "tgr": "Giro de la TGR", "transferencia": "Transferencia"}
 _DOC_TYPE = {33: "Factura", 34: "Factura exenta", 46: "Factura de compra", 56: "Nota de débito", 61: "Nota de crédito", 110: "Factura de exportación"}
 _CLASE = {"mercaderia": "Mercadería", "flete": "Flete", "importacion": "Importación", "gasto": "Gasto", "nota_credito": "Nota de crédito"}
 _GIRO = {"vigente": "Vigente", "cerrado": "Cerrado"}
@@ -71,11 +71,15 @@ def _refs(r: dict[str, Any]) -> str:
     x = r["refs"]
     parts = [f"pedido {x['supplier_order_id']}" if x["supplier_order_id"] else "", *(f"SII {i}" for i in x["purchase_document_ids"]),
              f"gasto {x['expense_id']}" if x["expense_id"] else "", f"giro {x['tax_giro_id']}" if x["tax_giro_id"] else "",
-             f"transferencia {x['transfer_id']}" if x["transfer_id"] else ""]
+             f"transferencia {x['transfer_id']}" if x["transfer_id"] else "", f"cesión {x['invoice_cession_id']}" if x.get("invoice_cession_id") else ""]
     return " · ".join(p for p in parts if p)
 
 
 def _nota_venta(v: dict[str, Any]) -> str | None:
+    if v.get("cesion"):
+        c = v["cesion"]
+        return (f"Cedida a {c['factor_name']}: " + {"cedida_sin_liquidar": "falta la liquidación", "liquidada": "liquidada", "con_retencion": "con retención"}[c["estado"]]
+                + f"; recibido ${c['recibido_clp']:,}; descuento ${c['descuento_clp']:,}".replace(",", "."))
     if v["anulada_por"]:
         return f"Anulada por la nota de crédito {v['anulada_por']['folio']}"
     if v["anula"]:

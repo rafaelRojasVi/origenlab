@@ -77,6 +77,11 @@ REMOVE_SUPPLIER_ORDER = "remove_supplier_order"
 RESTORE_SUPPLIER_ORDER = "restore_supplier_order"
 ADD_ROW_PAYMENT = "add_row_payment"
 REMOVE_ROW_PAYMENT = "remove_row_payment"
+CEDE_INVOICE = "cede_invoice"
+UNDO_INVOICE_CESSION = "undo_invoice_cession"
+RECORD_CESSION_PAYOUT = "record_cession_payout"
+RECORD_CESSION_RELEASE = "record_cession_release"
+REMOVE_CESSION_PAYOUT = "remove_cession_payout"
 
 
 def _since_2020(d: date) -> date:
@@ -125,10 +130,15 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     RESTORE_SUPPLIER_ORDER,
     ADD_ROW_PAYMENT,
     REMOVE_ROW_PAYMENT,
+    CEDE_INVOICE,
+    UNDO_INVOICE_CESSION,
+    RECORD_CESSION_PAYOUT,
+    RECORD_CESSION_RELEASE,
+    REMOVE_CESSION_PAYOUT,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
-DOCUMENT_SUBJECT_KINDS = ("partner_transfer", "expense", "supplier_order", "purchase_document", "invoice", "tax_giro")
+DOCUMENT_SUBJECT_KINDS = ("partner_transfer", "expense", "supplier_order", "purchase_document", "invoice", "tax_giro", "invoice_cession")
 DOCUMENT_KINDS = ("factura", "boleta", "comprobante", "oc", "aduana", "otro")
 
 EXPENSE_CATEGORIES = frozenset({
@@ -473,6 +483,52 @@ class RemoveRowPaymentBody(DecisionBody):
     payment_group: str
 
 
+class CedeInvoiceBody(DecisionBody):
+    """A sales invoice was ceded to a factoring company (the SII «Registro de transferencia de crédito» notice proves it).
+    `expected_version` is the invoice's (from `facturas-venta`); `amount_ceded` omitted = the invoice total. The debtor then pays the
+    factor, so the invoice's own client payments stop counting; what the factor pays the seller is `record-cession-payout`."""
+
+    invoice_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    ceded_on: PastDate
+    factor_name: Annotated[str, Field(min_length=1, max_length=200)]
+    factor_rut: Annotated[str, Field(max_length=20)] | None = None
+    amount_ceded: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)] | None = None
+
+
+class UndoInvoiceCessionBody(DecisionBody):
+    """Take a cession back (it was a mistake); `note` is the reason. 409 while it still has payouts: remove them first."""
+
+    cession_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RecordCessionPayoutBody(DecisionBody):
+    """What the factor paid the seller: `amount_received` on `paid_on`, and `retained_amount` it keeps until the debtor pays.
+    The discount is what is left of the amount ceded. `finance_document_id` is the settlement already attached to the cession or its invoice."""
+
+    cession_id: str
+    paid_on: PastDate
+    amount_received: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    retained_amount: Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)] = 0
+    finance_document_id: str | None = None
+
+
+class RecordCessionReleaseBody(DecisionBody):
+    """The factor released (part of) a retention: `amount_received` on `paid_on`, never more than what it still holds."""
+
+    cession_id: str
+    paid_on: PastDate
+    amount_received: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    finance_document_id: str | None = None
+
+
+class RemoveCessionPayoutBody(DecisionBody):
+    """Remove a payout or a release recorded by mistake; `note` is the reason."""
+
+    payout_id: str
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -704,6 +760,24 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, RemoveRowPaymentBody):
         fields.update({"payment_group": str(as_uuid(body.payment_group, "payment_group"))})
+
+    elif isinstance(body, CedeInvoiceBody):
+        fields.update({"invoice_id": str(as_uuid(body.invoice_id, "invoice_id")), "expected_version": body.expected_version, "ceded_on": body.ceded_on,
+                       "factor_name": body.factor_name.strip(), "factor_rut": (body.factor_rut or "").strip() or None, "amount_ceded": body.amount_ceded})
+        if not fields["factor_name"]:
+            raise CommandRefused(422, "factor_name_blank", "the factoring company needs a name")
+
+    elif isinstance(body, UndoInvoiceCessionBody):
+        fields.update({"cession_id": str(as_uuid(body.cession_id, "cession_id")), "expected_version": body.expected_version})
+
+    elif isinstance(body, (RecordCessionPayoutBody, RecordCessionReleaseBody)):
+        fields.update({"cession_id": str(as_uuid(body.cession_id, "cession_id")), "paid_on": body.paid_on, "amount_received": body.amount_received,
+                       "retained_amount": getattr(body, "retained_amount", 0),
+                       "finance_document_id": str(as_uuid(body.finance_document_id, "finance_document_id")) if body.finance_document_id else None,
+                       "kind": "payout" if isinstance(body, RecordCessionPayoutBody) else "release"})
+
+    elif isinstance(body, RemoveCessionPayoutBody):
+        fields.update({"payout_id": str(as_uuid(body.payout_id, "payout_id"))})
 
     elif isinstance(body, SetPaidOnBody):
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),

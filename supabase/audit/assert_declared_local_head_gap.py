@@ -109,6 +109,9 @@ EXPECTED_EXTRA_TABLES = {
     "supplier_order_document",
     # 20261215140000_slice9_row_payments_order_removal.sql — DOMAIN.md §8 #85.
     "row_payment",
+    # 20261215150000_slice9_invoice_cession.sql — DOMAIN.md §8 #86–#87.
+    "invoice_cession",
+    "invoice_cession_payout",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -461,6 +464,15 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.row_payment.row_payment_finance_document_id_fkey",
     "crm.row_payment.row_payment_recorded_by_operator_id_fkey",
     "crm.row_payment.row_payment_removed_by_operator_id_fkey",
+    # 20261215150000_slice9_invoice_cession.sql — seven, all plain unconditional indexes: the invoice, its two operators; the cession,
+    # the file and the two operators of a payout.
+    "crm.invoice_cession.invoice_cession_invoice_id_fkey",
+    "crm.invoice_cession.invoice_cession_created_by_operator_id_fkey",
+    "crm.invoice_cession.invoice_cession_removed_by_operator_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_cession_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_finance_document_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_recorded_by_operator_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_removed_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -473,7 +485,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 100
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 107
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY

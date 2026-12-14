@@ -67,7 +67,7 @@ def test_a_purchase_kept_as_an_order_and_an_sii_document_is_one_row_with_both_re
     out = _build([_order("o1")], [_doc("d1")], allocs=[_alloc("supplier_order", "o1", 30_000)], files=[DOCFILE])
     [row] = out["rows"]
     assert row["kind"] == "caso" and row["refs"] == {"supplier_order_id": "o1", "purchase_document_ids": ["d1"], "expense_id": None,
-                                                     "tax_giro_id": None, "transfer_id": None}
+                                                     "tax_giro_id": None, "transfer_id": None, "invoice_cession_id": None}
     assert (row["neto"], row["iva"], row["exento"], row["total"]) == (100_000, 19_000, 0, 119_000)  # the document's, not a calculation
     assert (row["allocated_clp"], row["pending_clp"]) == (30_000, 89_000)
     assert row["case"] == {"id": C1, "title": "Balanza", "org_name": None} and [d["filename"] for d in row["documents"]] == ["f.pdf"]

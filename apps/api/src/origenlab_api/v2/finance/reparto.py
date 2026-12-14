@@ -36,6 +36,10 @@ with invoice_balance as ({INVOICE_BALANCE_SQL})
 select case_id, sum(amount)::bigint as amount from (
   select i.opportunity_id::text as case_id, p.amount from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
    where p.removed_at is null and i.doc_type in (33, 34) and p.paid_on < %(start)s::date
+     and not exists (select 1 from crm.invoice_cession c where c.invoice_id = i.id and c.removed_at is null)
+  union all
+  select i.opportunity_id::text, y.amount_received from crm.invoice_cession_payout y join crm.invoice_cession c on c.id = y.cession_id
+    join crm.invoice i on i.id = c.invoice_id where y.removed_at is null and c.removed_at is null and y.paid_on < %(start)s::date
   union all
   select i.opportunity_id::text, b.paid from crm.invoice i join invoice_balance b on b.invoice_id = i.id
    where i.paid_on < %(start)s::date and b.live_paid = 0 and b.paid > 0) x
@@ -46,6 +50,11 @@ with invoice_balance as ({INVOICE_BALANCE_SQL})
 select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, p.paid_on, p.amount::bigint as amount
   from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
  where p.removed_at is null and i.doc_type in (33, 34) and p.paid_on >= %(start)s::date and p.paid_on < %(end)s::date
+  and not exists (select 1 from crm.invoice_cession c where c.invoice_id = i.id and c.removed_at is null)
+union all
+select i.opportunity_id::text, i.id::text, i.folio, y.paid_on, y.amount_received::bigint
+  from crm.invoice_cession_payout y join crm.invoice_cession c on c.id = y.cession_id join crm.invoice i on i.id = c.invoice_id
+ where y.removed_at is null and c.removed_at is null and y.paid_on >= %(start)s::date and y.paid_on < %(end)s::date
 union all
 select i.opportunity_id::text, i.id::text, i.folio, i.paid_on, b.paid::bigint
   from crm.invoice i join invoice_balance b on b.invoice_id = i.id
@@ -74,6 +83,11 @@ def month_bounds(month: str) -> tuple[date, date]:
     return start, date(start.year + (start.month == 12), start.month % 12 + 1, 1)
 
 
+def _collectable(f: dict[str, Any]) -> int:
+    """The cash a sale can collect: its total less the discount a factoring company kept (that money never arrives; it is already a cost)."""
+    return f["sale"]["total"] - f.get("factoring_clp", 0)
+
+
 def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[str, Any]],
             expenses: list[dict[str, Any]], rule: dict[str, Any] | None, earlier: dict[str, int] | None = None) -> dict[str, Any]:
     """The month's reparto from plain inputs (see the module docstring); every amount is whole CLP."""
@@ -86,8 +100,8 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     taken: dict[str, Decimal] = {}  # the share of each sale already split: earlier months' payments first
     for case_id, paid in (earlier or {}).items():
         f = fichas.get(case_id)
-        if f is not None and f["sale"] is not None and f["sale"]["total"]:
-            taken[case_id] = Decimal(paid) / f["sale"]["total"]
+        if f is not None and f["sale"] is not None and _collectable(f):
+            taken[case_id] = Decimal(paid) / _collectable(f)
     for p in payments:
         amount = int(p["amount"])
         entro += amount
@@ -105,17 +119,17 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
                               "title": p.get("title"), "org_name": p.get("org_name")})
             continue
         # The payments of one sale (earlier months included) count it once in all; a sale of 0 has nothing to split.
-        total = f["sale"]["total"]
+        total = _collectable(f)
         want = Decimal(amount) / total if total else Decimal(0)
         share = max(Decimal(0), min(want, 1 - taken.get(p["case_id"], 0)))
         taken[p["case_id"]] = taken.get(p["case_id"], 0) + share
         if total and want > share:
             warnings.append(f"«{f['title']}»: se cobró ${_es(_r((want - share) * total))} más que la venta; ese exceso no se reparte")
-        part = {"iva": (f["iva_a_pagar_venta"] or 0) * share, "capital": f["cost"]["total"] * share,
+        part = {"iva": (f["iva_a_pagar_venta"] or 0) * share, "capital": (f["cost"]["total"] - f.get("factoring_clp", 0)) * share,
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
         v = ventas.setdefault(p["case_id"], {"case_id": p["case_id"], "title": f["title"], "org_name": f["org_name"],
-                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"]), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0), "reserva": Decimal(0)})
+                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"] - f.get("factoring_clp", 0)), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0), "reserva": Decimal(0)})
         v["entro"] += amount
         v["ganancia"] += part["ganancia"]
         v["capital"] += part["capital"]

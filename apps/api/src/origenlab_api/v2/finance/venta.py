@@ -310,6 +310,11 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
     else:
         warnings.append("sin costo de proveedor: ni pedidos, ni facturas de compra, ni costo completo en la cotización")
         return {"kind": "sin_costo", "neto": None, "iva": None, "total": None, "lines": []}
+    # The discount a factoring company kept of a ceded invoice: a real cost of the sale (exempt, no IVA), never capital Sebastián put up
+    # and never part of what was collected (`ventas_facturas.cesion`).
+    lines += [{"supplier": f"Factoring · {f['factor_name']}", "currency": "CLP", "total": int(f["discount"]), "neto": int(f["discount"]), "iva": 0,
+               "paid_on": f["paid_on"], "received_on": None, "source": f"Descuento de la cesión de la factura {f['folio']}", "kind": "factoring"}
+              for f in inp.get("factoring") or []]
     neto, iva = sum(x["neto"] for x in lines), sum(x["iva"] for x in lines)
     return {"kind": kind, "neto": neto, "iva": iva, "total": neto + iva, "lines": lines}
 
@@ -373,13 +378,15 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         warnings.append("sin tasa PPM registrada: la reserva de renta es 0")
     reserva = _r(sale_net * ppm) if (sale_net is not None and ppm is not None) else 0
     ganancia = split = None
+    factoring = sum(x["total"] for x in cost["lines"] if x.get("kind") == "factoring")
+    out["factoring_clp"] = factoring
     if sale is not None and cost["neto"] is not None:
         ganancia = sale["neto"] - cost["neto"] - reserva
         pct = inp["split_pct"]
         half_seba = _r(ganancia * pct)
         # «capital» is what he is owed back for this sale; «capital_puesto» only what was already paid to suppliers.
-        puesto = sum(line.get("pagado", line["total"]) for line in cost["lines"] if line.get("paid_on")) if cost["kind"] == "real" else 0
-        split = {"sebastian": {"capital": cost["total"], "capital_puesto": puesto, "mitad": half_seba,
+        puesto = sum(line.get("pagado", line["total"]) for line in cost["lines"] if line.get("paid_on") and line.get("kind") != "factoring") if cost["kind"] in ("real", "mixto") else 0
+        split = {"sebastian": {"capital": cost["total"] - factoring, "capital_puesto": puesto, "mitad": half_seba,
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
     invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
@@ -478,6 +485,15 @@ select i.opportunity_id::text as case_id, p.invoice_id::text as invoice_id, p.pa
   from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
  where p.removed_at is null and i.doc_type in (33, 34) and i.opportunity_id::text = any(%(ids)s)
 """
+# What the factor kept of each ceded invoice that already has a payout: amount ceded less what it paid and still retains. It is a cost of the sale.
+_FACTORING_SQL = """
+select i.opportunity_id::text as case_id, i.folio, c.factor_name, min(p.paid_on) as paid_on,
+       (c.amount_ceded - sum(p.amount_received + p.retained_amount))::bigint as discount
+  from crm.invoice_cession c join crm.invoice i on i.id = c.invoice_id
+  join crm.invoice_cession_payout p on p.cession_id = c.id and p.kind = 'payout' and p.removed_at is null
+ where c.removed_at is null and i.opportunity_id::text = any(%(ids)s)
+ group by c.id, i.id having c.amount_ceded - sum(p.amount_received + p.retained_amount) > 0
+"""
 _OC_SQL = """
 select opportunity_id::text as case_id, min((attached_at at time zone 'America/Santiago')::date) as oc_on
   from crm.opportunity_document
@@ -515,12 +531,12 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
 
         # The statements below need only the cases just read: one round trip for all of them.
         queries = [(sql, {"ids": ids}) for sql in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL,
-                                                   _PAYMENTS_SQL, _OC_SQL, _LINKS_SQL)]
+                                                   _PAYMENTS_SQL, _OC_SQL, _LINKS_SQL, _FACTORING_SQL)]
         queries += [(_LINES_SQL, {"ids": rev_ids}), (PARAMETERS_SQL, None), (_PPM_SQL, None), (_SPLIT_SQL, None)]
         if with_timeline:
             queries += [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None)]
-        orders, docs, allocs, invs, pays, oc_rows, link_rows, line_rows, param_rows, ppm_rows, split_rows, *timeline = run_batch(cur, queries)
-        orders, docs, allocs, invs, pays, links = (_by_case(r) for r in (orders, docs, allocs, invs, pays, link_rows))
+        orders, docs, allocs, invs, pays, oc_rows, link_rows, factoring_rows, line_rows, param_rows, ppm_rows, split_rows, *timeline = run_batch(cur, queries)
+        orders, docs, allocs, invs, pays, links, factoring = (_by_case(r) for r in (orders, docs, allocs, invs, pays, link_rows, factoring_rows))
         lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in line_rows])
         params = parameters_from([tuple(r.values()) for r in param_rows])
         fx: dict[str, dict[date, Decimal]] = {}
@@ -559,7 +575,7 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
             "case": c, "closed_on": c["closed_on"], "quote_currency": c["quote_currency"] or "?",
             "tax_rate": c["tax_rate"], "sale_net": sale_net, "estimate": estimate,
             "orders": orders.get(cid, []), "links": links.get(cid, []), "docs": docs.get(cid, []), "allocations": allocs.get(cid, []), "fx": fx, "invoices": invs.get(cid, []),
-            "payments": pays.get(cid, []), "ppm_rate": ppm,
+            "payments": pays.get(cid, []), "factoring": factoring.get(cid, []), "ppm_rate": ppm,
             "split_pct": Decimal(split) if split is not None else DEFAULT_SPLIT,
             "oc_on": oc.get(cid), "movements": movements,
             "quoted_net": quoted_net, "won_net_override": override,

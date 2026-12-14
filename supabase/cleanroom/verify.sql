@@ -135,6 +135,8 @@ union all select 'crm.partner_transfer_allocation', count(*)::text from crm.part
 union all select 'crm.finance_document', count(*)::text from crm.finance_document
 union all select 'crm.supplier_order_document', count(*)::text from crm.supplier_order_document
 union all select 'crm.row_payment', count(*)::text from crm.row_payment
+union all select 'crm.invoice_cession', count(*)::text from crm.invoice_cession
+union all select 'crm.invoice_cession_payout', count(*)::text from crm.invoice_cession_payout
 ;
 
 commit;

@@ -494,6 +494,12 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/restore-supplier-order$/,
   /^\/v2\/commands\/add-row-payment$/,
   /^\/v2\/commands\/remove-row-payment$/,
+  // Factoring (2026-12-15, round 7): a sales invoice ceded to a factoring company, what the factor paid, a retention released.
+  /^\/v2\/commands\/cede-invoice$/,
+  /^\/v2\/commands\/undo-invoice-cession$/,
+  /^\/v2\/commands\/record-cession-payout$/,
+  /^\/v2\/commands\/record-cession-release$/,
+  /^\/v2\/commands\/remove-cession-payout$/,
   // «Es la misma compra» / «son compras distintas» (2026-12-15): the person's link between a supplier order and its document.
   /^\/v2\/commands\/link-order-document$/,
   /^\/v2\/commands\/unlink-order-document$/,

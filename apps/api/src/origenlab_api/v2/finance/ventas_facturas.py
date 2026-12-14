@@ -21,16 +21,41 @@ select i.id::text as id, i.doc_type, i.folio, i.issued_on, i.client_rut, i.clien
 _PAYMENTS_SQL = """
 select p.id::text as id, p.invoice_id::text as invoice_id, p.paid_on, p.amount, p.created_at from crm.invoice_payment p where p.removed_at is null order by p.paid_on, p.created_at
 """
+_CESSIONS_SQL = """
+select c.id::text as id, c.invoice_id::text as invoice_id, c.ceded_on, c.factor_name, c.factor_rut, c.amount_ceded, c.version
+  from crm.invoice_cession c where c.removed_at is null
+"""
+_PAYOUTS_SQL = """
+select p.id::text as id, p.cession_id::text as cession_id, p.kind, p.paid_on, p.amount_received, p.retained_amount, p.finance_document_id::text as document_id
+  from crm.invoice_cession_payout p where p.removed_at is null order by p.paid_on, p.created_at
+"""
 
 
-def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]], files: list[dict[str, Any]], bounds: Any) -> dict[str, Any]:
+def cesion(c: dict[str, Any], payouts: list[dict[str, Any]], docs: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a ceded invoice has really paid. The one rule: `cobrado` is the cash the factor paid (payouts and releases); `por_cobrar` is what
+    it still holds back; the discount (`descuento_clp`) is neither: it is a cost of the sale (venta.py's «Factoring» line)."""
+    out = [p for p in payouts if p["kind"] == "payout"]
+    recibido = sum(int(p["amount_received"]) for p in payouts)
+    retenido = max(sum(int(p["retained_amount"]) for p in out) - sum(int(p["amount_received"]) for p in payouts if p["kind"] == "release"), 0)
+    descuento = int(c["amount_ceded"]) - sum(int(p["amount_received"]) + int(p["retained_amount"]) for p in out) if out else 0
+    estado = "cedida_sin_liquidar" if not out else "con_retencion" if retenido else "liquidada"
+    return {"id": c["id"], "version": c["version"], "ceded_on": c["ceded_on"].isoformat(), "factor_name": c["factor_name"], "factor_rut": c["factor_rut"],
+            "amount_ceded": int(c["amount_ceded"]), "recibido_clp": recibido, "retenido_clp": retenido, "descuento_clp": descuento, "estado": estado,
+            "falta_liquidacion": not out, "attach_to": {"subject_kind": "invoice_cession", "subject_id": c["id"]}, "documents": docs,
+            "payouts": [{"id": p["id"], "kind": p["kind"], "paid_on": p["paid_on"].isoformat(), "amount_clp": int(p["amount_received"]),
+                         "retained_clp": int(p["retained_amount"]), "document_id": p["document_id"]} for p in payouts]}
+
+
+def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]], files: list[dict[str, Any]], bounds: Any,
+                   cessions: list[dict[str, Any]] | None = None, payouts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    ceded = {c["invoice_id"]: c for c in cessions or []}
     pays: dict[str, list[dict[str, Any]]] = {}
     for p in payments:
         pays.setdefault(p["invoice_id"], []).append({"id": p["id"], "paid_on": p["paid_on"].isoformat(), "amount_clp": int(p["amount"]),
                                                       "recorded_at": p["created_at"].isoformat() if p.get("created_at") else None})
     docs: dict[str, list[dict[str, Any]]] = {}
     for f in files:
-        if f["subject_kind"] == "invoice":
+        if f["subject_kind"] in ("invoice", "invoice_cession"):
             docs.setdefault(f["subject_id"], []).append(document_item(f))
     # A credit note (61) / debit note (56) pairs with the document it references.
     by_key = {(i["doc_type"], i["folio"]): i for i in invoices}
@@ -56,6 +81,15 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
                "attach_to": {"subject_kind": "invoice", "subject_id": i["id"]}, "version": i.get("version"),
                "pagada_sin_comprobante": bool(i["paid_on"]) and not got and not credit,
                "por_cobrar": 0 if credit else max(0, total - paid - credited), "anulada_por": None, "anula": None, "devuelve_clp": 0, "alertas": []}
+        if (c := ceded.get(i["id"])) is not None and not credit:  # the client pays the factor: only the factor's cash counts
+            ces = cesion(c, [p for p in payouts or [] if p["cession_id"] == c["id"]], docs.get(c["id"], []))
+            row.update(cesion=ces, cobrado=ces["recibido_clp"], por_cobrar=ces["retenido_clp"], pagada_sin_comprobante=False)
+            if ces["falta_liquidacion"]:
+                row["alertas"].append("falta_liquidacion")
+            if got:
+                row["alertas"].append("pagos_de_cliente_no_cuentan")  # typed wrongly: `mark-invoice-unpaid` removes each one
+        else:
+            row["cesion"] = None
         if (n := notes.get(i["id"])) and credited >= total:
             row["anulada_por"] = {"id": n[0]["id"], "folio": n[0]["folio"]}
         if target is not None:
@@ -71,5 +105,6 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
 def read_facturas_venta(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/facturas-venta?period=`."""
     with repo._read() as cur:
-        invoices, payments, files = run_batch(cur, [(_INVOICES_SQL, None), (_PAYMENTS_SQL, None), (DOCUMENTS_SQL, None)])
-    return {"period": period, **facturas_venta(invoices, payments, files, period_bounds(period))}
+        invoices, payments, files, cessions, payouts = run_batch(cur, [(_INVOICES_SQL, None), (_PAYMENTS_SQL, None), (DOCUMENTS_SQL, None),
+                                                                         (_CESSIONS_SQL, None), (_PAYOUTS_SQL, None)])
+    return {"period": period, **facturas_venta(invoices, payments, files, period_bounds(period), cessions, payouts)}
