@@ -51,9 +51,9 @@ export function caseLabel(title: string, orgName?: string | null): string | null
   return /^cotizaci[oó]n$/i.test(b.trim()) ? a : null;
 }
 
-export interface PaidBySums { sebastian: number; empresa: number; tatiana: number; falta: number; total: number }
+export interface PaidBySums { sebastian: number; tatiana: number; falta: number; total: number }
 export function paidBySums(rows: GastoRow[]): PaidBySums {
-  const s: PaidBySums = { sebastian: 0, empresa: 0, tatiana: 0, falta: 0, total: 0 };
+  const s: PaidBySums = { sebastian: 0, tatiana: 0, falta: 0, total: 0 };
   for (const r of rows) {
     s.total += r.total;
     if (r.paid_by) s[r.paid_by] += r.total; else s.falta += r.total;

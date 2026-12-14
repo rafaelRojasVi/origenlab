@@ -5,7 +5,7 @@ import { caseLabel, docSubject, filterGastos, paidBySums, shortName, sourceText 
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
   id: "r1", kind: "caso", date: "2026-12-07", supplier: "Importadora Demo Limitada", description: "Pedido 170.041 del 03-12 (OC 0427-26): 100 tubos", currency: "CLP",
   neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 01112-26 — Cliente Demo S.A." },
-  paid_by: "empresa", paid_on: null, version: 1, source: "pedido",
+  paid_by: "sebastian", paid_on: null, version: 1, source: "pedido",
   refs: { supplier_order_id: "so1", purchase_document_ids: [], expense_id: null, tax_giro_id: null, transfer_id: null },
   allocated_clp: 0, pending_clp: 119000, documents: [], ...over,
 });
@@ -31,7 +31,7 @@ describe("gastosCalc", () => {
   });
   it("sums by who paid, with «falta dato» for those nobody set", () => {
     const rows = [row({ total: 100 }), row({ id: "r2", total: 50, paid_by: "sebastian" }), row({ id: "r3", total: 7, paid_by: null }), row({ id: "r4", total: -3, paid_by: "tatiana" })];
-    expect(paidBySums(rows)).toEqual({ sebastian: 50, empresa: 100, tatiana: -3, falta: 7, total: 154 });
+    expect(paidBySums(rows)).toEqual({ sebastian: 150, tatiana: -3, falta: 7, total: 154 });
   });
   it("filters by chip and by search", () => {
     const rows = [row(), row({ id: "r2", kind: "empresa", case: null, paid_by: null, description: "Arriendo" }), row({ id: "r3", kind: "impuesto", case: null })];

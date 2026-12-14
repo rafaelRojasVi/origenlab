@@ -12,7 +12,7 @@ export interface GastoRow {
   neto: number | null; exento: number | null; iva: number | null; total: number;
   amount_kind: string;
   case: { id: string; title: string } | null;
-  paid_by: "empresa" | "sebastian" | "tatiana" | null;
+  paid_by: PaidBy | null;
   paid_on: string | null;
   version: number;
   source: string;
@@ -26,12 +26,18 @@ export interface GastoRow {
 export interface GastoReview { order_id: string; purchase_document_id: string; supplier: string; order_total: number; document_total: number; folio: number | string | null }
 export interface GastosData { period: string | null; rows: GastoRow[]; reviews?: GastoReview[]; totals: Record<string, Record<string, number>> }
 
-export const fetchGastos = (period?: string) => fetchJsonGet<GastosData>(operatorApiUrl("/v2/workspace/finance/gastos", period ? { period } : undefined));
+/**
+ * «Pagó con» is only Sebastián or Tatiana. The API still answers `empresa` (a database default nobody chose) until it is removed:
+ * this is the ONE place it becomes «falta dato» (null). Delete the map when the API sends null.
+ */
+const chosen = (v: unknown): PaidBy | null => (v === "sebastian" || v === "tatiana" ? v : null);
+export const fetchGastos = (period?: string) =>
+  fetchJsonGet<GastosData>(operatorApiUrl("/v2/workspace/finance/gastos", period ? { period } : undefined)).then((d) => ({ ...d, rows: d.rows.map((r) => ({ ...r, paid_by: chosen(r.paid_by) })) }));
 
 import { newCaseCommandKey } from "../../caseCommands";
 import { post } from "../financeApi";
 
-export type PaidBy = "empresa" | "sebastian" | "tatiana";
+export type PaidBy = "sebastian" | "tatiana";
 
 /** «Pagó con»: who paid a supplier order or a manual expense. Creates and moves no transfer. */
 export const setPaidBy = (kind: "supplier_order" | "expense", id: string, version: number, paidBy: PaidBy, key = newCaseCommandKey()) =>

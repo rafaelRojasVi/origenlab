@@ -23,7 +23,7 @@ import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
-const PAID_LABEL: Record<PaidBy, string> = { empresa: "Empresa", sebastian: "Sebastián", tatiana: "Tatiana" };
+const PAID_LABEL: Record<PaidBy, string> = { sebastian: "Sebastián", tatiana: "Tatiana" };
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const subjectKind = (r: GastoRow) => (r.refs.supplier_order_id ? "supplier_order" as const : "expense" as const);
 const subjectId = (r: GastoRow) => r.refs.supplier_order_id ?? r.refs.expense_id!;
@@ -79,7 +79,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
     const existing = sheet?.edit ? rows.find((r) => r.id === sheet.edit) : undefined;
     const id = existing?.id ?? `tmp-${Date.now()}`;
     setSaving(true); setSheetError(null);
-    const fields = { description: args.expense_notes ?? args.category, total: args.amount_clp, paid_by: (args.paid_by ?? "empresa") as PaidBy, date: args.month };
+    const fields = { description: args.expense_notes ?? args.category, total: args.amount_clp, paid_by: (args.paid_by === "sebastian" || args.paid_by === "tatiana" ? args.paid_by : null) as PaidBy | null, date: args.month };
     const optimistic = existing ? mapRow(id, (x) => ({ ...x, ...fields, version: x.version + 1 })) : (d: GastosData): GastosData => ({
       ...d, rows: [{ id, kind: "empresa", date: args.month, supplier: null, description: args.expense_notes ?? args.category, currency: "CLP", neto: null, exento: null, iva: null, total: args.amount_clp,
         amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, version: 1, source: "manual",
@@ -141,8 +141,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
       </div>
       <section aria-label="Quién pagó" className="mt-3 flex flex-wrap items-stretch gap-x-5 gap-y-2 rounded-lg border border-line bg-canvas-raised px-5 py-3">
         <Sum label="Total con IVA" value={sums.total} /><Op c="=" />
-        <Sum label="Plata de Sebastián" value={sums.sebastian} /><Op c="+" />
-        <Sum label="Plata de la empresa" value={sums.empresa} /><Op c="+" />
+        <Sum label="Sebastián" value={sums.sebastian} /><Op c="+" />
         <Sum label="Tatiana" value={sums.tatiana} /><Op c="+" />
         <Sum label="Falta dato" value={sums.falta} tone={sums.falta ? "warn" : undefined} />
         <p className="ml-auto max-w-xs self-center text-[12px] text-ink-muted">Cada gasto sale una sola vez, aunque tenga pedido y factura. «Pagó con» sale de cada fila.</p>

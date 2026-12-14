@@ -6,7 +6,7 @@ import { docSubject, shortName, sourceText } from "./gastosCalc";
 import type { GastoReview, GastoRow, PaidBy } from "./gastosApi";
 import type { FinDocument } from "./plataApi";
 
-const PAID: Array<{ value: PaidBy; label: string }> = [{ value: "empresa", label: "Plata de la empresa" }, { value: "sebastian", label: "Plata de Sebastián" }, { value: "tatiana", label: "Plata de Tatiana" }];
+const PAID: Array<{ value: PaidBy; label: string }> = [{ value: "sebastian", label: "Sebastián" }, { value: "tatiana", label: "Tatiana" }];
 const money = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
 export const canSetPaidBy = (r: GastoRow) => !!(r.refs.supplier_order_id || r.refs.expense_id);
 

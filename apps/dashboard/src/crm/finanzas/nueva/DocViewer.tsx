@@ -6,7 +6,7 @@ import type { FinDocument } from "./plataApi";
 
 const isImage = (d: FinDocument) => d.content_type.startsWith("image/");
 
-export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onRemove, busy }: {
+export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onRemove, busy, getUrl = (id) => documentUrl(id).then((r) => r.url) }: {
   title: string;
   docs: FinDocument[];
   docId: string;
@@ -15,6 +15,8 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
   onAttach?: (f: File) => void;
   onRemove?: (d: FinDocument) => void;
   busy?: boolean;
+  /** The signed link of a document; finance files by default, case documents (OC) for Ventas. */
+  getUrl?: (id: string) => Promise<string>;
 }) {
   const found = docs.findIndex((d) => d.id === docId);
   const i = found < 0 ? 0 : found;
@@ -25,8 +27,9 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
   useEffect(() => {
     if (!id || id.startsWith("tmp-")) return;
     let live = true;
-    documentUrl(id).then((r) => live && setLink({ id, url: r.url })).catch(() => live && setLink({ id, error: true }));
+    getUrl(id).then((url) => live && setLink({ id, url })).catch(() => live && setLink({ id, error: true }));
     return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- getUrl is a stable choice per page
   }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

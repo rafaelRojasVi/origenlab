@@ -1,0 +1,78 @@
+/** «Ventas» · Finanzas desde cero: one row per won case, with its OC, what was sold, collected and still to collect, and what is missing. */
+import { useMemo, useState } from "react";
+import type { CrmSection } from "../../crmRoute";
+import { fetchCaseDocumentUrl } from "../../caseDocuments";
+import { Badge, ResourceGate, SearchInput, Skeleton } from "../../ui";
+import { useResource } from "../../useResource";
+import { fetchFinanceOcs, fetchFinanceVentas } from "../financeApi";
+import { ChipBar } from "./ChipBar";
+import { DocCell } from "./DocCell";
+import { DocViewer } from "./DocViewer";
+import { FinTable, type Col } from "./FinTable";
+import { NuevaHeader } from "./NuevaHeader";
+import { clp } from "./plataCalc";
+import { RegistroPanel } from "./RegistroPanel";
+import { filterVentas, ventaRows, type VentaChip, type VentaMoney, type VentaRow } from "./ventasCalc";
+
+type Navigate = (section: CrmSection, id?: string | null) => void;
+const money = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
+const sum = (rows: VentaRow[], f: (r: VentaRow) => number | null) => rows.reduce((a, r) => a + (f(r) ?? 0), 0);
+
+function Tile({ label, value, note }: { label: string; value: number; note?: string }) {
+  return <div><p className="text-[12px] text-ink-muted">{label}</p><p className="text-[22px] font-bold tabular-nums leading-tight text-ink">{clp(value)}</p><p className="text-[11px] text-ink-faint">{note ?? "con IVA"}</p></div>;
+}
+
+function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
+  const [chip, setChip] = useState<VentaChip>("todas");
+  const [q, setQ] = useState("");
+  const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
+  const shown = useMemo(() => filterVentas(rows, chip, q), [rows, chip, q]);
+  const count = (c: VentaChip) => filterVentas(rows, c, "").length;
+  const sinDato = shown.filter((r) => r.cobrado === null).length;
+  const sinOc = rows.filter((r) => r.docs.length === 0).length;
+  const viewerRow = viewer ? rows.find((r) => r.id === viewer.rowId) ?? null : null;
+  const cols: Col<VentaRow>[] = [
+    { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[22rem] truncate align-middle font-semibold text-accent-strong" title={r.client}>{r.client}{r.quote ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{r.quote}</span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "oc", label: "OC", width: "9rem", cell: (r) => (r.oc === null ? <Badge tone="bad">falta</Badge> : r.oc === "sin número" ? <Badge tone="warn">sin número</Badge> : <Badge tone="good">{r.oc}</Badge>) },
+    { key: "vendido", label: "Vendido con IVA", align: "right", cell: (r) => money(r.total), total: clp(sum(shown, (r) => r.total)) },
+    { key: "cobrado", label: "Cobrado con IVA", align: "right", cell: (r) => money(r.cobrado), total: <>{clp(sum(shown, (r) => r.cobrado))}{sinDato ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{sinDato} sin dato</span> : null}</> },
+    { key: "cobrar", label: "Por cobrar con IVA", align: "right", cell: (r) => money(r.porCobrar), total: clp(sum(shown, (r) => r.porCobrar)) },
+    { key: "falta", label: "Qué falta", cell: (r) => <span className="inline-block max-w-[18rem] truncate align-middle" title={r.falta}>{r.falta || "—"}</span> },
+    { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.docs} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} /> },
+  ];
+  return (
+    <>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <h2 className="text-[22px] font-bold tracking-tight text-ink">Ventas</h2>
+        <span className={`rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${sinOc ? "border-bad/40 bg-bad-bg text-bad" : "border-line text-ink-muted"}`}>{sinOc} sin comprobante</span>
+        <span className="flex-1" />
+        <SearchInput value={q} onChange={setQ} label="Buscar una venta" placeholder="Buscar…" className="!h-9 sm:!w-64" />
+      </div>
+      <div className="mt-3"><ChipBar label="Filtrar ventas" value={chip} onChange={setChip} options={[{ id: "todas", label: "Todas", count: count("todas") }, { id: "cobrar", label: "Por cobrar", count: count("cobrar") }, { id: "repartir", label: "Por repartir", count: count("repartir") }, { id: "repartidas", label: "Repartidas", count: count("repartidas") }]} /></div>
+      <section aria-label="Totales" className="mt-3 flex flex-wrap items-end gap-x-8 gap-y-2 rounded-lg border border-line bg-canvas-raised px-5 py-3">
+        <Tile label="Vendido" value={sum(shown, (r) => r.total)} />
+        <Tile label="Cobrado" value={sum(shown, (r) => r.cobrado)} note={sinDato ? `con IVA · ${sinDato} sin dato` : undefined} />
+        <Tile label="Por cobrar" value={sum(shown, (r) => r.porCobrar)} />
+        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Costo y ganancia están dentro de cada caso: haz clic en la fila.</p>
+      </section>
+      <div className="mt-3"><FinTable label="Ventas" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-venta", r.id)} maxHeight="calc(100vh - 26rem)" empty="No hay ventas con ese filtro." /></div>
+      {viewerRow ? <DocViewer title={viewerRow.client} docs={viewerRow.docs} docId={viewer!.docId} getUrl={(id) => fetchCaseDocumentUrl(viewerRow.id, id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)} /> : null}
+    </>
+  );
+}
+
+export function VentasPage({ navigate }: { navigate: Navigate }) {
+  const [ocs, reloadOcs] = useResource(fetchFinanceOcs);
+  const [ventas] = useResource(fetchFinanceVentas);
+  const [all, setAll] = useState(false);
+  const money_: VentaMoney[] = ventas.kind === "ready" ? ventas.data.items.map((v) => ({ case_id: v.case_id, cobrado: v.cobrado, por_cobrar: v.por_cobrar })) : [];
+  return (
+    <div className="pb-10">
+      <NuevaHeader active="ventas" navigate={navigate} onRegistro={() => setAll(true)} />
+      {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
+      <ResourceGate state={ocs} reload={reloadOcs} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las ventas">
+        {(d) => <Body rows={ventaRows(d.items, money_)} navigate={navigate} />}
+      </ResourceGate>
+    </div>
+  );
+}

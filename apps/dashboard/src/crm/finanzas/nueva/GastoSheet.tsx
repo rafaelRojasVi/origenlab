@@ -18,14 +18,14 @@ export function GastoSheet({ today, existing, busy, error, onClose, onSave }: {
   const [category, setCategory] = useState(existing && CATEGORY_LABEL[existing.description ?? ""] ? existing.description! : "otros");
   const [date, setDate] = useState(existing?.date ?? today);
   const [amount, setAmount] = useState(existing ? String(existing.total) : "");
-  const [paidBy, setPaidBy] = useState<PaidBy>(existing?.paid_by ?? "empresa");
+  const [paidBy, setPaidBy] = useState<PaidBy | "">(existing?.paid_by ?? "");
   const [notes, setNotes] = useState(existing && !CATEGORY_LABEL[existing.description ?? ""] ? (existing.description ?? "") : "");
   const a = amountEcho(amount);
   const submit = () => {
     if (a.value === null) return;
     onSave({
       ...(existing ? { expense_id: existing.refs.expense_id ?? undefined, expected_version: existing.version } : {}),
-      month: `${date.slice(0, 7)}-01`, category, amount_clp: a.value, paid_by: paidBy,
+      month: `${date.slice(0, 7)}-01`, category, amount_clp: a.value, ...(paidBy ? { paid_by: paidBy } : {}),
       ...(notes.trim() ? { expense_notes: notes.trim() } : {}),
     });
   };
@@ -41,7 +41,7 @@ export function GastoSheet({ today, existing, busy, error, onClose, onSave }: {
       </FormField>
       <FormField label="Fecha" htmlFor="gs-date" required><TextInput id="gs-date" type="date" value={date} onChange={setDate} /></FormField>
       <FormField label="Pagado con" htmlFor="gs-paid">
-        <SelectInput id="gs-paid" value={paidBy} onChange={(v) => setPaidBy(v as PaidBy)} options={[{ value: "empresa", label: "Plata de la empresa" }, { value: "sebastian", label: "Plata de Sebastián" }, { value: "tatiana", label: "Plata de Tatiana" }]} />
+        <SelectInput id="gs-paid" value={paidBy} onChange={(v) => setPaidBy(v as PaidBy | "")} options={[{ value: "", label: "Falta dato" }, { value: "sebastian", label: "Sebastián" }, { value: "tatiana", label: "Tatiana" }]} />
       </FormField>
     </FormSheet>
   );

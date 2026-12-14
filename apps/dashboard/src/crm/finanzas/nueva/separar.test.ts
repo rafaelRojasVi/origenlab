@@ -5,7 +5,7 @@ import { defaultAmount, searchRows, targetOf, toLine, type DraftLine } from "./s
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
   id: "r1", kind: "caso", date: "2026-12-01", supplier: "Proveedor Demo", description: "Pedido de balanzas", currency: "CLP",
   neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Balanza Ficticia" },
-  paid_by: "empresa", paid_on: null, version: 1, source: "pedido",
+  paid_by: "sebastian", paid_on: null, version: 1, source: "pedido",
   refs: { supplier_order_id: "so1", purchase_document_ids: ["pd1"], expense_id: null, tax_giro_id: null, transfer_id: null },
   allocated_clp: 0, pending_clp: 119000, documents: [], ...over,
 });
