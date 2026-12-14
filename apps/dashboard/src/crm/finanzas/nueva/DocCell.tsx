@@ -2,8 +2,6 @@
 import { useRef } from "react";
 import type { FinDocument } from "./plataApi";
 
-const short = (n: string) => (n.length > 16 ? `${n.slice(0, 15)}…` : n);
-
 export function DocCell({ docs, onOpen, onAttach, disabled }: { docs: FinDocument[]; onOpen: (d: FinDocument) => void; onAttach?: (f: File) => void; disabled?: boolean }) {
   const pick = useRef<HTMLInputElement>(null);
   const add = onAttach ? (
@@ -21,7 +19,7 @@ export function DocCell({ docs, onOpen, onAttach, disabled }: { docs: FinDocumen
       {docs.length === 0 ? <span className="text-ink-faint">falta el archivo</span> : (
         <>
           <button type="button" onClick={() => onOpen(docs[0])} title={docs[0].filename} className="inline-flex h-7 items-center gap-1 rounded-md border border-line-strong bg-canvas-raised px-2 text-[12px] hover:border-brand-600">
-            <b className="font-semibold capitalize">{docs[0].kind}</b><span className="text-ink-muted">{short(docs[0].filename)}</span>
+            <b className="font-semibold capitalize">{docs[0].kind}</b><span className="text-ink-muted">{docs[0].content_type.includes("pdf") ? "PDF" : "imagen"}</span>
           </button>
           {docs.length > 1 ? <span className="rounded-md border border-line px-1.5 text-[12px] text-ink-muted">+{docs.length - 1}</span> : null}
         </>
