@@ -87,7 +87,7 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
                 <span className="min-w-0 flex-1 pt-1.5 text-[13px] text-ink">{l.label}</span>
                 <div className="w-36 shrink-0">
                   <TextInput value={l.text} onChange={(v) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, text: v } : x)))} invalid={!parsed[i].ok} placeholder="Monto" />
-                  <p className={`mt-0.5 text-[11px] ${parsed[i].ok ? "text-ink-faint" : "text-bad"}`}>{parsed[i].ok ? clp(parsed[i].amount_clp) : "Pesos enteros"}</p>
+                  <p className={`mt-0.5 text-[11px] ${parsed[i].ok ? "text-ink-faint" : "text-bad"}`}>{parsed[i].ok ? clp(parsed[i].amount_clp) : amountEcho(l.text).error ?? "Escribe el monto"}</p>
                 </div>
                 <button type="button" aria-label={`Quitar ${l.label}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="h-8 w-8 shrink-0 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button>
               </li>

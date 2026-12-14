@@ -220,7 +220,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
           onRemove={() => setRemoving(detail)} onRestore={() => void restore(detail)}
           onAttach={(f) => attach(detail, f)} onRemoveDoc={(d) => setRemovingDoc({ t: detail, d })} onOpenDoc={(d) => { setDetailId(null); setViewer({ id: detail.id, docId: d.id }); }} />
       ) : null}
-      {removing ? <ConfirmDialog title={`Quitar ${transferTitle(removing).toLowerCase()}`} lines={["La fila no se borra: queda con quién la quitó y por qué.", "Se puede restaurar después."]} requireReason reasonLabel="Motivo" confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => void remove(removing, r)} /> : null}
+      {removing ? <ConfirmDialog title={`Quitar ${transferTitle(removing).toLowerCase()}`} lines={["La fila no se borra: queda con quién la quitó y por qué.", "Se puede restaurar después."]} requireReason reasonMax={500} reasonLabel="Motivo" confirmLabel="Quitar" onCancel={() => setRemoving(null)} onConfirm={(r) => void remove(removing, r)} /> : null}
       {viewerT ? <DocViewer title={transferTitle(viewerT)} docs={viewerT.documents} docId={viewer!.docId} busy={pending.has(viewerT.id)} onSelect={(docId) => setViewer({ id: viewerT.id, docId })} onClose={() => setViewer(null)}
         onAttach={viewerT.status === "quitada" ? undefined : (f) => attach(viewerT, f)} onRemove={(d) => setRemovingDoc({ t: viewerT, d })} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.t, removingDoc.d, r)} /> : null}

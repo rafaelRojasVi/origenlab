@@ -967,6 +967,12 @@ export function ConfirmDialog({
 }) {
   const [checked, setChecked] = useState(false);
   const [reason, setReason] = useState("");
+  // Esc cancels, like every other sheet (not while the command is running).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onCancel(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
   const canSubmit = checked && (!requireReason || reason.trim().length > 0) && !busy;
 
   return (
