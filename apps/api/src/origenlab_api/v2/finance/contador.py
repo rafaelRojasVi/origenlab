@@ -66,7 +66,7 @@ def contador(today: date, facts: dict[str, list[dict[str, Any]]], anticipo_min_n
     run("giros_vencidos", "grave", "Giros de IVA vencidos", "Ningún giro del SII está vencido",
         "{n} giro(s) siguen sin pagar y suman reajuste e intereses cada mes que pasa. Pueden traer multa.",
         [(f"Giro folio {g['folio']} · {g['period']:%Y-%m}", int(g["balance"])) for g in facts["giros"]
-         if g["due_on"] < today and not g.get("convenio")],
+         if g["due_on"] < today],  # a giro with a convenio typed by hand still shows its full saldo at the SII: it is overdue
         "impuestos")
 
     run("compras_sin_asignar", "alto", "Compras de mercadería sin asignar a una venta",

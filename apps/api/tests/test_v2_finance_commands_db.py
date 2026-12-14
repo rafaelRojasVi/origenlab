@@ -120,6 +120,44 @@ def _events(world, kind, aggregate_id):
 
 # ------------------------------------------------------------------ the four commands
 
+
+def test_the_register_month_comes_from_the_file_name_and_only_from_a_real_rcv_name() -> None:
+    from origenlab_api.v2.finance.sii_compras import register_period
+
+    assert register_period("RCV_COMPRA_REGISTRO_76000000-0_202610.csv") == "2026-10-01"
+    assert register_period("compras.csv") is None and register_period("RCV_COMPRA_202613.csv") is None and register_period(None) is None
+
+
+@needs_db
+def test_an_upload_stores_the_register_month_and_a_second_upload_fills_in_the_one_that_was_missing(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n"
+           "1;33;Del Giro;76.543.211-8;Equipos Cientificos Periodo SpA;55001;28/09/2026;0;100000;19000;0;119000\n").encode()
+    parsed = parse_purchase_register(csv)
+    base = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+            "documents": [d.as_fields() for d in parsed.documents], "sha256": "1" * 64, "note": "prueba"}
+    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+
+    def upload(period, digest):
+        return repo.execute(command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields={**base, "register_period": period},
+                            idempotency_key=f"pytest-finance-{next(_KEYS)}", digest=digest * 64)
+
+    def stored():
+        return _owner(world["db"], "select sii_period::text from crm.purchase_document where folio = 55001")
+
+    upload(None, "a")
+    assert stored() == [(None,)]  # dated September, register month unknown: the IVA read falls back to September
+    upload("2026-10-01", "b")
+    assert stored() == [("2026-10-01",)]  # filed in October's register
+    upload("2026-11-01", "c")
+    assert stored() == [("2026-10-01",)]  # a known register month is never rewritten
+
+
 @needs_db
 def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> None:
     created = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
@@ -1337,3 +1375,4 @@ def test_a_credit_note_does_not_remove_a_gasto_that_holds_a_split_of_an_entrega(
            t, expense_id, op)
     _sii_upload(world, held + note)
     assert _gasto_state(world, 98770) == [(378151, False, None)]  # its split keeps it; the note stays «sin gasto asociado»
+

@@ -4,8 +4,8 @@
 formulas are NOT here: each sale's `ficha` (`venta.py`) gives its capital, IVA, reserva and ganancia, and a
 payment received in the month counts its share of the sale (payment / sale total with IVA) of each.
 
-* entró = client payments received in the month (`crm.invoice_payment.paid_on`, not removed, plus a factura
-  marked paid with `paid_on` and no payment rows, as `INVOICE_BALANCE_SQL` counts it);
+* entró = client payments received in the month (`crm.invoice_payment.paid_on`, not removed) and, for a ceded factura, what the factor
+  paid. A factura only marked paid (`paid_on`, no payment row) is NOT collected: the same «cobrado» as Facturas (K4);
 * a payment whose factura has no case, or whose ficha cannot be computed, is listed «sin ficha»: shown, not split;
 * ganancia de lo cobrado = sum of the shares of ganancia; capital = shares of the cost with IVA (to Sebastián);
 * gastos del mes = `crm.expense` (not removed) of the month. paid_by NULL (nobody chose) reduces the profit and is nobody's money (a warning counts them); paid_by a
@@ -29,24 +29,18 @@ from typing import Any
 
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, _r, _rows, cobrado
-from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 
-_EARLIER_SQL = f"""
-with invoice_balance as ({INVOICE_BALANCE_SQL})
+_EARLIER_SQL = """
 select case_id, sum(amount)::bigint as amount from (
   select i.opportunity_id::text as case_id, p.amount from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
    where p.removed_at is null and i.doc_type in (33, 34) and p.paid_on < %(start)s::date
      and not exists (select 1 from crm.invoice_cession c where c.invoice_id = i.id and c.removed_at is null)
   union all
   select i.opportunity_id::text, y.amount_received from crm.invoice_cession_payout y join crm.invoice_cession c on c.id = y.cession_id
-    join crm.invoice i on i.id = c.invoice_id where y.removed_at is null and c.removed_at is null and y.paid_on < %(start)s::date
-  union all
-  select i.opportunity_id::text, b.paid from crm.invoice i join invoice_balance b on b.invoice_id = i.id
-   where i.paid_on < %(start)s::date and b.live_paid = 0 and b.paid > 0) x
+    join crm.invoice i on i.id = c.invoice_id where y.removed_at is null and c.removed_at is null and y.paid_on < %(start)s::date) x
  where case_id is not null group by case_id
 """
-_PAYMENTS_SQL = f"""
-with invoice_balance as ({INVOICE_BALANCE_SQL})
+_PAYMENTS_SQL = """
 select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, p.paid_on, p.amount::bigint as amount
   from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
  where p.removed_at is null and i.doc_type in (33, 34) and p.paid_on >= %(start)s::date and p.paid_on < %(end)s::date
@@ -55,16 +49,12 @@ union all
 select i.opportunity_id::text, i.id::text, i.folio, y.paid_on, y.amount_received::bigint
   from crm.invoice_cession_payout y join crm.invoice_cession c on c.id = y.cession_id join crm.invoice i on i.id = c.invoice_id
  where y.removed_at is null and c.removed_at is null and y.paid_on >= %(start)s::date and y.paid_on < %(end)s::date
-union all
-select i.opportunity_id::text, i.id::text, i.folio, i.paid_on, b.paid::bigint
-  from crm.invoice i join invoice_balance b on b.invoice_id = i.id
- where i.paid_on >= %(start)s::date and i.paid_on < %(end)s::date and b.live_paid = 0 and b.paid > 0
  order by 4, 3
 """
 # A company expense costs its neto + exento + the IVA it cannot recover, never the recoverable IVA. A row read from the SII before
 # 2026-12-14 stored its total with that IVA: while its purchase document is on record, the cost is computed from the document.
 _COST_SQL = """
-select e.category, coalesce(d.cost, e.amount_clp)::bigint as amount_clp, e.paid_by
+select e.category, coalesce(d.cost, e.amount_clp)::bigint as amount_clp, e.paid_by, e.month
   from crm.expense e
   left join lateral (select sum((case when x.doc_type = 61 then -1 else 1 end) * (x.total_amount - x.vat_recoverable)) as cost
                        from crm.purchase_document x where x.expense_id = e.id) d on e.source = 'sii_purchase'
@@ -72,6 +62,19 @@ select e.category, coalesce(d.cost, e.amount_clp)::bigint as amount_clp, e.paid_
 _ADVANCE_CASES_SQL = "select id::text as case_id from crm.opportunity where stage = 'won' and advance_received_clp > 0"
 _EXPENSES_SQL = _COST_SQL + " and e.month = %(start)s::date"
 _ALL_EXPENSES_SQL = _COST_SQL
+_RANGE_EXPENSES_SQL = _COST_SQL + " and e.month >= %(start)s::date and e.month < %(end)s::date"
+# How the month's cash (payments received in it) relates to «Facturas de venta» (cobrado of the invoices ISSUED in it): the same payments cut two ways.
+_FACTURAS_SQL = """
+select coalesce(sum(p.amount) filter (where p.paid_on >= %(start)s::date and p.paid_on < %(end)s::date
+                                         and i.issued_on >= %(start)s::date and i.issued_on < %(end)s::date), 0)::bigint as same_month,
+       coalesce(sum(p.amount) filter (where p.paid_on >= %(start)s::date and p.paid_on < %(end)s::date
+                                         and not (i.issued_on >= %(start)s::date and i.issued_on < %(end)s::date)), 0)::bigint as earlier_invoices,
+       coalesce(sum(p.amount) filter (where not (p.paid_on >= %(start)s::date and p.paid_on < %(end)s::date)
+                                         and i.issued_on >= %(start)s::date and i.issued_on < %(end)s::date), 0)::bigint as paid_in_other_months
+  from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
+ where p.removed_at is null and i.doc_type in (33, 34)
+   and not exists (select 1 from crm.invoice_cession c where c.invoice_id = i.id and c.removed_at is null)
+"""
 # The rule in force at the month's end, but never one that has not started yet (`valid_from` in the future).
 _RULE_SQL = ("select arriendo_pct_empresa, split_pct from crm.partner_rule "
              "where valid_from <= least(%(end)s::date - 1, (now() at time zone 'America/Santiago')::date) order by valid_from desc limit 1")
@@ -129,7 +132,8 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
         v = ventas.setdefault(p["case_id"], {"case_id": p["case_id"], "title": f["title"], "org_name": f["org_name"],
-                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"] - f.get("factoring_clp", 0)), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0), "reserva": Decimal(0)})
+                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"] - f.get("factoring_clp", 0)),
+                                             "estimado_clp": sum(x["total"] for x in f["cost"]["lines"] if x.get("kind") in ("est_producto", "est_import")), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0), "reserva": Decimal(0)})
         v["entro"] += amount
         v["ganancia"] += part["ganancia"]
         v["capital"] += part["capital"]
@@ -155,6 +159,13 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
             reembolso_b += counted
         else:
             sin_pagador += 1
+    first_sale = min((p["paid_on"] for p in payments), default=None) if month == "todo" else None
+    before = [e for e in expenses if first_sale is not None and e.get("month") and e["month"] < first_sale.replace(day=1)]
+    antes = {"first_sale_month": first_sale.strftime("%Y-%m") if first_sale else None, "count": len(before),
+             "total": sum(int(e["amount_clp"]) for e in before)}
+    if before:
+        warnings.append(f"{len(before)} gasto(s) por ${_es(antes['total'])} son anteriores a la primera venta cobrada ({antes['first_sale_month']}): "
+                        "restan de la ganancia de todo el periodo")
     if sin_pagador:
         warnings.append(f"{sin_pagador} gasto(s) sin «pagó con»: restan de la ganancia, no se reembolsan a nadie")
     a_repartir = _r(ganancia) - gastos
@@ -178,7 +189,7 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
         # Before the company's expenses and the PPM reserve (the reserva is a per-sale cost in the ficha): capital + his share of ganancia + reserva.
         # shortcut: the headline is the sum of the cases' rounded figures (differs from rounding the total by a few pesos), so both agree.
         "sebastian_antes": sum(v["sebastian"] for v in ventas_out),
-        "sin_ficha": sin_ficha, "warnings": warnings,
+        "sin_ficha": sin_ficha, "warnings": warnings, "gastos_antes_de_la_primera_venta": antes,
     }
 
 
@@ -201,19 +212,28 @@ def advance_payments(fichas: dict[str, dict[str, Any]], payments: list[dict[str,
     return out
 
 
-def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any], with_advances: bool = False) -> dict[str, Any]:
+def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any], with_advances: bool = False,
+             with_facturas: bool = False) -> dict[str, Any]:
     with repo.one_connection():
         with repo._read() as cur:
-            payments, expenses, rule_rows, earlier, advance_rows = run_batch(cur, [
+            payments, expenses, rule_rows, earlier, advance_rows, facturas = run_batch(cur, [
                 (_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query, (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start}),
-                (_ADVANCE_CASES_SQL, None)])
+                (_ADVANCE_CASES_SQL, None), (_FACTURAS_SQL, {"start": start, "end": end})])
         rule = rule_rows[0] if rule_rows else None
         ids = sorted({p["case_id"] for p in payments if p["case_id"]} | ({r["case_id"] for r in advance_rows} if with_advances else set()))
         # One load for every case paid in the period (not one per case): `_load` batches its own reads.
         fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
         if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
             payments = [*payments, *advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, payments)]
-        return reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
+        out = reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
+        if with_facturas:
+            f = facturas[0]
+            # entro (cash of the month) = same_month + earlier_invoices; Facturas' cobrado of the month's invoices = same_month + paid_in_other_months
+            out["facturas"] = {"pagos_de_facturas_del_mes": int(f["same_month"]), "pagos_de_facturas_de_otros_meses": int(f["earlier_invoices"]),
+                               "facturas_del_mes_pagadas_en_otro_mes": int(f["paid_in_other_months"]),
+                               "cobrado_en_facturas_del_mes": int(f["same_month"]) + int(f["paid_in_other_months"]),
+                               "nota": "Reparto cuenta la plata que entró en el mes (por fecha de pago); Facturas cuenta lo cobrado de las facturas emitidas en el mes."}
+        return out
 
 
 def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
@@ -222,7 +242,14 @@ def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
         with repo._read() as cur:
             month = month or repo._today(cur).isoformat()[:7]
         start, end = month_bounds(month)
-        return _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}))
+        return _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}), with_facturas=True)
+
+
+def reparto_period(repo: Any, period: str) -> dict[str, Any]:
+    """The same rule over one month or one whole year (`YYYY-MM` or `YYYY`), cash basis: advances without a payment month are not in it."""
+    start = date.fromisoformat(period + "-01" if len(period) == 7 else period + "-01-01")
+    end = month_bounds(period)[1] if len(period) == 7 else date(start.year + 1, 1, 1)
+    return _compute(repo, period, start, end, (_RANGE_EXPENSES_SQL, {"start": start, "end": end}), with_facturas=True)
 
 
 def reparto_total(repo: Any) -> dict[str, Any]:

@@ -226,7 +226,7 @@ def iva_movements(
     out: list[dict[str, Any]] = [
         {**_move(g["due_on"], int(g["balance"]), "sale", "iva",
                  f"Giro SII folio {g['folio']} · período {g['period'].strftime('%Y-%m')}", None, False, today),
-         "folio": g["folio"]} for g in giros or [] if not g.get("convenio")]  # a plan's instalments are unknown: no pay-today
+         "folio": g["folio"]} for g in giros or []]  # a convenio typed by hand does not change the SII's saldo: every giro vigente is owed
     carry = 0
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")

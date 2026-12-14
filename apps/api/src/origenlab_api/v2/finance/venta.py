@@ -96,7 +96,9 @@ def _order_line(o: dict[str, Any], inp: dict[str, Any], warnings: list[str]) -> 
                       f" · {'dólar del día' if fx['kind'] == 'dolar_del_dia' else 'dólar estimado'} {fx['as_of']}")
             fx = {k: v for k, v in fx.items() if k != "_rate"}
         else:
-            source = f"pedido {o['supplier_name']} · {symbol} {_es(Decimal(str(o['amount_original'])), 2)} · pesos pagados ${_es(amount)}"
+            # «pagados» only for an order that was paid; an unpaid typed amount is an estimate of the pesos (K11)
+            source = (f"pedido {o['supplier_name']} · {symbol} {_es(Decimal(str(o['amount_original'])), 2)} · "
+                      f"{'pesos pagados' if o.get('paid_on') else 'pesos estimados, aún sin pagar'} ${_es(amount)}")
     return {"supplier": o["supplier_name"], "currency": o["currency"], "total": amount, "neto": net, "iva": iva,
             "paid_on": o.get("paid_on"), "received_on": o.get("received_on"), "source": source, "fx": fx, "kind": "pedido"}
 
@@ -161,7 +163,7 @@ def _tol(d: dict[str, Any]) -> int:
 
 
 def _drop(line: dict[str, Any]) -> None:
-    line.update(total=0, neto=0, iva=0, source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
+    line.update(total=0, neto=0, iva=0, incluido_en="pedido", source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
 
 
 def pair_invoices(clp_orders: list[tuple[dict[str, Any], int]], open_orders: list[tuple[dict[str, Any], int]],
@@ -239,8 +241,8 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
             if o_id not in settled_orders:
                 settled_orders.add(o_id)
                 line = order_line[o_id]
-                line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + (
-                    " · reemplazado por su factura (enlazada)" if link["kind"] == "factura" else " · ya cuenta en el valor aduanero (enlazado)"))
+                line.update(pagado=line["total"], total=0, neto=0, iva=0, incluido_en="factura" if link["kind"] == "factura" else "aduana",
+                            source=line["source"] + (" · reemplazado por su factura (enlazada)" if link["kind"] == "factura" else " · ya cuenta en el valor aduanero (enlazado)"))
     dins = [d for d in docs if d.get("classification") == "importacion" and d.get("id") not in settled_docs]
     foreign_pairs = [(o, line) for o, line in zip(inp["orders"], order_lines, strict=True)
                      if line is not None and line["currency"] != "CLP" and o.get("id") not in settled_orders
@@ -253,7 +255,7 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
         only = dins[0] if len(dins) == 1 else None
         if only is not None and Decimal(str(only.get("share", 1))) == 1 and int(only["net_amount"]) >= sum(x["neto"] for x in foreign):
             for line in foreign:
-                line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
+                line.update(pagado=line["total"], total=0, neto=0, iva=0, incluido_en="aduana", source=line["source"] + " · ya cuenta en el valor aduanero")
         else:
             warnings.append("revisar: pedido y aduana pueden estar contando lo mismo")
             reviews.append({"kind": "aduana",
@@ -341,6 +343,9 @@ def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]
         steps.append((i["issued_on"], "factura", f"Factura {i['folio']}", False, int(i["total_amount"])))
         if i["paid_on"] and int(i["paid"]) > 0 and not paid_by_invoice.get(i["invoice_id"]):
             steps.append((i["paid_on"], "cobro", f"Factura {i['folio']} marcada pagada", False, int(i["paid"])))
+    case = inp["case"]
+    if case.get("advance_received_clp"):  # an advance is money received even with no factura: the line says its amount
+        steps.append((case["advance_received_on"], "anticipo", "Anticipo recibido", False, int(case["advance_received_clp"])))
     for m in inp.get("movements") or []:
         if m["direction"] == "entra":
             steps.append((date.fromisoformat(m["date"]), "cobro_esperado", "Cobro esperado", bool(m["estimated"]),
@@ -403,8 +408,15 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
             por_cobrar += sale["total"] - invoiced
     if advance > paid and sale is not None:
         por_cobrar = max(sale["total"] - collected, 0)
+    # What the screen needs to word the state without guessing (L6): a cost line that is only «in» another document, and whether the
+    # profit is final (a real cost, every line paid, everything collected) or still an estimate.
+    pending_cost = [x for x in cost["lines"] if x.get("kind") in ("est_producto", "est_import") or (x.get("kind") == "pedido" and x["total"] and not x.get("paid_on"))]
+    fully_collected = sale is not None and collected >= sale["total"] - INVOICE_TOLERANCE
     out.update({
         "sale": sale, "cost": cost,
+        "ganancia_final": ganancia is not None and cost["kind"] == "real" and not pending_cost and fully_collected,
+        "estado_cobro": "completo" if fully_collected else "parcial" if collected else "nada",
+        "estado_factura": "sin_factura" if not inp["invoices"] else "parcial" if invoiced < (sale["total"] if sale else invoiced) - INVOICE_TOLERANCE else "completa",
         "iva_a_pagar_venta": None if sale is None or cost["iva"] is None else sale["iva"] - cost["iva"],
         "renta": {"rate": None if ppm is None else float(ppm), "reserva": reserva},
         "ganancia_real": ganancia, "split_pct": float(inp["split_pct"]),

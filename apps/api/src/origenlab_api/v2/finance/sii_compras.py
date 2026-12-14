@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -105,6 +106,13 @@ class PurchaseFile:
     expenses: list[PurchaseExpense]
     skipped: list[dict[str, object]]
     documents: list[PurchaseDocument]
+
+
+def register_period(filename: str | None) -> str | None:
+    """The register month of an SII file named `RCV_COMPRA_REGISTRO_<rut>_YYYYMM.csv` as `YYYY-MM-01`; None for any other name.
+    The SII files a document in the register of that month, whatever its own date (the F29 counts it there)."""
+    m = re.search(r"_(\d{4})(0[1-9]|1[0-2])\.csv$", filename or "", re.IGNORECASE)
+    return f"{m.group(1)}-{m.group(2)}-01" if m else None
 
 
 def _refuse(message: str) -> CommandRefused:

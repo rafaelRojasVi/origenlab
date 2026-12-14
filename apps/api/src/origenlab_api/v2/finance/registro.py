@@ -62,6 +62,74 @@ select e.recorded_at, e.aggregate_kind, e.aggregate_id::text as aggregate_id, e.
 """
 
 
+# The human name and the screen link of the rows an entry is about (L8): one lookup for the page of events.
+_NAMES_SQL = """
+with want as (select k as kind, i as id from unnest(%(kinds)s::text[], %(ids)s::uuid[]) as w(k, i))
+select w.kind, w.id::text as id,
+       coalesce(so.supplier_name, pd.supplier_name, ex.category, g.folio::text, inv.client_name, ic.factor_name, tp.period::text, fd.original_filename,
+                sods.supplier_name, pad.supplier_name, t.partner) as label,
+       coalesce(so.amount_clp, pd.total_amount, ex.amount_clp, g.balance, inv.total_amount, ic.amount_ceded, t.amount_clp)::bigint as amount,
+       coalesce(pd.folio, inv.folio, ici.folio, pad.folio, g.folio) as folio, ex.notes as detail, t.direction, t.transferred_on,
+       fd.subject_kind as doc_kind, fd.subject_id::text as doc_id, ic.invoice_id::text as cession_invoice,
+       sod.supplier_order_id::text as link_order, pa.purchase_document_id::text as alloc_doc
+  from want w
+  left join crm.supplier_order so on w.kind = 'supplier_order' and so.id = w.id
+  left join crm.purchase_document pd on w.kind = 'purchase_document' and pd.id = w.id
+  left join crm.expense ex on w.kind = 'expense' and ex.id = w.id
+  left join crm.partner_transfer t on w.kind = 'partner_transfer' and t.id = w.id
+  left join crm.tax_giro g on w.kind = 'tax_giro' and g.id = w.id
+  left join crm.tax_period tp on w.kind = 'tax_period' and tp.id = w.id
+  left join crm.invoice inv on w.kind = 'invoice' and inv.id = w.id
+  left join crm.finance_document fd on w.kind = 'finance_document' and fd.id = w.id
+  left join crm.invoice_cession ic on w.kind = 'invoice_cession' and ic.id = w.id
+  left join crm.invoice ici on ici.id = ic.invoice_id
+  left join crm.supplier_order_document sod on w.kind = 'supplier_order_document' and sod.id = w.id
+  left join crm.supplier_order sods on sods.id = sod.supplier_order_id
+  left join crm.purchase_allocation pa on w.kind = 'purchase_allocation' and pa.id = w.id
+  left join crm.purchase_document pad on pad.id = pa.purchase_document_id
+"""
+_COUNT_SQL = _SQL.split("order by e.stream_position")[0].replace(
+    "select e.recorded_at, e.aggregate_kind, e.aggregate_id::text as aggregate_id, e.event_type, e.payload, op.display_name as operator",
+    "select count(*)")
+
+#: The restore command that undoes a removal of each aggregate.
+RESTORE = {"partner_transfer": "restore-partner-transfer", "finance_document": "restore-finance-document", "expense": "restore-expense",
+           "supplier_order": "restore-supplier-order", "purchase_allocation": "restore-purchase-allocation"}
+
+
+def _money(n: Any) -> str:
+    return "$" + f"{int(n):,}".replace(",", ".")
+
+
+def _name(kind: str, n: dict[str, Any]) -> str:
+    """The row in words: who it is with, the folio or the amount."""
+    if kind == "partner_transfer":
+        who = {"partner_b": "Sebastián", "partner_a": "Tatiana"}.get(n["label"], n["label"])
+        return f"{who} · {'entrega' if n['direction'] == 'in' else 'pago'} {_money(n['amount'])}" + (f" del {n['transferred_on']:%d-%m-%Y}" if n.get("transferred_on") else "")
+    parts = [n["label"] if kind != "tax_giro" else f"Giro folio {n['label']}"]
+    if kind in ("purchase_document", "invoice", "invoice_cession", "supplier_order_document", "purchase_allocation") and n.get("folio"):
+        parts.append(f"folio {n['folio']}")
+    if kind == "expense" and n.get("detail"):
+        parts.append(n["detail"])
+    if n.get("amount") is not None and kind not in ("finance_document", "tax_period", "supplier_order_document", "purchase_allocation"):
+        parts.append(_money(n["amount"]))
+    return " · ".join(p for p in parts if p)
+
+
+def _resolve(kind: str, id_: str, n: dict[str, Any]) -> dict[str, Any]:
+    """`name` and the `link` {kind, id} (the row a screen opens) of an aggregate; a document opens the row it is attached to."""
+    link = {"kind": kind, "id": id_}
+    if kind == "finance_document" and n.get("doc_kind"):
+        link = {"kind": n["doc_kind"], "id": n["doc_id"]}
+    elif kind == "invoice_cession" and n.get("cession_invoice"):
+        link = {"kind": "invoice", "id": n["cession_invoice"]}
+    elif kind == "supplier_order_document" and n.get("link_order"):
+        link = {"kind": "supplier_order", "id": n["link_order"]}
+    elif kind == "purchase_allocation" and n.get("alloc_doc"):
+        link = {"kind": "purchase_document", "id": n["alloc_doc"]}
+    return {"name": _name(kind, n), "link": link}
+
+
 _WORDS = {"sebastian": "Sebastián", "tatiana": "Tatiana", "in": "Entrega a la empresa", "out": "Pago al socio", "empresa": "La empresa",
           "proveedor": "El proveedor"}
 
@@ -97,7 +165,21 @@ def _changes(p: dict[str, Any]) -> list[dict[str, Any]]:
     return [_change(f, None, p[f]) for f in FIELD_LABELS if p.get(f) is not None]
 
 
-def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = None) -> dict[str, Any]:
+def _wanted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    out: set[tuple[str, str]] = set()
+    for e in events:
+        p = e["payload"] or {}
+        out.add((e["aggregate_kind"], e["aggregate_id"]))
+        if p.get("subject_kind") and p.get("subject_id"):
+            out.add((p["subject_kind"], p["subject_id"]))
+        if p.get("invoice_id"):
+            out.add(("invoice", p["invoice_id"]))
+        out |= {(x["subject_kind"], x["subject_id"]) for x in p.get("lines", []) if x.get("subject_kind") and x.get("subject_id")}
+    return out
+
+
+def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = None, names: dict[tuple[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
+    names = names or {}
     items = []
     for e in sorted(events, key=lambda e: e["recorded_at"], reverse=True):  # stable: same-instant events keep the loader's order
         p = e["payload"] or {}
@@ -110,7 +192,23 @@ def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = Non
                 and subject in (("supplier_order", p.get("supplier_order_id")), ("purchase_document", p.get("purchase_document_id")))):
             continue
         on_row = e["aggregate_kind"] == "finance_document" and p.get("subject_kind") and p.get("subject_id")
-        items.append({"at": e["recorded_at"].isoformat(), "who": e["operator"], "what": WHAT.get(e["event_type"], e["event_type"]),
+        # the row the entry is about, in words, and where to open it: a payment names its first row, a cession its invoice
+        about = (e["aggregate_kind"], e["aggregate_id"])
+        if e["aggregate_kind"] == "row_payment" and p.get("lines"):
+            about = (p["lines"][0]["subject_kind"], p["lines"][0]["subject_id"])
+        elif e["aggregate_kind"] == "invoice_cession" and p.get("invoice_id"):
+            about = ("invoice", p["invoice_id"])
+        row = _resolve(about[0], about[1], names[about]) if about in names and names[about].get("label") is not None else {
+            "name": None, "link": {"kind": about[0], "id": about[1]}}
+        if about[0] == "finance_document" and on_row and (p["subject_kind"], p["subject_id"]) in names:  # a file: named by the row it is attached to
+            host = _resolve(p["subject_kind"], p["subject_id"], names[(p["subject_kind"], p["subject_id"])])
+            row = {**host, "name": " · ".join(x for x in (row["name"], host["name"]) if x)}
+        removed_kind = e["event_type"].endswith(".removed") and e["aggregate_kind"] in RESTORE
+        field_edit = e["event_type"].endswith(".updated") and any(c["before"] is not None for c in _changes(p))
+        items.append({"name": row["name"], "link": row["link"],
+                      # a removal is undone by its restore command; a field edit by writing the old value back
+                      "restore": {"command": RESTORE[e["aggregate_kind"]], "id": e["aggregate_id"]} if removed_kind else None,
+                      "undo_fields": [{"field": c["field"], "value": c["before"]} for c in _changes(p) if c["before"] is not None] if field_edit else None,"at": e["recorded_at"].isoformat(), "who": e["operator"], "what": WHAT.get(e["event_type"], e["event_type"]),
                       "event_type": e["event_type"],
                       "subject": {"kind": p["subject_kind"], "id": p["subject_id"]} if on_row else {"kind": e["aggregate_kind"], "id": e["aggregate_id"]},
                       "changes": _changes(p), "reason": p.get("reason") or p.get("note")})
@@ -121,11 +219,21 @@ def read_registro(repo: Any, subject_kind: str | None, subject_id: str | None, l
                   operator: str | None = None, date_from: Any = None, date_to: Any = None, offset: int = 0) -> dict[str, Any]:
     """`GET /v2/workspace/finance/registro[?subject_kind=&subject_id=]`: newest first, `limit` events from `offset`, optionally only
     one kind of row (`event_kind`), one operator (name contains) or a Santiago-day range; `has_more` says another page exists."""
+    args = {"kinds": list(AGGREGATES), "kind": subject_kind, "id": subject_id, "event_kind": event_kind, "operator": operator,
+            "date_from": date_from, "date_to": date_to}
     with repo._read() as cur:
-        cur.execute(_SQL, {"kinds": list(AGGREGATES), "kind": subject_kind, "id": subject_id, "limit": limit + 1, "offset": offset,
-                           "event_kind": event_kind, "operator": operator, "date_from": date_from, "date_to": date_to})
+        cur.execute(_COUNT_SQL, args)
+        total = int(cur.fetchone()[0])
+        cur.execute(_SQL, {**args, "limit": limit + 1, "offset": offset})
         cols = [c.name for c in cur.description]
-        events = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
-    out = registro(events[:limit])
-    out["has_more"] = len(events) > limit
+        events = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()][:limit]
+        wanted = sorted(_wanted(events))
+        names = {}
+        if wanted:
+            cur.execute(_NAMES_SQL, {"kinds": [k for k, _ in wanted], "ids": [i for _, i in wanted]})
+            ncols = [c.name for c in cur.description]
+            names = {(r["kind"], r["id"]): r for r in (dict(zip(ncols, row, strict=True)) for row in cur.fetchall())}
+    out = registro(events, names=names)
+    # `total` = every event that matches the filters (the panel says «N de total»); `has_more` = another page starts at offset + limit
+    out["total"], out["offset"], out["has_more"] = total, offset, offset + len(events) < total
     return out

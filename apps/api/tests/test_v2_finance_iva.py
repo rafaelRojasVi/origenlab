@@ -124,3 +124,27 @@ def test_a_ppm_only_payment_is_paid_when_the_official_iva_due_is_zero() -> None:
     f29 = {"paid_on": "2026-11-18", "paid_amount": 300, "source": "f29", "f29_total": 300, "ppm_amount": 300, "vat_debit": 800,
            "vat_credit": 900, "carried_credit": None}
     assert _status(f29) == "pagado"
+
+
+def test_a_purchase_credit_note_with_no_invoice_never_makes_iva_to_pay() -> None:
+    rows = _by(iva_months(TODAY, {}, {date(2026, 2, 1): -10_217}, {}))
+    assert (rows["2026-02"]["vat_credit"], rows["2026-02"]["to_pay"], rows["2026-02"]["status"]) == (0, 0, "a_favor")
+
+
+def test_a_month_with_an_official_f29_adds_up_to_its_own_remanente_and_keeps_the_documents_sum_apart() -> None:
+    sep = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 425, "ppm_amount": 425, "vat_debit": 646,
+           "vat_credit": 12_255, "carried_credit": None}
+    rows = _by(
+        iva_months(TODAY, {date(2026, 9, 1): 646}, {date(2026, 9, 1): 13_118}, {date(2026, 9, 1): sep}))
+    r = rows["2026-09"]
+    assert (r["vat_debit"], r["vat_credit"]) == (646, 12_255) and r["estimated"] == {"vat_debit": 646, "vat_credit": 13_118}
+    assert r["carried_credit"] + r["vat_credit"] - r["vat_debit"] == r["leftover_credit"] == 11_609
+    assert r["ppm"] == {"amount": 425, "paid": True, "paid_on": None, "al_presentar": True}
+
+
+def test_the_iva_an_f29_postponed_is_the_giro_of_its_period_and_counts_once() -> None:
+    may = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 15, "ppm_amount": 15, "vat_debit": 2_394, "vat_credit": 0,
+           "carried_credit": None}
+    giro = {"folio": 9, "period": date(2026, 5, 1), "balance": 2_394, "due_on": date(2026, 8, 20)}
+    r = _by(iva_months(TODAY, {date(2026, 5, 1): 2_394}, {}, {date(2026, 5, 1): may}, giros=[giro]))["2026-05"]
+    assert (r["to_pay"], r["status"], r["cubierto_por_giro"], r["giro"]["folio"]) == (2_394, "vencido", True, 9)

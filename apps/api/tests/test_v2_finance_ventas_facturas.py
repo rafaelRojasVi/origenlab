@@ -47,3 +47,20 @@ def test_every_payment_row_is_shown_with_its_id_date_and_amount_and_the_invoice_
     [row] = facturas_venta([inv], [pay, _pay("p2", "i1", date(2026, 12, 3), 1_011_500)], [], None)["rows"]
     assert row["version"] == 3  # what mark-invoice-paid / mark-invoice-unpaid ask for as `invoice_version`
     assert [(p["id"], p["paid_on"], p["amount_clp"]) for p in row["payments"]] == [("p1", "2026-11-20", 600_000), ("p2", "2026-12-03", 1_011_500)]
+
+
+def test_an_advance_above_what_the_facturas_collected_is_listed_apart_so_the_two_totals_reconcile() -> None:
+    from origenlab_api.v2.finance.ventas_facturas import anticipos_sin_factura
+
+    rows = [{"case_id": "c1", "title": "Estufa", "org_name": "Instituto Ficticio", "on": date(2026, 11, 3), "advance": 1_666_000, "paid": 0},
+            {"case_id": "c2", "title": "Balanza", "org_name": None, "on": date(2026, 11, 4), "advance": 100_000, "paid": 100_000},
+            {"case_id": "c3", "title": "Mufla", "org_name": None, "on": date(2026, 11, 5), "advance": 300_000, "paid": 120_000}]
+    assert [(a["case_id"], a["amount_clp"]) for a in anticipos_sin_factura(rows)] == [("c1", 1_666_000), ("c3", 180_000)]
+
+
+def test_a_row_links_to_its_sale_and_says_when_the_invoice_names_someone_other_than_the_cases_client() -> None:
+    inv = lambda folio, name, org: {"id": f"i{folio}", "doc_type": 33, "folio": folio, "issued_on": date(2026, 11, 1), "client_rut": "1-9", "client_name": name,  # noqa: E731
+                                    "net_amount": 100, "exempt_amount": 0, "vat_amount": 19, "total_amount": 119, "paid_on": None, "version": 1,
+                                    "reference_doc_type": None, "reference_folio": None, "case_id": "c1", "case_title": "Estufa", "org_name": org}
+    rows = facturas_venta([inv(1, "AGRICOLA UNO", "Agricola Uno"), inv(2, "SERVICIOS DOS LTDA", "Cliente Tres")], [], [], None)["rows"]
+    assert [(r["folio"], r["venta"], r["razon_social_distinta"]) for r in rows] == [(1, {"kind": "venta", "id": "c1"}, False), (2, {"kind": "venta", "id": "c1"}, True)]
