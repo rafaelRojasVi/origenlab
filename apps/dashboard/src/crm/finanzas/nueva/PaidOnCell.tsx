@@ -1,17 +1,9 @@
 /** «Pagado el»: the day a row was paid, edited in the cell. Always day-first (dd-mm-aaaa), whatever the browser's language. */
 import { useState } from "react";
 import { fmtDate } from "../../ui";
+import { dayFirst, parseDayFirst } from "./DayInput";
 
-/** «10-12-2026» or «10/12/26» → «2026-12-10»; null when it is not a real day. */
-export function parseDayFirst(text: string): string | null {
-  const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})$/.exec(text.trim());
-  if (!m) return null;
-  const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
-  const d = new Date(y, Number(m[2]) - 1, Number(m[1]));
-  if (d.getFullYear() !== y || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[1])) return null;
-  return `${y}-${String(Number(m[2])).padStart(2, "0")}-${String(Number(m[1])).padStart(2, "0")}`;
-}
-const dayFirst = (iso: string) => iso.split("-").reverse().join("-");
+export { parseDayFirst };
 
 export function PaidOnCell({ value, editable, max, label, disabled, onChange }: { value: string | null; editable: boolean; max: string; label: string; disabled?: boolean; onChange: (day: string | null) => void }) {
   const [text, setText] = useState<string | null>(null);

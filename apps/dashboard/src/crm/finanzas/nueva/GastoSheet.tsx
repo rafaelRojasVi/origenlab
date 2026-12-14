@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { FormField, SelectInput, TextInput } from "../../ui";
 import type { UpsertExpenseArgs } from "../financeApi";
+import { DayInput } from "./DayInput";
 import { FormSheet } from "./FormSheet";
 import type { GastoRow, PaidBy } from "./gastosApi";
 import { CATEGORY_LABEL } from "./gastosCalc";
@@ -31,7 +32,7 @@ export function GastoSheet({ today, existing, busy, error, onClose, onSave }: {
   };
   return (
     <FormSheet title={existing ? "Editar gasto" : "Agregar gasto"} subtitle="Un gasto de la empresa que no viene de un pedido ni del SII." onClose={onClose} onSubmit={submit}
-      busy={busy} canSubmit={a.value !== null && !!date} error={error}>
+      busy={busy} canSubmit={a.value !== null && !!date && date <= today} error={error}>
       <FormField label="Categoría" htmlFor="gs-cat" required hint={existing ? "Revisa la categoría: la lista no la trae." : undefined}>
         <SelectInput id="gs-cat" value={category} onChange={setCategory} options={Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }))} />
       </FormField>
@@ -39,7 +40,7 @@ export function GastoSheet({ today, existing, busy, error, onClose, onSave }: {
       <FormField label="Total con IVA, en pesos" htmlFor="gs-amount" required error={a.error} hint={a.echo || "Sin decimales. El desglose de IVA queda «sin dato»."}>
         <TextInput id="gs-amount" value={amount} onChange={setAmount} placeholder="119.000" invalid={!!a.error} describedBy="gs-amount-error" />
       </FormField>
-      <FormField label="Fecha" htmlFor="gs-date" required><TextInput id="gs-date" type="date" value={date} onChange={setDate} /></FormField>
+      <FormField label="Fecha" htmlFor="gs-date" required error={date > today ? "La fecha no puede ser futura." : null}><DayInput id="gs-date" value={date} onChange={setDate} invalid={date > today} /></FormField>
       <FormField label="Pagado con" htmlFor="gs-paid">
         <SelectInput id="gs-paid" value={paidBy} onChange={(v) => setPaidBy(v as PaidBy | "")} options={[{ value: "", label: "Falta dato" }, { value: "sebastian", label: "Sebastián" }, { value: "tatiana", label: "Tatiana" }]} />
       </FormField>

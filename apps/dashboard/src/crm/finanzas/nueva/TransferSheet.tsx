@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { FormField, SelectInput, TextInput, TextareaInput } from "../../ui";
 import { clpTextToInt } from "../../quotes/quoteFormat";
+import { DayInput } from "./DayInput";
 import { FormSheet } from "./FormSheet";
 import { clp } from "./plataCalc";
 import type { Partner, Transfer, UpsertTransferArgs } from "./plataApi";
@@ -61,7 +62,7 @@ export function TransferSheet({ mode, today, existing, initialPartner, busy, err
         <TextInput id="ts-amount" value={amount} onChange={setAmount} placeholder="250.000" invalid={!!a.error} describedBy="ts-amount-error" />
       </FormField>
       <FormField label="Fecha" htmlFor="ts-date" required error={future ? "La fecha no puede ser futura." : null}>
-        <TextInput id="ts-date" type="date" value={date} onChange={setDate} invalid={future} />
+        <DayInput id="ts-date" value={date} onChange={setDate} invalid={future} />
       </FormField>
       {entrega && partner === "sebastian" ? (
         <FormField label="A quién se pagó" htmlFor="ts-paidto" hint="Si Sebastián le pagó directo al proveedor, cuenta como separado completo.">

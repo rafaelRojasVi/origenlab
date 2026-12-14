@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, Drawer, fmtDateTime, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { refusalOfError } from "../../../api/refusalEnvelope";
+import { DayInput } from "./DayInput";
 import { fetchRegistro, type RegistroItem } from "./docsApi";
 import { restoreAllocation, restoreDocument, restoreExpense } from "./gastosApi";
 import { plainError } from "./plainError";
@@ -78,8 +79,8 @@ function List({ items, onRestored }: { items: RegistroItem[]; onRestored: () => 
       <div className="mb-3 flex flex-wrap items-end gap-2" role="group" aria-label="Filtrar el registro">
         <label className="text-[12px] text-ink-muted">Quién<select className={`${field} block`} value={f.who} onChange={(e) => set({ who: e.target.value })}><option value="">Todos</option>{uniq((i) => i.who).map((w) => <option key={w}>{w}</option>)}</select></label>
         <label className="text-[12px] text-ink-muted">Qué<select className={`${field} block`} value={f.what} onChange={(e) => set({ what: e.target.value })}><option value="">Todo</option>{uniq((i) => i.what).map((w) => <option key={w}>{w}</option>)}</select></label>
-        <label className="text-[12px] text-ink-muted">Desde<input type="date" className={`${field} block`} value={f.from} onChange={(e) => set({ from: e.target.value })} /></label>
-        <label className="text-[12px] text-ink-muted">Hasta<input type="date" className={`${field} block`} value={f.to} onChange={(e) => set({ to: e.target.value })} /></label>
+        <label className="text-[12px] text-ink-muted">Desde<DayInput value={f.from} onChange={(v) => set({ from: v })} className="!h-8 !text-[13px]" /></label>
+        <label className="text-[12px] text-ink-muted">Hasta<DayInput value={f.to} onChange={(v) => set({ to: v })} className="!h-8 !text-[13px]" /></label>
       </div>
       <p className="mb-1 text-[12px] text-ink-muted" role="status">{rows.length} de {items.length} movimientos</p>
       {rows.length === 0 ? <p className="text-[13px] text-ink-muted">No hay movimientos con ese filtro.</p> : <ul className="-mx-5 divide-y divide-line">{rows.slice(0, shown).map((it, n) => <Item key={`${it.at}-${n}`} it={it} onRestored={onRestored} />)}</ul>}
