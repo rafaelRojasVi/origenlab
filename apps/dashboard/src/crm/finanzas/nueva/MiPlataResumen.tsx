@@ -28,7 +28,7 @@ function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate 
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el reparto">
         {(r) => (
           <>
-            <p className="text-[18px] font-semibold tracking-tight" data-testid="reparto-headline">{repartoHeadline(r, clp)}</p>
+            <p className="text-[18px] font-semibold tracking-tight" data-testid="reparto-headline">{repartoHeadline(r, clp)} <span className="block text-[12px] font-normal text-warn">Cifras de Sebastián: si todo lo sin dato fuera suyo.</span></p>
             <div className="grid max-w-md grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-[13px]">
               <span>Entró (cobrado)</span><strong>{clp(r.entro)}</strong>
               <span className="text-ink-muted">IVA de esas ventas (al SII)</span><span className="text-ink-muted">{clp(r.iva)}</span>

@@ -29,7 +29,7 @@ export function deudaOf(f: FE): Deuda {
 /** The plain words under the steps: why the half is negative, and why the two halves can differ by a peso. */
 export function stepNotes(f: FE): string[] {
   const out: string[] = [];
-  const rep = f.steps?.find((s) => s.key === "a_repartir")?.amount_clp;
+  const rep = stepsOf(f).main.find((s) => s.key === "a_repartir")?.amount_clp;
   if (typeof rep === "number" && rep < 0) out.push("«A repartir» es negativo: los gastos de la empresa son más que la ganancia cobrada. Cada socio pone la mitad de esa diferencia, y por eso baja lo que se le debe a Sebastián.");
   if (typeof rep === "number" && Math.abs(rep) % 2 === 1) out.push("El monto a repartir es impar, así que una mitad lleva un peso más que la otra.");
   return out;
@@ -42,3 +42,20 @@ const PLAIN: Array<[RegExp, string]> = [
 ];
 /** An API warning in everyday words (the API's own text stays when no rule matches). */
 export const plainWarning = (w: string): string => PLAIN.find(([re]) => re.test(w))?.[1] ?? w;
+
+interface StepsBlock { steps?: Array<{ key: string; label: string; amount_clp: number }>; capital?: number }
+const block = (v: unknown): StepsBlock | null => (v && typeof v === "object" ? (v as StepsBlock) : null);
+
+/** The calculation shown by default is the proven one; the «si todo lo sin dato fuera suyo» steps are the alternative. An API without the split gets its single list. */
+export function stepsOf(f: FE): { main: NonNullable<FE["steps"]>; ceiling: StepsBlock["steps"] | null; proven: boolean } {
+  const p = block(f.probado), c = block(f.si_todo_fuera_suyo);
+  if (p?.steps && p.steps.length) return { main: p.steps, ceiling: c?.steps ?? null, proven: true };
+  return { main: f.steps ?? [], ceiling: null, proven: false };
+}
+
+/** Why the headline is negative, in words that are true: what is proven, not what was returned. */
+export function negativeText(f: FE): string {
+  const capital = block(f.probado)?.capital ?? f.capital_probado ?? null;
+  const puso = capital === 0 ? "Con lo que está probado, Sebastián todavía no puso plata en compras" : capital !== null && capital > 0 ? "Con lo que está probado, lo que Sebastián puso no alcanza a cubrir su parte de los gastos" : "Con lo que está probado, la cuenta da negativo";
+  return `${puso}, y su mitad de la ganancia es negativa porque los gastos de la empresa superan lo cobrado. No es plata que él deba: es lo que le toca poner. Para ver si puso capital, asigna las compras «sin dato» a quien las pagó.`;
+}

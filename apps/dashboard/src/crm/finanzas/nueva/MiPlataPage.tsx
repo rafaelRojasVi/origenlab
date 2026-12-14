@@ -61,7 +61,6 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const pagos = [...live.filter((t) => t.kind === "te_volvio" && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "te_volvio") : [])];
   const tati = [...live.filter((t) => (t.kind === "retiro" || t.kind === "aporte") && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "retiro" || t.kind === "aporte") : [])];
   const nConfirmar = live.filter((t) => t.status === "por_confirmar").length;
-  const sinPagar = data.por_caso.filter((c) => c.cobrado_clp > 0).length;
   const nSeparar = live.filter((t) => t.kind === "entrega" && t.por_separar_clp > 0).length;
 
   const confirm = (t: Transfer) => run(t.id, (d) => confirmPage(d, t.id, me, now()), () => confirmTransfer(t.id, t.version, "Confirmada desde Mi plata."), `${transferTitle(t)} confirmada.`);
@@ -146,7 +145,6 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (c.compra_clp ? clp(c.compra_clp) : "—"), total: clp(data.por_caso.reduce((a, c) => a + (c.compra_clp ?? 0), 0)) },
     { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => (c.gastado_clp ? clp(c.gastado_clp) : "—"), total: clp(data.por_caso.reduce((a, c) => a + c.gastado_clp, 0)) },
     { key: "cobrado", label: "Cliente pagó", align: "right", cell: (c) => clp(c.cobrado_clp), total: clp(data.por_caso.reduce((a, c) => a + c.cobrado_clp, 0)) },
-    { key: "devuelve", label: "Te devuelve ≈", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">{clp(c.devuelto_estimado_clp)}</span>, total: clp(data.por_caso.reduce((a, c) => a + c.devuelto_estimado_clp, 0)) },
   ];
   const sheetTransfer = sheet?.edit ? byId(sheet.edit) : null;
   const sepTransfer = byId(separar);
@@ -176,8 +174,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
       <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Lo más urgente">
         <h3 className="mr-1 text-[13px] font-bold text-ink">Lo más urgente</h3>
         {nConfirmar ? <button type="button" onClick={() => setFilter("confirmar")} className="min-h-9 rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Por confirmar ({nConfirmar})</button> : null}
-        {data.falta_entregar.falta_despues > 0 && sinPagar ? <a href="#por-caso" className="inline-flex min-h-11 items-center rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Cobrado, sin pagar a Sebastián: {sinPagar} caso{sinPagar > 1 ? "s" : ""}</a> : null}
-        {!nConfirmar && !(data.falta_entregar.falta_despues > 0 && sinPagar) ? <span className="text-[13px] text-ink-muted">Nada urgente.</span> : null}
+        {!nConfirmar ? <span className="text-[13px] text-ink-muted">Nada urgente.</span> : null}
       </div>
       <section className="mt-3">
         <h3 className="mb-2 text-[15px] font-bold text-ink">Entregas <span className="text-[13px] font-normal text-ink-muted">lo que Sebastián puso</span></h3>

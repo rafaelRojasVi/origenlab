@@ -1,7 +1,7 @@
 /** «Le debes a Sebastián»: one headline backed by papers, beside the figure if every purchase without data were his; the capital as a bar whose parts open their rows. */
 import type { CrmSection } from "../../crmRoute";
 import { Badge } from "../../ui";
-import { deudaOf, plainWarning, stepNotes } from "./deudaCalc";
+import { deudaOf, negativeText, plainWarning, stepNotes, stepsOf } from "./deudaCalc";
 import type { Chip } from "./gastosCalc";
 import type { MiPlata } from "./plataApi";
 import { clp } from "./plataCalc";
@@ -16,6 +16,7 @@ export function MiPlataDeuda({ data, navigate }: { data: MiPlata; navigate: (s: 
   const headline = d.probado ?? d.fallback;
   const total = d.parts.reduce((a, p) => a + p.amount, 0);
   const notes = stepNotes(f);
+  const sv = stepsOf(f);
   const stepLink = (key: string) => key === "capital" ? <button type="button" className={link} onClick={() => gastos("paga_sebastian")}>ver compras</button>
     : key === "ganancia" ? <button type="button" className={link} onClick={() => navigate("fin-casos")}>ver ventas</button>
     : key === "gastos" ? <button type="button" className={link} onClick={() => gastos("empresa")}>ver gastos</button> : null;
@@ -26,7 +27,7 @@ export function MiPlataDeuda({ data, navigate }: { data: MiPlata; navigate: (s: 
           <p className="text-[12px] text-ink-muted">{d.probado !== null ? "Le debes a Sebastián, con respaldo" : "Le debes a Sebastián, estimado"}</p>
           <p className={`text-[30px] font-bold leading-tight tabular-nums ${headline < 0 ? "text-bad" : "text-accent-strong"}`}>{clp(headline)}</p>
           <p className="max-w-xs text-[12px] text-ink-muted">{d.probado !== null ? "Solo cuenta las compras que se probó que pagó él. Después de gastos de la empresa y PPM." : "Supone que Sebastián pagó todas las compras sin «pagó con». Después de gastos de la empresa y PPM."}</p>
-          {headline < 0 ? <p className="mt-1 max-w-xs text-[12px] text-bad">Negativo quiere decir que, con lo que está probado, ya se le devolvió más de lo que puso. Para saber la cifra real, dile a cada compra «sin dato» quién la pagó. <button type="button" className={link} onClick={() => gastos("paga_falta")}>Asignar las compras sin dato</button></p> : null}
+          {headline < 0 ? <p className="mt-1 max-w-xs text-[12px] text-bad">{negativeText(f)} <button type="button" className={link} onClick={() => gastos("paga_falta")}>Asignar las compras sin dato</button></p> : null}
         </div>
         {d.siTodoFueraSuyo !== null ? (
           <div>
@@ -55,12 +56,18 @@ export function MiPlataDeuda({ data, navigate }: { data: MiPlata; navigate: (s: 
         </div>
       ) : <p className="mt-3 text-[12px] text-ink-muted"><Badge tone="warn">falta separar el capital</Badge> Cuando el sistema separe lo que probó Sebastián de lo que no, aparecerá aquí con sus filas.</p>}
       <details className="mt-3 text-[12px]" open>
-        <summary className="cursor-pointer text-ink-muted underline underline-offset-2">Cómo se calcula</summary>
+        <summary className="cursor-pointer text-ink-muted underline underline-offset-2">Cómo se calcula{sv.proven ? " (con lo probado)" : ""}</summary>
         <ul className="mt-2 max-w-xl divide-y divide-line tabular-nums">
-          {(f.steps ?? []).map((s) => (
+          {sv.main.map((s) => (
             <li key={s.key} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1"><span className="text-ink-muted">{s.label} {stepLink(s.key)}</span><span className="text-ink">{clp(s.amount_clp)}</span></li>
           ))}
         </ul>
+        {sv.ceiling ? (
+          <details className="mt-2 max-w-xl rounded-md border border-warn/30 bg-warn-bg/30 px-3 py-2">
+            <summary className="cursor-pointer text-warn">Si todo lo sin dato fuera suyo</summary>
+            <ul className="mt-1 divide-y divide-line tabular-nums">{sv.ceiling.map((s) => <li key={s.key} className="flex flex-wrap justify-between gap-x-3 py-1"><span className="text-ink-muted">{s.label}</span><span className="text-ink">{clp(s.amount_clp)}</span></li>)}</ul>
+          </details>
+        ) : null}
         {notes.map((n) => <p key={n} className="mt-1.5 max-w-xl text-ink-muted">{n}</p>)}
         <p className="mt-1.5 max-w-xl text-ink-faint">Montos en pesos. El capital y los gastos son con IVA (lo que salió de la cuenta); la ganancia es neta de IVA.</p>
       </details>
