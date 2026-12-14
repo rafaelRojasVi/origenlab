@@ -1099,3 +1099,51 @@ def test_a_document_linked_directly_to_a_case_is_not_allocated_away_from_it_and_
     out = _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
         purchase_document_id=flete, allocations=[{"opportunity_id": a, "share": 0.4}], note="x"))
     assert out["unassigned_share"] == "0.60000"
+
+
+@needs_db
+def test_a_won_usd_quote_with_an_oc_amount_gets_its_estimated_cost_unscaled_by_the_dollar_net(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.calendario import _COST_CASES_SQL, _load
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.won_amount import estimate_factor_sql
+
+    db = world["db"]
+    day = date(2027, 4, 15)
+    [(org,)] = _owner(db, "insert into crm.organization (kind, name, confirmation) values ('company', "
+                          "'Instituto USD Ficticio', 'confirmed') returning id::text")
+    with psycopg.connect(db) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                    "('Caso USD ficticio', 'lead', %s, %s) returning id::text", (world["operator_id"], org))
+        case = cur.fetchone()[0]
+        cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                    "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                    "current_date, 'confirmed', %s)", (case, org, world["operator_id"]))
+    [(quote,)] = _owner(db, "insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                        case, f"Q-U{uuid.uuid4().hex[:8]}")
+    [(rev,)] = _owner(db, "insert into crm.quote_revision (quote_id, revision_no, status, quote_currency, price_decimals, "
+                          "tax_rate, expense_allocation_mode, quote_fx_rate, quote_fx_as_of, quote_fx_source) "
+                          "values (%s, 1, 'draft', 'USD', 2, 0, 'principal', 950, '2027-03-01', 'manual') "
+                          "returning id::text", quote)
+    _owner(db, "insert into crm.quote_line (quote_revision_id, line_no, line_kind, description, quantity, cost_currency, "
+               "unit_cost, fx_rate, fx_as_of, fx_source, margin_mode, unit_price_qc, line_total_qc, item_type, is_principal) "
+               "values (%s, 1, 'item', 'Balanza ficticia', 1, 'CLP', 2000000, 1, '2027-03-01', 'manual', 'none', 4000, 4000, "
+               "'equipment', true)", rev)
+    _owner(db, "update crm.quote_revision set status = 'approved', approved_at = now(), approved_by_operator_id = %s, "
+               "party_snapshot = '{\"sold_to\": {}}', party_snapshot_version = 1, subtotal = 4000, discount_total = 0, "
+               "tax_base = 4000, tax_total = 0, grand_total = 4000, totals_computed_at = now() where id = %s",
+           world["operator_id"], rev)
+    for step in ("qualifying", "qualified", "quoting", "negotiating"):
+        _owner(db, "update crm.opportunity set stage = %s where id = %s", step, case)
+    _owner(db, "update crm.opportunity set stage = 'won', closed_at = %s, won_quote_id = %s, won_revision_no = 1, "
+               "won_net_override = 5000000 where id = %s", datetime(2027, 4, 10, 12, 0, tzinfo=SANTIAGO_NOON), quote, case)
+    # D1: the factor is override CLP / USD net (1250 times) unless the quote is in CLP.
+    [(factor,)] = _owner(db, f"select {estimate_factor_sql()} from crm.opportunity o join crm.quote_revision qr "
+                             "on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no where o.id = %s", case)
+    assert factor == 1
+    # A5: its revenue is forecast (the override), so its cost is too, once, at the quote's own estimate.
+    _, data = _load(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: day))
+    [c] = [c for c in data["cost_cases"] if c["case_id"] == case]
+    assert (c["product_cost"], c["coverage"]) == (2_000_000, "full")

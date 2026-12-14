@@ -104,11 +104,11 @@ HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportun
 _COST_CASES_SQL = f"""
 select o.id::text as id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
-       qr.id::text as revision_id, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
+       qr.id::text as revision_id, qr.quote_currency, qr.quote_fx_rate, qr.quote_fx_as_of, qr.quote_fx_source, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
   from crm.opportunity o
   join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
   left join crm.organization org on org.id = o.organization_id
- where o.stage = 'won' and qr.quote_currency = 'CLP'
+ where o.stage = 'won' and (qr.quote_currency = 'CLP' or o.won_net_override is not null)  -- a USD quote has a sale only through its OC
    and (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date
    and not {HAS_COST_SQL}
 """
@@ -347,7 +347,7 @@ def _load(repo: Any) -> tuple[date, dict[str, Any]]:
             e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
                 c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
             # The estimate is per the quoted quantity: an OC that sold more scales it (`won_amount.py`).
-            k = estimate_factor(c["won_net_override"], c["tax_base"])
+            k = estimate_factor(c["won_net_override"], c["tax_base"] if c["quote_currency"] == "CLP" else None)
             data["cost_cases"].append({
                 "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
                 "coverage": e["cost_coverage"]["state"] if e else "none",
