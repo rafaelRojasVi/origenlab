@@ -368,3 +368,17 @@ def test_month_range() -> None:
     for bad in (("2026-00", None), ("2026-1", None), ("abcd-ef", None)):
         with pytest.raises(ValueError):
             month_range(*bad, today)
+
+
+@needs_db
+def test_a_won_case_reports_its_won_revision_not_a_draft_revision_started_after_it(world, built) -> None:
+    won = _quote(world, _full(world), approve=True)
+    opened = _run(world, "create-quote-revision", {"quote_id": won["quote_id"]})  # revision 2, a draft: revision 1 stays issued
+    [(case,)] = _owner(world["dsn"], "select opportunity_id::text from crm.quote where id = %s", (won["quote_id"],))
+    for step in ("qualifying", "qualified", "quoting", "negotiating"):
+        _owner(world["dsn"], "update crm.opportunity set stage = %s where id = %s", (step, case))
+    _owner(world["dsn"], "update crm.opportunity set stage = 'won', closed_at = now(), won_quote_id = %s, won_revision_no = 1 "
+                        "where id = %s", (won["quote_id"], case))
+    rows = [r for r in _report(world)["rows"] if r["quote_id"] == won["quote_id"]]
+    assert [r["status"] for r in rows if not r["draft"]] == ["approved"]
+    assert opened["revision_no"] == 2
