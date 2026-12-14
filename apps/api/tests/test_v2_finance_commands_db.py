@@ -1167,3 +1167,44 @@ def test_a_giros_read_or_a_tax_payment_dated_in_the_future_is_refused_and_so_is_
     assert future_payment.value.code == "date_in_future"
     with pytest.raises(ValueError):  # pydantic's ValidationError: typing 25 in the PPM % form became 0,25
         RecordTaxPeriodBody(period="2027-06", ppm_rate=0.25, note="x")
+
+
+@needs_db
+def test_pedidos_estimados_skips_a_won_case_whose_cost_is_a_purchase_document(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    db = world["db"]
+    [(org,)] = _owner(db, "insert into crm.organization (kind, name, confirmation) values ('company', "
+                          "'Instituto PE Ficticio', 'confirmed') returning id::text")
+    with psycopg.connect(db) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                    "('Caso PE ficticio', 'lead', %s, %s) returning id::text", (world["operator_id"], org))
+        case = cur.fetchone()[0]
+        cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                    "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                    "current_date, 'confirmed', %s)", (case, org, world["operator_id"]))
+    [(quote,)] = _owner(db, "insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                        case, f"Q-P{uuid.uuid4().hex[:8]}")
+    [(rev,)] = _owner(db, "insert into crm.quote_revision (quote_id, revision_no, status, quote_currency, price_decimals, "
+                          "tax_rate, expense_allocation_mode) values (%s, 1, 'draft', 'CLP', 0, 0.19, 'principal') "
+                          "returning id::text", quote)
+    _owner(db, "insert into crm.quote_line (quote_revision_id, line_no, line_kind, description, quantity, cost_currency, "
+               "unit_cost, fx_rate, fx_as_of, fx_source, margin_mode, unit_price_qc, line_total_qc, item_type, is_principal) "
+               "values (%s, 1, 'item', 'Balanza ficticia', 1, 'CLP', 400000, 1, '2027-03-01', 'manual', 'none', 1000000, 1000000, "
+               "'equipment', true)", rev)
+    _owner(db, "update crm.quote_revision set status = 'approved', approved_at = now(), approved_by_operator_id = %s, "
+               "party_snapshot = '{\"sold_to\": {}}', party_snapshot_version = 1, subtotal = 1000000, discount_total = 0, "
+               "tax_base = 1000000, tax_total = 190000, grand_total = 1190000, totals_computed_at = now() where id = %s",
+           world["operator_id"], rev)
+    for step in ("qualifying", "qualified", "quoting", "negotiating"):
+        _owner(db, "update crm.opportunity set stage = %s where id = %s", step, case)
+    _owner(db, "update crm.opportunity set stage = 'won', closed_at = now(), won_quote_id = %s, won_revision_no = 1 "
+               "where id = %s", quote, case)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY)
+    assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # no cost on record yet
+    doc = _doc(world, 4001, "mercaderia", "2026-11-10", 400_000, 76_000)
+    _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
+    assert case not in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # its cost is real now

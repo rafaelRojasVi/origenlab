@@ -23,7 +23,7 @@ from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, read_giros
-from origenlab_api.v2.finance.reads import run_batch
+from origenlab_api.v2.finance.reads import HAS_COST_SQL, run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -93,12 +93,6 @@ select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_
  where o.stage = 'won' and o.advance_received_clp is not null and o.distributed_on is null
 """
 
-
-# A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
-# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
-HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
-        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
-        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id))"""
 
 # Won cases whose supplier is not on record yet: no supplier order, no linked or allocated purchase document.
 _COST_CASES_SQL = f"""

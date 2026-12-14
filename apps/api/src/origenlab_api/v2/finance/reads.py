@@ -438,6 +438,12 @@ where b.balance > 0
 order by i.issued_on asc
 """
 
+# A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
+# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
+HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
+        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id))"""
+
 _PEDIDOS_ESTIMADOS_SQL = f"""
 -- Won cases with no supplier order at all; estimated cost from principal item line
 select
@@ -462,7 +468,7 @@ left join lateral (
 ) first_line on true
 left join crm.organization sup on sup.id = first_line.supplier_organization_id
 where o.stage = 'won'
-  and not exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+  and not {HAS_COST_SQL}
   -- exclude cases that already have a factura (doc_type 33/34): those have been invoiced
   -- and the supplier should have been paid already; they don't need an estimate here
   and not exists (select 1 from crm.invoice inv where inv.opportunity_id = o.id and inv.doc_type in (33, 34))
