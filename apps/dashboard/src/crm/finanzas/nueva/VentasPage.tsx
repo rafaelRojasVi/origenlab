@@ -33,10 +33,10 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
   const viewerRow = viewer ? rows.find((r) => r.id === viewer.rowId) ?? null : null;
   const cols: Col<VentaRow>[] = [
     { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[15rem] truncate align-middle font-semibold text-accent-strong" title={r.client}>{r.client}{r.quote ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{r.quote}</span> : null}</span>, total: `Total (${shown.length})` },
-    { key: "oc", label: "OC", width: "9rem", cell: (r) => (r.oc === null ? <Badge tone="bad">falta</Badge> : r.oc === "sin número" ? <Badge tone="warn">sin número</Badge> : <Badge tone="good">{r.oc}</Badge>) },
-    { key: "vendido", label: "Vendido con IVA", align: "right", cell: (r) => money(r.total), total: clp(sum(shown, (r) => r.total)) },
-    { key: "cobrado", label: "Cobrado con IVA", align: "right", cell: (r) => money(r.cobrado), total: <>{clp(sum(shown, (r) => r.cobrado))}{sinDato ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{sinDato} sin dato</span> : null}</> },
-    { key: "cobrar", label: "Por cobrar con IVA", align: "right", cell: (r) => money(r.porCobrar), total: clp(sum(shown, (r) => r.porCobrar)) },
+    { key: "oc", label: "OC", width: "8rem", cell: (r) => (r.oc === null ? <Badge tone="bad">falta</Badge> : r.oc === "sin número" ? <Badge tone="warn">sin número</Badge> : <Badge tone="good">{r.oc}</Badge>) },
+    { key: "vendido", label: "Vendido", align: "right", cell: (r) => money(r.total), total: clp(sum(shown, (r) => r.total)) },
+    { key: "cobrado", label: "Cobrado", align: "right", cell: (r) => money(r.cobrado), total: <>{clp(sum(shown, (r) => r.cobrado))}{sinDato ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{sinDato} sin dato</span> : null}</> },
+    { key: "cobrar", label: "Por cobrar", align: "right", cell: (r) => money(r.porCobrar), total: clp(sum(shown, (r) => r.porCobrar)) },
     { key: "falta", label: "Qué falta", cell: (r) => <span className="inline-block max-w-[13rem] truncate align-middle" title={r.falta}>{r.falta || "—"}</span> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.docs} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} /> },
   ];
@@ -53,7 +53,7 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
         <Tile label="Vendido" value={sum(shown, (r) => r.total)} />
         <Tile label="Cobrado" value={sum(shown, (r) => r.cobrado)} note={sinDato ? `con IVA · ${sinDato} sin dato` : undefined} />
         <Tile label="Por cobrar" value={sum(shown, (r) => r.porCobrar)} />
-        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Costo y ganancia están dentro de cada caso: haz clic en la fila.</p>
+        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. Costo y ganancia están dentro de cada caso: haz clic en la fila.</p>
       </section>
       <div className="mt-3"><FinTable label="Ventas" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-venta", r.id)} maxHeight="calc(100vh - 26rem)" empty="No hay ventas con ese filtro." /></div>
       {viewerRow ? <DocViewer title={viewerRow.client} docs={viewerRow.docs} docId={viewer!.docId} getUrl={(id) => fetchCaseDocumentUrl(viewerRow.id, id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)} /> : null}
