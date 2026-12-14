@@ -136,6 +136,7 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
     from origenlab_api.v2.finance.ocs import read_ocs
     from origenlab_api.v2.finance.reparto import read_reparto
     from origenlab_api.v2.finance.venta import read_venta, read_ventas
+    from origenlab_api.v2.invoices.reads import InvoiceReadRepository
 
     return {
         "hoy": read_hoy, "resumen": lambda r: r.resumen(), "mes": lambda r: r.mes(), "calendario": lambda r: r.calendario(),
@@ -143,12 +144,13 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
         "venta": lambda r: read_venta(r, cases["a"]), "reparto": lambda r: read_reparto(r, "2026-12"),
         "expenses": lambda r: r.expenses(month="2026-12-01"), "supplier-orders": lambda r: r.supplier_orders(),
         "ocs": read_ocs, "importaciones": read_importaciones, "settings": lambda r: r.settings(),
+        "invoices": lambda r: InvoiceReadRepository(r._connect, r._dsn, clock=r._clock).list(),
     }
 
 
 #: the most round trips each read may cost
 BUDGET = {"hoy": 5, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 4, "venta": 4, "reparto": 5,
-          "expenses": 1, "supplier-orders": 1, "ocs": 5, "importaciones": 1, "settings": 1}
+          "expenses": 1, "supplier-orders": 1, "ocs": 5, "importaciones": 1, "settings": 1, "invoices": 1}
 
 
 def _normal(out: Any, ids: dict[str, str]) -> str:

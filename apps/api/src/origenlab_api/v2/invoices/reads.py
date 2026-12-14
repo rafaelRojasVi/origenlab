@@ -9,10 +9,12 @@ before payments were recorded one by one owes nothing.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-from datetime import date
+from collections.abc import Callable
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
+
+from origenlab_api.v2.connection_pool import read_only_batch
 
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 
@@ -139,41 +141,24 @@ def shape(rows: list[dict[str, Any]], today: date, avg_days_overall: int = 0, av
 
 
 class InvoiceReadRepository:
-    def __init__(self, connect: Any, dsn: str, statement_timeout_ms: int = 30_000) -> None:
+    def __init__(self, connect: Any, dsn: str, statement_timeout_ms: int = 30_000,
+                 clock: Callable[[], date] | None = None) -> None:
         self._connect = connect
         self._dsn = dsn
         self._statement_timeout_ms = statement_timeout_ms
-
-    @contextmanager
-    def _read(self) -> Iterator[Any]:
-        with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+        self._clock = clock
 
     def list(self, opportunity_id: str | None = None) -> dict[str, Any]:
-        with self._read() as cur:
-            cur.execute("select (now() at time zone 'America/Santiago')::date")
-            today = cur.fetchone()[0]
-            cur.execute(_ITEMS, {"opportunity_id": opportunity_id})
-            names = [d.name for d in cur.description]
-            rows = [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
-            # Overall average payment days (for the «promedio de cobro» summary line in the UI)
-            cur.execute("""
-                select round(avg(paid_on - issued_on))::int, count(*)::int
-                  from crm.invoice
-                 where doc_type in (33, 34) and paid_on is not null
-            """)
-            avg_row = cur.fetchone()
-            avg_overall = int(avg_row[0] or 0)
-            avg_overall_n = int(avg_row[1] or 0)
-        return shape(rows, today, avg_days_overall=avg_overall, avg_days_overall_count=avg_overall_n)
+        today = self.today()
+        with self._connect(self._dsn, autocommit=False) as conn:
+            [(names, items), (_, [avg_row])] = read_only_batch(conn, self._statement_timeout_ms, [
+                (_ITEMS, {"opportunity_id": opportunity_id}),
+                # Overall average payment days (for the «promedio de cobro» summary line in the UI)
+                ("select round(avg(paid_on - issued_on))::int, count(*)::int from crm.invoice "
+                 "where doc_type in (33, 34) and paid_on is not null", None)])
+        rows = [dict(zip(names, r, strict=True)) for r in items]
+        return shape(rows, today, avg_days_overall=int(avg_row[0] or 0), avg_days_overall_count=int(avg_row[1] or 0))
 
     def today(self) -> date:
-        with self._read() as cur:
-            cur.execute("select (now() at time zone 'America/Santiago')::date")
-            return cur.fetchone()[0]
+        """The Santiago day by the API's clock: no round trip to ask the database."""
+        return self._clock() if self._clock is not None else datetime.now(ZoneInfo("America/Santiago")).date()
