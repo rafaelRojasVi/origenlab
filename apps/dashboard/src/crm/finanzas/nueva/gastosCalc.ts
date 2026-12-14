@@ -61,9 +61,9 @@ export function paidBySums(rows: GastoRow[]): PaidBySums {
   return s;
 }
 
-export type Chip = "todos" | "caso" | "empresa" | "impuesto" | "retiro" | "sinpago";
+export type Chip = "todos" | "caso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo";
 export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[] {
-  const byChip = rows.filter((r) => (chip === "todos" ? true : chip === "sinpago" ? r.paid_on === null : r.kind === chip));
+  const byChip = rows.filter((r) => (chip === "todos" ? true : chip === "sinpago" ? r.paid_on === null : chip === "sinarchivo" ? r.documents.length === 0 && docSubject(r) !== null : r.kind === chip));
   return searchRows(byChip, q);
 }
 

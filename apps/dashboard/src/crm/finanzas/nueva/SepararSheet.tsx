@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from "react";
 import { FormField, SearchInput, TextInput } from "../../ui";
-import { clpTextToInt } from "../../quotes/quoteFormat";
+import { amountEcho } from "./TransferSheet";
 import { FormSheet } from "./FormSheet";
 import type { GastoRow } from "./gastosApi";
 import { clp, queda } from "./plataCalc";
@@ -34,7 +34,7 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
   const [lines, setLines] = useState<Draft[]>(() => initial(transfer));
   const [q, setQ] = useState("");
   const [withEmpresa, setWithEmpresa] = useState(false);
-  const parsed = lines.map((l) => ({ ...l, amount_clp: clpTextToInt(l.text) ?? 0, ok: clpTextToInt(l.text) !== null }));
+  const parsed = lines.map((l) => ({ ...l, amount_clp: amountEcho(l.text).value ?? 0, ok: amountEcho(l.text).value !== null }));
   const left = queda(transfer.amount_clp, parsed);
   const used = new Set(lines.map((l) => l.target.id));
   const shown = useMemo(

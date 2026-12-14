@@ -44,7 +44,7 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
     <>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Ventas</h2>
-        <span className={`rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${sinOc ? "border-bad/40 bg-bad-bg text-bad" : "border-line text-ink-muted"}`}>{sinOc} sin comprobante</span>
+        <button type="button" aria-pressed={chip === "sinoc"} onClick={() => setChip(chip === "sinoc" ? "todas" : "sinoc")} className={`min-h-8 rounded-full border px-2.5 text-[12px] font-semibold ${sinOc ? "border-bad/40 bg-bad-bg text-bad" : "border-line text-ink-muted"} ${chip === "sinoc" ? "ring-2 ring-brand-600" : ""}`}>{sinOc} sin comprobante</button>
         <span className="flex-1" />
         <SearchInput value={q} onChange={setQ} label="Buscar una venta" placeholder="Buscar…" className="!h-9 sm:!w-64" />
       </div>

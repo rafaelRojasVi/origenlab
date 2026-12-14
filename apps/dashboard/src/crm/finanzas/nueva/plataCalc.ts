@@ -113,3 +113,12 @@ export function purchasesByCase(rows: GastoRow[]): Record<string, number> {
   for (const r of rows) if (r.kind === "caso" && r.case) out[r.case.id] = (out[r.case.id] ?? 0) + r.total;
   return out;
 }
+
+/**
+ * «Entregado» is what Sebastián put in AND somebody confirmed. The API's `figures.entregado` still counts the entregas «por confirmar»
+ * (they show once, under the figure), so the screen reads the confirmed rows. Delete this when the API sends confirmed only.
+ */
+export function confirmedEntregado(p: MiPlata): { entregado: number; porAsignar: number } {
+  const entregado = p.transfers.filter((t) => t.direction === "in" && t.status === "confirmada").reduce((a, t) => a + t.amount_clp, 0);
+  return { entregado, porAsignar: Math.max(0, entregado - p.figures.separado) };
+}

@@ -124,7 +124,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
     <>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Gastos</h2>
-        <span className={`rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${sinArchivo ? "border-warn/40 bg-warn-bg text-warn" : "border-line text-ink-muted"}`}>{sinArchivo} sin comprobante</span>
+        <button type="button" aria-pressed={chip === "sinarchivo"} onClick={() => setChip(chip === "sinarchivo" ? "todos" : "sinarchivo")} className={`min-h-8 rounded-full border px-2.5 text-[12px] font-semibold ${sinArchivo ? "border-warn/40 bg-warn-bg text-warn" : "border-line text-ink-muted"} ${chip === "sinarchivo" ? "ring-2 ring-brand-600" : ""}`}>{sinArchivo} sin comprobante</button>
         {refreshing ? <span role="status" className="text-[12px] text-ink-faint">Actualizando…</span> : null}
         <label className="flex items-center gap-1.5 text-[12px] text-ink-muted"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} /> Ver neto, exento e IVA</label>
         <span className="flex-1" />

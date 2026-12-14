@@ -1,3 +1,4 @@
+import { refusalOfError } from "../../../api/refusalEnvelope";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "../../ui";
 import { plainError } from "./plainError";
@@ -27,7 +28,8 @@ export function useWrites<T>(data: T | undefined, patch: (change: (d: T) => T) =
       if (before !== undefined) patch(() => before);
       const text = plainError(err);
       if (!opts.inline) toast(text, "bad");
-      reload();
+      // Only when the server answered (its data may have moved): a lost connection must not turn the page into «Failed to fetch».
+      if (refusalOfError(err)) reload();
       return text;
     } finally {
       inFlight.current.delete(id);

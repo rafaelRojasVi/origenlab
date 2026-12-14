@@ -38,6 +38,7 @@ describe("gastosCalc", () => {
     expect(filterGastos(rows, "caso", "").map((r) => r.id)).toEqual(["r1"]);
     expect(filterGastos(rows, "todos", "arriendo").map((r) => r.id)).toEqual(["r2"]);
     expect(filterGastos(rows, "sinpago", "").length).toBe(3);
+    expect(filterGastos(rows, "sinarchivo", "").map((r) => r.id)).toEqual(["r1", "r2", "r3"]);
   });
   it("attaches a file to the most specific thing the row is", () => {
     expect(docSubject(row())).toEqual({ kind: "supplier_order", id: "so1" });

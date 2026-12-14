@@ -35,7 +35,7 @@ describe("plataCalc", () => {
   });
 });
 
-import { allocatedPatch, confirmPage, newTransfer, removePage, restorePage, type MiPlata } from "./plataCalc";
+import { allocatedPatch, confirmedEntregado, confirmPage, newTransfer, removePage, restorePage, type MiPlata } from "./plataCalc";
 
 const page = (transfers: Transfer[]): MiPlata => ({
   today: "2026-12-14",
@@ -45,6 +45,15 @@ const page = (transfers: Transfer[]): MiPlata => ({
   tatiana: { corresponde: 0, retiros: 0, queda: 0 }, alerts: [], transfers, por_caso: [],
 });
 const me = { id: "u2", name: "Operador Dos" };
+
+describe("«Entregado» counts confirmed entregas only", () => {
+  it("an entrega por confirmar is not in Entregado (nor in Sin asignar); once confirmed it is", () => {
+    const waiting = page([t({ allocated_clp: 0, por_separar_clp: 100000 })]);
+    expect(confirmedEntregado(waiting)).toEqual({ entregado: 0, porAsignar: 0 });
+    const done = confirmPage(waiting, "t1", { id: "u2", name: "Operador Dos" }, "2026-12-15T10:00:00Z");
+    expect(confirmedEntregado({ ...done, figures: { ...done.figures, separado: 30000 } })).toEqual({ entregado: 100000, porAsignar: 70000 });
+  });
+});
 
 describe("the page after a button, before the server answers", () => {
   const e = t({ allocated_clp: 70000, por_separar_clp: 30000 });

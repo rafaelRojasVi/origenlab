@@ -62,7 +62,7 @@ function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: Compr
   return (
     <>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <span className={`rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${sinArchivo ? "border-warn/40 bg-warn-bg text-warn" : "border-line text-ink-muted"}`}>{sinArchivo} sin comprobante</span>
+        <button type="button" aria-pressed={chip === "sinarchivo"} onClick={() => setChip(chip === "sinarchivo" ? "todas" : "sinarchivo")} className={`min-h-8 rounded-full border px-2.5 text-[12px] font-semibold ${sinArchivo ? "border-warn/40 bg-warn-bg text-warn" : "border-line text-ink-muted"} ${chip === "sinarchivo" ? "ring-2 ring-brand-600" : ""}`}>{sinArchivo} sin comprobante</button>
         <label className="flex items-center gap-1.5 text-[12px] text-ink-muted"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} /> Ver neto e IVA</label>
         <span className="flex-1" />
         <SearchInput value={q} onChange={setQ} label="Buscar una factura" placeholder="Buscar…" className="!h-9 sm:!w-64" />

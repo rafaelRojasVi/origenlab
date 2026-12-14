@@ -41,10 +41,10 @@ export function ventaRows(ocs: OcCase[], money: VentaMoney[]): VentaRow[] {
   });
 }
 
-export type VentaChip = "todas" | "cobrar" | "repartir" | "repartidas";
+export type VentaChip = "todas" | "cobrar" | "repartir" | "repartidas" | "sinoc";
 export function filterVentas(rows: VentaRow[], chip: VentaChip, q: string): VentaRow[] {
   const needle = q.trim().toLowerCase();
   return rows.filter((r) =>
-    (chip === "todas" ? true : chip === "cobrar" ? (r.porCobrar ?? 0) > 0 : chip === "repartir" ? !r.distributed && (r.porCobrar ?? 0) <= 0 : r.distributed) &&
+    (chip === "todas" ? true : chip === "sinoc" ? r.docs.length === 0 : chip === "cobrar" ? (r.porCobrar ?? 0) > 0 : chip === "repartir" ? !r.distributed && (r.porCobrar ?? 0) <= 0 : r.distributed) &&
     (!needle || `${r.client} ${r.quote} ${r.oc ?? ""}`.toLowerCase().includes(needle)));
 }

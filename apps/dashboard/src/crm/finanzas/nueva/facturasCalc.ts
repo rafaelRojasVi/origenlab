@@ -23,11 +23,11 @@ export const typeText = (t: number) => TYPE[t] ?? `Documento ${t}`;
 const CLASS: Record<string, string> = { mercaderia: "Mercadería", flete: "Flete", gasto: "Gasto", importacion: "Importación" };
 export const classText = (c: string | null) => (c ? CLASS[c] ?? c : "—");
 
-export type FacturaChip = "todas" | "mercaderia" | "flete" | "gasto" | "nc";
+export type FacturaChip = "todas" | "mercaderia" | "flete" | "gasto" | "nc" | "sinarchivo";
 export function filterCompras(rows: Compra[], chip: FacturaChip, q: string): Compra[] {
   const needle = q.trim().toLowerCase();
   return rows.filter((r) =>
-    (chip === "todas" ? true : chip === "nc" ? r.doc_type === 61 : r.classification === chip && r.doc_type !== 61) &&
+    (chip === "todas" ? true : chip === "sinarchivo" ? r.documents.length === 0 : chip === "nc" ? r.doc_type === 61 : r.classification === chip && r.doc_type !== 61) &&
     (!needle || `${r.folio} ${r.supplier ?? ""} ${r.case?.title ?? ""}`.toLowerCase().includes(needle)));
 }
 export const supplierText = (r: Compra) => (r.supplier ? shortSupplier(r.supplier) : "—");

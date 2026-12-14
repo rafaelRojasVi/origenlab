@@ -29,7 +29,10 @@ const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then(
 // Finanzas: Hoy · Ventas · Impuestos · Movimientos
 const MiPlataPage = lazyPage(() => import("./finanzas/nueva/MiPlataPage").then((m) => m.MiPlataPage));
 const GastosPage = lazyPage(() => import("./finanzas/nueva/GastosPage").then((m) => m.GastosPage));
-const Proximamente = lazyPage(() => import("./finanzas/nueva/Proximamente").then((m) => m.Proximamente));
+const VentasPage = lazyPage(() => import("./finanzas/nueva/VentasPage").then((m) => m.VentasPage));
+const FacturasPage = lazyPage(() => import("./finanzas/nueva/FacturasPage").then((m) => m.FacturasPage));
+const ImpuestosPage = lazyPage(() => import("./finanzas/nueva/ImpuestosPage").then((m) => m.ImpuestosPage));
+const CalendarioPage = lazyPage(() => import("./finanzas/nueva/CalendarioPage").then((m) => m.CalendarioPage));
 const FinanzasHoyPage = lazyPage(() => import("./finanzas/FinanzasHoyPage").then((m) => m.FinanzasHoyPage));
 const FinanzasOcsPage = lazyPage(() => import("./finanzas/FinanzasOcsPage").then((m) => m.FinanzasOcsPage));
 const FinanzasVentaPage = lazyPage(() => import("./finanzas/FinanzasVentaPage").then((m) => m.FinanzasVentaPage));
@@ -155,13 +158,13 @@ function Section({
     case "fin-gastos":
       return <GastosPage navigate={navigate} />;
     case "fin-casos":
-      return <Proximamente tab="ventas" navigate={navigate} what="Ventas" oldSection="fin-ventas" />;
+      return <VentasPage navigate={navigate} />;
     case "fin-facturas":
-      return <Proximamente tab="facturas" navigate={navigate} what="Facturas" oldSection="fin-impuestos" />;
+      return <FacturasPage navigate={navigate} />;
     case "fin-iva":
-      return <Proximamente tab="impuestos" navigate={navigate} what="Impuestos" oldSection="fin-impuestos" />;
+      return <ImpuestosPage navigate={navigate} />;
     case "fin-calendario":
-      return <Proximamente tab="calendario" navigate={navigate} what="Calendario" oldSection="fin-movimientos" />;
+      return <CalendarioPage navigate={navigate} />;
     case "fin-hoy":
       return <FinanzasHoyPage navigate={navigate} />;
     case "fin-ventas":

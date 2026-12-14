@@ -42,7 +42,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const [gastos] = useResource(fetchGastos);
   const [filter, setFilter] = useState<Filter>("todas");
   const [showRemoved, setShowRemoved] = useState(false);
-  const [sheet, setSheet] = useState<{ mode: TransferMode; edit?: string } | null>(null);
+  const [sheet, setSheet] = useState<{ mode: TransferMode; edit?: string; partner?: "tatiana" } | null>(null);
   const [separar, setSepararId] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ id: string; docId: string } | null>(null);
@@ -162,6 +162,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <Segmented<Filter> label="Filtrar" value={filter} onChange={setFilter} options={[{ value: "todas", label: "Todas", count: live.length }, { value: "confirmar", label: "Por confirmar", count: nConfirmar }, { value: "separar", label: "Por separar", count: nSeparar }]} />
         <span className="flex-1" />
         <Button onClick={() => { setSheetError(null); setSheet({ mode: "pago" }); }}>+ Registrar pago a Sebastián</Button>
+        <Button onClick={() => { setSheetError(null); setSheet({ mode: "pago", partner: "tatiana" }); }}>+ Registrar retiro de Tatiana</Button>
         <Button variant="primary" onClick={() => { setSheetError(null); setSheet({ mode: "entrega" }); }}>+ Registrar entrega</Button>
       </div>
       <div className="mt-3 grid gap-3">
@@ -213,7 +214,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         </aside>
       </div>
 
-      {sheet ? <TransferSheet key={sheet.edit ?? sheet.mode} mode={sheet.mode} today={data.today} existing={sheetTransfer ?? undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
+      {sheet ? <TransferSheet key={sheet.edit ?? `${sheet.mode}${sheet.partner ?? ""}`} mode={sheet.mode} initialPartner={sheet.partner} today={data.today} existing={sheetTransfer ?? undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
       {sepTransfer ? <SepararLoader transfer={sepTransfer} busy={saving} error={sheetError} onClose={() => setSepararId(null)} onSave={(lines) => void saveSplit(sepTransfer, lines)} /> : null}
       {detail && !sheet && !sepTransfer ? (
         <TransferDetail t={detail} pending={pending.has(detail.id)} canConfirm={canConfirm(detail)} onClose={() => setDetailId(null)}

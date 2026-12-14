@@ -8,24 +8,31 @@ import type { Partner, Transfer, UpsertTransferArgs } from "./plataApi";
 
 export type TransferMode = "entrega" | "pago";
 
+const MAX_PESOS = 50_000_000;
+/** The ONE reading of a typed amount for every sheet: whole pesos, never a guessed «250,000», never a typo of zeros. */
 export function amountEcho(text: string): { value: number | null; echo: string; error: string | null } {
-  if (!text.trim()) return { value: null, echo: "", error: null };
+  const t = text.trim().replace(/\s+/g, "").replace(/^\$/, "");
+  if (!t) return { value: null, echo: "", error: null };
+  // «250,000» is how other countries write a thousand; Chile writes a decimal comma: ask instead of saving $250.
+  if (/^\d{1,3}(,\d{3})+$/.test(t)) return { value: null, echo: "", error: `¿Quisiste decir ${t.replace(/,/g, ".")}? Usa punto para los miles.` };
   const value = clpTextToInt(text);
-  return value === null
-    ? { value: null, echo: "", error: "Escribe pesos enteros, por ejemplo 250.000." }
-    : { value, echo: `Son ${clp(value)}`, error: null };
+  if (value === null) return { value: null, echo: "", error: "Escribe pesos enteros, por ejemplo 250.000." };
+  if (value > MAX_PESOS) return { value: null, echo: "", error: `${clp(value)} es mucho: revisa los ceros.` };
+  return { value, echo: `Son ${clp(value)}`, error: null };
 }
 
-export function TransferSheet({ mode, today, existing, busy, error, onClose, onSave }: {
+export function TransferSheet({ mode, today, existing, initialPartner, busy, error, onClose, onSave }: {
   mode: TransferMode;
   today: string;
   existing?: Transfer;
+  /** «Registrar retiro de Tatiana» opens the pago with her already chosen. */
+  initialPartner?: Partner;
   busy: boolean;
   error: string | null;
   onClose: () => void;
   onSave: (args: UpsertTransferArgs) => void;
 }) {
-  const [partner, setPartner] = useState<Partner>(existing?.partner ?? "sebastian");
+  const [partner, setPartner] = useState<Partner>(existing?.partner ?? initialPartner ?? "sebastian");
   const [date, setDate] = useState(existing?.date ?? today);
   const [amount, setAmount] = useState(existing ? String(existing.amount_clp) : "");
   const [paidTo, setPaidTo] = useState<"empresa" | "proveedor">(existing?.paid_to ?? "empresa");
@@ -33,7 +40,7 @@ export function TransferSheet({ mode, today, existing, busy, error, onClose, onS
   const a = amountEcho(amount);
   const entrega = mode === "entrega";
   const future = date > today;
-  const title = existing ? "Editar " + (entrega ? "entrega" : "pago") : entrega ? "Registrar entrega" : "Registrar pago";
+  const title = existing ? "Editar " + (entrega ? "entrega" : "pago") : entrega ? "Registrar entrega" : initialPartner === "tatiana" ? "Registrar retiro de Tatiana" : "Registrar pago";
   const submit = () => {
     if (a.value === null) return;
     onSave({
