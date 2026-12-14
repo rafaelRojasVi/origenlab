@@ -42,6 +42,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from urllib.parse import quote
 from datetime import date
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -73,6 +75,10 @@ from origenlab_api.v2.finance.commands import (
     RESTORE_PARTNER_TRANSFER,
     RESTORE_PURCHASE_ALLOCATION,
     SET_PAID_ON,
+    REMOVE_SUPPLIER_ORDER,
+    RESTORE_SUPPLIER_ORDER,
+    ADD_ROW_PAYMENT,
+    REMOVE_ROW_PAYMENT,
     SET_PAID_BY,
     UPSERT_PARTNER_TRANSFER,
     AllocatePartnerTransferBody,
@@ -84,6 +90,10 @@ from origenlab_api.v2.finance.commands import (
     RestorePartnerTransferBody,
     RestorePurchaseAllocationBody,
     SetPaidOnBody,
+    RemoveSupplierOrderBody,
+    RestoreSupplierOrderBody,
+    AddRowPaymentBody,
+    RemoveRowPaymentBody,
     SetPaidByBody,
     UpsertPartnerTransferBody,
     ALLOCATE_PURCHASE,
@@ -578,28 +588,52 @@ _ATTACH_FINANCE_OPENAPI = {"requestBody": {"required": True, "content": {"multip
         "subject_id": {"type": "string", "format": "uuid"},
         "kind": {"type": "string", "enum": list(DOCUMENT_KINDS), "default": "otro"},
         "note": {"type": "string", "maxLength": 2000},
-        "file": {"type": "string", "format": "binary", "description": "PDF, JPEG or PNG, at most 20 MiB"},
+        "file": {"type": "string", "format": "binary", "description": "PDF, JPEG or PNG, at most 20 MiB; a comprobante may also be the text of a bank notice (UTF-8, at most 256 KiB)"},
     },
 }}}}}
 
 
-def _store_finance_document(request: Request, data: bytes) -> dict[str, Any]:
-    """Check the bytes, hash them and put the object under `finance/<sha256>.<ext>` (the bytes name their own object)."""
+#: A bank notice kept as the e-mail text: only a comprobante, small, UTF-8 text with no control bytes and nothing that looks like markup.
+MAX_NOTICE_BYTES = 256 * 1024
+_TEXT_EXTENSIONS = {"text/plain": "txt", "message/rfc822": "eml"}
+_MAIL_HEADER = re.compile(r"^(from|to|date|subject|received|return-path|message-id|mime-version):", re.IGNORECASE | re.MULTILINE)
+
+
+def sniff_notice_text(data: bytes) -> str | None:
+    """`message/rfc822` for an e-mail with its headers, `text/plain` for any other plain text; None for anything else (binary, markup, too big)."""
+    if not data or len(data) > MAX_NOTICE_BYTES:
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if any(ord(c) < 32 and c not in "\t\r\n" or ord(c) == 127 for c in text) or not text.strip() or text.lstrip().startswith("<"):
+        return None
+    return "message/rfc822" if _MAIL_HEADER.search("\n".join(text.splitlines()[:30])) else "text/plain"
+
+
+def _store_finance_document(request: Request, data: bytes, kind: str = "otro") -> dict[str, Any]:
+    """Check the bytes, hash them and put the object under `finance/<sha256>.<ext>` (the bytes name their own object).
+    A comprobante may also be the text of a bank notice (`text/plain` or `message/rfc822`); it is stored as `text/plain` so it is never rendered."""
     try:
         content_type = check_document(data)
     except DocumentRefused as exc:
-        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from None
+        text_type = sniff_notice_text(data) if kind == "comprobante" and exc.code == "unsupported_document" else None
+        if text_type is None:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from None
+        content_type = text_type
     sha256 = hashlib.sha256(data).hexdigest()
-    path = f"finance/{sha256}.{EXTENSIONS[content_type]}"
+    path = f"finance/{sha256}.{EXTENSIONS.get(content_type) or _TEXT_EXTENSIONS[content_type]}"
     try:
-        document_storage(request, "case_document_storage").put_if_absent(path, data, content_type)
+        document_storage(request, "case_document_storage").put_if_absent(
+            path, data, "text/plain; charset=utf-8" if content_type in _TEXT_EXTENSIONS else content_type)
     except StorageUnavailable:
         raise HTTPException(503, detail=_STORAGE_UNAVAILABLE) from None
     return {"storage_path": path, "sha256": sha256, "content_type": content_type, "byte_size": len(data)}
 
 
 def _execute_attach(request: Request, operator: Any, key: str, fields: dict[str, Any]) -> dict[str, Any]:
-    stored = _store_finance_document(request, fields.pop("_data"))
+    stored = _store_finance_document(request, fields.pop("_data"), fields["kind"])
     fields.update(stored)
     digest = hashlib.sha256(json.dumps({"command": ATTACH_FINANCE_DOCUMENT, "body": fields}, sort_keys=True,
                                        separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
@@ -644,6 +678,8 @@ def finance_document_url(document_id: UUID, request: Request, response: Response
         url = storage.signed_url(row["storage_path"], SIGNED_URL_SECONDS)
     except StorageUnavailable:
         raise HTTPException(503, detail=_STORAGE_UNAVAILABLE) from None
+    if row.get("content_type") in _TEXT_EXTENSIONS:  # a bank notice is always downloaded, never opened in the browser
+        url += "&download=" + quote(row["original_filename"], safe="")
     response.headers["Cache-Control"] = "no-store"
     return {"url": url, "expires_in": SIGNED_URL_SECONDS, "filename": row["original_filename"]}
 
@@ -670,3 +706,27 @@ def restore_purchase_allocation(body: RestorePurchaseAllocationBody, operator: D
 def set_paid_on(body: SetPaidOnBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """The day an order or an expense was paid (never in the future; null clears it)."""
     return _run(command_name=SET_PAID_ON, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-supplier-order")
+def remove_supplier_order(body: RemoveSupplierOrderBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a supplier order out of the books; `note` is the reason. 409 with a split, a link or a payment still on it."""
+    return _run(command_name=REMOVE_SUPPLIER_ORDER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/restore-supplier-order")
+def restore_supplier_order(body: RestoreSupplierOrderBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The undo of `remove-supplier-order`."""
+    return _run(command_name=RESTORE_SUPPLIER_ORDER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/add-row-payment")
+def add_row_payment(body: AddRowPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Record a payment (date, amount per row, who paid, its comprobante) against one or several rows; a row's payments never exceed its total."""
+    return _run(command_name=ADD_ROW_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-row-payment")
+def remove_row_payment(body: RemoveRowPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Remove a payment (all the rows of its group) with a reason."""
+    return _run(command_name=REMOVE_ROW_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

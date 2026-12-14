@@ -39,3 +39,11 @@ def test_a_credit_note_cancels_the_invoice_it_references_and_returns_money_only_
 def test_a_payment_dated_before_the_invoice_is_flagged() -> None:
     r = _rows([_inv("i1", 14, issued=date(2026, 10, 13))], [_pay("p1", "i1", date(2026, 9, 24), 119_000)])
     assert r[14]["alertas"] == ["pago_antes_de_emitir"]
+
+
+def test_every_payment_row_is_shown_with_its_id_date_and_amount_and_the_invoice_with_its_version() -> None:
+    inv = {**_inv("i1", 5), "version": 3}
+    pay = {**_pay("p1", "i1", date(2026, 11, 20), 600_000), "created_at": __import__("datetime").datetime(2026, 11, 21, 15, 0)}
+    [row] = facturas_venta([inv], [pay, _pay("p2", "i1", date(2026, 12, 3), 1_011_500)], [], None)["rows"]
+    assert row["version"] == 3  # what mark-invoice-paid / mark-invoice-unpaid ask for as `invoice_version`
+    assert [(p["id"], p["paid_on"], p["amount_clp"]) for p in row["payments"]] == [("p1", "2026-11-20", 600_000), ("p2", "2026-12-03", 1_011_500)]

@@ -52,7 +52,7 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.
   from crm.supplier_order so
   left join crm.opportunity o on o.id = so.opportunity_id
   left join crm.organization org on org.id = o.organization_id
- where so.amount_clp is not null and so.amount_clp > 0
+ where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0
 """
 _WON_FACTS_SQL = f"""
 select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label, {won_net_sql()} as won_net,

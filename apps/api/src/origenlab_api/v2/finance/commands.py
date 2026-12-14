@@ -73,6 +73,10 @@ RESTORE_EXPENSE = "restore_expense"
 RESTORE_FINANCE_DOCUMENT = "restore_finance_document"
 RESTORE_PURCHASE_ALLOCATION = "restore_purchase_allocation"
 SET_PAID_ON = "set_paid_on"
+REMOVE_SUPPLIER_ORDER = "remove_supplier_order"
+RESTORE_SUPPLIER_ORDER = "restore_supplier_order"
+ADD_ROW_PAYMENT = "add_row_payment"
+REMOVE_ROW_PAYMENT = "remove_row_payment"
 
 
 def _since_2020(d: date) -> date:
@@ -117,6 +121,10 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     RESTORE_FINANCE_DOCUMENT,
     RESTORE_PURCHASE_ALLOCATION,
     SET_PAID_ON,
+    REMOVE_SUPPLIER_ORDER,
+    RESTORE_SUPPLIER_ORDER,
+    ADD_ROW_PAYMENT,
+    REMOVE_ROW_PAYMENT,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -370,7 +378,7 @@ class AllocatePartnerTransferBody(DecisionBody):
 class SetPaidByBody(DecisionBody):
     """Who paid a supplier order or an expense: `sebastian` or `tatiana` (or `partner_b` / `partner_a`); never `empresa`."""
 
-    subject_kind: Literal["supplier_order", "expense"]
+    subject_kind: Literal["supplier_order", "expense", "purchase_document"]
     subject_id: str
     expected_version: Annotated[StrictInt, Field(ge=1)]
     paid_by: str | None = None  # null = nobody chose: «Pagó con» can be cleared back
@@ -417,10 +425,52 @@ class RestorePurchaseAllocationBody(DecisionBody):
 class SetPaidOnBody(DecisionBody):
     """The day an order or an expense was paid; `null` clears it. Never in the future."""
 
-    subject_kind: Literal["supplier_order", "expense"]
+    subject_kind: Literal["supplier_order", "expense", "purchase_document"]
     subject_id: str
     expected_version: Annotated[StrictInt, Field(ge=1)]
     paid_on: PastDate | None = None
+
+
+class RemoveSupplierOrderBody(DecisionBody):
+    """Take a supplier order out of the books (never deleted); `note` is the reason. 409 while it holds a split of an entrega, a live
+    link to a factura or a live payment: undo those first. The order, its manual paid-on and who paid come back with `restore-supplier-order`."""
+
+    order_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RestoreSupplierOrderBody(DecisionBody):
+    """The undo of `remove-supplier-order`."""
+
+    order_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RowPaymentLine(BaseModel):
+    """The part of a payment that pays one row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_kind: Literal["supplier_order", "expense", "purchase_document"]
+    subject_id: str
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+
+
+class AddRowPaymentBody(DecisionBody):
+    """One payment (a bank transfer, a receipt) against one or several rows. A row is paid in full when its payments reach its total;
+    `lines` split one transfer across rows (each row's payments may not exceed its total). `finance_document_id` is the comprobante
+    already attached to one of the rows. `paid_by` omitted or null = nobody said."""
+
+    paid_on: PastDate
+    paid_by: str | None = None
+    finance_document_id: str | None = None
+    lines: Annotated[list[RowPaymentLine], Field(min_length=1, max_length=20)]
+
+
+class RemoveRowPaymentBody(DecisionBody):
+    """Remove a payment (every row of its `payment_group`); `note` is the reason."""
+
+    payment_group: str
 
 
 class RemoveFinanceDocumentBody(DecisionBody):
@@ -638,6 +688,22 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, RestorePurchaseAllocationBody):
         fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id"))})
+
+    elif isinstance(body, (RemoveSupplierOrderBody, RestoreSupplierOrderBody)):
+        fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version})
+
+    elif isinstance(body, AddRowPaymentBody):
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
+        lines = [{"subject_kind": x.subject_kind, "subject_id": str(as_uuid(x.subject_id, "subject_id")), "amount_clp": x.amount_clp} for x in body.lines]
+        if len({(x["subject_kind"], x["subject_id"]) for x in lines}) != len(lines):
+            raise CommandRefused(422, "duplicate_payment_row", "a row appears twice in the same payment; add its amounts together")
+        fields.update({"paid_on": body.paid_on, "paid_by": paid_by, "lines": lines,
+                       "finance_document_id": str(as_uuid(body.finance_document_id, "finance_document_id")) if body.finance_document_id else None})
+
+    elif isinstance(body, RemoveRowPaymentBody):
+        fields.update({"payment_group": str(as_uuid(body.payment_group, "payment_group"))})
 
     elif isinstance(body, SetPaidOnBody):
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),

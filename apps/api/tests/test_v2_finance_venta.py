@@ -450,3 +450,21 @@ def test_partial_shared_invoices_summing_within_rounding_replace_the_order_too()
     b = _shared(999_999, 190_000, "0.5", "0", id="d2", folio=2222222)  # 499.999 + 95.000 = 594.999 -> sums to 1.190.000
     f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
     assert f["reviews"] == [] and f["cost"]["neto"] == 1_000_000
+
+
+def test_a_real_order_replaces_only_the_estimated_goods_and_the_estimated_import_costs_stay_until_a_real_customs_or_freight_document() -> None:
+    est = {"coverage": "full", "product_cost": 2_400_000, "import_costs": 700_000}
+    order = _order("Proveedor Uno", 2_000_000, "USD")  # goods at the real price, no Chilean IVA
+    f = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[order]))
+    assert f["cost"]["kind"] == "mixto" and f["cost"]["neto"] == 2_000_000 + 700_000  # the goods are real, the 700.000 stays estimated
+    kinds = {x.get("kind"): x for x in f["cost"]["lines"]}
+    assert kinds["est_import"]["total"] == 700_000 and "est_producto" not in kinds
+    assert any("falta el costo real de importación" in w for w in f["warnings"])
+    # a real customs or freight document ends the estimate: the cost is real again and the warning goes
+    din = _doc("importacion", 900_000, 171_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    g = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[order], allocations=[din]))
+    assert g["cost"]["kind"] == "real" and not any(x.get("kind") == "est_import" for x in g["cost"]["lines"])
+    assert not any("falta el costo real" in w for w in g["warnings"])
+    # no estimated import costs: nothing to keep
+    h = ficha(_inp(sale_net=5_000_000, estimate={**est, "import_costs": 0}, orders=[order]))
+    assert h["cost"]["kind"] == "real"

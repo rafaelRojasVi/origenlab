@@ -14,19 +14,20 @@ from origenlab_api.v2.finance.reads import run_batch
 
 _INVOICES_SQL = """
 select i.id::text as id, i.doc_type, i.folio, i.issued_on, i.client_rut, i.client_name, i.net_amount, i.exempt_amount, i.vat_amount, i.total_amount,
-       i.paid_on, i.reference_doc_type, i.reference_folio, o.id::text as case_id, o.title as case_title, org.name as org_name
+       i.paid_on, i.version, i.reference_doc_type, i.reference_folio, o.id::text as case_id, o.title as case_title, org.name as org_name
   from crm.invoice i left join crm.opportunity o on o.id = i.opportunity_id left join crm.organization org on org.id = o.organization_id
  where i.doc_type in (33, 34, 56, 61) order by i.issued_on desc, i.folio desc
 """
 _PAYMENTS_SQL = """
-select p.id::text as id, p.invoice_id::text as invoice_id, p.paid_on, p.amount from crm.invoice_payment p where p.removed_at is null order by p.paid_on, p.created_at
+select p.id::text as id, p.invoice_id::text as invoice_id, p.paid_on, p.amount, p.created_at from crm.invoice_payment p where p.removed_at is null order by p.paid_on, p.created_at
 """
 
 
 def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]], files: list[dict[str, Any]], bounds: Any) -> dict[str, Any]:
     pays: dict[str, list[dict[str, Any]]] = {}
     for p in payments:
-        pays.setdefault(p["invoice_id"], []).append({"id": p["id"], "paid_on": p["paid_on"].isoformat(), "amount_clp": int(p["amount"])})
+        pays.setdefault(p["invoice_id"], []).append({"id": p["id"], "paid_on": p["paid_on"].isoformat(), "amount_clp": int(p["amount"]),
+                                                      "recorded_at": p["created_at"].isoformat() if p.get("created_at") else None})
     docs: dict[str, list[dict[str, Any]]] = {}
     for f in files:
         if f["subject_kind"] == "invoice":
@@ -52,7 +53,7 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
                "client_rut": i["client_rut"], "case": {"id": i["case_id"], "title": i["case_title"], "org_name": i["org_name"]} if i["case_id"] else None,
                "neto": sign * int(i["net_amount"]), "exento": sign * int(i["exempt_amount"]), "iva": sign * int(i["vat_amount"]),
                "total": sign * total, "cobrado": 0 if credit else paid, "payments": got, "documents": docs.get(i["id"], []),
-               "attach_to": {"subject_kind": "invoice", "subject_id": i["id"]},
+               "attach_to": {"subject_kind": "invoice", "subject_id": i["id"]}, "version": i.get("version"),
                "pagada_sin_comprobante": bool(i["paid_on"]) and not got and not credit,
                "por_cobrar": 0 if credit else max(0, total - paid - credited), "anulada_por": None, "anula": None, "devuelve_clp": 0, "alertas": []}
         if (n := notes.get(i["id"])) and credited >= total:
