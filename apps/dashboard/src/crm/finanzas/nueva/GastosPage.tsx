@@ -12,7 +12,7 @@ import { BulkBar, type BulkFailure } from "./BulkBar";
 import { plainError } from "./plainError";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { DocViewer } from "./DocViewer";
-import { RegistroPanel } from "./RegistroPanel";
+import { QuitadasPanel, RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
@@ -332,7 +332,7 @@ export function GastosPage({ navigate, id = null }: { navigate: Navigate; id?: s
   return (
     <div className={FIN_ROOT}>
       <NuevaHeader active="gastos" navigate={navigate} onRegistro={() => setAll("registro")} />
-      {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} removedOnly={all === "quitadas"} /> : null}
+      {all === "quitadas" ? <QuitadasPanel onClose={() => setAll(false)} onRestored={reload} /> : all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar los gastos">
         {(data) => <Body routeId={id} onQuitadas={() => setAll("quitadas")} data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
       </ResourceGate>

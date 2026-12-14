@@ -105,5 +105,8 @@ export const convertPaymentToPayout = (paymentId: string, key = newCaseCommandKe
   post("/v2/commands/convert-payment-to-payout", { payment_id: paymentId, note: "Era la liquidación del factoring (desde Facturas)." }, key);
 export const removeCessionPayout = (payoutId: string, reason: string, key = newCaseCommandKey()) =>
   post("/v2/commands/remove-cession-payout", { payout_id: payoutId, note: reason }, key);
+/** The undo of remove-row-payment: the whole payment (all its rows) comes back. */
+export const restoreRowPayment = (paymentGroup: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/restore-row-payment", { payment_group: paymentGroup, note: "Devuelto desde Finanzas." }, key);
 export const restoreSupplierOrder = (id: string, version: number, key = newCaseCommandKey()) =>
   post("/v2/commands/restore-supplier-order", { order_id: id, expected_version: version, note: "Devuelto desde Gastos." }, key);

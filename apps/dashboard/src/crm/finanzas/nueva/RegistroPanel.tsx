@@ -1,11 +1,11 @@
 /** «Registro»: who did what, when and why. Global from the header, or the history of one row. Read-only. */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Drawer, fmtDateTime, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { refusalOfError } from "../../../api/refusalEnvelope";
 import { DayInput } from "./DayInput";
-import { fetchRegistro, type RegistroItem } from "./docsApi";
-import { restoreAllocation, restoreDocument, restoreExpense, restoreSupplierOrder } from "./gastosApi";
+import { fetchQuitadas, fetchRegistro, type QuitadaItem, type RegistroItem } from "./docsApi";
+import { restoreRowPayment, restoreAllocation, restoreDocument, restoreExpense, restoreSupplierOrder } from "./gastosApi";
 import { plainError } from "./plainError";
 
 /** The ONE place that turns the API's raw registro values into Spanish, until the API does it. */
@@ -16,7 +16,7 @@ export const show = (v: unknown): string => (v === null || v === undefined || v 
 /** Removals the API cannot undo from here: a removed link (it is decided again with «es la misma compra»). A removed entrega is restored in Mi plata. */
 export const cannotUndo = (type: string) => type === "supplier_order_document.unlinked";
 /** Removals the Registro can bring back, with the command that does it. */
-export const RESTORABLE = new Set(["expense.removed", "finance_document.removed", "purchase_allocation.removed", "supplier_order.removed"]);
+export const RESTORABLE = new Set(["expense.removed", "finance_document.removed", "purchase_allocation.removed", "supplier_order.removed", "row_payment.removed"]);
 
 /**
  * Restores what an event removed. The Registro does not carry a row's version, and `restore-expense` needs it:
@@ -25,6 +25,7 @@ export const RESTORABLE = new Set(["expense.removed", "finance_document.removed"
 export async function restoreFrom(it: RegistroItem): Promise<void> {
   if (it.event_type === "finance_document.removed") await restoreDocument(it.subject.id);
   else if (it.event_type === "purchase_allocation.removed") await restoreAllocation(it.subject.id);
+  else if (it.event_type === "row_payment.removed") await restoreRowPayment(it.restore?.id ?? it.subject.id);
   else {
     const restore = it.event_type === "supplier_order.removed" ? restoreSupplierOrder : restoreExpense;
     try { await restore(it.subject.id, 1); } catch (err) {
@@ -64,22 +65,6 @@ function Item({ it, onRestored }: { it: RegistroItem; onRestored: () => void }) 
   );
 }
 
-/**
- * «Mostrar quitadas»: what was removed and not brought back since, built from the Registro (newest first) because
- * `gastos` does not return removed rows. shortcut: sees only the last `limit` events, until the API has a read of removed rows.
- */
-export function stillRemoved(items: RegistroItem[]): RegistroItem[] {
-  const newest = new Map<string, string>();
-  for (const it of items) if (!newest.has(it.subject.id)) newest.set(it.subject.id, it.event_type);
-  const out: RegistroItem[] = [];
-  const done = new Set<string>();
-  for (const it of items) {
-    if (!RESTORABLE.has(it.event_type) || newest.get(it.subject.id) !== it.event_type || done.has(it.subject.id)) continue;
-    done.add(it.subject.id); out.push(it);
-  }
-  return out;
-}
-
 export interface RegistroFilter { who: string; what: string; from: string; to: string }
 /** Who / what / date range (YYYY-MM-DD, local day of the event); empty means everything. */
 export function filterRegistro(items: RegistroItem[], f: RegistroFilter): RegistroItem[] {
@@ -113,7 +98,7 @@ function List({ items, onRestored, total, onMore, loadingMore }: { items: Regist
   );
 }
 
-export function RegistroPanel({ subject, title, onClose, onRestored, removedOnly }: { subject?: { kind: string; id: string }; title?: string; onClose: () => void; onRestored?: () => void; removedOnly?: boolean }) {
+export function RegistroPanel({ subject, title, onClose, onRestored }: { subject?: { kind: string; id: string }; title?: string; onClose: () => void; onRestored?: () => void }) {
   const [state, reload] = useResource(() => fetchRegistro(subject), [subject?.kind, subject?.id]);
   // The API pages the history (`offset`, `total`); the panel asks for the next page and keeps what it has.
   const [more, setMore] = useState<RegistroItem[]>([]);
@@ -122,18 +107,44 @@ export function RegistroPanel({ subject, title, onClose, onRestored, removedOnly
   const first = state.kind === "ready" ? state.data : null;
   const all = first ? [...first.items, ...more] : [];
   const total = first?.total;
-  const hasMore = total !== undefined && all.length < total && (more.length === 0 ? first?.has_more !== false : true);
+  const hasMore = total !== undefined && all.length < total;
   const loadMore = async () => {
     setLoadingMore(true); setMoreError(null);
     try { const next = await fetchRegistro(subject, all.length); setMore((m) => [...m, ...next.items]); } catch (err) { setMoreError(plainError(err)); } finally { setLoadingMore(false); }
   };
-  // «Quitadas» must see every event, or a row removed long ago would not be found.
-  useEffect(() => { if (removedOnly && hasMore && !loadingMore && !moreError) void loadMore(); // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [removedOnly, hasMore, loadingMore, all.length]);
   return (
-    <Drawer open onClose={onClose} width="wide" title={removedOnly ? "Quitadas" : subject ? "Historial de esta fila" : "Registro"} subtitle={removedOnly ? "Gastos y archivos que se quitaron y siguen quitados. «Restaurar» los devuelve." : subject ? title : "Todo lo que se hizo en Finanzas, lo más nuevo primero."}>
+    <Drawer open onClose={onClose} width="wide" title={subject ? "Historial de esta fila" : "Registro"} subtitle={subject ? title : "Todo lo que se hizo en Finanzas, lo más nuevo primero."}>
       <ResourceGate state={state} reload={reload} skeleton={<Skeleton rows={6} />} errorTitle="No se pudo cargar el registro">
-        {() => { const items = removedOnly ? stillRemoved(all) : all; return items.length === 0 && !hasMore ? <p className="text-[13px] text-ink-muted">{removedOnly ? "No hay nada quitado." : "Todavía no hay movimientos."}</p> : <><List items={items} total={removedOnly ? undefined : total} onMore={!removedOnly && hasMore ? () => void loadMore() : undefined} loadingMore={loadingMore} onRestored={() => { setMore([]); reload(); onRestored?.(); }} />{moreError ? <p role="alert" className="mt-2 text-[12px] text-bad">{moreError}</p> : null}{removedOnly && loadingMore ? <p role="status" className="mt-2 text-[12px] text-ink-muted">Buscando entre los movimientos más antiguos…</p> : null}</>; }}
+        {() => all.length === 0 ? <p className="text-[13px] text-ink-muted">Todavía no hay movimientos.</p> : <><List items={all} total={total} onMore={hasMore ? () => void loadMore() : undefined} loadingMore={loadingMore} onRestored={() => { setMore([]); reload(); onRestored?.(); }} />{moreError ? <p role="alert" className="mt-2 text-[12px] text-bad">{moreError}</p> : null}</>}
+      </ResourceGate>
+    </Drawer>
+  );
+}
+
+const KIND_WORD: Record<QuitadaItem["kind"], string> = { supplier_order: "Pedido", expense: "Gasto", row_payment: "Pago" };
+/** «Mostrar quitadas»: what is removed right now, from `GET finance/quitadas` (not the Registro's window), each with «Restaurar». */
+async function restoreQuitada(q: QuitadaItem): Promise<void> {
+  if (q.kind === "row_payment") await restoreRowPayment(q.restore.id);
+  else if (q.kind === "supplier_order") await restoreSupplierOrder(q.id, q.restore.expected_version ?? 1);
+  else await restoreExpense(q.id, q.restore.expected_version ?? 1);
+}
+function QuitadaRow({ q, onRestored }: { q: QuitadaItem; onRestored: () => void }) {
+  const [state, setState] = useState<"idle" | "busy" | string>("idle");
+  const go = async () => { setState("busy"); try { await restoreQuitada(q); toast("Devuelto.", "good"); onRestored(); } catch (err) { setState(plainError(err)); } };
+  return (
+    <li className="px-4 py-2.5 text-[13px]">
+      <p><b className="font-semibold text-ink">{KIND_WORD[q.kind]} · {q.label}</b> <span className="tabular-nums text-ink-muted">{show(q.amount_clp)}</span></p>
+      <p className="text-[12px] text-ink-muted">Quitado el {fmtDateTime(q.removed_at)}{q.removed_by ? ` por ${q.removed_by}` : ""}{q.reason ? ` · Motivo: ${q.reason}` : ""}</p>
+      <p className="mt-1 text-[12px]"><button type="button" disabled={state === "busy"} onClick={() => void go()} className="font-semibold text-accent underline underline-offset-2">{state === "busy" ? "Devolviendo…" : "Restaurar"}</button>{state !== "idle" && state !== "busy" ? <span role="alert" className="ml-2 text-bad">{state}</span> : null}</p>
+    </li>
+  );
+}
+export function QuitadasPanel({ onClose, onRestored }: { onClose: () => void; onRestored?: () => void }) {
+  const [state, reload] = useResource(fetchQuitadas, []);
+  return (
+    <Drawer open onClose={onClose} width="wide" title="Quitadas" subtitle="Pedidos, gastos y pagos que se quitaron y siguen quitados. «Restaurar» los devuelve.">
+      <ResourceGate state={state} reload={reload} skeleton={<Skeleton rows={6} />} errorTitle="No se pudo cargar lo quitado">
+        {(d) => d.items.length === 0 ? <p className="text-[13px] text-ink-muted">No hay nada quitado.</p> : <ul className="-mx-5 divide-y divide-line">{d.items.map((q) => <QuitadaRow key={`${q.kind}:${q.id}`} q={q} onRestored={() => { reload(); onRestored?.(); }} />)}</ul>}
       </ResourceGate>
     </Drawer>
   );

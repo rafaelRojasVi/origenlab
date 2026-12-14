@@ -51,7 +51,12 @@ export interface RegistroItem {
   subject: { kind: string; id: string };
   changes: Array<{ field: string; label: string; before: unknown; after: unknown }>;
   reason: string | null;
+  restore?: { command: string; id: string } | null;
 }
+
+export interface QuitadaItem { kind: "supplier_order" | "expense" | "row_payment"; id: string; label: string; amount_clp: number; removed_at: string; removed_by: string | null; reason: string | null; restore: { command: string; id: string; expected_version?: number } }
+/** Everything removed and still removed, not limited by the Registro's window. */
+export const fetchQuitadas = () => fetchJsonGet<{ items: QuitadaItem[] }>(operatorApiUrl("/v2/workspace/finance/quitadas"));
 /** The whole financial history, newest first, or one row's history when a subject is given. */
 export const fetchRegistro = (subject?: { kind: string; id: string }, offset = 0) =>
   fetchJsonGet<{ items: RegistroItem[]; total?: number; has_more?: boolean }>(operatorApiUrl("/v2/workspace/finance/registro", { ...(subject ? { subject_kind: subject.kind, subject_id: subject.id, limit: "200" } : { limit: "300" }), ...(offset ? { offset: String(offset) } : {}) }));
