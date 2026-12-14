@@ -121,7 +121,7 @@ select results_eq(
 select is(
   (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')),
-  41, 'the application schemas hold forty-one functions: three Slice 0 helpers plus thirty-eight declared later, including the retained private W10 unsubscribe helper introduced by the hard-bounce contact-control wrapper, the case-document guard, the quote-line draft guard, the issued-revision freeze, the model-alias guard, the case-kind guard, the bidder-document guard and the partner-transfer allocation guard');
+  42, 'the application schemas hold forty-two functions: three Slice 0 helpers plus thirty-nine declared later, including the retained private W10 unsubscribe helper introduced by the hard-bounce contact-control wrapper, the case-document guard, the quote-line draft guard, the issued-revision freeze, the model-alias guard, the case-kind guard, the bidder-document guard and the partner-transfer allocation guard and the partner-transfer guard');
 
 -- ── vocabulary ──────────────────────────────────────────────────────────────────────────────
 
