@@ -40,7 +40,7 @@ export function shortName(r: GastoRow): string {
 /** The client of a case: its organization name (a domain stays as it is). */
 export const clientName = (c: { org_name: string | null } | null): string => c?.org_name || "Cliente sin identificar";
 
-export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo" | Estado;
+export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo" | "notas" | Estado;
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** A purchase for a client has its case; one without it (a shop's credit note) goes to «Sin caso», never inside the client's purchases. */
 export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[] {
@@ -51,7 +51,8 @@ export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[
       case "sincaso": return r.kind === "caso" && r.case === null;
       case "sinpago": return r.paid_on === null;
       case "sinarchivo": return r.documents.length === 0 && docSubject(r) !== null;
-      case "gastado": case "por_pagar": case "estimado": case "aduana": return r.estado === chip;
+      case "notas": return r.total < 0;
+      case "pagado": case "sin_fecha_de_pago": case "por_pagar": case "estimado": case "aduana": return r.estado === chip;
       default: return r.kind === chip;
     }
   });
@@ -61,17 +62,25 @@ export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[
 }
 
 export type View = "tabla" | "tipo" | "caso";
+const GROUP_TITLE: Record<GastoRow["group"], string> = { caso: "", falta_el_caso: "Falta el caso", empresa: "Gastos de la empresa", impuestos: "Impuestos", retiros: "Retiros de Tatiana", estimado: "Estimados (no son un pago)", aduana: "Valor declarado en aduana (no es un pago)" };
 const KIND_TITLE: Record<GastoRow["kind"], string> = { caso: "Compras para un cliente", empresa: "Gastos de la empresa", impuesto: "Impuestos", retiro: "Retiros de Tatiana" };
-/** The same rows in groups for «Por tipo» / «Por caso»; the table view is one group without a title. */
+/** The same rows in groups for «Por tipo» / «Por caso» (the API's `group`: a purchase for a client goes under its client); the table view is one group without a title. */
 export function groupGastos(rows: GastoRow[], view: View): Array<{ key: string; title: string; rows: GastoRow[] }> {
   if (view === "tabla") return [{ key: "all", title: "", rows }];
   const groups = new Map<string, { key: string; title: string; rows: GastoRow[] }>();
   for (const r of rows) {
-    const key = view === "tipo" ? r.kind : r.case?.id ?? "sin-caso";
-    const title = view === "tipo" ? KIND_TITLE[r.kind] : r.case ? clientName(r.case) : "Sin caso";
+    const key = view === "tipo" ? r.kind : r.group === "caso" && r.case ? r.case.id : r.group;
+    const title = view === "tipo" ? KIND_TITLE[r.kind] : r.group === "caso" && r.case ? clientName(r.case) : GROUP_TITLE[r.group];
     (groups.get(key) ?? groups.set(key, { key, title, rows: [] }).get(key)!).rows.push(r);
   }
   return [...groups.values()];
+}
+
+/** «Quién pagó» over exactly the rows of «Plata que salió»: the three parts and their sum, which must equal the headline. */
+export function paidByLine(t: { dinero_salido: { total: number }; paid_by: Record<"sebastian" | "tatiana" | "sin_dato", { total: number }> }) {
+  const parts = { sebastian: t.paid_by.sebastian.total, tatiana: t.paid_by.tatiana.total, sin_dato: t.paid_by.sin_dato.total };
+  const sum = parts.sebastian + parts.tatiana + parts.sin_dato;
+  return { ...parts, sum, agrees: sum === t.dinero_salido.total };
 }
 
 export function docSubject(r: GastoRow): { kind: DocSubject; id: string } | null {

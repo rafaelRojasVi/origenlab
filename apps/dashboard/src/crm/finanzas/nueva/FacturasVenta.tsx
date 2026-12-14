@@ -16,7 +16,8 @@ import { useWrites } from "./useWrites";
 export interface VentaInvoice {
   id: string; doc_type: number; folio: number; date: string | null; client: string;
   case: { id: string; title: string; org_name: string | null } | null;
-  neto: number | null; exento: number | null; iva: number | null; total: number; cobrado: number;
+  neto: number | null; exento: number | null; iva: number | null; total: number; cobrado: number; por_cobrar: number;
+  pagada_sin_comprobante?: boolean; anulada_por?: { id: string; folio: number } | null; anula?: { id: string; folio: number } | null; alertas?: string[];
   payments: Array<{ id: string; paid_on: string; amount_clp: number }>;
   documents: FinDocument[];
   attach_to: { subject_kind: "invoice"; subject_id: string };
@@ -25,8 +26,11 @@ export interface VentaInvoices { period: string | null; rows: VentaInvoice[]; to
 const fetchVentaInvoices = () => fetchJsonGet<VentaInvoices>(operatorApiUrl("/v2/workspace/finance/facturas-venta"));
 
 /** «por cobrar» / «pagada el …» / «devuelve plata» for a sales invoice, from its own total and collected amount. */
-export function invoiceState(r: Pick<VentaInvoice, "total" | "cobrado" | "payments" | "doc_type">): { text: string; tone: "good" | "warn" | "none" } {
+export function invoiceState(r: Pick<VentaInvoice, "total" | "cobrado" | "payments" | "doc_type"> & Partial<Pick<VentaInvoice, "pagada_sin_comprobante" | "anulada_por" | "anula">>): { text: string; tone: "good" | "warn" | "none" } {
+  if (r.anula) return { text: `anula la factura ${r.anula.folio}`, tone: "none" };
   if (r.doc_type === 61) return { text: "devuelve plata", tone: "none" };
+  if (r.anulada_por) return { text: `anulada por nota de crédito ${r.anulada_por.folio}`, tone: "none" };
+  if (r.pagada_sin_comprobante) return { text: "dice pagada, falta el comprobante", tone: "warn" };
   if (r.cobrado >= r.total) return { text: `pagada${r.payments.length ? ` el ${fmtDate(r.payments[r.payments.length - 1].paid_on)}` : ""}`, tone: "good" };
   return { text: r.cobrado > 0 ? `cobrado ${clp(r.cobrado)}` : "por cobrar", tone: "warn" };
 }
@@ -53,12 +57,12 @@ function Body({ data, patch, reload }: { data: VentaInvoices; patch: (c: (d: Ven
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : "—") },
     { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[16rem] truncate align-middle" title={r.client}>{r.case ? clientName(r.case) : r.client}</span> },
     { key: "total", label: "Total con IVA", align: "right", cell: (r) => clp(r.total), total: clp(data.totals.total ?? 0) },
-    { key: "estado", label: "Estado", cell: (r) => { const s = invoiceState(r); return s.tone === "none" ? <Badge tone="warn">{s.text}</Badge> : <Badge tone={s.tone}>{s.text}</Badge>; } },
+    { key: "estado", label: "Estado", cell: (r) => { const s = invoiceState(r); return <span className="inline-flex flex-col gap-0.5">{s.tone === "none" ? <Badge tone="warn">{s.text}</Badge> : <Badge tone={s.tone}>{s.text}</Badge>}{r.alertas?.includes("pago_antes_de_emitir") ? <Badge tone="bad">pago antes de emitir la factura</Badge> : null}</span>; } },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={(f) => attach(r, f)} disabled={pending.has(r.id)} /> },
   ];
   return (
     <>
-      <p className="mt-3 text-[12px] text-ink-muted">{sinArchivo} sin comprobante · Facturas que emitimos, del SII. Las notas de crédito restan.</p>
+      <p className="mt-3 text-[12px] text-ink-muted">{sinArchivo} sin comprobante · Cobrado <b className="tabular-nums text-ink">{clp(data.totals.cobrado ?? 0)}</b> · Por cobrar <b className="tabular-nums text-ink">{clp(data.totals.por_cobrar ?? 0)}</b> · «Cobrado» solo cuenta pagos registrados (y anticipos anotados), no el estado «pagada» del SII; por eso puede diferir de Ventas. Las notas de crédito restan y anulan su factura.</p>
       <div className="mt-3"><FinTable label="Facturas de venta" cols={cols} rows={data.rows} rowKey={(r) => r.id} maxHeight="calc(100vh - 22rem)" empty="Todavía no hay facturas de venta." /></div>
       {viewerRow ? <DocViewer title={`Factura ${viewerRow.folio}`} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
         onAttach={(f) => attach(viewerRow, f)} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}

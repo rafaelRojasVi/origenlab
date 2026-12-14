@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { GastoRow } from "./gastosApi";
-import { clientName, docSubject, filterGastos, groupGastos, shortName, sourceText } from "./gastosCalc";
+import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, sourceText } from "./gastosCalc";
 
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
   id: "r1", kind: "caso", date: "2026-12-07", supplier: "Importadora Demo Limitada", description: "Pedido 170.041 del 03-12 (OC 0427-26): 100 tubos", currency: "CLP",
   neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 01112-26 — Cliente Demo S.A.", org_name: "Cliente Demo S.A." },
-  paid_by: "sebastian", paid_on: null, paid: { sebastian: 119000, tatiana: 0, sin_dato: 0 }, estado: "gastado", estimado: false, version: 1, source: "pedido",
+  paid_by: "sebastian", paid_on: null, paid: { sebastian: 119000, tatiana: 0, sin_dato: 0 }, estado: "sin_fecha_de_pago", group: "caso", estimado: false, version: 1, source: "pedido",
   refs: { supplier_order_id: "so1", purchase_document_ids: [], expense_id: null, tax_giro_id: null, transfer_id: null },
   allocated_clp: 0, pending_clp: 119000, documents: [], ...over,
 });
@@ -32,12 +32,21 @@ describe("gastosCalc", () => {
     expect(filterGastos(rows, "caso", "").map((r) => r.id)).toEqual(["r1"]);
     expect(filterGastos(rows, "sincaso", "").map((r) => r.id)).toEqual(["r2"]);
   });
-  it("filters by estado, and groups the same rows by type or case", () => {
-    const rows = [row(), row({ id: "r2", estado: "estimado", estimado: true }), row({ id: "r3", kind: "empresa", case: null })];
+  it("filters by estado, and groups «Por caso» by the API group, not everything under «Sin caso»", () => {
+    const rows = [row(), row({ id: "r2", estado: "estimado", estimado: true, group: "estimado" }), row({ id: "r3", kind: "empresa", case: null, group: "empresa" }), row({ id: "r4", case: null, group: "falta_el_caso" }), row({ id: "r5", total: -500, case: null, group: "falta_el_caso" })];
     expect(filterGastos(rows, "estimado", "").map((r) => r.id)).toEqual(["r2"]);
-    expect(groupGastos(rows, "tipo").map((g) => [g.title, g.rows.length])).toEqual([["Compras para un cliente", 2], ["Gastos de la empresa", 1]]);
-    expect(groupGastos(rows, "caso").map((g) => [g.title, g.rows.length])).toEqual([["Cliente Demo S.A.", 2], ["Sin caso", 1]]);
+    expect(filterGastos(rows, "notas", "").map((r) => r.id)).toEqual(["r5"]);
+    expect(groupGastos(rows, "tipo").map((g) => [g.title, g.rows.length])).toEqual([["Compras para un cliente", 4], ["Gastos de la empresa", 1]]);
+    expect(groupGastos(rows, "caso").map((g) => [g.title, g.rows.length])).toEqual([["Cliente Demo S.A.", 1], ["Estimados (no son un pago)", 1], ["Gastos de la empresa", 1], ["Falta el caso", 2]]);
     expect(groupGastos(rows, "tabla")).toHaveLength(1);
+  });
+  it("the «quién pagó» line adds up to the headline «Plata que salió»", () => {
+    const m = (total: number) => ({ total, count: 1 });
+    const t = { dinero_salido: m(16643526), paid_by: { sebastian: m(37834), tatiana: m(1188572), sin_dato: m(15417120) } };
+    const l = paidByLine(t);
+    expect(l.sum).toBe(t.dinero_salido.total);
+    expect(l.agrees).toBe(true);
+    expect(paidByLine({ ...t, paid_by: { ...t.paid_by, sin_dato: m(1) } }).agrees).toBe(false);
   });
   it("filters by chip and by search", () => {
     const rows = [row(), row({ id: "r2", kind: "empresa", case: null, paid_by: null, description: "Arriendo" }), row({ id: "r3", kind: "impuesto", case: null })];

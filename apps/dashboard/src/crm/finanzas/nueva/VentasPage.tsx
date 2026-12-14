@@ -53,7 +53,7 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
         <Tile label="Vendido" value={sum(shown, (r) => r.total)} />
         <Tile label="Cobrado" value={sum(shown, (r) => r.cobrado)} note={sinDato ? `con IVA · ${sinDato} sin dato` : undefined} />
         <Tile label="Por cobrar" value={sum(shown, (r) => r.porCobrar)} />
-        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. Costo y ganancia están dentro de cada caso: haz clic en la fila.</p>
+        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. «Cobrado» incluye los anticipos de casos sin factura, por eso es más que el cobrado de Facturas. Costo y ganancia están dentro de cada caso: haz clic en la fila.</p>
       </section>
       <div className="mt-3"><FinTable label="Ventas" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-venta", r.id)} maxHeight="calc(100vh - 26rem)" empty="No hay ventas con ese filtro." /></div>
       {viewerRow ? <DocViewer title={viewerRow.client} docs={viewerRow.docs} docId={viewer!.docId} getUrl={(id) => fetchCaseDocumentUrl(viewerRow.id, id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)} /> : null}

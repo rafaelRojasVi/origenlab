@@ -15,7 +15,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
   review?: GastoReview;
   pending: boolean;
   onClose: () => void;
-  onPaidBy: (p: PaidBy) => void;
+  onPaidBy: (p: PaidBy | null) => void;
   onEdit?: () => void;
   onRemove?: () => void;
   onAttach: (f: File) => void;
@@ -50,8 +50,8 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
         <dt className="text-ink-muted">Pagado con</dt>
         <dd>
           {canSetPaidBy(r) ? (
-            <select aria-label="Pagado con" value={r.paid_by ?? ""} disabled={pending} onChange={(e) => onPaidBy(e.target.value as PaidBy)} className="h-8 rounded-md border border-line bg-canvas-raised px-2 text-[13px]">
-              {r.paid_by === null ? <option value="" disabled>Falta dato</option> : null}
+            <select aria-label="Pagado con" value={r.paid_by ?? ""} disabled={pending} onChange={(e) => onPaidBy((e.target.value || null) as PaidBy | null)} className="h-8 rounded-md border border-line bg-canvas-raised px-2 text-[13px]">
+              <option value="">Falta dato</option>
               {PAID.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
           ) : <span className="text-ink-faint">falta dato (viene del SII, sin pedido ni gasto que lo guarde)</span>}

@@ -33,7 +33,7 @@ export function plainError(err: unknown): string {
   const r = refusalOfError(err);
   if (!r) return "No se pudo guardar. Revisa la conexión; no se cambió nada.";
   if (TEXT[r.code]) return TEXT[r.code];
-  if (r.status === 415) return "Solo se aceptan archivos PDF, JPG o PNG.";
+  if (r.status === 415) return "Solo se aceptan archivos PDF, JPG o PNG. Si es un correo o un texto del banco, guárdalo como PDF y adjúntalo.";
   if (r.status === 413) return "El archivo pesa más de 20 MB.";
   if (r.status === 403) return "Tu usuario no puede hacer este cambio.";
   return "No se pudo guardar. No se cambió nada.";

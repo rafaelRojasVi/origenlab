@@ -202,6 +202,9 @@ export interface CalendarMovement {
   case_id: string | null;
   estimated: boolean;
   overdue: boolean;
+  /** A foreign-currency order with no document: the CLP amount is an estimate of this original amount. */
+  estimado?: boolean;
+  original?: { amount: number; currency: string };
 }
 
 export interface CalendarioData {

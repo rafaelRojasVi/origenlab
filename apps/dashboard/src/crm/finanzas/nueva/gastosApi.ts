@@ -18,6 +18,7 @@ export interface GastoRow {
   /** Pesos of this row by who paid (a split entrega counts as Sebastián's); null on tax rows. */
   paid: { sebastian: number; tatiana: number; sin_dato: number } | null;
   estado: Estado;
+  group: Group;
   estimado: boolean;
   version: number;
   source: string;
@@ -28,10 +29,11 @@ export interface GastoRow {
   links?: Array<{ id: string; kind: string; supplier_order_id: string; purchase_document_id: string; version?: number }>;
   match?: "enlace" | "supuesto" | null;
 }
-export type Estado = "gastado" | "por_pagar" | "estimado" | "aduana";
+export type Estado = "pagado" | "sin_fecha_de_pago" | "por_pagar" | "estimado" | "aduana";
+export type Group = "caso" | "falta_el_caso" | "empresa" | "impuestos" | "retiros" | "estimado" | "aduana";
 export interface GastoReview { order_id: string; purchase_document_id: string; supplier: string; order_total: number; document_total: number; folio: number | string | null }
 type Money = { total: number; count: number };
-export interface GastosTotals { total: number; count: number; paid_by: { sebastian: Money; tatiana: Money; sin_dato: Money }; estado: Record<Estado, Money> }
+export interface GastosTotals { total: number; count: number; dinero_salido: Money; notas_credito: Money; paid_by: { sebastian: Money; tatiana: Money; sin_dato: Money }; estado: Record<Estado, Money> }
 export interface GastosData { period: string | null; rows: GastoRow[]; reviews?: GastoReview[]; totals: GastosTotals }
 
 export const fetchGastos = (period?: string) => fetchJsonGet<GastosData>(operatorApiUrl("/v2/workspace/finance/gastos", period ? { period } : undefined));
@@ -42,7 +44,7 @@ import { post } from "../financeApi";
 export type PaidBy = "sebastian" | "tatiana";
 
 /** «Pagó con»: who paid a supplier order or a manual expense. Creates and moves no transfer. */
-export const setPaidBy = (kind: "supplier_order" | "expense", id: string, version: number, paidBy: PaidBy, key = newCaseCommandKey()) =>
+export const setPaidBy = (kind: "supplier_order" | "expense", id: string, version: number, paidBy: PaidBy | null, key = newCaseCommandKey()) =>
   post("/v2/commands/set-paid-by", { subject_kind: kind, subject_id: id, expected_version: version, paid_by: paidBy, note: "Cambiado desde Gastos." }, key);
 
 /** «Es la misma compra» (factura) / «Son compras distintas» (distinta): one explicit link decides the sale's cost. */

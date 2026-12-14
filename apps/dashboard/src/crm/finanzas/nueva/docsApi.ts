@@ -11,8 +11,10 @@ export const MAX_DOC_BYTES = 20 * 1024 * 1024;
 export const DOC_TYPES = ["application/pdf", "image/jpeg", "image/png"];
 
 /** A plain reason to refuse a file before it leaves the browser; null when it can go. */
+/** A bank notice saved as text or an e-mail (.txt, .eml, .html) is refused here and by the API alike. */
+export const NOT_ALLOWED = "Solo se aceptan archivos PDF, JPG o PNG. Si es un correo o un texto del banco, guárdalo como PDF y adjúntalo.";
 export function docProblem(file: { size: number; type: string }): string | null {
-  if (!DOC_TYPES.includes(file.type)) return "Solo se aceptan archivos PDF, JPG o PNG.";
+  if (!DOC_TYPES.includes(file.type)) return NOT_ALLOWED;
   if (file.size > MAX_DOC_BYTES) return "El archivo pesa más de 20 MB.";
   return null;
 }

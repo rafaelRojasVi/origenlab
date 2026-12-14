@@ -56,7 +56,8 @@ function MovementRow({ m, navigate }: { m: CalendarMovement; navigate: Navigate 
         )}
         <span className="text-xs text-ink-faint">
           {KIND_LABEL[m.kind]}
-          {m.estimated ? " · estimado" : ""}
+          {m.estimated || m.estimado ? " · estimado" : ""}
+          {m.original ? ` (${m.original.currency} ${m.original.amount.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} al cambio de hoy)` : ""}
         </span>
       </div>
       <span className={`whitespace-nowrap text-[14px] font-semibold ${entra ? "" : "text-ink-muted"}`}>
@@ -79,10 +80,10 @@ function Chip({ m }: { m: CalendarMovement }) {
   const tone = chipTone(m);
   return (
     <span
-      title={`${m.label} · ${KIND_LABEL[m.kind]}${m.estimated ? " · estimado" : ""}`}
-      className={`block truncate rounded border px-1 py-0.5 text-left text-[11px] leading-tight ${CHIP[tone]} ${m.estimated ? "border-dashed" : ""} ${m.overdue ? "ring-1 ring-bad" : ""}`}
+      title={`${m.label} · ${KIND_LABEL[m.kind]}${m.estimated || m.estimado ? " · estimado" : ""}${m.original ? ` (${m.original.currency} ${m.original.amount})` : ""}`}
+      className={`block truncate rounded border px-1 py-0.5 text-left text-[11px] leading-tight ${CHIP[tone]} ${m.estimated || m.estimado ? "border-dashed" : ""} ${m.overdue ? "ring-1 ring-bad" : ""}`}
     >
-      <span className="block truncate">{m.estimated ? "~ " : ""}{chipActor(m)}</span>
+      <span className="block truncate">{m.estimated || m.estimado ? "~ " : ""}{chipActor(m)}</span>
       <span className="block font-semibold tabular-nums">{m.direction === "entra" ? "+" : "−"}{clpShort(m.amount_clp)}</span>
     </span>
   );

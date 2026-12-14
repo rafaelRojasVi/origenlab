@@ -6,6 +6,7 @@ const refusal = (code: string, status: number) => new OperatorApiError(JSON.stri
 
 describe("plainError", () => {
   it("says in plain Chilean Spanish why a button was refused", () => {
+    expect(plainError(refusal("unsupported_media_type", 415))).toMatch(/guárdalo como PDF/);
     expect(plainError(refusal("confirmation_by_registrant", 409))).toMatch(/otra persona/);
     expect(plainError(refusal("partner_transfer_has_allocations", 409))).toMatch(/separad/);
     expect(plainError(refusal("stale_version", 409))).toMatch(/Alguien cambió/);

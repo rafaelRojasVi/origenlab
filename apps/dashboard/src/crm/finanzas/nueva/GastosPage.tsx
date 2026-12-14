@@ -14,8 +14,8 @@ import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
-import { fetchGastos, linkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type Estado, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
-import { clientName, docSubject, filterGastos, groupGastos, shortName, type Chip, type View } from "./gastosCalc";
+import { fetchGastos, linkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
+import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader } from "./NuevaHeader";
 import { clp } from "./plataCalc";
@@ -45,6 +45,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const rows = data.rows;
   const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
   const t = data.totals;
+  const pl = paidByLine(t);
   const filtered = chip !== "todos" || q.trim() !== "";
   const totalShown = filtered ? shown.reduce((a, r) => a + r.total, 0) : t.total;
   const [view, setView] = useState<View>("tabla");
@@ -55,7 +56,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const reviewOf = (r: GastoRow) => data.reviews?.find((v) => v.order_id === r.refs.supplier_order_id || r.refs.purchase_document_ids.includes(v.purchase_document_id));
 
   const mapRow = (id: string, f: (r: GastoRow) => GastoRow) => (d: GastosData): GastosData => ({ ...d, rows: d.rows.map((r) => (r.id === id ? f(r) : r)) });
-  const changePaidBy = (r: GastoRow, p: PaidBy) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), `Pagado con: ${PAID_LABEL[p]}.`);
+  const changePaidBy = (r: GastoRow, p: PaidBy | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), p ? `Pagado con: ${PAID_LABEL[p]}.` : "Pagado con: falta dato.");
   const changePaidOn = (r: GastoRow, day: string | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_on: day, version: x.version + 1 })), () => setPaidOn(subjectKind(r), subjectId(r), r.version, day), day ? "Fecha de pago guardada." : "Fecha de pago quitada.");
   const attach = (r: GastoRow, file: File) => {
     const s = docSubject(r);
@@ -77,7 +78,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
     const fields = { description: args.expense_notes ?? args.category, total: args.amount_clp, paid_by: (args.paid_by === "sebastian" || args.paid_by === "tatiana" ? args.paid_by : null) as PaidBy | null, date: args.month };
     const optimistic = existing ? mapRow(id, (x) => ({ ...x, ...fields, version: x.version + 1 })) : (d: GastosData): GastosData => ({
       ...d, rows: [{ id, kind: "empresa", date: args.month, supplier: null, description: args.expense_notes ?? args.category, currency: "CLP", neto: null, exento: null, iva: null, total: args.amount_clp,
-        amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, paid: null, estado: "gastado", estimado: false, version: 1, source: "manual",
+        amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, paid: null, estado: "sin_fecha_de_pago", group: "empresa", estimado: false, version: 1, source: "manual",
         refs: { supplier_order_id: null, purchase_document_ids: [], expense_id: id, tax_giro_id: null, transfer_id: null }, allocated_clp: 0, pending_clp: args.amount_clp, documents: [] }, ...d.rows] });
     const err = await run(id, optimistic, () => upsertExpense(args), existing ? "Gasto guardado." : "Gasto agregado.", { inline: true });
     setSaving(false);
@@ -96,7 +97,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
 
   const cols: Col<GastoRow>[] = [
     { key: "fecha", label: "Fecha", width: "6.5rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
-    { key: "que", label: "Qué", cell: (r) => <span className="inline-flex max-w-[13rem] items-center gap-1.5 align-middle"><span className="truncate" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}</span>{r.estado === "estimado" ? <Badge tone="warn">estimado</Badge> : r.estado === "aduana" ? <Badge tone="warn">aduana</Badge> : r.estado === "por_pagar" ? <Badge tone="warn">por pagar</Badge> : null}{reviewOf(r) ? <Badge tone="warn">¿misma compra?</Badge> : null}</span>, total: `Total (${shown.length})` },
+    { key: "que", label: "Qué", cell: (r) => <span className="inline-flex max-w-[14rem] flex-col align-middle leading-tight"><span className="truncate" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}</span>{r.estado === "estimado" || r.estado === "aduana" || r.estado === "por_pagar" || reviewOf(r) ? <span className="mt-0.5 flex gap-1">{r.estado === "estimado" ? <Badge tone="warn">estimado</Badge> : r.estado === "aduana" ? <Badge tone="warn">aduana</Badge> : r.estado === "por_pagar" ? <Badge tone="warn">por pagar</Badge> : null}{reviewOf(r) ? <Badge tone="warn">¿misma compra?</Badge> : null}</span> : null}</span>, total: `Total (${shown.length})` },
     { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[7rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : r.kind === "caso" ? <Badge tone="bad">sin caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
@@ -106,9 +107,9 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
     { key: "total", label: "Total con IVA", align: "right", cell: (r) => <span className={r.estado === "estimado" || r.estado === "aduana" ? "italic text-ink-faint" : ""}>{clp(r.total)}</span>, total: clp(totalShown) },
     { key: "paga", label: "Pagó con", cell: (r) => canSetPaidBy(r) ? (
       <span onClick={(e) => e.stopPropagation()}>
-        <select aria-label={`Pagado con, ${shortName(r)}`} value={r.paid_by ?? ""} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, e.target.value as PaidBy)}
+        <select aria-label={`Pagado con, ${shortName(r)}`} value={r.paid_by ?? ""} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, (e.target.value || null) as PaidBy | null)}
           className={`h-7 rounded-md border border-transparent bg-transparent px-1 text-[13px] hover:border-line-strong focus-visible:border-brand-600 ${r.paid_by ? "" : "text-ink-faint"}`}>
-          {r.paid_by === null ? <option value="" disabled>falta dato</option> : null}
+          <option value="">falta dato</option>
           {(Object.keys(PAID_LABEL) as PaidBy[]).map((p) => <option key={p} value={p}>{PAID_LABEL[p]}</option>)}
         </select>
       </span>) : r.paid && r.paid.sebastian > 0 && r.paid.sin_dato === 0 ? <span title="Lo separado de una entrega de Sebastián">Sebastián (entrega)</span> : <span className="text-ink-faint" title="Viene del SII sin pedido ni gasto que guarde quién pagó">falta dato</span> },
@@ -136,20 +137,27 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
           </button>
         ))}
       </div>
-      <section aria-label="Lo gastado" className="mt-3 flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border border-line bg-canvas-raised px-5 py-3">
-        <button type="button" aria-pressed={chip === "gastado"} onClick={() => setChip(chip === "gastado" ? "todos" : "gastado")} className="min-w-0 text-left">
-          <span className="block text-[12px] text-ink-muted">Gastado <span className="text-ink-faint">({t.estado.gastado.count})</span></span>
-          <span className="block text-[26px] font-bold tabular-nums leading-tight text-ink">{clp(t.estado.gastado.total)}</span>
-        </button>
-        <span aria-hidden="true" className="mx-1 hidden w-px self-stretch bg-line sm:block" />
-        {([["por_pagar", "Por pagar"], ["estimado", "Estimado"], ["aduana", "Valor declarado en aduana (no es un pago)"]] as Array<[Estado, string]>).map(([k, label]) => (
+      <section aria-label="Plata que salió" className="mt-3 rounded-lg border border-line bg-canvas-raised px-5 py-3">
+        <p className="text-[12px] text-ink-muted">Plata que salió <span className="text-ink-faint">({t.dinero_salido.count})</span></p>
+        <p className="text-[28px] font-bold tabular-nums leading-tight text-ink">{clp(t.dinero_salido.total)}</p>
+        <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+          {([["pagado", "Pagado, con fecha o comprobante", t.estado.pagado], ["sin_fecha_de_pago", "Con factura, sin fecha de pago", t.estado.sin_fecha_de_pago]] as Array<[Chip, string, { total: number; count: number }]>).map(([k, label, m]) => (
+            <button key={k} type="button" aria-pressed={chip === k} onClick={() => setChip(chip === k ? "todos" : k)} className="min-w-0 text-left">
+              <span className="block text-[12px] text-ink-muted">{label} <span className="text-ink-faint">({m.count})</span></span>
+              <span className="block text-[18px] font-semibold tabular-nums text-ink">{clp(m.total)}</span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 border-t border-line pt-2 text-[12px] text-ink-muted">Quién pagó, fila por fila: Sebastián <b className="tabular-nums text-ink">{clp(pl.sebastian)}</b> + Tatiana <b className="tabular-nums text-ink">{clp(pl.tatiana)}</b> + falta dato <b className="tabular-nums text-warn">{clp(pl.sin_dato)}</b> = <b className="tabular-nums text-ink">{clp(pl.sum)}</b>{pl.agrees ? "" : <span className="text-bad"> (no cuadra con lo que salió)</span>}</p>
+      </section>
+      <section aria-label="Lo que no salió todavía" className="mt-2 flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border border-dashed border-line px-5 py-2">
+        {([["por_pagar", "Por pagar", t.estado.por_pagar], ["estimado", "Estimado", t.estado.estimado], ["aduana", "Valor declarado en aduana (no es un pago)", t.estado.aduana], ["notas", "Notas de crédito", t.notas_credito]] as Array<[Chip, string, { total: number; count: number }]>).map(([k, label, m]) => (
           <button key={k} type="button" aria-pressed={chip === k} onClick={() => setChip(chip === k ? "todos" : k)} className="min-w-0 text-left">
-            <span className="block text-[12px] text-ink-muted">{label} <span className="text-ink-faint">({t.estado[k].count})</span></span>
-            <span className="block text-[18px] font-semibold tabular-nums text-ink-muted">{clp(t.estado[k].total)}</span>
+            <span className="block text-[12px] text-ink-muted">{label} <span className="text-ink-faint">({m.count})</span></span>
+            <span className="block text-[16px] font-semibold tabular-nums text-ink-muted">{clp(m.total)}</span>
           </button>
         ))}
       </section>
-      <p className="mt-2 text-[12px] text-ink-muted">Quién pagó, fila por fila (sin impuestos): Sebastián <b className="tabular-nums text-ink">{clp(t.paid_by.sebastian.total)}</b> + Tatiana <b className="tabular-nums text-ink">{clp(t.paid_by.tatiana.total)}</b> + falta dato <b className="tabular-nums text-warn">{clp(t.paid_by.sin_dato.total)}</b> = <b className="tabular-nums text-ink">{clp(t.paid_by.sebastian.total + t.paid_by.tatiana.total + t.paid_by.sin_dato.total)}</b>. Lo estimado y lo de aduana no son plata gastada.</p>
       <div className="mt-2"><Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "tabla", label: "Tabla" }, { value: "tipo", label: "Por tipo" }, { value: "caso", label: "Por caso" }]} /></div>
       <div className="mt-3 space-y-4">
         {groupGastos(shown, view).map((g) => (
