@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance._util import order_paid_on
+from origenlab_api.v2.finance._util import order_owed_original, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.calendario import HAS_COST_SQL, all_movements, load_from, load_queries, pronostico
 from origenlab_api.v2.finance.contador import ANTICIPO_MIN_NET, contador
 from origenlab_api.v2.finance.reads import resumen_from, resumen_queries
@@ -45,7 +45,8 @@ _ANTICIPO_SQL = ("select anticipo_min_net from crm.partner_rule "
                  "where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1")
 _ORDERS_SQL = f"""
 select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, {order_paid_on()} as paid_on, so.currency,
-       so.amount_original::float8 as amount_original, so.amount_clp, so.expected_arrival_on, so.received_on, so.notes,
+       so.amount_original::float8 as amount_original, so.amount_clp, {order_owed_original()} as owed_original,
+       so.amount_clp - {order_paid_clp()} as owed_clp, {order_paid_clp()} as paid_clp, so.expected_arrival_on, so.received_on, so.notes,
        so.opportunity_id::text as case_id, so.quote_id::text as quote_id, o.title, org.name as org_name,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = so.opportunity_id
                 and d.kind = 'supplier_order' and d.removed_at is null) as has_pdf
@@ -173,12 +174,12 @@ def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]
     for (supplier, ordered_on), parts in groups.items():
         items.append({
             "id": parts[0]["order_id"], "supplier": supplier, "ordered_on": ordered_on.isoformat(),
-            "amount_clp": sum(int(p["amount_clp"]) for p in parts), "overdue_days": _days_over(today, ordered_on),
+            "amount_clp": sum(int(p["owed_clp"]) for p in parts), "overdue_days": _days_over(today, ordered_on),
             "source": "pedido_pdf" if all(p["has_pdf"] for p in parts) else "anotado_a_mano",
             "sin_venta": any(not p["case_id"] for p in parts),
             "parts": [{"order_id": p["order_id"], "version": p["version"], "label": _label(p["org_name"], p["title"]),
-                       "case_id": p["case_id"], "quote_id": p["quote_id"], "amount_clp": int(p["amount_clp"]),
-                       "currency": p["currency"], "amount_original": p["amount_original"], "ordered_on": ordered_on.isoformat(),
+                       "case_id": p["case_id"], "quote_id": p["quote_id"], "amount_clp": int(p["owed_clp"]), "total_clp": int(p["amount_clp"]), "paid_clp": int(p["paid_clp"]),
+                       "currency": p["currency"], "amount_original": p["owed_original"], "ordered_on": ordered_on.isoformat(),
                        "supplier_name": supplier, "expected_arrival_on": p["expected_arrival_on"] and p["expected_arrival_on"].isoformat(),
                        "received_on": p["received_on"] and p["received_on"].isoformat(), "notes": p["notes"]} for p in parts]})
     items.sort(key=lambda i: (i["ordered_on"], -i["amount_clp"], i["supplier"]))

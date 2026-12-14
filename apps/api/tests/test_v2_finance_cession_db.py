@@ -106,8 +106,21 @@ def test_a_case_with_one_ceded_invoice_end_to_end_cobrado_is_the_factors_cash_an
     c = _cede(world, inv)
     row = _row(world, 9201)
     assert row["cesion"]["estado"] == "cedida_sin_liquidar" and (row["cobrado"], row["por_cobrar"]) == (0, 0)  # not collected, not owed by the client
-    assert {"falta_liquidacion", "pagos_de_cliente_no_cuentan"} <= set(row["alertas"]) and row["cesion"]["falta_liquidacion"]
+    assert {"falta_liquidacion", "pago_podria_ser_la_liquidacion"} <= set(row["alertas"]) and row["cesion"]["falta_liquidacion"]
     assert read_venta(_repo(world), case)["cobrado"] == 0
+    # N4: the ceded, unsettled invoice is neither cobrado nor por cobrar: it has its own line, so vendido adds up to the peso
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.ocs import read_ocs
+    from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
+
+    f = read_venta(_repo(world), case)
+    assert f["cedido_sin_liquidar"] == 1_190_000 and f["cobrado"] + (f["por_cobrar"] or 0) + f["cedido_sin_liquidar"] == f["sale"]["total"]
+    item = next(i for i in read_ocs(_repo(world))["items"] if i["opportunity_id"] == case)
+    assert item["cedido_sin_liquidar"] == 1_190_000
+    assert read_ocs(_repo(world))["totals"]["cedido_sin_liquidar"]["total"] >= 1_190_000
+    fv = read_facturas_venta(_repo(world), None)["totals"]
+    assert fv["cedido_sin_liquidar"]["total"] >= 1_190_000
+    assert read_mi_plata(_repo(world))["cedido_sin_liquidar"]["total"] >= 1_190_000
 
     _run(world, RECORD_CESSION_PAYOUT, RecordCessionPayoutBody(cession_id=c["cession_id"], paid_on=date(2026, 11, 25), amount_received=1_000_000, retained_amount=100_000, note="liquidación"))
     row = _row(world, 9201)
@@ -136,3 +149,22 @@ def test_a_case_with_one_ceded_invoice_end_to_end_cobrado_is_the_factors_cash_an
     # cobrado + descuento = the sale, to the peso: the whole profit and the whole capital, no more
     assert (done["entro"], done["ganancia"], done["capital"]) == (1_100_000, 410_000, 595_000)
     assert read_venta(_repo(world), case)["cobrado"] + 90_000 == 1_190_000
+
+
+def test_a_client_payment_of_the_whole_ceded_invoice_is_flagged_and_converts_to_the_payout_in_one_step(world) -> None:
+    from origenlab_api.v2.finance.commands import CONVERT_PAYMENT_TO_PAYOUT, ConvertPaymentToPayoutBody
+
+    case = _won_case(world, world["tag"][:5] + "N", net=1_000_000)
+    inv = _invoice(world, folio=9301, case=case, total=1_190_000)
+    c = _cede(world, inv)
+    [(pay,)] = _owner(world["db"], "insert into crm.invoice_payment (invoice_id, paid_on, amount, recorded_by_operator_id) values (%s, date '2026-11-20', 1190000, %s) returning id::text", inv, world["op"])
+    row = _row(world, 9301)
+    assert "pago_podria_ser_la_liquidacion" in row["alertas"] and "pagos_de_cliente_no_cuentan" not in row["alertas"]
+    assert row["payments"][0]["posible_liquidacion"] is True and (row["cobrado"], row["cesion"]["estado"]) == (0, "cedida_sin_liquidar")
+    done = _run(world, CONVERT_PAYMENT_TO_PAYOUT, ConvertPaymentToPayoutBody(payment_id=pay, note="era la liquidación"))
+    assert done["cession_id"] == c["cession_id"]
+    row = _row(world, 9301)
+    assert (row["cobrado"], row["cesion"]["estado"], row["payments"]) == (1_190_000, "liquidada", [])
+    assert _refused(world, CONVERT_PAYMENT_TO_PAYOUT, ConvertPaymentToPayoutBody(payment_id=pay, note="otra vez")) == (409, "payment_removed")
+    _run(world, REMOVE_CESSION_PAYOUT, RemoveCessionPayoutBody(payout_id=done["payout_id"], note="no era"))  # the undo of the payout
+    assert _row(world, 9301)["cesion"]["estado"] == "cedida_sin_liquidar"

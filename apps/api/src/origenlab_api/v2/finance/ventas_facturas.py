@@ -107,10 +107,17 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
                "por_cobrar": 0 if credit else max(0, total - paid - credited), "anulada_por": None, "anula": None, "devuelve_clp": 0, "alertas": []}
         if (c := ceded.get(i["id"])) is not None and not credit:  # the client pays the factor: only the factor's cash counts
             ces = cesion(c, [p for p in payouts or [] if p["cession_id"] == c["id"]], docs.get(c["id"], []))
-            row.update(cesion=ces, cobrado=ces["recibido_clp"], por_cobrar=ces["retenido_clp"], pagada_sin_comprobante=False)
+            row.update(cesion=ces, cobrado=ces["recibido_clp"], por_cobrar=ces["retenido_clp"], pagada_sin_comprobante=False,
+                       cedido_sin_liquidar=total if ces["falta_liquidacion"] else 0)
             if ces["falta_liquidacion"]:
                 row["alertas"].append("falta_liquidacion")
-            if got:
+            # N5: the client pays the factor, so a payment of the whole invoice after the cession is most likely the factor's settlement typed
+            # as a client payment: it says so, with the one command that converts it (`convert-payment-to-payout`), instead of «remove it»
+            for pay in got:
+                pay["posible_liquidacion"] = ces["falta_liquidacion"] and pay["amount_clp"] == total and date.fromisoformat(pay["paid_on"]) >= c["ceded_on"]
+            if any(pay["posible_liquidacion"] for pay in got):
+                row["alertas"].append("pago_podria_ser_la_liquidacion")
+            if any(not pay["posible_liquidacion"] for pay in got):
                 row["alertas"].append("pagos_de_cliente_no_cuentan")  # typed wrongly: `mark-invoice-unpaid` removes each one
         else:
             row["cesion"] = None
@@ -123,7 +130,10 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
         if any(date.fromisoformat(p["paid_on"]) < i["issued_on"] for p in got) or (i["paid_on"] and i["paid_on"] < i["issued_on"]):
             row["alertas"].append("pago_antes_de_emitir")
         rows.append(row)
-    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total", "cobrado", "por_cobrar")} | {"count": len(rows)}}
+    ced = [r for r in rows if r.get("cedido_sin_liquidar")]
+    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total", "cobrado", "por_cobrar")} | {"count": len(rows)}
+            # sold, ceded, and the factor has paid nothing yet: total = cobrado + por_cobrar + cedido_sin_liquidar (notes aside)
+            | {"cedido_sin_liquidar": {"count": len(ced), "total": sum(r["cedido_sin_liquidar"] for r in ced)}}}
 
 
 def read_facturas_venta(repo: Any, period: str | None) -> dict[str, Any]:

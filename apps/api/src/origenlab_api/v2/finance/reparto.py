@@ -237,20 +237,25 @@ def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tupl
         return out
 
 
+def with_proven_basis(repo: Any, repart: dict[str, Any]) -> dict[str, Any]:
+    from origenlab_api.v2.finance.mi_plata import with_proven_basis as _w  # mi_plata imports this module
+    return _w(repo, repart)
+
+
 def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/reparto?month=YYYY-MM` (default: the current Santiago month)."""
     with repo.one_connection():
         with repo._read() as cur:
             month = month or repo._today(cur).isoformat()[:7]
         start, end = month_bounds(month)
-        return _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}), with_facturas=True)
+        return with_proven_basis(repo, _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}), with_facturas=True))
 
 
 def reparto_period(repo: Any, period: str) -> dict[str, Any]:
     """The same rule over one month or one whole year (`YYYY-MM` or `YYYY`), cash basis: advances without a payment month are not in it."""
     start = date.fromisoformat(period + "-01" if len(period) == 7 else period + "-01-01")
     end = month_bounds(period)[1] if len(period) == 7 else date(start.year + 1, 1, 1)
-    return _compute(repo, period, start, end, (_RANGE_EXPENSES_SQL, {"start": start, "end": end}), with_facturas=True)
+    return with_proven_basis(repo, _compute(repo, period, start, end, (_RANGE_EXPENSES_SQL, {"start": start, "end": end}), with_facturas=True))
 
 
 def reparto_total(repo: Any) -> dict[str, Any]:

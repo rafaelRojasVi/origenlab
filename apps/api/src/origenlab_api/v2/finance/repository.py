@@ -30,7 +30,7 @@ by their `aggregate_id` (migration 20261122100000; `crm.domain_event.aggregate_i
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -54,7 +54,9 @@ from origenlab_api.v2.finance.commands import (
     UNDO_INVOICE_CESSION,
     RECORD_CESSION_PAYOUT,
     RECORD_CESSION_RELEASE,
+    CONVERT_PAYMENT_TO_PAYOUT,
     REMOVE_CESSION_PAYOUT,
+    RESTORE_ROW_PAYMENT,
     LINK_ORDER_DOCUMENT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
@@ -208,6 +210,18 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
     ) -> dict[str, Any]:
         """Insert a new supplier order or update an existing one."""
         order_id = fields.get("order_id")
+        fx = None
+        if fields["amount_clp"] is None and fields["currency"].upper() != "CLP":
+            day = fields["paid_on"] or fields["ordered_on"]
+            cur.execute("select clp_per_unit, rate_date from catalog.fx_rate where currency = %s and rate_date <= %s and rate_date >= %s::date - 7 "
+                        "order by rate_date desc, (source = 'manual') desc, (provider = 'bde') desc, created_at desc, id desc limit 1",
+                        (fields["currency"].upper(), day, day))
+            rate = cur.fetchone()
+            if rate is None:
+                raise CommandRefused(422, "fx_rate_missing", f"no hay dólar guardado para el {day:%d-%m-%Y} (ni la semana anterior): escribe lo que costó en pesos",
+                                     {"currency": fields["currency"].upper(), "day": day.isoformat()})
+            fields["amount_clp"] = int((Decimal(str(fields["amount_original"])) * Decimal(rate[0])).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+            fx = {"currency": fields["currency"].upper(), "rate": float(rate[0]), "as_of": rate[1].isoformat(), "estimado": True}
         if order_id:
             cur.execute(
                 "select id::text as id, version, supplier_name, ordered_on::text as ordered_on, amount_clp, currency, paid_by, removed_at "
@@ -276,7 +290,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             receipt_id=receipt_id,
         )
         return {"command": UPSERT_SUPPLIER_ORDER, "order_id": order_id, "version": int(version),
-                "event_type": event_type}
+                "event_type": event_type, "amount_clp": fields["amount_clp"], "fx": fx}
 
     def _set_monthly_target(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
@@ -811,6 +825,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         RECORD_CESSION_PAYOUT: TransferCommands._record_cession_payout,
         RECORD_CESSION_RELEASE: TransferCommands._record_cession_payout,
         REMOVE_CESSION_PAYOUT: TransferCommands._remove_cession_payout,
+        CONVERT_PAYMENT_TO_PAYOUT: TransferCommands._convert_payment_to_payout,
+        RESTORE_ROW_PAYMENT: TransferCommands._restore_row_payment,
         RESTORE_EXPENSE: _restore_expense,
         RESTORE_PURCHASE_ALLOCATION: _restore_purchase_allocation,
         LINK_ORDER_DOCUMENT: TransferCommands._link_order_document,

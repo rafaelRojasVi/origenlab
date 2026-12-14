@@ -33,7 +33,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
-from origenlab_api.v2.finance._util import _iso, order_paid_on
+from origenlab_api.v2.finance._util import _iso, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
 from origenlab_api.v2.finance.won_amount import estimate_factor, estimate_factor_sql, won_net_sql
@@ -217,6 +217,7 @@ select d.id::text as document_id, d.folio, d.supplier_name, d.supplier_rut, d.is
 _SUPPLIER_ORDERS_SQL = f"""
 select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on::text,
        {order_paid_on()}::text as paid_on, so.amount_original, so.currency, so.amount_clp,
+       so.amount_clp - {order_paid_clp()} as owed_clp,
        so.expected_arrival_on::text, so.received_on::text, so.notes,
        so.created_at::text, so.updated_at::text,
        so.opportunity_id::text, so.quote_id::text,
@@ -590,7 +591,7 @@ def resumen_from(today: date, results: list[list[dict[str, Any]]], param_rows: l
     IVA_RATE = Decimal("1.19")
     # sale_confirmado: confirmed supplier orders still in transit and not yet paid (no arrival date →
     # all horizons). A prepaid order's money has already left: it is capital atado, not outflow.
-    sale_confirmado = sum(int(so["amount_clp"] or 0) for so in so_rows
+    sale_confirmado = sum(int(so["owed_clp"] or 0) for so in so_rows
                           if so["received_on"] is None and so["paid_on"] is None)
     # sale_estimado: won cases whose supplier purchase hasn't been registered yet
     #   + current-month operational expenses already committed

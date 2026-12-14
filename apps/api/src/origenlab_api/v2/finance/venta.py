@@ -32,7 +32,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from origenlab_api.v2.finance._util import _r, _rows, order_paid_on
+from origenlab_api.v2.finance._util import _r, _rows, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor
@@ -419,6 +419,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         "ganancia_real": ganancia, "split_pct": float(inp["split_pct"]),
         "sebastian": split and split["sebastian"], "tatiana": split and split["tatiana"],
         "cobrado": collected, "por_cobrar": por_cobrar,
+        "cedido_sin_liquidar": sum(int(i.get("cedido_sin_liquidar") or 0) for i in inp["invoices"]),  # sold, ceded, the factor has paid nothing yet
         "advance_received": {"on": case["advance_received_on"].isoformat(), "clp": advance} if advance else None,
         "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],
         "warnings": warnings, "reviews": reviews,
@@ -455,7 +456,7 @@ select l.id::text as id, l.supplier_order_id::text as supplier_order_id, l.purch
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
 _ORDERS_BY_CASE_SQL = f"""
-select id::text as id, opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, ordered_on, {order_paid_on('so')} as paid_on,
+select id::text as id, opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, {order_paid_clp('so')} as paid_clp, ordered_on, {order_paid_on('so')} as paid_on,
        received_on, expected_arrival_on
   from crm.supplier_order so where removed_at is null and opportunity_id::text = any(%(ids)s) order by ordered_on
 """
@@ -485,7 +486,7 @@ select distinct on (currency, rate_date) currency, rate_date, clp_per_unit
 _INVOICES_BY_CASE_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
 select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, i.issued_on, i.paid_on,
-       i.total_amount, b.paid, b.balance
+       i.total_amount, b.paid, b.balance, b.cedido_sin_liquidar
   from crm.invoice i join invoice_balance b on b.invoice_id = i.id
  where i.opportunity_id::text = any(%(ids)s)
 """
@@ -598,4 +599,11 @@ def read_venta(repo: Any, case_id: str) -> dict[str, Any] | str | None:
 def read_ventas(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/ventas`: a ficha summary per case won in the last 90 days, newest first."""
     today, fichas = _load(repo, None, False)
-    return {"today": today.isoformat(), "days": LIST_DAYS, "items": fichas}
+    return {"today": today.isoformat(), "days": LIST_DAYS, "items": fichas, "totals": sale_totals(fichas)}
+
+
+def sale_totals(fichas: list[dict[str, Any]]) -> dict[str, Any]:
+    """vendido = cobrado + por_cobrar + cedido_sin_liquidar (the ceded invoices the factor has not settled), in pesos with IVA."""
+    return {"vendido": sum(f["sale"]["total"] for f in fichas if f["sale"]), "cobrado": sum(f["cobrado"] for f in fichas),
+            "por_cobrar": sum(f["por_cobrar"] or 0 for f in fichas),
+            "cedido_sin_liquidar": {"count": sum(1 for f in fichas if f["cedido_sin_liquidar"]), "total": sum(f["cedido_sin_liquidar"] for f in fichas)}}

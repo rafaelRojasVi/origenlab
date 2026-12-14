@@ -76,7 +76,7 @@ def test_the_workbook_has_one_sheet_per_section_numbers_as_numbers_and_dates_as_
     ws = wb["Gastos"]
     header = [x.value for x in ws[1]]
     row = {h: x.value for h, x in zip(header, ws[2])}
-    assert row["Total"] == 119_000 and isinstance(row["Total"], int) and row["IVA"] == 19_000
+    assert row["Total (CLP)"] == 119_000 and isinstance(row["Total (CLP)"], int) and row["IVA (CLP)"] == 19_000
     assert isinstance(row["Fecha"], (date, datetime)) and row["Referencias"] == "pedido o1 · SII d1"
     assert wb["Registro"]["A2"].value is not None and wb["Mi plata"]["B2"].value == 10
 
@@ -218,5 +218,5 @@ def test_the_workbook_answers_the_owners_questions_the_debt_ventas_iva_calendari
     assert "  probado con plata de Sebastián" in labels and "Solo $100 se prueba." in labels
     assert [c.value for c in wb["Ventas"][2]][:2] == ["Estufa", "Instituto Ficticio"] and wb["Ventas"]["G2"].value == "Estimada"
     assert wb["Impuestos"]["G2"].value == "Vencido" and wb["IVA por mes"]["A2"].value == "2026-05" and wb["Calendario"]["B2"].value == "IVA"
-    assert wb["Facturas de venta"]["L2"].value == "No" and wb["Facturas de venta"].auto_filter.ref
+    assert wb["Facturas de venta"]["M2"].value == "No" and wb["Facturas de venta"].auto_filter.ref
     assert _venta(date(2026, 11, 3), 914, 2, "Aduana", 119)["doc_type"] == 914

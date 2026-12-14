@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
-from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load
+from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, sale_totals
 
 ALL_DAYS = 36500  # every won case, not just the last 90 days: a sale stays here until it is collected
 STEPS = [("oc", "OC recibida"), ("pedido", "Pedido al proveedor"), ("pagado", "Pagado por Sebastián"), ("llego", "Llegó"),
@@ -51,8 +51,10 @@ def _day(x: Any) -> str | None:
 
 
 def _amount(o: dict[str, Any]) -> str:
+    """What is still owed on the order, in its currency (a part payment lowers it)."""
     cur = o["currency"]
-    return f"${_es(o['amount_original'])}" if cur == "CLP" else f"{_SYMBOL.get(cur, cur)} {_es(o['amount_original'], 2)}"
+    left = float(o["amount_original"]) * (1 - min(int(o.get("paid_clp") or 0) / int(o["amount_clp"]), 1)) if o.get("amount_clp") else float(o["amount_original"])
+    return f"${_es(round(left))}" if cur == "CLP" else f"{_SYMBOL.get(cur, cur)} {_es(round(left, 2), 2)}"
 
 
 _MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
@@ -139,7 +141,9 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
             ("Transferir " + " + ".join(f"{_amount(o)} a {o['supplier_name']}" for o in unpaid) if unpaid else "", "go_hoy"),
             (f"Esperar que llegue el pedido de {waiting[0]['supplier_name']}" if waiting else "", None),
             ((f"Facturar ${_es((sale_total or 0) - invoiced)}" if sale_total else "Emitir la factura") if sale_total is None or invoiced < sale_total else "", None),
-            (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None),
+            (("Registrar la liquidación del factoring de la factura " + str(next(i["folio"] for i in invoices if int(i.get("cedido_sin_liquidar") or 0) > 0)), "go_facturas")
+             if any(int(i.get("cedido_sin_liquidar") or 0) > 0 for i in invoices) else
+             (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None)),
         ][todo]
         falta = {"step": steps[todo]["key"], "text": text, "action": action}
     if falta is None and steps[5]["state"] == "hecho" and not distributed_on:
@@ -177,5 +181,6 @@ def _read_ocs(repo: Any) -> dict[str, Any]:
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None,
                   "won_amount": f["won_amount"] if f else None,
                   "sin_monto": bool(f) and f["sale"] is None,
-                  "cobrado": cobrado, "por_cobrar": f["por_cobrar"] if f else None})
-    return {"items": items}
+                  "cobrado": cobrado, "por_cobrar": f["por_cobrar"] if f else None,
+                  "cedido_sin_liquidar": f["cedido_sin_liquidar"] if f else 0})
+    return {"items": items, "totals": sale_totals(fichas)}

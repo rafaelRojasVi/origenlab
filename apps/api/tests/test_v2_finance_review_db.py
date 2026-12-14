@@ -160,7 +160,8 @@ def test_the_last_editor_cannot_confirm_what_he_typed_and_an_edit_clears_the_con
     t = _entrega(world, who="one")
     edited = _edit(world, t, "two", 1, amount_clp=120_000)
     confirm = lambda who, v: ConfirmPartnerTransferBody(transfer_id=t["transfer_id"], expected_version=v, note="vi el abono")  # noqa: E731
-    assert _refused(world, CONFIRM_PARTNER_TRANSFER, confirm("one", 2), "one").code == "confirmation_by_registrant"
+    refused = _refused(world, CONFIRM_PARTNER_TRANSFER, confirm("one", 2), "one")
+    assert refused.code == "confirmation_by_registrant" and "otra persona" in str(refused) and refused.details["must_confirm"]
     assert _refused(world, CONFIRM_PARTNER_TRANSFER, confirm("two", 2), "two").code == "confirmation_by_registrant"
     done = _run(world, CONFIRM_PARTNER_TRANSFER, confirm("three", edited["version"]), "three")
     assert done["event_type"] == "partner_transfer.confirmed"

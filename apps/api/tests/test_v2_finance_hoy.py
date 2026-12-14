@@ -19,7 +19,7 @@ def _mv(when, amount, direction="entra", kind="factura", estimated=False, **extr
 
 def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None):
     return {"order_id": oid, "version": 1, "supplier_name": supplier, "ordered_on": ordered_on, "paid_on": paid,
-            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "expected_arrival_on": None,
+            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "owed_clp": amount, "owed_original": float(amount), "paid_clp": 0, "expected_arrival_on": None,
             "received_on": None, "notes": None, "case_id": case, "quote_id": None, "title": f"Caso {oid}",
             "org_name": "Instituto Ficticio", "has_pdf": pdf}
 
