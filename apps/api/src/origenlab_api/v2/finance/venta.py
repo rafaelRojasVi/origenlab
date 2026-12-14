@@ -129,8 +129,11 @@ def _doc_line(d: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tol(d: dict[str, Any]) -> int:
-    # An allocated share is rounded per column (neto, IVA) and the order was typed by hand: 3 pesos; a whole document is exact.
-    return 3 if Decimal(str(d.get("share", 1))) < 1 else 0
+    # A whole document is exact. A shared one: 3 pesos of per-column rounding, plus what a share stored to 4 decimals can
+    # move (half a ten-thousandth of the document), because the order was typed from the true proportion.
+    if Decimal(str(d.get("share", 1))) >= 1:
+        return 0
+    return 3 + int((int(d["net_amount"]) + int(d["vat_recoverable"])) * Decimal("0.00005"))
 
 
 def _drop(line: dict[str, Any]) -> None:

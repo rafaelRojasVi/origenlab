@@ -377,6 +377,14 @@ def test_an_order_equal_to_an_invoice_allocated_share_within_rounding_is_replace
     assert len(f["reviews"]) == 1
 
 
+def test_an_order_typed_from_the_true_proportion_matches_a_share_stored_to_four_decimals() -> None:
+    # 595.000 shared 53/60 (0,88333…) but stored as 0,8833: the stored share gives 525.564, the person typed 525.580.
+    order = _order("Proveedor Uno S.A.", 525_580, id="o1")
+    share = _shared(500_000, 95_000, "0.8833", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[share]))
+    assert f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
+
+
 def test_partial_shared_invoices_summing_within_rounding_replace_the_order_too() -> None:
     order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
     a = _shared(1_000_001, 190_000, "0.5", "0", id="d1", folio=1111111)  # 500.001 + 95.000 = 595.001
