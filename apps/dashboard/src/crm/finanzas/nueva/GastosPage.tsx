@@ -6,7 +6,10 @@ import { useEffect, useMemo, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { removeExpense, upsertExpense, type UpsertExpenseArgs } from "../financeApi";
+import { allocatePurchase, fetchFinanceOcs, removeExpense, upsertExpense, type UpsertExpenseArgs } from "../financeApi";
+import { applyBulk, undoBulk, type BulkRow } from "./bulkApply";
+import { BulkBar, type BulkFailure } from "./BulkBar";
+import { plainError } from "./plainError";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { DocViewer } from "./DocViewer";
 import { RegistroPanel } from "./RegistroPanel";
@@ -20,7 +23,7 @@ import { payable } from "./paymentCalc";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
-import { clp } from "./plataCalc";
+import { clp, quoteRef } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
 
@@ -75,6 +78,55 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   const reviewOf = (r: GastoRow) => data.reviews?.find((v) => v.order_id === r.refs.supplier_order_id || r.refs.purchase_document_ids.includes(v.purchase_document_id));
 
   const mapRow = (id: string, f: (r: GastoRow) => GastoRow) => (d: GastosData): GastosData => ({ ...d, rows: d.rows.map((r) => (r.id === id ? f(r) : r)) });
+  // «Falta dato» row by row, fast: picked rows, one command per row, the failures listed and the rest done.
+  const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [failures, setFailures] = useState<BulkFailure[]>([]);
+  const [caseChoices, setCaseChoices] = useState<Array<{ id: string; label: string }> | null>(null);
+  const pickable = (r: GastoRow) => canSetPaidBy(r);
+  const picked = rows.filter((r) => sel.has(r.id));
+  const purchaseOf = (r: GastoRow) => (!r.case && r.refs.purchase_document_ids[0]) || null;
+  const assignable = picked.filter((r) => purchaseOf(r)).length;
+  useEffect(() => { if (assignable > 0 && !caseChoices) void fetchFinanceOcs().then((d) => setCaseChoices(d.items.map((c) => ({ id: c.opportunity_id, label: `${c.org_name ?? c.title}${quoteRef(c.title) ? ` · ${quoteRef(c.title)}` : ""}` })))).catch(() => setCaseChoices([])); }, [assignable, caseChoices]);
+  const toggleRow = (r: GastoRow) => setSel((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; });
+  const toggleAll = () => setSel((s) => { const ids = shown.filter(pickable).map((r) => r.id); const all = ids.every((i) => s.has(i)); const n = new Set(s); ids.forEach((i) => (all ? n.delete(i) : n.add(i))); return n; });
+  const bulkPay = async (by: PaidBy | undefined, on: string | undefined) => {
+    const targets = picked.filter(pickable);
+    const bulk = targets.map((r): BulkRow => ({ id: r.id, kind: subjectKind(r), subjectId: subjectId(r), version: r.version, paid_by: r.paid_by ?? null, paid_on: r.paid_on }));
+    const steps = (by ? 1 : 0) + (on ? 1 : 0);
+    setBulkBusy(true); setFailures([]); setProgress({ done: 0, total: targets.length });
+    patch((d) => ({ ...d, rows: d.rows.map((r) => (sel.has(r.id) && pickable(r) ? { ...r, ...(by ? { paid_by: by } : {}), ...(on ? { paid_on: on } : {}), version: r.version + steps } : r)) }));
+    const res = await applyBulk(bulk, { ...(by ? { paid_by: by } : {}), ...(on ? { paid_on: on } : {}) }, { setPaidBy, setPaidOn }, plainError, (done) => setProgress({ done, total: targets.length }));
+    setBulkBusy(false); setProgress(null);
+    const nameOf = (id: string) => { const r = rows.find((x) => x.id === id); return r ? shortName(r) : id; };
+    setFailures(res.failed.map((f) => ({ name: nameOf(f.row.id), reason: f.reason })));
+    setSel(new Set(res.failed.map((f) => f.row.id)));
+    reload();
+    if (res.done.length) toast(`${res.done.length} ${res.done.length === 1 ? "fila guardada" : "filas guardadas"}${res.failed.length ? `, ${res.failed.length} con problema` : ""}.`, res.failed.length ? "bad" : "good",
+      { action: { label: "Deshacer", onClick: () => void undoBulk(res.applied, { setPaidBy, setPaidOn }).then((bad) => { toast(bad ? `Se deshizo, pero ${bad} filas no volvieron: revísalas.` : "Se deshizo.", bad ? "bad" : "good"); reload(); }) } });
+  };
+  const bulkCase = async (caseId: string) => {
+    const targets = picked.filter((r) => purchaseOf(r));
+    setBulkBusy(true); setFailures([]); setProgress({ done: 0, total: targets.length });
+    const bad: BulkFailure[] = []; const ok: GastoRow[] = []; let n = 0;
+    for (const r of targets) {
+      try { await allocatePurchase({ purchase_document_id: purchaseOf(r)!, allocations: [{ opportunity_id: caseId, share: 1 }] }); ok.push(r); } catch (e) { bad.push({ name: shortName(r), reason: plainError(e) }); }
+      setProgress({ done: ++n, total: targets.length });
+    }
+    setBulkBusy(false); setProgress(null); setFailures(bad);
+    setSel(new Set(targets.filter((r) => !ok.includes(r)).map((r) => r.id)));
+    reload();
+    if (ok.length) toast(`${ok.length} ${ok.length === 1 ? "compra asignada" : "compras asignadas"} al caso. Para cambiarlo, abre la compra.`, bad.length ? "bad" : "good");
+  };
+  const sayPayer = (e: React.KeyboardEvent<HTMLElement>, r: GastoRow): boolean => {
+    const k = e.key.toLowerCase();
+    if ((k !== "s" && k !== "t") || e.ctrlKey || e.metaKey || e.altKey || !pickable(r)) return false;
+    // Move on first: the row may leave the filtered list once it has a payer.
+    const next = (e.currentTarget.nextElementSibling ?? e.currentTarget.previousElementSibling) as HTMLElement | null;
+    void changePaidBy(r, k === "s" ? "sebastian" : "tatiana"); next?.focus();
+    return true;
+  };
   const changePaidBy = (r: GastoRow, p: PaidBy | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), p ? `Pagado con: ${PAID_LABEL[p]}.` : "Pagado con: falta dato.");
   const changePaidOn = (r: GastoRow, day: string | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_on: day, version: x.version + 1 })), () => setPaidOn(subjectKind(r), subjectId(r), r.version, day), day ? "Fecha de pago guardada." : "Fecha de pago quitada.");
   const attach = (r: GastoRow, file: File) => {
@@ -165,7 +217,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     { key: "pagado", label: "Pagado el", width: "7.5rem", cell: (r) => <PaidOnCell value={r.paid_on} editable={canSetPaidBy(r)} max={todayISO()} label={shortName(r)} disabled={pending.has(r.id)} onChange={(day) => void changePaidOn(r, day)} /> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
   ];
-  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["caso", "Compras para un cliente"], ["sincaso", "Sin caso"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
+  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["paga_falta", `Falta dato (${count("paga_falta")})`], ["caso", "Compras para un cliente"], ["sincaso", "Sin caso"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
 
   return (
     <>
@@ -215,12 +267,14 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
         ))}
       </section>
       <div className="mt-2"><Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "tabla", label: "Tabla" }, { value: "tipo", label: "Por tipo" }, { value: "caso", label: "Por caso" }]} /></div>
+      <BulkBar n={picked.length} totalClp={picked.reduce((a, r) => a + r.total, 0)} today={todayISO()} busy={bulkBusy} progress={progress} failures={failures} caseChoices={caseChoices} assignable={assignable}
+        onPay={(by, on) => void bulkPay(by, on)} onAssign={(id) => void bulkCase(id)} onClear={() => { setSel(new Set()); setFailures([]); }} />
       <p className="mt-2 text-[12px] text-ink-muted">El «Total» de la tabla ({clp(t.total)}) suma todas las filas, también las que no salieron (estimado, aduana, por pagar, notas de crédito). «Plata que salió» ({clp(t.dinero_salido.total)}) es solo lo pagado.</p>
       <div className="mt-3 space-y-4">
         {groupGastos(shown, view).map((g) => (
           <section key={g.key} aria-label={g.title || "Gastos"}>
             {g.title ? <h3 className="mb-1 flex items-baseline gap-2 text-[14px] font-bold text-ink">{g.title} <span className="text-[12px] font-normal text-ink-muted">{g.rows.length} · {clp(g.rows.reduce((a, r) => a + r.total, 0))}</span></h3> : null}
-            <FinTable label={g.title || "Gastos"} cols={view === "tabla" ? cols : cols.map((c) => ({ ...c, total: undefined }))} rows={g.rows} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight={view === "tabla" ? "calc(100vh - 28rem)" : "none"}
+            <FinTable label={g.title || "Gastos"} selection={{ selected: sel, canSelect: pickable, onToggle: toggleRow, onToggleAll: toggleAll }} onRowKey={sayPayer} cols={view === "tabla" ? cols : cols.map((c) => ({ ...c, total: undefined }))} rows={g.rows} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight={view === "tabla" ? "calc(100vh - 28rem)" : "none"}
               empty="No hay gastos con ese filtro." />
           </section>
         ))}
