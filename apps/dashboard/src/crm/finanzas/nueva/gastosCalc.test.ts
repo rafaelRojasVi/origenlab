@@ -3,7 +3,7 @@ import type { GastoRow } from "./gastosApi";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, sourceText } from "./gastosCalc";
 
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
-  id: "r1", kind: "caso", date: "2026-12-07", supplier: "Importadora Demo Limitada", description: "Pedido 170.041 del 03-12 (OC 0427-26): 100 tubos", currency: "CLP",
+  id: "r1", kind: "caso", date: "2026-12-07", supplier: "Importadora Demo Limitada", description: "Pedido 990.001 del 05-03 (OC 0912-26): 100 tubos", currency: "CLP",
   neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 09871-26 — Cliente Demo S.A.", org_name: "Cliente Demo S.A." },
   paid_by: "sebastian", paid_on: null, paid: { sebastian: 119000, tatiana: 0, sin_dato: 0 }, estado: "sin_fecha_de_pago", group: "caso", estimado: false, version: 1, source: "pedido",
   refs: { supplier_order_id: "so1", purchase_document_ids: [], expense_id: null, tax_giro_id: null, transfer_id: null },
@@ -14,7 +14,7 @@ describe("gastosCalc", () => {
   it("gives every expense a short supplier · document name", () => {
     expect(shortName(row({ source: "sii", supplier: "Importadora Demoquim Limitada", description: "mercaderia folio 383292" }))).toBe("Demoquim · factura 383292");
     expect(shortName(row({ supplier: "OHAUS — pedido 002-26", description: "Parte Ejemplo del pedido 002-26: kit" }))).toBe("OHAUS · pedido 002-26");
-    expect(shortName(row({ supplier: "Importadora Demoquim Limitada" }))).toBe("Demoquim · pedido 170.041");
+    expect(shortName(row({ supplier: "Importadora Demoquim Limitada" }))).toBe("Demoquim · pedido 990.001");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada", description: "Parte Ejemplo del carrito web: puntas" }))).toBe("Demoquim · pedido, parte Ejemplo");
     expect(shortName(row({ source: "sii", supplier: "DHL EXPRESS (CHILE) LIMITADA", description: "flete folio 4812851" }))).toBe("Dhl Express (Chile) · flete 4812851");
     expect(shortName(row({ source: "sii", kind: "empresa", supplier: "INMOBILIARIA SAN MATEO LIMITADA", description: "INMOBILIARIA SAN MATEO LIMITADA · folio 464 · tipo 34" }))).toBe("Inmobiliaria San Mateo · factura exenta 464");
