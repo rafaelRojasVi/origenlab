@@ -102,3 +102,14 @@ def test_a_gasto_costs_its_neto_plus_the_iva_it_cannot_recover_not_the_recoverab
             "2;33;Del Giro;76543211-8;Panadería Ficticia;12;09/10/2026;0;1000;0;190;1190\n")
     parsed = parse_purchase_register((header + rows).encode("latin-1"))
     assert [e.amount_clp for e in parsed.expenses] == [1000, 1190]
+
+
+@pytest.mark.parametrize("total", ["1250.5", "1.5", "12,5"])
+def test_an_amount_that_is_not_whole_pesos_in_a_chilean_format_is_refused(total: str) -> None:
+    with pytest.raises(CommandRefused):
+        parse_purchase_register(_file(_row(1, 33, "76.111.111-1", "Proveedor Ficticio", 10, "05/11/2026", total)))
+
+
+def test_thousands_dots_are_still_read() -> None:
+    f = parse_purchase_register(_file(_row(1, 33, "76.111.111-1", "Proveedor Ficticio", 10, "05/11/2026", "1.250")))
+    assert f.expenses[0].amount_clp == 1250

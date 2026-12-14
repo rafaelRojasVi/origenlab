@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.invoices.sii_csv import whole_pesos
 from origenlab_api.v2.quote_document_identity import normalize_rut
 
 MAX_ROWS = 5000
@@ -119,7 +120,7 @@ def _decode(data: bytes) -> str:
 def _int(value: str, *, line: int, column: str) -> int:
     value = value.strip()
     try:
-        return int(value.replace(".", ""))
+        return whole_pesos(value)
     except ValueError:
         raise _refuse(f"línea {line}: «{column}» no es un número ({value!r})") from None
 
