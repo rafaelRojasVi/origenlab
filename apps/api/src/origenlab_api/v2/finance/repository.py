@@ -523,7 +523,8 @@ class FinanceCommandRepository(CommandTransaction):
                          "note": fields["note"]},
                 operator=operator, receipt_id=receipt_id))
         return {"command": ALLOCATE_PURCHASE, "purchase_document_id": doc_id, "allocation_ids": added,
-                "unassigned_share": str(1 - sum(wanted.values(), Decimal(0))), "event_ids": event_ids}
+                "unassigned_share": str(1 - sum(wanted.values(), Decimal(0))), "share_adjusted": fields["share_adjusted"],
+                "event_ids": event_ids}
 
     def _remove_purchase_allocation(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str

@@ -672,6 +672,10 @@ def test_shares_that_only_miss_the_whole_by_rounding_are_closed_by_the_last_one(
     fields = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
         purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": i, "share": 0.3333} for i in ids]))
     assert sum(fields["allocations"].values()) == 1
+    assert fields["share_adjusted"] == {ids[2]: "0.00010"}  # what the last one was moved by is reported
+    typo = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}, {"opportunity_id": ids[2], "share": 0.4999}]))
+    assert typo["allocations"][ids[2]] == Decimal("0.4999") and typo["share_adjusted"] == {}  # unequal shares are never touched
     half = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
         purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}]))
     assert sum(half["allocations"].values()) == Decimal("0.5")  # a real partial allocation stays partial
