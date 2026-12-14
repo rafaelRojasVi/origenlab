@@ -213,15 +213,38 @@ def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, suppli
 def test_the_din_neto_is_the_cost_and_the_foreign_order_goods_are_not_added_on_top() -> None:
     # Customs neto = CIF (goods + freight + insurance) + duty, so with a DIN the foreign order's goods are inside it:
     # neither double counted nor zeroed (the DIN used to be set to 0, dropping freight, insurance and duty).
-    din = _doc("importacion", 4_000_000, 760_000, "0.5", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
     flete = _doc("flete", 100_000, 19_000, "0.5")
-    f = ficha(_inp(sale_net=3_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din, flete]))
-    # DIN neto 2.000.000 (half) + flete 50.000; the order's 960.200 is inside the DIN; IVA = 380.000 (DIN) + 9.500 (flete)
-    assert (f["cost"]["neto"], f["cost"]["iva"]) == (2_000_000 + 50_000, 389_500)
+    f = ficha(_inp(sale_net=5_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din, flete]))
+    # DIN neto 4.000.000 (all of it) + flete 50.000; the order's 960.200 is inside the DIN; IVA = 760.000 (DIN) + 9.500 (flete)
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (4_000_000 + 50_000, 769_500)
     order_line, din_line = f["cost"]["lines"][0], f["cost"]["lines"][1]
     assert order_line["neto"] == 0 and "ya cuenta en el valor aduanero" in order_line["source"]
-    assert din_line["neto"] == 2_000_000 and din_line["iva"] == 380_000
+    assert din_line["neto"] == 4_000_000 and din_line["iva"] == 760_000
     assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 4976082 · 50 %"
+
+
+def test_two_orders_and_a_din_that_covers_one_keep_both_as_cost_and_warn() -> None:
+    din = _doc("importacion", 1_200_000, 228_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    orders = [_usd(1_000, date(2026, 11, 3)), _usd(1_000, date(2026, 11, 4))]
+    f = ficha(_inp(sale_net=5_000_000, orders=orders, fx=FX, allocations=[din]))
+    assert f["cost"]["neto"] == 960_200 * 2 + 1_200_000  # never silently drop cost
+    assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
+
+
+def test_a_din_shared_with_other_cases_does_not_replace_the_order() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "0.276", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    f = ficha(_inp(sale_net=5_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din]))
+    assert f["cost"]["neto"] == 960_200 + 1_104_000
+    assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
+
+
+def test_the_capital_already_paid_to_the_foreign_supplier_stays_put_when_the_din_replaces_the_order() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    paid = _usd(1_000, date(2026, 11, 3)) | {"paid_on": date(2026, 11, 5)}
+    f = ficha(_inp(sale_net=5_000_000, orders=[paid], fx=FX, allocations=[din]))
+    assert f["sebastian"]["capital_puesto"] == 960_200
+    assert not any("pueden estar contando lo mismo" in w for w in f["warnings"])
 
 
 def test_an_order_with_no_din_yet_stays_the_cost() -> None:

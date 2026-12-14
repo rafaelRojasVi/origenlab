@@ -138,11 +138,18 @@ def _cost(inp: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
         else:
             lines.append(line)
     docs = [*inp["docs"], *inp.get("allocations", [])]
-    if any(d.get("classification") == "importacion" for d in docs):
-        # The DIN's neto (CIF + duty) already holds the foreign order's goods: count them once, in the DIN.
-        for line in lines:
-            if line["currency"] != "CLP":
-                line.update(total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
+    dins = [d for d in docs if d.get("classification") == "importacion"]
+    foreign = [line for line in lines if line["currency"] != "CLP"]
+    if dins and foreign:
+        # shortcut: no order<->DIN link in the schema. The DIN's neto (CIF + duty) holds the foreign goods only when it is
+        # the case's one DIN, allocated in full and at least as big as the goods; any other shape keeps both and warns.
+        # Upgrade when orders can point at their customs document.
+        only = dins[0] if len(dins) == 1 else None
+        if only is not None and Decimal(str(only.get("share", 1))) == 1 and int(only["net_amount"]) >= sum(x["neto"] for x in foreign):
+            for line in foreign:
+                line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
+        else:
+            warnings.append("revisar: pedido y aduana pueden estar contando lo mismo")
     ordered_from = frozenset(_supplier_key(o["supplier_name"]) for o in inp["orders"] if o.get("currency") == "CLP")
     # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
     lines += [_doc_line(d, ordered_from) for d in docs]
@@ -173,7 +180,7 @@ def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]
         steps.append((inp["closed_on"], "ganada", "Venta ganada", False, None))
     for line in cost["lines"]:
         if line["paid_on"]:
-            steps.append((line["paid_on"], "pago_proveedor", f"Pagado a {line['supplier']}", False, line["total"]))
+            steps.append((line["paid_on"], "pago_proveedor", f"Pagado a {line['supplier']}", False, line.get("pagado", line["total"])))
         if line["received_on"]:
             steps.append((line["received_on"], "llegada", f"Llegó de {line['supplier']}", False, None))
     for o in inp["orders"]:
@@ -228,7 +235,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         pct = inp["split_pct"]
         half_seba = _r(ganancia * pct)
         # «capital» is what he is owed back for this sale; «capital_puesto» only what was already paid to suppliers.
-        puesto = sum(line["total"] for line in cost["lines"] if line.get("paid_on")) if cost["kind"] == "real" else 0
+        puesto = sum(line.get("pagado", line["total"]) for line in cost["lines"] if line.get("paid_on")) if cost["kind"] == "real" else 0
         split = {"sebastian": {"capital": cost["total"], "capital_puesto": puesto, "mitad": half_seba,
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
