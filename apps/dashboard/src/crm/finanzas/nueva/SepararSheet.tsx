@@ -52,7 +52,7 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
   return (
     <FormSheet wide title={`Separar ${clp(transfer.amount_clp)}`} subtitle="Elige en qué compras se fue esta plata." onClose={onClose}
       onSubmit={() => onSave(parsed.map(({ text: _t, ok: _o, ...d }) => d))} busy={busy} canSubmit={valid} submitLabel="Guardar reparto" error={error ?? (left < 0 ? `Pasaste el monto por ${clp(-left)}.` : null)}>
-      <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-end gap-2 rounded-lg border border-line bg-canvas-sunken px-3 py-2 text-[12px] text-ink-muted" aria-live="polite">
+      <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 rounded-lg border border-line bg-canvas-sunken px-3 py-2 text-[12px] text-ink-muted" aria-live="polite">
         <span>Entrega<b className="block text-[16px] text-ink">{clp(transfer.amount_clp)}</b></span><span aria-hidden>=</span>
         <span>Ya en gastos<b className="block text-[16px] text-ink">{clp(transfer.amount_clp - left)}</b></span><span aria-hidden>+</span>
         <span>Queda por separar<b className={`block text-[16px] ${left < 0 ? "text-bad" : "text-ink"}`}>{clp(left)}</b></span>
