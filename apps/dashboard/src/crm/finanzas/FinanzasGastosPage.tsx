@@ -11,6 +11,7 @@
 import { useRef, useState } from "react";
 import { keyAfterFailure, newCaseCommandKey } from "../caseCommands";
 import { formatMoney } from "../money";
+import { clpTextToInt } from "../quotes/quoteFormat";
 import {
   Button,
   Drawer,
@@ -148,8 +149,8 @@ function ExpenseForm({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const amount = Number(form.amount_clp.replace(/\./g, "").replace(",", "."));
-    if (!amount || amount <= 0) {
+    const amount = clpTextToInt(form.amount_clp);
+    if (amount === null) {
       setError("El monto debe ser mayor que 0.");
       return;
     }
@@ -162,7 +163,7 @@ function ExpenseForm({
           ...(form.expense_id ? { expense_id: form.expense_id, expected_version: form.version } : {}),
           month: monthInputToFirstDay(form.month),
           category: form.category,
-          amount_clp: Math.round(amount),
+          amount_clp: amount,
           paid_by: form.paid_by,
           expense_notes: form.expense_notes.trim() || undefined,
         },

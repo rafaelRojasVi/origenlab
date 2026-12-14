@@ -239,7 +239,18 @@ describe("«Pagos»", () => {
     expect(screen.queryByText("Factura 9002")).not.toBeInTheDocument();
   });
 
-  it("keeps the download steps one click away when there are facturas", async () => {
+  it("says a day-first date and «vencida hace 1 día» the day after the term, not «vence hoy»", async () => {
+    // issued 2026-10-09, term 30 d, 31 days open: due yesterday.
+    fetchInvoices.mockResolvedValue({ ...LIST, items: [invoice("i-1", 9001, { days_open: 31 })] });
+    renderPage();
+    const row = (await screen.findAllByTestId("invoice-row"))[0];
+    expect(within(row).getByText(/vencida hace 1 día$/)).toBeInTheDocument();
+    expect(within(row).queryByText(/vence hoy/)).not.toBeInTheDocument();
+    expect(row).toHaveTextContent("9 oct");
+    expect(row).not.toHaveTextContent("10 09");
+  });
+
+    it("keeps the download steps one click away when there are facturas", async () => {
     renderPage();
     const help = await screen.findByRole("button", { name: "¿Cómo descargo el archivo?" });
     expect(help).toHaveAttribute("aria-expanded", "false");
