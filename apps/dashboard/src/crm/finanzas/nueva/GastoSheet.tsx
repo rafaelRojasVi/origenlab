@@ -26,7 +26,7 @@ export function GastoSheet({ today, existing, busy, error, onClose, onSave }: {
     if (a.value === null) return;
     onSave({
       ...(existing ? { expense_id: existing.refs.expense_id ?? undefined, expected_version: existing.version } : {}),
-      month: `${date.slice(0, 7)}-01`, spent_on: date, category, amount_clp: a.value, ...(paidBy ? { paid_by: paidBy } : {}),
+      month: `${date.slice(0, 7)}-01`, spent_on: date, category, amount_clp: a.value, ...(paidBy ? { paid_by: paidBy } : singlePayer(existing?.paid_by) ? { paid_by: null } : {}),
       ...(notes.trim() ? { expense_notes: notes.trim() } : {}),
     });
   };

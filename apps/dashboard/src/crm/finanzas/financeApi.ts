@@ -534,7 +534,7 @@ export interface UpsertExpenseArgs {
   spent_on?: string;
   category: string;
   amount_clp: number;
-  paid_by?: string;
+  paid_by?: string | null;
   expense_notes?: string;
 }
 
