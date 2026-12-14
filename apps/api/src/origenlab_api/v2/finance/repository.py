@@ -108,12 +108,12 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             cur.execute(
                 """
                 update crm.expense
-                   set month = %s, spent_on = %s, category = %s, amount_clp = %s, paid_by = coalesce(%s, paid_by),
+                   set month = %s, spent_on = %s, category = %s, amount_clp = %s, paid_by = case when %s then %s else paid_by end,
                        notes = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
                 """,
-                (fields["month"], fields.get("spent_on"), fields["category"], fields["amount_clp"], fields["paid_by"],
+                (fields["month"], fields.get("spent_on"), fields["category"], fields["amount_clp"], fields["paid_by_said"], fields["paid_by"],
                  fields["expense_notes"], expense_id, fields["expected_version"]),
             )
             row = cur.fetchone()
@@ -211,14 +211,14 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                    set opportunity_id = %s, quote_id = %s, supplier_name = %s,
                        ordered_on = %s, paid_on = %s, amount_original = %s, currency = %s,
                        amount_clp = %s, expected_arrival_on = %s, received_on = %s,
-                       notes = %s, paid_by = coalesce(%s, paid_by), version = version + 1, updated_at = now()
+                       notes = %s, paid_by = case when %s then %s else paid_by end, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
                 """,
                 (fields["opportunity_id"], fields["quote_id"], fields["supplier_name"],
                  fields["ordered_on"], fields["paid_on"], fields["amount_original"],
                  fields["currency"], fields["amount_clp"], fields["expected_arrival_on"],
-                 fields["received_on"], fields["order_notes"], fields["paid_by"], order_id, fields["expected_version"]),
+                 fields["received_on"], fields["order_notes"], fields["paid_by_said"], fields["paid_by"], order_id, fields["expected_version"]),
             )
             row = cur.fetchone()
             if row is None:

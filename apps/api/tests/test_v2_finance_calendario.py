@@ -412,3 +412,14 @@ def test_the_calendar_counts_a_f29_payment_net_of_its_ppm() -> None:
         "recorded": {"paid_on": "2026-12-01", "paid_amount": 600, "ppm_amount": 300}}
     [m] = iva_movements(TODAY, [row], [], [], set(), 120)
     assert m["amount_clp"] == 700  # IVA 1.000 + PPM 300 owed, 600 paid
+
+
+def test_a_foreign_currency_order_is_marked_estimado_and_carries_its_original_amount() -> None:
+    orders = [{"order_id": "o1", "supplier_name": "Proveedor Uno", "ordered_on": date(2026, 12, 10), "amount_clp": 3_000_000, "amount_original": 3_054,
+               "currency": "USD", "case_id": None},
+              {"order_id": "o2", "supplier_name": "Proveedor Dos", "ordered_on": date(2026, 12, 10), "amount_clp": 100_000, "amount_original": 100_000,
+               "currency": "CLP", "case_id": None}]
+    moves = {m["label"]: m for m in expected_movements(TODAY, [], [], orders, 60)}
+    assert moves["Proveedor Uno · pedido a proveedor"]["estimado"] is True
+    assert moves["Proveedor Uno · pedido a proveedor"]["original"] == {"amount": 3_054.0, "currency": "USD"}
+    assert "estimado" not in moves["Proveedor Dos · pedido a proveedor"]

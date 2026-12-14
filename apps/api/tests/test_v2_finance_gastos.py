@@ -11,6 +11,7 @@ from decimal import Decimal
 from origenlab_api.v2.finance.gastos import compras, gastos, period_bounds
 
 C1, C2 = "c1", "c2"
+PAID = date(2026, 11, 6)
 
 
 def _order(oid, supplier="Proveedor Uno", amount=119_000, currency="CLP", amount_clp=None, case=C1, paid_by=None, day=3, paid_on=None):
@@ -158,7 +159,7 @@ def test_a_not_the_same_decision_keeps_two_rows_and_stops_the_review() -> None:
 def test_one_invoice_linked_to_two_orders_counts_once() -> None:
     out = _build([_order("o1", amount=59_500), _order("o2", amount=59_500)], [_doc("d1")],
                  links=[_lnk("o1", "d1", "factura"), _lnk("o2", "d1", "factura")])
-    assert out["totals"]["caso"]["total"] == 119_000 and out["totals"]["caso"]["count"] == 2
+    assert out["totals"]["caso"]["total"] == 119_000 and out["totals"]["caso"]["count"] == 1  # the 0-peso «incluido» row is not counted
     by = {r["refs"]["supplier_order_id"]: r for r in out["rows"]}
     assert by["o2"]["amount_kind"] == "incluido" and by["o2"]["refs"]["purchase_document_ids"] == ["d1"]
 
@@ -233,7 +234,7 @@ def test_compras_names_the_case_of_an_allocated_document() -> None:
 # -- who paid, the totals line and the client name ----------------------------------------------------------------------
 
 def test_nobody_chose_is_null_and_the_totals_count_it_apart_from_each_payer_without_a_period() -> None:
-    out = _build([_order("o1", paid_by=None), _order("o2", supplier="Dos", amount=238_000, paid_by="partner_b", case=C2)],
+    out = _build([_order("o1", paid_by=None, paid_on=PAID), _order("o2", supplier="Dos", amount=238_000, paid_by="partner_b", case=C2, paid_on=PAID)],
                  expenses=[_expense("e1", paid_by="partner_b"), _expense("e2", 10_000, paid_by="partner_a"), _expense("e3", 7_000, paid_by=None)],
                  giros=[GIRO], period=None)
     assert {r["refs"]["supplier_order_id"]: r["paid_by"] for r in out["rows"] if r["refs"]["supplier_order_id"]} == {"o1": None, "o2": "sebastian"}
@@ -253,7 +254,7 @@ def test_a_case_carries_the_client_name() -> None:
 # -- who paid in pesos, and what is money actually spent ---------------------------------------------------------------
 
 def test_a_split_makes_that_part_sebastians_on_the_row_and_the_rest_follows_paid_by() -> None:
-    out = _build([_order("o1", paid_by="partner_a"), _order("o2", supplier="Dos"), _order("o3", supplier="Tres", paid_by="partner_b")],
+    out = _build([_order("o1", paid_by="partner_a", paid_on=PAID), _order("o2", supplier="Dos", paid_on=PAID), _order("o3", supplier="Tres", paid_by="partner_b", paid_on=PAID)],
                  allocs=[_alloc("supplier_order", "o1", 30_000), _alloc("supplier_order", "o2", 19_000)])
     by = {r["refs"]["supplier_order_id"]: r["paid"] for r in out["rows"]}
     assert by["o1"] == {"sebastian": 30_000, "tatiana": 89_000, "sin_dato": 0}
@@ -264,24 +265,31 @@ def test_a_split_makes_that_part_sebastians_on_the_row_and_the_rest_follows_paid
     assert sum(v["total"] for v in p.values()) == out["totals"]["total"] - 0  # a split never double counts
 
 
-def test_a_customs_declaration_is_not_spent_and_an_unconfirmed_foreign_order_is_an_estimate() -> None:
+def test_the_buckets_mean_what_they_say_and_credit_notes_and_empty_rows_are_not_counted() -> None:
     din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
+    din_paid = _doc("d8", "importacion", "Aduana", 5002, neto=100_000, iva=19_000)
+    note = _doc("n1", "mercaderia", "Tres", 8, neto=10_000, iva=1_900, doc_type=61, case=C2)
     usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_129_405, day=4)
     paid = _order("o1", paid_on=date(2026, 11, 6))
     waiting = _order("o2", supplier="Dos")
-    out = _build([usd, paid, waiting], [din, _doc("d5", "mercaderia", "Tres", 7, case=C2)], expenses=[_expense("e1")], giros=[GIRO], retiros=[RETIRO])
-    by = {r["description"] + str(r["total"]): r for r in out["rows"]}
+    proof = {**DOCFILE, "id": "f8", "subject_kind": "purchase_document", "subject_id": "d8", "kind": "comprobante"}
+    out = _build([usd, paid, waiting], [din, din_paid, note, _doc("d5", "mercaderia", "Tres", 7, case=C2)], expenses=[_expense("e1")], giros=[GIRO],
+                 retiros=[RETIRO], files=[proof])
     state = {r["id"]: (r["estado"], r["estimado"]) for r in out["rows"]}
-    assert state["supplier_order_id:o9"] == ("estimado", True) and state["supplier_order_id:o1"] == ("gastado", False)
+    assert state["supplier_order_id:o9"] == ("estimado", True) and state["supplier_order_id:o1"] == ("pagado", False)
     assert state["supplier_order_id:o2"] == ("por_pagar", False) and state["purchase_document:d9"] == ("aduana", False)
-    assert state["purchase_document:d5"] == ("gastado", False) and state["expense_id:e1"] == ("gastado", False)
-    assert state["tax_giro_id:g1"] == ("por_pagar", False) and state["transfer_id:t9"] == ("gastado", False)
-    t = out["totals"]["estado"]
-    assert t["estimado"] == {"total": 3_129_405, "count": 1} and t["aduana"] == {"total": 1_190_000, "count": 1}
-    assert t["gastado"]["total"] == 119_000 + 119_000 + 45_000 + 25_000 and t["por_pagar"]["total"] == 119_000 + 300_000
-    assert t["gastado"]["total"] + t["por_pagar"]["total"] + t["estimado"]["total"] + t["aduana"]["total"] == out["totals"]["total"]
-    assert 3_129_405 not in (t["gastado"]["total"],) and by  # no estimate inside «gastado»
-
+    assert state["purchase_document:d8"] == ("pagado", False)  # cash really paid under a customs entry is money out
+    assert state["purchase_document:d5"] == ("sin_fecha_de_pago", False) and state["expense_id:e1"] == ("sin_fecha_de_pago", False)
+    assert state["tax_giro_id:g1"] == ("por_pagar", False) and state["transfer_id:t9"] == ("pagado", False)
+    t = out["totals"]
+    e = t["estado"]
+    assert e["estimado"] == {"total": 3_129_405, "count": 1} and e["aduana"] == {"total": 1_190_000, "count": 1}
+    assert t["notas_credito"] == {"total": -11_900, "count": 1}  # a negative adjustment inside its bucket, counted apart
+    assert e["sin_fecha_de_pago"] == {"total": 119_000 - 11_900 + 45_000, "count": 2} and e["pagado"]["total"] == 119_000 + 119_000 + 25_000
+    assert e["por_pagar"]["total"] == 119_000 + 300_000
+    assert sum(v["total"] for v in e.values()) == t["total"]
+    assert t["dinero_salido"]["total"] == e["pagado"]["total"] + e["sin_fecha_de_pago"]["total"]  # estimado and aduana are never in it
+    assert sum(v["total"] for v in t["paid_by"].values()) == t["dinero_salido"]["total"] - 25_000 * 0  # the same rows as the money-out figure
 
 def test_a_row_says_when_it_was_paid_and_where_that_comes_from() -> None:
     out = _build([_order("o1", paid_on=date(2026, 11, 6)), _order("o2", supplier="Dos")], expenses=[{**_expense("e1"), "paid_on": date(2026, 11, 9)}])
@@ -306,3 +314,42 @@ def test_separar_offers_one_entry_per_purchase_with_its_case_and_pending_and_nev
     assert set(kinds) == {("supplier_order", "o1"), ("purchase_document", "d2"), ("expense", "e1")}  # order+invoice once; no note, giro, retiro, customs
     assert kinds[("supplier_order", "o1")]["pending_clp"] == 100_000 and kinds[("supplier_order", "o1")]["case"]["title"] == "Balanza"
     assert kinds[("purchase_document", "d2")]["case"] is None
+
+
+def test_a_factura_shared_by_several_cases_shows_sebastians_part_as_the_split_never_the_whole_document() -> None:
+    sh = [_share("d1", C1, "0.5"), _share("d1", C2, "0.5", "0.5")]
+    out = compras([_order("o1", paid_by="partner_b")], [_doc("d1", case=None)], [], None, [], sh, [_alloc("purchase_document", "d1", 30_000)])
+    [r] = out["rows"]
+    assert r["paid"] == {"sebastian": 30_000, "tatiana": 0, "sin_dato": r["total"] - 30_000} and sum(r["paid"].values()) == r["total"]
+    capped = compras([], [_doc("d2", folio=11)], [], None, [], [], [_alloc("purchase_document", "d2", 119_006)])  # 6 pesos above the row
+    assert capped["rows"][0]["paid"]["sebastian"] == 119_000 and sum(capped["rows"][0]["paid"].values()) == 119_000
+
+
+def test_every_row_says_which_group_of_the_por_caso_view_it_belongs_to() -> None:
+    din = _doc("d9", "importacion", "Aduana", 5001)
+    usd = _order("o9", "OHAUS", amount=100, currency="USD", amount_clp=100_000, day=4)
+    out = _build([usd, _order("o1"), _order("o3", supplier="Sin", case=None)], [din], expenses=[_expense("e1")], giros=[GIRO], retiros=[RETIRO])
+    g = {r["id"]: r["group"] for r in out["rows"]}
+    assert g == {"supplier_order_id:o9": "estimado", "supplier_order_id:o1": "caso", "supplier_order_id:o3": "falta_el_caso", "purchase_document:d9": "aduana",
+                 "expense_id:e1": "empresa", "tax_giro_id:g1": "impuestos", "transfer_id:t9": "retiros"}
+
+
+def test_every_command_refuses_a_boolean_or_a_string_for_an_amount_and_a_day_before_2020_or_in_the_future() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from origenlab_api.v2.finance.commands import SetPaidOnBody, UpsertExpenseBody, UpsertSupplierOrderBody
+
+    ok = dict(month=date(2026, 11, 1), category="otros", note="x")
+    for bad in (True, "100000", 1.5):
+        with pytest.raises(ValidationError):
+            UpsertExpenseBody(amount_clp=bad, **ok)
+    for bad_day in (date(1900, 1, 1), date(2999, 1, 1)):
+        with pytest.raises(ValidationError):
+            UpsertExpenseBody(amount_clp=5, spent_on=bad_day, **ok)
+        with pytest.raises(ValidationError):
+            SetPaidOnBody(subject_kind="expense", subject_id="x", expected_version=1, paid_on=bad_day, note="x")
+    with pytest.raises(ValidationError):
+        UpsertSupplierOrderBody(supplier_name="P", ordered_on=date(2026, 11, 1), amount_original=True, note="x")
+    with pytest.raises(ValidationError):
+        UpsertExpenseBody(amount_clp=5, month=date(1900, 1, 1), category="otros", note="x")

@@ -76,7 +76,7 @@ def test_what_is_still_owed_comes_from_reparto_before_and_after_expenses_and_is_
 
 
 def test_tatiana_corresponde_retiro_and_queda_count_transfers_out_and_retiro_allocations() -> None:
-    transfers = [_t("e1", amount=100_000), _t("r1", partner="partner_a", direction="out", amount=25_000)]
+    transfers = [_t("e1", amount=100_000, confirmed=True), _t("r1", partner="partner_a", direction="out", amount=25_000)]
     out = _read(transfers, [_a("a1", "e1", 10_000, "retiro")])
     assert out["tatiana"] == {"corresponde": 114_375, "retiros": 35_000, "queda": 79_375}
 
@@ -85,7 +85,7 @@ def test_money_of_sebastian_paying_a_company_expense_is_an_alert_and_a_case_coll
     allocations = [_a("a1", "e1", 40_000, "expense", "ex1", "servidores"),
                    _a("a2", "e1", 30_000, "supplier_order", "so1", "Proveedor Uno", "c1", "Balanza"),
                    _a("a3", "e1", 5_000, "case", "c2", "Balanza", "c2", "Otro caso")]
-    out = _read([_t("e1")], allocations)
+    out = _read([_t("e1", confirmed=True)], allocations)
     assert [(a["kind"], a["allocation_id"], a["amount_clp"]) for a in out["alerts"]] == [("seba_en_gasto_empresa", "a1", 40_000)]
     por_caso = {c["case_id"]: c for c in out["por_caso"]}
     assert por_caso["c1"]["gastado_clp"] == 30_000 and por_caso["c1"]["devuelto_estimado_clp"] == 421_875
@@ -95,10 +95,10 @@ def test_money_of_sebastian_paying_a_company_expense_is_an_alert_and_a_case_coll
 def test_money_split_to_a_purchase_document_counts_as_spent_on_the_cases_it_is_allocated_to() -> None:
     # The document itself carries no case (its `opportunity_id` is null): the case comes through `purchase_allocation`.
     one = [_a("a1", "e1", 500_000, "purchase_document", "d1", "Proveedor Uno · folio 10", None, None)]
-    out = _read([_t("e1", amount=900_000)], one, shares=[{"document_id": "d1", "case_id": "c2", "case_title": "Estufa", "share": Decimal(1),
+    out = _read([_t("e1", amount=900_000, confirmed=True)], one, shares=[{"document_id": "d1", "case_id": "c2", "case_title": "Estufa", "share": Decimal(1),
                                                          "share_before": Decimal(0)}])
     assert {c["case_id"]: c["gastado_clp"] for c in out["por_caso"]}["c2"] == 500_000
-    shared = _read([_t("e1", amount=900_000)], one, shares=[
+    shared = _read([_t("e1", amount=900_000, confirmed=True)], one, shares=[
         {"document_id": "d1", "case_id": "c1", "case_title": "Balanza", "share": Decimal("0.3333"), "share_before": Decimal(0)},
         {"document_id": "d1", "case_id": "c2", "case_title": "Estufa", "share": Decimal("0.6667"), "share_before": Decimal("0.3333")}])
     by = {c["case_id"]: c["gastado_clp"] for c in shared["por_caso"]}

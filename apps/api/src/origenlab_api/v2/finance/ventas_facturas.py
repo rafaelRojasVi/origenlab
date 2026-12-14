@@ -5,6 +5,7 @@ Credit notes (61) come negative; a cobro's comprobante is attached to its invoic
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from origenlab_api.v2.finance.gastos import _in, period_bounds
@@ -30,19 +31,40 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
     for f in files:
         if f["subject_kind"] == "invoice":
             docs.setdefault(f["subject_id"], []).append(document_item(f))
+    # A credit note (61) / debit note (56) pairs with the document it references.
+    by_key = {(i["doc_type"], i["folio"]): i for i in invoices}
+    notes: dict[str, list[dict[str, Any]]] = {}
+    for i in invoices:
+        if i["doc_type"] == 61 and (target := by_key.get((i["reference_doc_type"], i["reference_folio"]))) is not None:
+            notes.setdefault(target["id"], []).append(i)
     rows = []
     for i in invoices:
         if not _in(bounds, i["issued_on"]):
             continue
-        sign = -1 if i["doc_type"] == 61 else 1
+        credit = i["doc_type"] == 61
+        sign = -1 if credit else 1
         got = pays.get(i["id"], [])
-        paid = sum(p["amount_clp"] for p in got) or (int(i["total_amount"]) if i["paid_on"] else 0)  # a factura marked paid without payment rows counts whole
-        rows.append({"id": i["id"], "doc_type": i["doc_type"], "folio": i["folio"], "date": i["issued_on"].isoformat(), "client": i["client_name"],
-                     "client_rut": i["client_rut"], "case": {"id": i["case_id"], "title": i["case_title"], "org_name": i["org_name"]} if i["case_id"] else None,
-                     "neto": sign * int(i["net_amount"]), "exento": sign * int(i["exempt_amount"]), "iva": sign * int(i["vat_amount"]),
-                     "total": sign * int(i["total_amount"]), "cobrado": 0 if sign < 0 else paid, "payments": got, "documents": docs.get(i["id"], []),
-                     "attach_to": {"subject_kind": "invoice", "subject_id": i["id"]}})
-    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total", "cobrado")} | {"count": len(rows)}}
+        paid = sum(p["amount_clp"] for p in got)  # only a payment row is a cobro: a status (paid_on) proves nothing
+        total = int(i["total_amount"])
+        credited = sum(int(n["total_amount"]) for n in notes.get(i["id"], []))
+        target = by_key.get((i["reference_doc_type"], i["reference_folio"])) if credit else None
+        row = {"id": i["id"], "doc_type": i["doc_type"], "folio": i["folio"], "date": i["issued_on"].isoformat(), "client": i["client_name"],
+               "client_rut": i["client_rut"], "case": {"id": i["case_id"], "title": i["case_title"], "org_name": i["org_name"]} if i["case_id"] else None,
+               "neto": sign * int(i["net_amount"]), "exento": sign * int(i["exempt_amount"]), "iva": sign * int(i["vat_amount"]),
+               "total": sign * total, "cobrado": 0 if credit else paid, "payments": got, "documents": docs.get(i["id"], []),
+               "attach_to": {"subject_kind": "invoice", "subject_id": i["id"]},
+               "pagada_sin_comprobante": bool(i["paid_on"]) and not got and not credit,
+               "por_cobrar": 0 if credit else max(0, total - paid - credited), "anulada_por": None, "anula": None, "devuelve_clp": 0, "alertas": []}
+        if (n := notes.get(i["id"])) and credited >= total:
+            row["anulada_por"] = {"id": n[0]["id"], "folio": n[0]["folio"]}
+        if target is not None:
+            row["anula"] = {"id": target["id"], "folio": target["folio"]}
+            tpaid = sum(p["amount_clp"] for p in pays.get(target["id"], []))
+            row["devuelve_clp"] = max(0, min(total, tpaid - (int(target["total_amount"]) - sum(int(n["total_amount"]) for n in notes.get(target["id"], [])))))  # money that really has to go back
+        if any(date.fromisoformat(p["paid_on"]) < i["issued_on"] for p in got) or (i["paid_on"] and i["paid_on"] < i["issued_on"]):
+            row["alertas"].append("pago_antes_de_emitir")
+        rows.append(row)
+    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total", "cobrado", "por_cobrar")} | {"count": len(rows)}}
 
 
 def read_facturas_venta(repo: Any, period: str | None) -> dict[str, Any]:

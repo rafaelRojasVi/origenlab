@@ -126,7 +126,15 @@ def test_a_transfer_amount_must_be_whole_pesos_above_zero_and_not_in_the_future(
         with pytest.raises(Exception):  # noqa: B017 - pydantic's 422 at the boundary
             UpsertPartnerTransferBody(partner="sebastian", direction="in", transferred_on=date(2026, 11, 10),
                                       amount_clp=amount, note="x")
-    assert _refused(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(
+    with pytest.raises(Exception):  # noqa: B017 - the model refuses a future day (and 1900, a bool or a string for the amount)
+        UpsertPartnerTransferBody(partner="sebastian", direction="in", transferred_on=date(2999, 1, 1), amount_clp=10, note="x")
+    with pytest.raises(Exception):  # noqa: B017
+        UpsertPartnerTransferBody(partner="sebastian", direction="in", transferred_on=date(1900, 1, 1), amount_clp=10, note="x")
+    for bad in (True, "100000", 10.5):
+        with pytest.raises(Exception):  # noqa: B017
+            UpsertPartnerTransferBody(partner="sebastian", direction="in", transferred_on=date(2026, 11, 10), amount_clp=bad, note="x")
+    # the database layer still refuses a future day if a body skipped the model
+    assert _refused(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody.model_construct(
         partner="sebastian", direction="in", transferred_on=date(2999, 1, 1), amount_clp=10, note="x")) == (422, "date_in_future")
 
 
@@ -387,13 +395,13 @@ def test_the_reads_show_a_transfer_its_split_its_document_and_its_history_and_th
     assert [a["target"]["kind"] for a in mine["allocations"]] == ["supplier_order", "expense"]
     f = mi["figures"]
     assert f["entregado"] == f["separado"] + f["por_separar"] and f["te_volvio"] >= 25_000
-    assert any(a["expense_id"] == expense for a in mi["alerts"])
+    assert not any(a["expense_id"] == expense for a in mi["alerts"])  # the entrega is still por_confirmar: it counts as money nowhere
 
     gas = read_gastos(repo, None)
     row = next(r for r in gas["rows"] if r["refs"]["supplier_order_id"] == order["order_id"])
-    assert (row["total"], row["neto"], row["iva"], row["allocated_clp"], row["pending_clp"], len(row["documents"])) == (119_000, 100_000, 19_000, 60_000, 59_000, 1)
+    assert (row["total"], row["neto"], row["iva"], row["allocated_clp"], row["pending_clp"], len(row["documents"])) == (119_000, 100_000, 19_000, 0, 119_000, 1)  # unconfirmed entrega: nothing counted
     exp = next(r for r in gas["rows"] if r["refs"]["expense_id"] == expense)
-    assert (exp["kind"], exp["total"], exp["neto"], exp["allocated_clp"]) == ("empresa", 40_000, None, 10_000)
+    assert (exp["kind"], exp["total"], exp["neto"], exp["allocated_clp"]) == ("empresa", 40_000, None, 0)
     assert read_compras(repo, f"{today:%Y}")["totals"]["count"] == len(read_compras(repo, f"{today:%Y}")["rows"])  # answers with no SII documents
 
     reg = read_registro(repo, "partner_transfer", t["transfer_id"])

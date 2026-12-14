@@ -632,7 +632,7 @@ def test_a_tax_period_is_recorded_once_per_month_and_updated_only_at_its_version
         _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(**body, expected_version=1))
     assert (stale.value.status_code, stale.value.code) == (409, "stale_version")
     with pytest.raises(CommandRefused) as half:
-        validated_finance(RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-11", paid_on=date(2026, 12, 18), note="x"))
+        validated_finance(RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-11", paid_on=date(2026, 12, 10), note="x"))
     assert half.value.code == "tax_period_payment_incomplete"
 
 
@@ -1254,7 +1254,7 @@ def test_a_giros_read_or_a_tax_payment_dated_in_the_future_is_refused_and_so_is_
         _run(world, IMPORT_SII_GIROS, ImportSiiGirosBody(read_on=date(2099, 1, 1), giros=[], note="x"))
     assert (future_read.value.status_code, future_read.value.code) == (422, "date_in_future")
     with pytest.raises(CommandRefused) as future_payment:
-        _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2027-06", paid_on=date(2099, 1, 1), paid_amount=100, note="x"))
+        _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody.model_construct(period="2027-06", paid_on=date(2099, 1, 1), paid_amount=100, note="x"))
     assert future_payment.value.code == "date_in_future"
     with pytest.raises(ValueError):  # pydantic's ValidationError: typing 25 in the PPM % form became 0,25
         RecordTaxPeriodBody(period="2027-06", ppm_rate=0.25, note="x")

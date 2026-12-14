@@ -31,11 +31,13 @@ both and the reads answer in the dashboard's (`partners.py`).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from zoneinfo import ZoneInfo
+
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, StrictInt
 
 from origenlab_api.v2.commands import CommandRefused, DecisionBody, as_uuid
 from origenlab_api.v2.finance.partners import (
@@ -71,6 +73,23 @@ RESTORE_EXPENSE = "restore_expense"
 RESTORE_FINANCE_DOCUMENT = "restore_finance_document"
 RESTORE_PURCHASE_ALLOCATION = "restore_purchase_allocation"
 SET_PAID_ON = "set_paid_on"
+
+
+def _since_2020(d: date) -> date:
+    if d.year < 2020:
+        raise ValueError("la fecha es anterior a 2020")
+    return d
+
+
+def _not_future(d: date) -> date:
+    if _since_2020(d) > datetime.now(ZoneInfo("America/Santiago")).date():
+        raise ValueError("la fecha está en el futuro")
+    return d
+
+
+#: A day of the calendar (no year 1900); and a day something already happened (never in the future).
+SaneDate = Annotated[date, AfterValidator(_since_2020)]
+PastDate = Annotated[date, AfterValidator(_not_future)]
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -125,12 +144,12 @@ class UpsertExpenseBody(DecisionBody):
 
     expense_id: str | None = None
     #: The version the operator saw; required with `expense_id`.
-    expected_version: Annotated[int, Field(ge=1)] | None = None
-    month: date  # e.g. 2026-11-01 (replaced by the month of `spent_on` when that is given)
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+    month: SaneDate  # e.g. 2026-11-01 (replaced by the month of `spent_on` when that is given)
     #: The day it was paid; omitted = only the month is known. Not in the future.
-    spent_on: date | None = None
+    spent_on: PastDate | None = None
     category: str
-    amount_clp: Annotated[int, Field(gt=0)]
+    amount_clp: Annotated[StrictInt, Field(gt=0)]
     #: Omitted = nobody chose yet (a new expense), or keep what is stored (an edit).
     paid_by: str | None = None
     expense_notes: str | None = None
@@ -143,7 +162,7 @@ class RemoveExpenseBody(DecisionBody):
     """
 
     expense_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
     reason: Annotated[str, Field(min_length=1, max_length=500)]  # stripped by DecisionBody's config
 
 
@@ -186,12 +205,12 @@ class ReclassifyPurchaseBody(DecisionBody):
 class SiiGiro(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    folio: Annotated[int, Field(gt=0)]
+    folio: Annotated[StrictInt, Field(gt=0)]
     period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
-    form: Annotated[int, Field(ge=1, le=999)]
-    issued_on: date
-    due_on: date
-    balance: Annotated[int, Field(gt=0)]
+    form: Annotated[StrictInt, Field(ge=1, le=999)]
+    issued_on: SaneDate
+    due_on: SaneDate
+    balance: Annotated[StrictInt, Field(gt=0)]
     # None = this read does not know (keep what is stored); "" = not in a plan; text = the TGR convenio resolution(s).
     convenio: Annotated[str, Field(max_length=120)] | None = None
 
@@ -200,7 +219,7 @@ class ImportSiiGirosBody(DecisionBody):
     """The full list of giros vigentes the SII showed on `read_on`. Every stored vigente giro missing from
     the list becomes cerrado. An empty list is valid (nothing is owed any more)."""
 
-    read_on: date
+    read_on: SaneDate
     giros: Annotated[list[SiiGiro], Field(max_length=200)]
 
 
@@ -213,15 +232,15 @@ class RecordTaxPeriodBody(DecisionBody):
     """
 
     period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
-    expected_version: Annotated[int, Field(ge=1)] | None = None
-    vat_debit: Annotated[int, Field(ge=0)] | None = None
-    vat_credit: Annotated[int, Field(ge=0)] | None = None
-    carried_credit: Annotated[int, Field(ge=0)] | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+    vat_debit: Annotated[StrictInt, Field(ge=0)] | None = None
+    vat_credit: Annotated[StrictInt, Field(ge=0)] | None = None
+    carried_credit: Annotated[StrictInt, Field(ge=0)] | None = None
     ppm_rate: Annotated[float, Field(ge=0, le=0.1)] | None = None  # a fraction: 0.0025 is 0,25 %; 25 typed in a % form is no rate
-    ppm_amount: Annotated[int, Field(ge=0)] | None = None
-    f29_total: Annotated[int, Field(ge=0)] | None = None
-    paid_on: date | None = None
-    paid_amount: Annotated[int, Field(ge=0)] | None = None
+    ppm_amount: Annotated[StrictInt, Field(ge=0)] | None = None
+    f29_total: Annotated[StrictInt, Field(ge=0)] | None = None
+    paid_on: PastDate | None = None
+    paid_amount: Annotated[StrictInt, Field(ge=0)] | None = None
     source: str | None = None
     tax_notes: str | None = None
 
@@ -236,17 +255,17 @@ class UpsertSupplierOrderBody(DecisionBody):
 
     order_id: str | None = None
     #: The version the operator saw; required with `order_id`.
-    expected_version: Annotated[int, Field(ge=1)] | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
     opportunity_id: str | None = None
     quote_id: str | None = None
     supplier_name: str
-    ordered_on: date
-    paid_on: date | None = None
-    amount_original: Annotated[float, Field(gt=0)]
+    ordered_on: SaneDate
+    paid_on: PastDate | None = None
+    amount_original: Annotated[float, Field(gt=0, strict=True)]
     currency: Annotated[str, Field(min_length=3, max_length=3)] = "CLP"
-    amount_clp: Annotated[int, Field(gt=0)] | None = None
-    expected_arrival_on: date | None = None
-    received_on: date | None = None
+    amount_clp: Annotated[StrictInt, Field(gt=0)] | None = None
+    expected_arrival_on: SaneDate | None = None
+    received_on: PastDate | None = None
     order_notes: str | None = None
     #: Who paid it: omitted keeps what is stored (a new order is paid by `empresa`).
     paid_by: str | None = None
@@ -255,8 +274,8 @@ class UpsertSupplierOrderBody(DecisionBody):
 class SetMonthlyTargetBody(DecisionBody):
     """Set the net-sales target for a calendar month. `month` must be the first day of the month."""
 
-    month: date  # e.g. 2026-11-01
-    sales_target_net: Annotated[int, Field(gt=0)]
+    month: SaneDate  # e.g. 2026-11-01
+    sales_target_net: Annotated[StrictInt, Field(gt=0)]
     target_notes: str | None = None
 
 
@@ -266,20 +285,20 @@ class SetPartnerRuleBody(DecisionBody):
     Admin-only. `valid_from` is the first day the new rule applies.
     """
 
-    valid_from: date
+    valid_from: SaneDate
     rule_name: str
     #: The monthly rent the rule splits. An operator's input: there is no default amount.
-    arriendo_clp: Annotated[int, Field(gt=0)]
+    arriendo_clp: Annotated[StrictInt, Field(gt=0)]
     #: Partner B's monthly rate on the capital lent (opción D); the dashboard's name is accepted too.
     partner_b_rate: Annotated[float | None, Field(ge=0, le=1, validation_alias=AliasChoices(
         "partner_b_rate", LEGACY_PARTNER_B_RATE))] = None
     #: Partner A's monthly salary before the split (opción B/C); the dashboard's name is accepted too.
-    partner_a_salary: Annotated[int, Field(ge=0, validation_alias=AliasChoices(
+    partner_a_salary: Annotated[StrictInt, Field(ge=0, validation_alias=AliasChoices(
         "partner_a_salary", LEGACY_PARTNER_A_SALARY))] = 0
     arriendo_pct_empresa: Annotated[float, Field(ge=0, le=1)] = 0.0
     split_pct: Annotated[float, Field(ge=0, le=1)] = 0.5
     #: Net CLP from which a sale is expected to carry an advance (the contador's `ventas_sin_anticipo`).
-    anticipo_min_net: Annotated[int, Field(gt=0, le=1_000_000_000_000)] = 1_000_000
+    anticipo_min_net: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)] = 1_000_000
     rule_notes: str | None = None
 
 
@@ -292,12 +311,12 @@ class UpsertPartnerTransferBody(DecisionBody):
     """
 
     transfer_id: str | None = None
-    expected_version: Annotated[int, Field(ge=1)] | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
     partner: str
     direction: Literal["in", "out"]
-    transferred_on: date
+    transferred_on: PastDate
     #: Whole pesos.
-    amount_clp: Annotated[int, Field(gt=0, le=1_000_000_000_000)]
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
     paid_to: Literal["empresa", "proveedor"] = "empresa"
     transfer_notes: str | None = None
     #: A second identical registration a moment later is refused (a double click); `true` says «es otra entrega igual».
@@ -308,14 +327,14 @@ class ConfirmPartnerTransferBody(DecisionBody):
     """Confirm a transfer at the version read. 409 when the operator is the one who registered it."""
 
     transfer_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
 
 
 class RemovePartnerTransferBody(DecisionBody):
     """Take a transfer out (it stays, restorable). `reason` is required."""
 
     transfer_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
@@ -323,7 +342,7 @@ class RestorePartnerTransferBody(DecisionBody):
     """Bring a removed transfer back."""
 
     transfer_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
 
 
 class TransferAllocation(BaseModel):
@@ -331,7 +350,7 @@ class TransferAllocation(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    amount_clp: Annotated[int, Field(gt=0, le=1_000_000_000_000)]
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
     supplier_order_id: str | None = None
     purchase_document_id: str | None = None
     expense_id: str | None = None
@@ -344,7 +363,7 @@ class AllocatePartnerTransferBody(DecisionBody):
     """Split an entrega. The list REPLACES the live split (an empty list clears it); the amounts add up to at most the transfer's."""
 
     transfer_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
     allocations: Annotated[list[TransferAllocation], Field(max_length=60)]
 
 
@@ -353,8 +372,8 @@ class SetPaidByBody(DecisionBody):
 
     subject_kind: Literal["supplier_order", "expense"]
     subject_id: str
-    expected_version: Annotated[int, Field(ge=1)]
-    paid_by: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    paid_by: str | None = None  # null = nobody chose: «Pagó con» can be cleared back
 
 
 class LinkOrderDocumentBody(DecisionBody):
@@ -372,7 +391,7 @@ class UnlinkOrderDocumentBody(DecisionBody):
     """Take a link (or a «not the same» decision) back, at the version read; the reason stays in the Registro."""
 
     link_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
@@ -380,7 +399,7 @@ class RestoreExpenseBody(DecisionBody):
     """Bring a removed expense back (the undo of `remove-expense`)."""
 
     expense_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
 
 
 class RestoreFinanceDocumentBody(DecisionBody):
@@ -400,8 +419,8 @@ class SetPaidOnBody(DecisionBody):
 
     subject_kind: Literal["supplier_order", "expense"]
     subject_id: str
-    expected_version: Annotated[int, Field(ge=1)]
-    paid_on: date | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    paid_on: PastDate | None = None
 
 
 class RemoveFinanceDocumentBody(DecisionBody):
@@ -441,7 +460,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "category": body.category,
             "expected_version": body.expected_version,
             "amount_clp": body.amount_clp,
-            "paid_by": paid_by,
+            "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set,
             "expense_notes": (body.expense_notes or "").strip() or None,
         })
 
@@ -535,7 +554,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "expected_arrival_on": body.expected_arrival_on,
             "received_on": body.received_on,
             "order_notes": (body.order_notes or "").strip() or None,
-            "paid_by": paid_by,
+            "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set,
         })
 
     elif isinstance(body, SetMonthlyTargetBody):
@@ -597,8 +616,8 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
                        "expected_version": body.expected_version, "allocations": items})
 
     elif isinstance(body, SetPaidByBody):
-        paid_by = paid_by_from_json(body.paid_by)
-        if paid_by is None:
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
+        if body.paid_by and paid_by is None:
             raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
                        "expected_version": body.expected_version, "paid_by": paid_by})
