@@ -1,19 +1,23 @@
--- Slice 9 — payments per row, a supplier order can be removed, an SII purchase document says when and by whom it was paid,
--- and a bank notice kept as an e-mail text is a valid comprobante (2026-12-15, round 6).
+-- Slice 9 — payments, removals, restores and the SII register month of a purchase document (2026-12-15/16).
+-- One file folded from 20261215130000 (restores, expense.paid_on), 20261215140000 (row payments, order removal, text comprobantes) and
+-- 20261216100000 (purchase_document.sii_period): none was applied outside a local copy. The three lists of crm.domain_event are rebuilt
+-- ONCE, and each replace is asserted to have changed the text.
 --
---   * crm.supplier_order: removed_at / removed_by_operator_id / remove_reason (removed, never deleted; `remove-supplier-order`
---     and `restore-supplier-order`). Every read of orders filters `removed_at is null`.
---   * crm.purchase_document: paid_on, paid_by, version, updated_at — most real purchases are only a factura of the SII
---     register, so `set-paid-on` / `set-paid-by` need somewhere to write. The API may update only these four columns (and the two
---     it could already).
---   * #85 crm.row_payment — one payment (abono) against one finance row (order, expense or purchase document): paid_on, amount,
---     who paid, the file that proves it. One real transfer may pay several rows: its rows share `payment_group`. Never deleted; a
---     wrong payment is removed (the whole group) with a reason. Mirrors crm.invoice_payment on the sales side.
---   * crm.finance_document accepts text/plain and message/rfc822 (stored under .txt / .eml) for kind `comprobante` ONLY.
---   * crm.domain_event: aggregate kind row_payment and the events supplier_order.removed / .restored,
---     purchase_document.updated, row_payment.added / .removed.
+--   * crm.domain_event accepts expense.restored, finance_document.restored, purchase_allocation.restored, supplier_order.removed /
+--     .restored, purchase_document.updated, row_payment.added / .removed and the aggregate kind row_payment.
+--   * crm.expense.paid_on: the day someone said the expense was paid (null = not said); not spent_on.
+--   * crm.supplier_order: removed_at / removed_by_operator_id / remove_reason (removed, never deleted).
+--   * crm.purchase_document: paid_on, paid_by, version, updated_at (the API may update those and the two it could already) and sii_period.
+--   * #85 crm.row_payment — one payment against one finance row (order, expense or purchase document); one real transfer may pay several
+--     rows (shared `payment_group`). Never deleted; a wrong payment is removed (the whole group) with a reason.
+--   * crm.finance_document accepts text/plain and message/rfc822 for kind `comprobante` ONLY.
 
 set role origenlab_owner;
+
+alter table crm.expense add column paid_on date;
+comment on column crm.expense.paid_on is 'The day the expense was paid, when someone said it; null = not said. Set by set-paid-on.';
+
+
 
 alter table crm.supplier_order
   add column removed_at timestamptz,
@@ -89,24 +93,49 @@ alter table crm.finance_document
     content_type in ('application/pdf', 'image/jpeg', 'image/png')
     or (kind = 'comprobante' and content_type in ('text/plain', 'message/rfc822')));
 
+-- One rewrite of the three lists (function, aggregate kinds, event types). Each replace must really change the text: a replace that finds
+-- nothing would leave the new events refused at runtime with no error here.
 do $$
 declare
   def text;
+  prev text;
 begin
   select pg_get_functiondef('crm.domain_event_is_valid(text, text, smallint, jsonb)'::regprocedure) into def;
+  prev := def;
   def := replace(def, '''supplier_order_document''   then ''supplier_order_document''',
                  '''supplier_order_document''   then ''supplier_order_document''' || chr(10) || '           when ''row_payment''              then ''row_payment''');
+  if def = prev then raise exception 'slice9: domain_event_is_valid was not changed (row_payment)'; end if;
   execute def;
 
   select pg_get_constraintdef(oid) into def from pg_constraint where conname = 'domain_event_aggregate_kind_check' and conrelid = 'crm.domain_event'::regclass;
+  prev := def;
   def := replace(def, '''supplier_order_document''', '''supplier_order_document'', ''row_payment''');
+  if def = prev then raise exception 'slice9: domain_event_aggregate_kind_check was not changed (row_payment)'; end if;
   alter table crm.domain_event drop constraint domain_event_aggregate_kind_check;
   execute 'alter table crm.domain_event add constraint domain_event_aggregate_kind_check ' || def;
 
   select pg_get_constraintdef(oid) into def from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass;
+  prev := def;
+  def := replace(def, '''expense.removed''::text', '''expense.removed''::text, ''expense.restored''::text');
+  if def = prev then raise exception 'slice9: domain_event_type_check was not changed (expense.restored)'; end if;
+  prev := def;
+  def := replace(def, '''finance_document.removed''::text', '''finance_document.removed''::text, ''finance_document.restored''::text');
+  if def = prev then raise exception 'slice9: domain_event_type_check was not changed (finance_document.restored)'; end if;
+  prev := def;
+  def := replace(def, '''purchase_allocation.removed''::text', '''purchase_allocation.removed''::text, ''purchase_allocation.restored''::text');
+  if def = prev then raise exception 'slice9: domain_event_type_check was not changed (purchase_allocation.restored)'; end if;
+  prev := def;
   def := replace(def, '''supplier_order.updated''::text', '''supplier_order.updated''::text, ''supplier_order.removed''::text, ''supplier_order.restored''::text, ''purchase_document.updated''::text, ''row_payment.added''::text, ''row_payment.removed''::text');
+  if def = prev then raise exception 'slice9: domain_event_type_check was not changed (row_payment events)'; end if;
   alter table crm.domain_event drop constraint domain_event_type_check;
   execute 'alter table crm.domain_event add constraint domain_event_type_check ' || def;
 end $$;
+
+-- The register month the SII filed a purchase document in (the RCV file's month): the F29 counts a document there, not in the month of
+-- its own date. null = not read: the IVA read falls back to the month of issued_on.
+alter table crm.purchase_document add column sii_period date
+  constraint purchase_document_sii_period_month check (sii_period = date_trunc('month', sii_period)::date);
+comment on column crm.purchase_document.sii_period is 'First day of the register month the SII filed the document in; null = not read.';
+grant update (sii_period) on crm.purchase_document to origenlab_api;  -- a later upload fills it in on a document stored without it
 
 reset role;

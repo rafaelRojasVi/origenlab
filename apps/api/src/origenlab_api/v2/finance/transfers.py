@@ -267,34 +267,17 @@ class TransferCommands:
                 "target_id": next((a[k] for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id") if a[k]), None)}
 
     def _set_paid_by(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
-        kind = fields["subject_kind"]
-        table = SUBJECT_TABLES[kind]
-        removed = ", removed_at" if kind in _SOFT_REMOVED else ", null::timestamptz as removed_at"
-        cur.execute(f"select version, paid_by{removed} from {table} where id = %s for update", (fields["subject_id"],))
-        row = cur.fetchone()
-        if row is None:
-            raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
-        version, before, removed_at = row
-        if removed_at is not None:
-            raise CommandRefused(409, f"{kind}_removed", f"this {kind.replace('_', ' ')} was removed")
-        if int(version) != fields["expected_version"]:
-            raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
-        cur.execute(f"update {table} set paid_by = %s, version = version + 1, updated_at = now() where id = %s returning version",
-                    (fields["paid_by"], fields["subject_id"]))
-        new_version = cur.fetchone()[0]
-        event_type = f"{kind}.updated"
-        self._append_event(
-            cur, aggregate_kind=kind, aggregate_id=fields["subject_id"], event_type=event_type,
-            payload={"field": "paid_by", "before": before, "after": fields["paid_by"], "note": fields["note"]},
-            operator=operator, receipt_id=receipt_id)
-        return {"command": SET_PAID_BY, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
-                "paid_by": fields["paid_by"], "event_type": event_type}
+        return self._set_row_field(cur, operator, fields, receipt_id, "paid_by", SET_PAID_BY)
 
     def _set_paid_on(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        return self._set_row_field(cur, operator, fields, receipt_id, "paid_on", SET_PAID_ON)
+
+    def _set_row_field(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str, field: str, command: str) -> dict[str, Any]:
+        """`set-paid-by` and `set-paid-on`: one column of a finance row, at the version read, with a `<kind>.updated` event."""
         kind = fields["subject_kind"]
         table = SUBJECT_TABLES[kind]
         removed = ", removed_at" if kind in _SOFT_REMOVED else ", null::timestamptz as removed_at"
-        cur.execute(f"select version, paid_on{removed} from {table} where id = %s for update", (fields["subject_id"],))
+        cur.execute(f"select version, {field}{removed} from {table} where id = %s for update", (fields["subject_id"],))
         row = cur.fetchone()
         if row is None:
             raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
@@ -303,17 +286,19 @@ class TransferCommands:
             raise CommandRefused(409, f"{kind}_removed", f"this {kind.replace('_', ' ')} was removed")
         if int(version) != fields["expected_version"]:
             raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
-        self._not_in_future(cur, fields["paid_on"])
-        cur.execute(f"update {table} set paid_on = %s, version = version + 1, updated_at = now() where id = %s returning version",
-                    (fields["paid_on"], fields["subject_id"]))
+        if field == "paid_on":
+            self._not_in_future(cur, fields["paid_on"])
+        cur.execute(f"update {table} set {field} = %s, version = version + 1, updated_at = now() where id = %s returning version",
+                    (fields[field], fields["subject_id"]))
         new_version = cur.fetchone()[0]
         event_type = f"{kind}.updated"
+        text = (lambda v: v.isoformat() if hasattr(v, "isoformat") else v)  # noqa: E731  # a date is stored as ISO text in the event
         self._append_event(
             cur, aggregate_kind=kind, aggregate_id=fields["subject_id"], event_type=event_type,
-            payload={"field": "paid_on", "before": before and before.isoformat(), "after": fields["paid_on"] and fields["paid_on"].isoformat(),
-                     "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
-        return {"command": SET_PAID_ON, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
-                "paid_on": fields["paid_on"] and fields["paid_on"].isoformat(), "event_type": event_type}
+            payload={"field": field, "before": text(before), "after": text(fields[field]), "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": command, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
+                field: text(fields[field]), "event_type": event_type}
 
     def _remove_supplier_order(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         cur.execute("select version, removed_at, supplier_name, amount_clp, currency from crm.supplier_order where id = %s for update", (fields["order_id"],))

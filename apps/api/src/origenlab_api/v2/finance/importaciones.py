@@ -15,7 +15,6 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from origenlab_api.v2.finance.venta import _LINES_SQL, _rows
 from origenlab_api.v2.finance.won_amount import estimate_factor
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -119,50 +118,46 @@ select o.id::text as id, o.title, o.stage, o.won_quote_id::text as quote_id,
        o.won_net_override
   from crm.opportunity o
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
- where o.id::text = any(%(ids)s)
+ where o.id::text in (select a.opportunity_id::text from crm.purchase_allocation a
+                       join crm.purchase_document d on d.id = a.purchase_document_id
+                      where a.removed_at is null and d.issued_on >= %(since)s)
+"""
+_LINES_SQL = f"""
+with cases as ({_CASES_SQL})
+select l.* from crm.quote_line l where l.quote_revision_id::text in (select revision_id from cases)
+ order by l.quote_revision_id, l.line_no
 """
 
 
 def read_importaciones(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/importaciones`: the envíos of the last 12 months, newest first."""
-    with repo._read() as cur:
-        today = repo._today(cur)
-        since = date(today.year - 1, today.month, 1)
-        p = {"since": since}
-        cur.execute(_DOCS_SQL, p)
-        docs = _rows(cur)
-        cur.execute(_ALLOC_SQL, p)
-        allocations = _rows(cur)
-        cur.execute(_GASTOS_SQL, p)
-        gastos = _rows(cur)
-        cases: dict[str, dict[str, Any]] = {}
-        ids = sorted({a["opportunity_id"] for a in allocations})
-        if ids:
-            cur.execute(_CASES_SQL, {"ids": ids})
-            rows = _rows(cur)
-            rev_ids = [r["revision_id"] for r in rows if r["revision_id"]]
-            cur.execute(_LINES_SQL, {"ids": rev_ids})
-            lines: dict[str, list[dict[str, Any]]] = {}
-            for r in _rows(cur):
-                lines.setdefault(str(r["quote_revision_id"]), []).append(r)
-            cur.execute(PARAMETERS_SQL)
-            params = parameters_from(cur.fetchall())
-            for r in rows:
-                sale_net = import_costs = None
-                override = int(r["won_net_override"]) if r["won_net_override"] else None
-                if r["quote_currency"] == "CLP":
-                    e = None
-                    if r["tax_rate"] is not None and r["expense_allocation_mode"] is not None:
-                        e = frozen_economics(r, lines.get(r["revision_id"], []), params)
-                    if e is not None and e["sale_net_clp"] > 0:
-                        # The quote's import-cost estimate is per the quoted quantity: scaled to the OC (`won_amount.py`).
-                        k = estimate_factor(override, r["tax_base"])
-                        sale_net, import_costs = int(e["sale_net_clp"]), int(e["import_costs_clp"] * k)
-                    elif r["tax_base"] is not None:
-                        sale_net = int(r["tax_base"])
-                if override:
-                    sale_net = override
-                cases[r["id"]] = {"title": r["title"], "stage": r["stage"], "sale_net": sale_net, "import_costs": import_costs}
+    today = repo._today()
+    since = date(today.year - 1, today.month, 1)
+    p = {"since": since}
+    docs, allocations, gastos, rows, line_rows, param_rows = repo._batch([
+        (_DOCS_SQL, p), (_ALLOC_SQL, p), (_GASTOS_SQL, p), (_CASES_SQL, p), (_LINES_SQL, p), (PARAMETERS_SQL, None)])
+    cases: dict[str, dict[str, Any]] = {}
+    if allocations:
+        lines: dict[str, list[dict[str, Any]]] = {}
+        for r in line_rows:
+            lines.setdefault(str(r["quote_revision_id"]), []).append(r)
+        params = parameters_from([tuple(r.values()) for r in param_rows])
+        for r in rows:
+            sale_net = import_costs = None
+            override = int(r["won_net_override"]) if r["won_net_override"] else None
+            if r["quote_currency"] == "CLP":
+                e = None
+                if r["tax_rate"] is not None and r["expense_allocation_mode"] is not None:
+                    e = frozen_economics(r, lines.get(r["revision_id"], []), params)
+                if e is not None and e["sale_net_clp"] > 0:
+                    # The quote's import-cost estimate is per the quoted quantity: scaled to the OC (`won_amount.py`).
+                    k = estimate_factor(override, r["tax_base"])
+                    sale_net, import_costs = int(e["sale_net_clp"]), int(e["import_costs_clp"] * k)
+                elif r["tax_base"] is not None:
+                    sale_net = int(r["tax_base"])
+            if override:
+                sale_net = override
+            cases[r["id"]] = {"title": r["title"], "stage": r["stage"], "sale_net": sale_net, "import_costs": import_costs}
     envios = build_envios(docs, allocations, cases)
     return {"today": today.isoformat(), "since": since.isoformat(), "envios": envios, "gasto_documents": gastos,
             "unassigned_documents": sum(e["unassigned"] for e in envios)}

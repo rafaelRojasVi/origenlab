@@ -10,8 +10,6 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from openpyxl import Workbook
-from openpyxl.styles import Font
 
 from origenlab_api.v2.finance.calendario import read_calendario
 from origenlab_api.v2.finance.gastos import _in, _load, build_gastos_and_compras, period_bounds
@@ -56,11 +54,17 @@ def _safe(v: Any) -> Any:
     return isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r")
 
 
-def _sheet(wb: Workbook, title: str, header: list[str], rows: list[list[Any]]) -> None:
+def _bold() -> Any:
+    from openpyxl.styles import Font  # imported when a workbook is built, not when the API starts
+
+    return Font(bold=True)
+
+
+def _sheet(wb: Any, title: str, header: list[str], rows: list[list[Any]]) -> None:
     ws = wb.create_sheet(title)
     ws.append(header)
     for c in ws[1]:
-        c.font = Font(bold=True)
+        c.font = _bold()
     for r in rows:
         ws.append(r)
         for c in ws[ws.max_row]:
@@ -105,6 +109,8 @@ def _nota_venta(v: dict[str, Any]) -> str | None:
 def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: dict[str, Any], ventas: list[dict[str, Any]],
              giros: list[dict[str, Any]], reg: dict[str, Any], *, fichas: list[dict[str, Any]] | None = None, iva: list[dict[str, Any]] | None = None,
              calendario: list[dict[str, Any]] | None = None, today: date | None = None) -> bytes:
+    from openpyxl import Workbook
+
     wb = Workbook()
     wb.remove(wb.active)
     bounds = period_bounds(period)

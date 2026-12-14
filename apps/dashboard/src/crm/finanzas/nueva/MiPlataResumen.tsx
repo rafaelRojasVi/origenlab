@@ -47,7 +47,7 @@ function Freshness({ sources, today }: { sources: HoyData["sources"]; today: str
   );
 }
 
-function HoyBody({ data, reload, navigate }: { data: HoyData; reload: () => void; navigate: Navigate }) {
+function HoyBody({ data, reload, patch, navigate }: { data: HoyData; reload: () => void; patch: (change: (d: HoyData) => HoyData) => void; navigate: Navigate }) {
   const sii = data.sources[0];
   return (
     <>
@@ -61,8 +61,8 @@ function HoyBody({ data, reload, navigate }: { data: HoyData; reload: () => void
         <span className="text-[13px] text-ink-muted">{longDate(data.today)} · lo más urgente primero</span>
       </div>
       <div className="grid items-start gap-4 min-[1000px]:grid-cols-2">
-        <SebastianColumn data={data.sebastian} today={data.today} navigate={navigate} reload={reload} />
-        <TatianaColumn data={data.tatiana} today={data.today} sii={sii} navigate={navigate} reload={reload} />
+        <SebastianColumn data={data.sebastian} today={data.today} navigate={navigate} reload={reload} patch={patch} />
+        <TatianaColumn data={data.tatiana} today={data.today} sii={sii} navigate={navigate} reload={reload} patch={patch} />
       </div>
       <ContadorPanel data={data.contador} today={data.today} navigate={navigate} />
     </>
@@ -145,12 +145,12 @@ function Indicadores() {
 }
 
 export function MiPlataResumen({ navigate, today }: { navigate: Navigate; today: string }) {
-  const [state, reload] = useResource(fetchFinanceHoy);
+  const [state, reload, , patch] = useResource(fetchFinanceHoy);
   return (
     <section aria-label="Resumen y qué hacer hoy" className="mt-8">
       <h2 className="text-[18px] font-bold tracking-tight text-ink">Resumen y qué hacer hoy</h2>
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-4"><Skeleton rows={4} cards /></div>} errorTitle="No se pudo cargar el resumen">
-        {(data) => <HoyBody data={data} reload={reload} navigate={navigate} />}
+        {(data) => <HoyBody data={data} reload={reload} patch={patch} navigate={navigate} />}
       </ResourceGate>
       <div className="mt-6"><Indicadores /></div>
       <div className="mt-6"><RepartoDelMes today={today} navigate={navigate} /></div>

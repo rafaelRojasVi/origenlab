@@ -53,9 +53,9 @@ def test_the_history_of_one_row_includes_its_document_events_and_the_order_is_ne
               _ev("finance_document", "finance_document.attached", {"subject_kind": "partner_transfer", "subject_id": "t1", "original_filename": "c.pdf", "note": "n"}, "d1", at=later),
               _ev("finance_document", "finance_document.attached", {"subject_kind": "expense", "subject_id": "e9", "note": "n"}, "d2"),
               _ev("expense", "expense.created", {"amount_clp": 1}, "e9")]
-    one = registro(events, subject=("partner_transfer", "t1"))
-    assert [i["what"] for i in one["items"]] == ["Adjuntó un documento", "Registró una transferencia"]
-    assert one["items"][0]["subject"] == {"kind": "partner_transfer", "id": "t1"}
+    items = registro(events)["items"]
+    assert [i["what"] for i in items if i["subject"]["id"] == "t1"] == ["Adjuntó un documento", "Registró una transferencia"]
+    assert items[0]["subject"] == {"kind": "partner_transfer", "id": "t1"}
     assert len(registro(events)["items"]) == 4
 
 
@@ -81,17 +81,15 @@ def test_the_workbook_has_one_sheet_per_section_numbers_as_numbers_and_dates_as_
     assert wb["Registro"]["A2"].value is not None and wb["Mi plata"]["B2"].value == 10
 
 
-def test_a_link_and_an_unlink_read_in_spanish_and_show_on_the_history_of_both_ends() -> None:
+def test_a_link_and_an_unlink_read_in_spanish() -> None:
     events = [_ev("supplier_order_document", "supplier_order_document.linked",
                   {"supplier_order_id": "o1", "purchase_document_id": "d1", "kind": "factura", "note": "es su factura"}, "l1"),
               _ev("supplier_order_document", "supplier_order_document.unlinked",
                   {"supplier_order_id": "o1", "purchase_document_id": "d1", "kind": "factura", "reason": "eran compras distintas", "note": "x"}, "l1",
                   at=datetime(2026, 11, 13, tzinfo=timezone.utc))]
-    for end in (("supplier_order", "o1"), ("purchase_document", "d1")):
-        items = registro(events, subject=end)["items"]
-        assert [i["what"] for i in items] == ["Quitó el enlace pedido-factura", "Enlazó un pedido con una factura"]
-        assert items[0]["reason"] == "eran compras distintas" and items[0]["subject"] == {"kind": "supplier_order_document", "id": "l1"}
-    assert registro(events, subject=("supplier_order", "o2"))["items"] == []
+    items = registro(events)["items"]
+    assert [i["what"] for i in items] == ["Quitó el enlace pedido-factura", "Enlazó un pedido con una factura"]
+    assert items[0]["reason"] == "eran compras distintas" and items[0]["subject"] == {"kind": "supplier_order_document", "id": "l1"}
 
 
 # -- review H: every event says what changed -------------------------------------------------------------------------

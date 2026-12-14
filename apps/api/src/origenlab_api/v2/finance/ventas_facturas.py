@@ -11,6 +11,7 @@ from typing import Any
 from origenlab_api.v2.finance.gastos import _in, period_bounds
 from origenlab_api.v2.finance.mi_plata import DOCUMENTS_SQL, document_item
 from origenlab_api.v2.finance.reads import run_batch
+from origenlab_api.v2.invoices.balance import cession_discount
 
 _INVOICES_SQL = """
 select i.id::text as id, i.doc_type, i.folio, i.issued_on, i.client_rut, i.client_name, i.net_amount, i.exempt_amount, i.vat_amount, i.total_amount,
@@ -49,7 +50,7 @@ def cesion(c: dict[str, Any], payouts: list[dict[str, Any]], docs: list[dict[str
     out = [p for p in payouts if p["kind"] == "payout"]
     recibido = sum(int(p["amount_received"]) for p in payouts)
     retenido = max(sum(int(p["retained_amount"]) for p in out) - sum(int(p["amount_received"]) for p in payouts if p["kind"] == "release"), 0)
-    descuento = int(c["amount_ceded"]) - sum(int(p["amount_received"]) + int(p["retained_amount"]) for p in out) if out else 0
+    descuento = cession_discount(c["amount_ceded"], payouts)
     estado = "cedida_sin_liquidar" if not out else "con_retencion" if retenido else "liquidada"
     return {"id": c["id"], "version": c["version"], "ceded_on": c["ceded_on"].isoformat(), "factor_name": c["factor_name"], "factor_rut": c["factor_rut"],
             "amount_ceded": int(c["amount_ceded"]), "recibido_clp": recibido, "retenido_clp": retenido, "descuento_clp": descuento, "estado": estado,

@@ -1,4 +1,4 @@
--- Slice 9 (20261215120000): the guards of crm.partner_transfer and its allocations after the adversarial review.
+-- Slice 9 (20261215100000): the guards of crm.partner_transfer and its allocations after the adversarial review.
 -- Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;

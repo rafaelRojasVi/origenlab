@@ -1,25 +1,22 @@
--- Slice 9 — «Finanzas desde cero»: what the partners hand over and take back, split into what it paid for,
--- and a document on any finance row (owner design 2026-12-14).
+-- Slice 9 — «Finanzas desde cero»: the partner money, the order-to-document link and the guards (2026-12-14/15).
+-- One file folded from 20261215100000 (transfers), 20261215110000 (supplier_order_document) and 20261215120000 (guards): none of the
+-- three was ever applied outside a local copy, so the history is not kept. The event-type and aggregate-kind lists are rebuilt ONCE,
+-- with the values of all three.
 --
---   * #81 crm.partner_transfer — one money movement between a partner and the company: `partner` (partner_a,
---     partner_b), `direction` (in = the partner hands money over, out = the company pays the partner),
---     `transferred_on`, `amount_clp` (whole pesos > 0), `paid_to` (empresa, or proveedor when the partner paid a
---     supplier directly: an entrega already separated). Registered by one operator and confirmed by ANOTHER
---     (`confirmed_by_operator_id <> registered_by_operator_id`). Versioned. Never deleted: removed with who, when
---     and why, and restorable (the three removal columns return to null together).
---   * #82 crm.partner_transfer_allocation — what an `in` transfer paid for: one amount pointing at exactly one of a
---     supplier order, a purchase document, an expense, a case or a «retiro». Live amounts never exceed the
---     transfer's, and a transfer cannot shrink below, or be removed while it holds, live allocations: one INVOKER
---     trigger guard on both tables. The API inserts and removes (removal columns only), never rewrites.
---   * #83 crm.finance_document — a PDF, JPEG or PNG attached to any finance row (`subject_kind` + `subject_id`,
---     no foreign key: the subject lives in six tables and none of them is ever deleted). Bytes in the private
+--   * #81 crm.partner_transfer — one money movement between a partner and the company: `partner` (partner_a, partner_b), `direction`
+--     (in = the partner hands money over, out = the company pays the partner), `transferred_on`, `amount_clp` (whole pesos > 0),
+--     `paid_to` (empresa, or proveedor when the partner paid a supplier directly). Registered by one operator and confirmed by ANOTHER
+--     (never the last editor). Versioned. Never deleted: removed with who, when and why, and restorable.
+--   * #82 crm.partner_transfer_allocation — what an `in` transfer paid for: one amount pointing at exactly one of a supplier order, a
+--     purchase document, an expense, a case or a «retiro». Live amounts never exceed the transfer's; one INVOKER guard on both tables.
+--   * #83 crm.finance_document — a PDF, JPEG or PNG attached to any finance row (`subject_kind` + `subject_id`). Bytes in the private
 --     bucket crm-documents under finance/<sha256>.<ext>. Never rewritten; removed once.
---   * crm.supplier_order.paid_by (empresa, partner_a, partner_b): who paid the order, as crm.expense already says.
---   * crm.domain_event: aggregate kinds 'partner_transfer' and 'finance_document' (also taught to
---     crm.domain_event_is_valid) and the events partner_transfer.registered / .updated / .confirmed / .removed /
---     .restored / .allocated and finance_document.attached / .removed. Full lists as left by
---     20261212100000_slice9_advance_received.sql (types) and 20261208100000_slice9_tax_giro.sql (kinds, helper),
---     plus the new values.
+--   * #84 crm.supplier_order_document — the explicit link between a supplier order and the purchase document that invoices it (`factura`),
+--     clears it through customs (`aduana`) or is NOT the same purchase (`distinta`).
+--   * crm.supplier_order.paid_by / crm.expense.paid_by: a partner or nobody (NULL), no company payer; crm.expense.spent_on;
+--     crm.partner_transfer.updated_by_operator_id and the guard that keeps a confirmation honest.
+--   * crm.domain_event: aggregate kinds partner_transfer, finance_document, supplier_order_document (also taught to
+--     crm.domain_event_is_valid) and their events.
 
 set role origenlab_owner;
 
@@ -234,6 +231,51 @@ alter table crm.supplier_order
   add constraint supplier_order_paid_by_check check (paid_by in ('empresa', 'partner_a', 'partner_b'));
 comment on column crm.supplier_order.paid_by is 'Who paid the order: the company or a partner, as crm.expense.paid_by.';
 
+
+
+create table crm.supplier_order_document (
+  id uuid primary key default gen_random_uuid(),
+  supplier_order_id uuid not null references crm.supplier_order (id),
+  purchase_document_id uuid not null references crm.purchase_document (id),
+  kind text not null,
+  linked_by_operator_id uuid not null references platform.operator (id),
+  linked_at timestamptz not null default now(),
+  version integer not null default 1,
+  removed_at timestamptz,
+  removed_by_operator_id uuid references platform.operator (id),
+  remove_reason text,
+  constraint supplier_order_document_kind_check check (kind in ('factura', 'aduana', 'distinta')),
+  constraint supplier_order_document_removal_all_or_none check (
+    (removed_at is null and removed_by_operator_id is null and remove_reason is null)
+    or (removed_at is not null and removed_by_operator_id is not null
+        and remove_reason is not null and btrim(remove_reason) <> '')
+  )
+);
+
+comment on table crm.supplier_order_document is
+  'DOMAIN.md §8 #84 — the explicit link from a purchase document to a supplier order it invoices (factura) or clears through customs (aduana), or the decision that they are NOT the same purchase (distinta). Many to many; a pair is live once. Never deleted or rewritten: an unlink sets removed_at, removed_by_operator_id and remove_reason together and bumps version.';
+
+create unique index supplier_order_document_one_live_pair
+  on crm.supplier_order_document (supplier_order_id, purchase_document_id) where removed_at is null;
+create index supplier_order_document_supplier_order_idx on crm.supplier_order_document (supplier_order_id);
+create index supplier_order_document_purchase_document_idx on crm.supplier_order_document (purchase_document_id);
+create index supplier_order_document_linked_by_idx on crm.supplier_order_document (linked_by_operator_id);
+create index supplier_order_document_removed_by_idx on crm.supplier_order_document (removed_by_operator_id);
+
+create trigger supplier_order_document_never_deleted
+  before delete on crm.supplier_order_document
+  for each row execute function platform.reject_mutation('never deleted (unlink via removed_at)');
+
+revoke all on crm.supplier_order_document from public, anon, authenticated, service_role;
+grant select, insert on crm.supplier_order_document to origenlab_api;
+grant update (removed_at, removed_by_operator_id, remove_reason, version) on crm.supplier_order_document to origenlab_api;
+
+alter table crm.supplier_order_document enable row level security;
+
+create policy origenlab_api_select on crm.supplier_order_document for select to origenlab_api using (true);
+create policy origenlab_api_insert on crm.supplier_order_document for insert to origenlab_api with check (true);
+create policy origenlab_api_update on crm.supplier_order_document for update to origenlab_api using (true) with check (true);
+
 create or replace function crm.domain_event_is_valid(
   p_aggregate_kind text, p_event_type text, p_payload_version smallint, p_payload jsonb
 ) returns boolean
@@ -284,6 +326,7 @@ as $$
          when 'tax_giro'                  then 'tax_giro'
            when 'partner_transfer'          then 'partner_transfer'
            when 'finance_document'          then 'finance_document'
+           when 'supplier_order_document'   then 'supplier_order_document'
          end;
 $$;
 comment on function crm.domain_event_is_valid(text, text, smallint, jsonb) is
@@ -300,7 +343,7 @@ alter table crm.domain_event add constraint domain_event_aggregate_kind_check ch
   'bidder', 'notice', 'todo', 'invoice',
   'expense', 'supplier_order', 'monthly_target', 'partner_rule',
   'purchase_document', 'tax_period', 'purchase_allocation', 'tax_giro',
-  'partner_transfer', 'finance_document'
+  'partner_transfer', 'finance_document', 'supplier_order_document'
 ));
 
 alter table crm.domain_event drop constraint domain_event_type_check;
@@ -363,7 +406,133 @@ alter table crm.domain_event add constraint domain_event_type_check check (event
   'opportunity.advance_received_set',
   'partner_transfer.registered', 'partner_transfer.updated', 'partner_transfer.confirmed',
   'partner_transfer.removed', 'partner_transfer.restored', 'partner_transfer.allocated',
-  'finance_document.attached', 'finance_document.removed'
+  'finance_document.attached', 'finance_document.removed',
+  'supplier_order_document.linked', 'supplier_order_document.unlinked'
 ));
+
+
+
+alter table crm.expense alter column paid_by drop not null, alter column paid_by drop default;
+alter table crm.supplier_order alter column paid_by drop not null, alter column paid_by drop default;
+alter table crm.expense drop constraint expense_paid_by_check;
+alter table crm.supplier_order drop constraint supplier_order_paid_by_check;
+update crm.expense set paid_by = null where paid_by = 'empresa';
+update crm.supplier_order set paid_by = null where paid_by = 'empresa';
+alter table crm.expense add constraint expense_paid_by_check check (paid_by in ('partner_a', 'partner_b'));
+alter table crm.supplier_order add constraint supplier_order_paid_by_check check (paid_by in ('partner_a', 'partner_b'));
+comment on column crm.expense.paid_by is 'Who paid: partner_a or partner_b; null = nobody chose yet. There is no company payer.';
+comment on column crm.supplier_order.paid_by is 'Who paid the order: partner_a or partner_b; null = nobody chose yet.';
+
+alter table crm.expense add column spent_on date;
+alter table crm.expense add constraint expense_spent_on_in_month check (spent_on is null or date_trunc('month', spent_on)::date = month);
+comment on column crm.expense.spent_on is 'The day the expense was paid, when someone said it; null = only the month is known.';
+
+alter table crm.partner_transfer add column updated_by_operator_id uuid references platform.operator (id);
+update crm.partner_transfer set updated_by_operator_id = registered_by_operator_id;
+alter table crm.partner_transfer alter column updated_by_operator_id set not null;
+create index partner_transfer_updated_by_idx on crm.partner_transfer (updated_by_operator_id);
+alter table crm.partner_transfer add constraint partner_transfer_confirmed_by_last_editor check (
+  confirmed_by_operator_id is null or confirmed_by_operator_id <> updated_by_operator_id);
+comment on column crm.partner_transfer.updated_by_operator_id is
+  'Who last edited the transfer (the registrant until someone else edits it). The confirmer is never this operator (partner_transfer_confirmed_by_last_editor).';
+
+revoke update on crm.partner_transfer from origenlab_api;
+grant update (partner, direction, transferred_on, amount_clp, paid_to, notes, confirmed_at, confirmed_by_operator_id,
+              updated_by_operator_id, version, updated_at, removed_at, removed_by_operator_id, remove_reason)
+  on crm.partner_transfer to origenlab_api;
+
+create or replace function crm.partner_transfer_guard() returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  if new.transferred_on > (now() at time zone 'America/Santiago')::date
+     and (tg_op = 'INSERT' or new.transferred_on is distinct from old.transferred_on) then
+    raise exception 'crm.partner_transfer: a transfer cannot be dated in the future' using errcode = '23514';
+  end if;
+  if tg_op = 'INSERT' then
+    new.updated_by_operator_id := new.registered_by_operator_id;
+    new.confirmed_at := null;
+    new.confirmed_by_operator_id := null;
+    return new;
+  end if;
+  if new.version <> old.version + 1 then
+    raise exception 'crm.partner_transfer: every change bumps the version by one (%, then %)', old.version, new.version
+      using errcode = '23514';
+  end if;
+  if (new.partner, new.direction, new.transferred_on, new.amount_clp, new.paid_to, new.notes)
+     is distinct from (old.partner, old.direction, old.transferred_on, old.amount_clp, old.paid_to, old.notes) then
+    new.confirmed_at := null;
+    new.confirmed_by_operator_id := null;
+  elsif new.confirmed_by_operator_id is distinct from old.confirmed_by_operator_id then
+    new.confirmed_at := case when new.confirmed_by_operator_id is null then null else now() end;
+  elsif new.confirmed_at is distinct from old.confirmed_at then
+    raise exception 'crm.partner_transfer: confirmed_at moves only with its confirmer' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+
+create trigger partner_transfer_guard
+  before insert or update on crm.partner_transfer
+  for each row execute function crm.partner_transfer_guard();
+
+-- The allocation guard, now on insert AND update of an allocation, and on partner / direction of the transfer.
+create or replace function crm.partner_transfer_allocation_guard() returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+declare
+  v_amount bigint;
+  v_removed timestamptz;
+  v_direction text;
+  v_live bigint;
+begin
+  if tg_table_name = 'partner_transfer_allocation' then
+    if new.removed_at is not null then
+      return new;  -- a removal never adds money
+    end if;
+    select t.amount_clp, t.removed_at, t.direction into v_amount, v_removed, v_direction
+      from crm.partner_transfer t where t.id = new.transfer_id for update;
+    if v_removed is not null then
+      raise exception 'crm.partner_transfer_allocation: a removed transfer takes no allocation' using errcode = '23514';
+    end if;
+    if v_direction <> 'in' then
+      raise exception 'crm.partner_transfer_allocation: only money a partner handed over is split' using errcode = '23514';
+    end if;
+    select coalesce(sum(a.amount_clp), 0) into v_live
+      from crm.partner_transfer_allocation a
+     where a.transfer_id = new.transfer_id and a.removed_at is null and a.id <> new.id;
+    if v_live + new.amount_clp > v_amount then
+      raise exception 'crm.partner_transfer_allocation: the allocations (%) would exceed the transfer (%)',
+        v_live + new.amount_clp, v_amount using errcode = '23514';
+    end if;
+  else
+    select coalesce(sum(a.amount_clp), 0) into v_live
+      from crm.partner_transfer_allocation a where a.transfer_id = new.id and a.removed_at is null;
+    if new.removed_at is not null and v_live > 0 then
+      raise exception 'crm.partner_transfer: a transfer holding allocations cannot be removed' using errcode = '23514';
+    end if;
+    if new.amount_clp < v_live then
+      raise exception 'crm.partner_transfer: the amount (%) is below what is allocated (%)', new.amount_clp, v_live
+        using errcode = '23514';
+    end if;
+    if v_live > 0 and (new.partner <> old.partner or new.direction <> old.direction) then
+      raise exception 'crm.partner_transfer: a transfer holding allocations keeps its partner and direction' using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end
+$$;
+
+drop trigger partner_transfer_allocation_within_transfer on crm.partner_transfer_allocation;
+create trigger partner_transfer_allocation_within_transfer
+  before insert or update of removed_at, amount_clp on crm.partner_transfer_allocation
+  for each row execute function crm.partner_transfer_allocation_guard();
+drop trigger partner_transfer_covers_allocations on crm.partner_transfer;
+create trigger partner_transfer_covers_allocations
+  before update of amount_clp, removed_at, partner, direction on crm.partner_transfer
+  for each row execute function crm.partner_transfer_allocation_guard();
+
 
 reset role;

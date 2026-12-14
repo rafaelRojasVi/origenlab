@@ -28,11 +28,11 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance.calendario import (
-    HAS_COST_SQL, _load, _rows, all_movements, pronostico,
-)
+from origenlab_api.v2.finance._util import order_paid_on
+from origenlab_api.v2.finance.calendario import HAS_COST_SQL, all_movements, load_from, load_queries, pronostico
 from origenlab_api.v2.finance.contador import ANTICIPO_MIN_NET, contador
-from origenlab_api.v2.finance.venta import _load as _load_fichas
+from origenlab_api.v2.finance.reads import resumen_from, resumen_queries
+from origenlab_api.v2.finance.venta import LIST_DAYS, _load as _load_fichas
 from origenlab_api.v2.finance.won_amount import won_net_sql
 
 HORIZON_DAYS = 90
@@ -43,8 +43,8 @@ SII_COMMANDS = ("import_sii_purchases", "import_invoices", "import_sii_giros")
 
 _ANTICIPO_SQL = ("select anticipo_min_net from crm.partner_rule "
                  "where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1")
-_ORDERS_SQL = """
-select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.currency,
+_ORDERS_SQL = f"""
+select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, {order_paid_on()} as paid_on, so.currency,
        so.amount_original::float8 as amount_original, so.amount_clp, so.expected_arrival_on, so.received_on, so.notes,
        so.opportunity_id::text as case_id, so.quote_id::text as quote_id, o.title, org.name as org_name,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = so.opportunity_id
@@ -83,7 +83,7 @@ select i.opportunity_id::text as case_id,
  group by 1
 """
 _SII_READ_SQL = """
-select max(completed_at) from platform.command_receipt
+select max(completed_at) as read_at from platform.command_receipt
  where status = 'completed' and command_name = any(%(names)s)
 """
 
@@ -268,31 +268,29 @@ def read_hoy(repo: Any) -> dict[str, Any]:
 
 
 def _read_hoy(repo: Any) -> dict[str, Any]:
-    today, data = _load(repo)
+    today = repo._today()
+    # Everything that needs only `today`, in one round trip: the calendar's inputs, the month's goal and the nine reads of Hoy.
+    loaded, resumed = load_queries(today), resumen_queries(today)
+    results = repo._batch([*loaded, *resumed, (_ORDERS_SQL, None), (_WON_FACTS_SQL, None), (_PURCHASES_SQL, None),
+                           (_INVOICES_FACTS_SQL, None), (_FACTURADO_SQL, None), (_SII_READ_SQL, {"names": list(SII_COMMANDS)}),
+                           (_ANTICIPO_SQL, None)])
+    data = load_from(today, results[:len(loaded)])
+    resumen = resumen_from(today, results[len(loaded):len(loaded) + len(resumed)], data["param_rows"])
+    orders, won, purchases, invoices, facturado_rows, sii_rows, anticipo_rows = results[len(loaded) + len(resumed):]
+    facturado = {r["case_id"]: int(r["net"]) for r in facturado_rows}
+    for w in won:
+        w["invoiced_net"] = facturado.get(w["case_id"], 0)
+    sii_read_at = sii_rows[0]["read_at"]
+    anticipo_min_net = int(anticipo_rows[0]["anticipo_min_net"]) if anticipo_rows else ANTICIPO_MIN_NET
     moves, _skipped = all_movements(today, data, LOAD_DAYS)
-    resumen = repo.resumen()
-    _, fichas = _load_fichas(repo, None, False)
-    with repo._read() as cur:
-        cur.execute(_ORDERS_SQL)
-        orders = _rows(cur)
-        cur.execute(_WON_FACTS_SQL)
-        won = _rows(cur)
-        cur.execute(_PURCHASES_SQL)
-        purchases = _rows(cur)
-        cur.execute(_INVOICES_FACTS_SQL)
-        invoices = _rows(cur)
-        cur.execute(_FACTURADO_SQL)
-        facturado = {r["case_id"]: int(r["net"]) for r in _rows(cur)}
-        for w in won:
-            w["invoiced_net"] = facturado.get(w["case_id"], 0)
-        cur.execute(_SII_READ_SQL, {"names": list(SII_COMMANDS)})
-        sii_read_at = cur.fetchone()[0]
-        cur.execute(_ANTICIPO_SQL)
-        anticipo_min_net = int((cur.fetchone() or [ANTICIPO_MIN_NET])[0])
-    # «Aparta para el IVA» needs the ficha of every sale with something to collect, also one won over 90 days ago.
+    # «Aparta para el IVA» needs the ficha of every sale with something to collect, also one won over 90 days ago:
+    # one load for those and the last 90 days' sales (the ganancia del mes), told apart by the day they were won.
+    recent = {w["case_id"] for w in won if w["won_on"] is not None and w["won_on"] >= today - timedelta(days=LIST_DAYS)}
     owed = {m["case_id"] for m in moves if "invoice_id" in m} | {w["case_id"] for w in data["won"]}
-    older = sorted(owed - {None} - {f["case_id"] for f in fichas})
-    iva_fichas = fichas + (_load_fichas(repo, None, False, only=older)[1] if older else [])
+    ids = sorted((recent | owed) - {None})
+    every = _load_fichas(repo, None, False, only=ids)[1] if ids else []
+    fichas = [f for f in every if f["case_id"] in recent]
+    iva_fichas = fichas + [f for f in every if f["case_id"] not in recent]
     facts = {"won": won, "purchases": purchases, "invoices": invoices,
              "fichas": [{"label": _label(f["org_name"], f["title"]), "ganancia_real": f["ganancia_real"], "cost_kind": f["cost"]["kind"]}
                         for f in fichas]}

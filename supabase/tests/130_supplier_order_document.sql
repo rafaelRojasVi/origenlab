@@ -1,4 +1,4 @@
--- Slice 9 (20261215110000): crm.supplier_order_document (#84), the explicit link from a purchase document to the
+-- Slice 9 (20261215100000): crm.supplier_order_document (#84), the explicit link from a purchase document to the
 -- supplier order(s) it invoices or clears through customs. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;

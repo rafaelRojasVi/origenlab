@@ -1,13 +1,15 @@
 /** «Qué hacer hoy»: Sebastián (transfers) and Tatiana (giros, and who owes her). Each headline is the exact sum of the list under it. */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { intentKey, settleIntent } from "../caseCommands";
 import { crmHash, type CrmSection } from "../crmRoute";
 import { Button, toast } from "../ui";
 import type { HoyData, HoyDeben, HoyGiro, HoyTransfer } from "./financeApi";
-import { collectInvoice, payTransfer, undoCollect, undoTransfer } from "./hoyCommands";
+import { collectInvoice, payTransfer, undoCollect, undoTransfer, withDeben, withTransfer, withoutDeben, withoutTransfer } from "./hoyCommands";
 import { clp, dueChip, plural, readLabel, shortDate } from "./hoyFormat";
 import { ActRow, PayForm, refusalText, type ActChip } from "./HoyPay";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
+type Patch = (change: (d: HoyData) => HoyData) => void;
 const SII_URL = "https://www.sii.cl/";
 const BIG = "text-[30px] font-bold leading-[1.1] tracking-tight text-ink sm:text-[32px]";
 
@@ -44,21 +46,28 @@ function LinkButton({ onClick, href, children }: { onClick: () => void; href: st
   );
 }
 
-export function SebastianColumn({ data, today, navigate, reload }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload: () => void }) {
+export function SebastianColumn({ data, today, navigate, reload, patch }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload: () => void; patch: Patch }) {
   const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const sending = useRef(new Set<string>());
+  // The row leaves at once; the answer only confirms it (a refusal puts it back, a success reloads in the background).
   async function pay(item: HoyTransfer, day: string) {
-    setBusy(true);
+    if (sending.current.has(item.id)) return;
+    sending.current.add(item.id);
+    const intents = item.parts.map((p) => `pay-order|${p.order_id}|${day}`);
+    setOpen(null);
+    patch((d) => withoutTransfer(d, item.id));
     try {
-      const versions = await payTransfer(item, day);
-      setOpen(null);
+      const versions = await payTransfer(item, day, (orderId) => intentKey(`pay-order|${orderId}|${day}`));
+      settleIntent(intents);
       toast(`${item.supplier}: ${clp(item.amount_clp)} marcado como pagado a mano`, "good", {
         action: { label: "Deshacer", onClick: () => { void undoTransfer(item, versions).then(reload, (e) => toast(refusalText(e), "bad")); } },
       });
     } catch (e) {
+      settleIntent(intents, e);
+      patch((d) => withTransfer(d, item));
       toast(refusalText(e), "bad");
     } finally {
-      setBusy(false);
+      sending.current.delete(item.id);
       reload();
     }
   }
@@ -91,7 +100,7 @@ export function SebastianColumn({ data, today, navigate, reload }: { data: HoyDa
               parts={item.parts.map((p) => ({ label: p.label, amount: p.amount_clp }))} chips={chips} amount={item.amount_clp}
               link={caseId ? <LinkButton href={crmHash("fin-venta", caseId)} onClick={() => navigate("fin-venta", caseId)}>Ver la venta</LinkButton> : null}
               action={<Button variant="primary" className="!h-10 !px-4 !text-[13px] max-sm:flex-1" onClick={() => setOpen(open === item.id ? null : item.id)} aria-expanded={open === item.id}>Transferir</Button>}
-              form={open === item.id ? <PayForm verb="Marcar pagado" busy={busy} onConfirm={(d) => void pay(item, d)} onCancel={() => setOpen(null)} /> : null} />
+              form={open === item.id ? <PayForm verb="Marcar pagado" busy={false} onConfirm={(d) => void pay(item, d)} onCancel={() => setOpen(null)} /> : null} />
           );
         })}
       </ol>
@@ -118,23 +127,30 @@ function giroRow(g: HoyGiro, i: number, read: string): ReactNode {
   );
 }
 
-export function TatianaColumn({ data, today, sii, navigate, reload }: { data: HoyData["tatiana"]; today: string; sii: HoyData["sources"][number]; navigate: Navigate; reload: () => void }) {
+export function TatianaColumn({ data, today, sii, navigate, reload, patch }: { data: HoyData["tatiana"]; today: string; sii: HoyData["sources"][number]; navigate: Navigate; reload: () => void; patch: Patch }) {
   const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const sending = useRef(new Set<string>());
   const read = readLabel(sii.read_at, today);
   const key = (d: HoyDeben) => d.invoice_id ?? `anticipo-${d.case_id}`;
   async function collect(d: HoyDeben, day: string) {
-    setBusy(true);
+    const id = key(d);
+    if (sending.current.has(id)) return;
+    sending.current.add(id);
+    const intent = `collect|${id}|${day}`;
+    setOpen(null);
+    patch((x) => withoutDeben(x, d.invoice_id));
     try {
-      const receipt = await collectInvoice(d, day);
-      setOpen(null);
+      const receipt = await collectInvoice(d, day, intentKey(intent));
+      settleIntent([intent]);
       toast(`${d.label}: ${clp(d.amount_clp)} marcada como cobrada a mano`, "good", {
         action: { label: "Deshacer", onClick: () => { void undoCollect(d, receipt).then(reload, (e) => toast(refusalText(e), "bad")); } },
       });
     } catch (e) {
+      settleIntent([intent], e);
+      patch((x) => withDeben(x, d));
       toast(refusalText(e), "bad");
     } finally {
-      setBusy(false);
+      sending.current.delete(id);
       reload();
     }
   }
@@ -173,7 +189,7 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
                 action={d.falta_factura
                   ? <span className="inline-flex h-10 items-center rounded-md border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-muted">Emitir factura</span>
                   : <Button variant="primary" className="!h-10 !px-4 !text-[13px] max-sm:flex-1" onClick={() => setOpen(open === key(d) ? null : key(d))} aria-expanded={open === key(d)}>Cobrar</Button>}
-                form={open === key(d) ? <PayForm verb="Marcar cobrada" busy={busy} onConfirm={(day) => void collect(d, day)} onCancel={() => setOpen(null)} /> : null} />
+                form={open === key(d) ? <PayForm verb="Marcar cobrada" busy={false} onConfirm={(day) => void collect(d, day)} onCancel={() => setOpen(null)} /> : null} />
             );
           })}
         </ol>

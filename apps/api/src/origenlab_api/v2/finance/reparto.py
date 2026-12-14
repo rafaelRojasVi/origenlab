@@ -28,7 +28,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, _r, _rows, cobrado
+from origenlab_api.v2.finance._util import _r, _rows
+from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, cobrado
 
 _EARLIER_SQL = """
 select case_id, sum(amount)::bigint as amount from (

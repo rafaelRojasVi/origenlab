@@ -59,11 +59,11 @@ TENDER_POLICY_COUNTS = {"bidder_profile": 3, "bidder_document": 4, "bid_preparat
                         "purchase_allocation": 3,
                         # 20261208100000_slice9_tax_giro.sql
                         "tax_giro": 3,
-                        # 20261215100000_slice9_partner_transfer.sql
+                        # 20261215100000_slice9_finance_transfers.sql
                         "partner_transfer": 3, "partner_transfer_allocation": 3, "finance_document": 3,
-                        # 20261215110000_slice9_supplier_order_document.sql
+                        # 20261215100000_slice9_finance_transfers.sql
                         "supplier_order_document": 3,
-                        # 20261215140000_slice9_row_payments_order_removal.sql
+                        # 20261215140000_slice9_finance_payments.sql
                         "row_payment": 3,
                         # 20261215150000_slice9_invoice_cession.sql
                         "invoice_cession": 3, "invoice_cession_payout": 3}

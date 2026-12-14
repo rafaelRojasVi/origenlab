@@ -32,20 +32,17 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from origenlab_api.v2.finance._util import _r, _rows, order_paid_on
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor
-from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
+from origenlab_api.v2.invoices.balance import CESSION_DISCOUNT_SQL, INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
 
 IVA = Decimal("1.19")
 DEFAULT_SPLIT = Decimal("0.5")
 LIST_DAYS = 90
-
-
-def _r(x: Decimal | int | float) -> int:
-    return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 FX_WINDOW_DAYS = 7  # a stored dólar up to a week before the day still counts as «del día» (weekends, holidays)
@@ -457,10 +454,10 @@ select l.id::text as id, l.supplier_order_id::text as supplier_order_id, l.purch
  where l.removed_at is null and so.opportunity_id::text = any(%(ids)s) order by l.linked_at
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
-_ORDERS_BY_CASE_SQL = """
-select id::text as id, opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, ordered_on, paid_on,
+_ORDERS_BY_CASE_SQL = f"""
+select id::text as id, opportunity_id::text as case_id, supplier_name, notes, currency, amount_original, amount_clp, ordered_on, {order_paid_on('so')} as paid_on,
        received_on, expected_arrival_on
-  from crm.supplier_order where removed_at is null and opportunity_id::text = any(%(ids)s) order by ordered_on
+  from crm.supplier_order so where removed_at is null and opportunity_id::text = any(%(ids)s) order by ordered_on
 """
 _DOCS_SQL = """
 select d.id::text as id, d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, d.classification, d.net_amount, d.vat_recoverable, d.issued_on
@@ -498,13 +495,10 @@ select i.opportunity_id::text as case_id, p.invoice_id::text as invoice_id, p.pa
  where p.removed_at is null and i.doc_type in (33, 34) and i.opportunity_id::text = any(%(ids)s)
 """
 # What the factor kept of each ceded invoice that already has a payout: amount ceded less what it paid and still retains. It is a cost of the sale.
-_FACTORING_SQL = """
-select i.opportunity_id::text as case_id, i.folio, c.factor_name, min(p.paid_on) as paid_on,
-       (c.amount_ceded - sum(p.amount_received + p.retained_amount))::bigint as discount
-  from crm.invoice_cession c join crm.invoice i on i.id = c.invoice_id
-  join crm.invoice_cession_payout p on p.cession_id = c.id and p.kind = 'payout' and p.removed_at is null
- where c.removed_at is null and i.opportunity_id::text = any(%(ids)s)
- group by c.id, i.id having c.amount_ceded - sum(p.amount_received + p.retained_amount) > 0
+_FACTORING_SQL = f"""
+with d as ({CESSION_DISCOUNT_SQL})
+select i.opportunity_id::text as case_id, i.folio, d.factor_name, d.paid_on, d.discount
+  from d join crm.invoice i on i.id = d.invoice_id where i.opportunity_id::text = any(%(ids)s)
 """
 _OC_SQL = """
 select opportunity_id::text as case_id, min((attached_at at time zone 'America/Santiago')::date) as oc_on
@@ -514,11 +508,6 @@ select opportunity_id::text as case_id, min((attached_at at time zone 'America/S
 _PPM_SQL = ("select ppm_rate from crm.tax_period where ppm_rate is not null "
             "and period <= date_trunc('month', (now() at time zone 'America/Santiago')::date) order by period desc limit 1")
 _SPLIT_SQL = "select split_pct from crm.partner_rule where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1"
-
-
-def _rows(cur: Any) -> list[dict[str, Any]]:
-    names = [d.name for d in cur.description]
-    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
 
 
 def _by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:

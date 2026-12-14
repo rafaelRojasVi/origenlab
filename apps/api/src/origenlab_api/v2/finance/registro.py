@@ -178,19 +178,11 @@ def _wanted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     return out
 
 
-def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = None, names: dict[tuple[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
+def registro(events: list[dict[str, Any]], names: dict[tuple[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
     names = names or {}
     items = []
     for e in sorted(events, key=lambda e: e["recorded_at"], reverse=True):  # stable: same-instant events keep the loader's order
         p = e["payload"] or {}
-        if subject is not None and (e["aggregate_kind"], e["aggregate_id"]) != subject and not (
-                e["aggregate_kind"] == "finance_document" and (p.get("subject_kind"), p.get("subject_id")) == subject) and not (
-                e["aggregate_kind"] == "invoice_cession" and subject == ("invoice", p.get("invoice_id"))) and not (
-                e["aggregate_kind"] == "row_payment"
-                and any((x["subject_kind"], x["subject_id"]) == subject for x in p.get("lines", []))) and not (
-                e["aggregate_kind"] == "supplier_order_document"
-                and subject in (("supplier_order", p.get("supplier_order_id")), ("purchase_document", p.get("purchase_document_id")))):
-            continue
         on_row = e["aggregate_kind"] == "finance_document" and p.get("subject_kind") and p.get("subject_id")
         # the row the entry is about, in words, and where to open it: a payment names its first row, a cession its invoice
         about = (e["aggregate_kind"], e["aggregate_id"])
