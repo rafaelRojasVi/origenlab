@@ -205,7 +205,7 @@ def test_pesos_the_operator_typed_win_over_the_dolar() -> None:
     assert f["cost"]["lines"][0]["total"] == 1_020_000 and f["cost"]["lines"][0]["fx"] is None
 
 
-def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, supplier="DHL Ficticia", **kw):
+def _doc(classification, net, iva, share="1", doc_type=33, folio=9900001, supplier="DHL Ficticia", **kw):
     return {"doc_type": doc_type, "classification": classification, "supplier_name": supplier, "folio": folio,
             "net_amount": net, "vat_recoverable": iva, "share": Decimal(share), **kw}
 
@@ -221,7 +221,7 @@ def test_the_din_neto_is_the_cost_and_the_foreign_order_goods_are_not_added_on_t
     order_line, din_line = f["cost"]["lines"][0], f["cost"]["lines"][1]
     assert order_line["neto"] == 0 and "ya cuenta en el valor aduanero" in order_line["source"]
     assert din_line["neto"] == 4_000_000 and din_line["iva"] == 760_000
-    assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 4976082 · 50 %"
+    assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 9900001 · 50 %"
 
 
 def test_two_orders_and_a_din_that_covers_one_keep_both_as_cost_and_warn() -> None:

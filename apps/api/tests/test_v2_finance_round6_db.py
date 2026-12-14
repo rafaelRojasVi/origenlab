@@ -80,19 +80,19 @@ def test_paid_on_and_paid_by_work_on_an_sii_purchase_document_and_the_reads_show
 
 @needs_db
 def test_partial_payments_derive_the_state_one_transfer_pays_several_rows_and_a_row_is_never_overpaid(world) -> None:
-    d = _doc(world, 7003, neto=52_519, iva=9_979)  # total 62.498
+    d = _doc(world, 7003, neto=50_000, iva=9_500)  # total 59.500
     part = _pay(world, [{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 2_589}], paid_by="tatiana")
     row = lambda: next(r for r in build_gastos_and_compras(_load_repo(world), None)[0]["rows"] if r["id"] == f"purchase_document:{d}")  # noqa: E731
     assert (row()["pagado_clp"], row()["pagado_en_parte"], row()["estado"], row()["paid_on"]) == (2_589, True, "sin_fecha_de_pago", None)
     assert row()["paid"]["tatiana"] == 2_589 and sum(row()["paid"].values()) == 2_589  # only what the payments say was paid
     over = _refused(world, ADD_ROW_PAYMENT, AddRowPaymentBody(paid_on=PAID, note="x", lines=[{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 60_000}]))
     assert (over.status_code, over.code) == (409, "payment_exceeds_row")
-    _pay(world, [{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 59_909}])
-    assert (row()["pagado_clp"], row()["pagado_en_parte"], row()["estado"], row()["paid_on"]) == (62_498, False, "pagado", PAID.isoformat())
+    _pay(world, [{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 56_911}])
+    assert (row()["pagado_clp"], row()["pagado_en_parte"], row()["estado"], row()["paid_on"]) == (59_500, False, "pagado", PAID.isoformat())
     assert row()["payments"][0]["paid_on"] == PAID.isoformat()
-    # one transfer of 616.420 pays two orders of 247.520 and 368.900
-    a, b = _order(world, 247_520, "Proveedor Uno"), _order(world, 368_900, "Proveedor Dos")
-    both = _pay(world, [{"subject_kind": "supplier_order", "subject_id": a, "amount_clp": 247_520}, {"subject_kind": "supplier_order", "subject_id": b, "amount_clp": 368_900}])
+    # one transfer of 600.000 pays two orders of 250.000 and 350.000
+    a, b = _order(world, 250_000, "Proveedor Uno"), _order(world, 350_000, "Proveedor Dos")
+    both = _pay(world, [{"subject_kind": "supplier_order", "subject_id": a, "amount_clp": 250_000}, {"subject_kind": "supplier_order", "subject_id": b, "amount_clp": 350_000}])
     assert len(both["payments"]) == 2
     rows = {r["refs"]["supplier_order_id"]: r for r in build_gastos_and_compras(_load_repo(world), None)[0]["rows"] if r["refs"]["supplier_order_id"] in (a, b)}
     assert all(r["estado"] == "pagado" and not r["pagado_en_parte"] for r in rows.values())

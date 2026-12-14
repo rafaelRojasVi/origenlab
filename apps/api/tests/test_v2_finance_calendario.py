@@ -426,8 +426,8 @@ def test_a_foreign_currency_order_is_marked_estimado_and_carries_its_original_am
 
 
 def test_every_past_due_giro_is_a_calendar_movement_so_it_adds_up_to_what_impuestos_and_hoy_say() -> None:
-    giros = [{**_giro(900401, 239_400, date(2026, 5, 1), date(2026, 8, 20)), "convenio": "300001, 300002"},
-             {**_giro(900402, 555_345, date(2026, 7, 1), date(2026, 10, 20)), "convenio": "300003"},
-             _giro(900403, 1_230_701, date(2026, 8, 1), date(2026, 11, 20))]
+    giros = [{**_giro(900401, 240_000, date(2026, 5, 1), date(2026, 8, 20)), "convenio": "300001, 300002"},
+             {**_giro(900402, 550_000, date(2026, 7, 1), date(2026, 10, 20)), "convenio": "300003"},
+             _giro(900403, 1_210_000, date(2026, 8, 1), date(2026, 11, 20))]
     moves = iva_movements(TODAY, [], [], [], set(), 120, giros=giros, giro_cutoff=date(2026, 8, 1))
-    assert sum(m["amount_clp"] for m in moves if m["overdue"]) == 2_025_446
+    assert sum(m["amount_clp"] for m in moves if m["overdue"]) == 2_000_000

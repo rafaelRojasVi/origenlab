@@ -9,7 +9,7 @@ import type { MiPlata } from "./plataApi";
 const data = {
   transferir: [{ id: "t1", supplier: "Proveedor Ficticio", ordered_on: "2026-12-01", overdue_days: 13, amount_clp: 500000, source: "pedido_pdf", sin_venta: false,
     parts: [{ order_id: "ord-1", case_id: "c1", label: "Venta de prueba", amount_clp: 500000 }] }],
-  transferir_total: 500000, capital: { amount: 8250638, needed_by: null, low_on: null, recovers_on: null },
+  transferir_total: 500000, capital: { amount: 8000000, needed_by: null, low_on: null, recovers_on: null },
 } as unknown as HoyData["sebastian"];
 
 describe("supplier orders to pay", () => {

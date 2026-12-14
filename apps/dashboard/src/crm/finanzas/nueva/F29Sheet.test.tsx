@@ -16,13 +16,13 @@ describe("F29Sheet", () => {
     }));
     const onSaved = vi.fn();
     render(<F29Sheet month={month} today="2026-12-15" onClose={() => {}} onSaved={onSaved} />);
-    fireEvent.change(screen.getByLabelText(/Total del F29/), { target: { value: "1.230.701" } });
+    fireEvent.change(screen.getByLabelText(/Total del F29/), { target: { value: "1.250.000" } });
     fireEvent.change(screen.getByLabelText("Pagado el"), { target: { value: "20-11-2026" } });
     expect(await screen.findByText(/el día y el monto pagado, o ninguno/)).toBeInTheDocument();
     expect((screen.getByRole("button", { name: "Guardar F29" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/Monto pagado/), { target: { value: "1.230.701" } });
+    fireEvent.change(screen.getByLabelText(/Monto pagado/), { target: { value: "1.250.000" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar F29" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(posts[0]).toMatchObject({ path: "/v2/commands/record-tax-period", body: { period: "2026-11", f29_total: 1230701, paid_on: "2026-11-20", paid_amount: 1230701 } });
+    expect(posts[0]).toMatchObject({ path: "/v2/commands/record-tax-period", body: { period: "2026-11", f29_total: 1250000, paid_on: "2026-11-20", paid_amount: 1250000 } });
   });
 });

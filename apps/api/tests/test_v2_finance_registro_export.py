@@ -206,8 +206,8 @@ def test_the_workbook_answers_the_owners_questions_the_debt_ventas_iva_calendari
     b = period_bounds(None)
     ficha = {"title": "Estufa", "org_name": "Instituto Ficticio", "sale": {"total": 1_190}, "cost": {"total": 595, "kind": "real"}, "ganancia_real": 400,
              "ganancia_final": False, "cobrado": 100, "por_cobrar": 1_090}
-    giro = {"folio": 9, "form": 29, "period": date(2026, 5, 1), "issued_on": date(2026, 6, 8), "due_on": date(2026, 8, 20), "balance": 239_400, "status": "vigente"}
-    iva = [{"period": "2026-05", "vat_debit": 239_400, "vat_credit": 0, "carried_credit": 0, "to_pay": 239_400, "leftover_credit": 0, "due_on": "2026-06-22",
+    giro = {"folio": 9, "form": 29, "period": date(2026, 5, 1), "issued_on": date(2026, 6, 8), "due_on": date(2026, 8, 20), "balance": 240_000, "status": "vigente"}
+    iva = [{"period": "2026-05", "vat_debit": 240_000, "vat_credit": 0, "carried_credit": 0, "to_pay": 240_000, "leftover_credit": 0, "due_on": "2026-06-22",
             "status": "vencido", "giro": {"folio": 9}, "ppm": {"amount": 1_575, "paid": True}}]
     cal = [{"date": "2026-12-20", "label": "IVA", "direction": "sale", "amount_clp": 5, "estimated": True, "overdue": False}]
     gas = gastos([], [], [], [], [], [], [], b)

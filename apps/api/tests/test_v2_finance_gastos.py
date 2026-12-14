@@ -269,7 +269,7 @@ def test_the_buckets_mean_what_they_say_and_credit_notes_and_empty_rows_are_not_
     din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
     din_paid = _doc("d8", "importacion", "Aduana", 5002, neto=100_000, iva=19_000)
     note = _doc("n1", "mercaderia", "Tres", 8, neto=10_000, iva=1_900, doc_type=61, case=C2)
-    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_129_405, day=4)
+    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_100_000, day=4)
     paid = _order("o1", paid_on=date(2026, 11, 6))
     waiting = _order("o2", supplier="Dos")
     proof = {**DOCFILE, "id": "f8", "subject_kind": "purchase_document", "subject_id": "d8", "kind": "comprobante"}
@@ -283,7 +283,7 @@ def test_the_buckets_mean_what_they_say_and_credit_notes_and_empty_rows_are_not_
     assert state["tax_giro_id:g1"] == ("por_pagar", False) and state["transfer_id:t9"] == ("pagado", False)
     t = out["totals"]
     e = t["estado"]
-    assert e["estimado"] == {"total": 3_129_405, "count": 1} and e["aduana"] == {"total": 1_190_000, "count": 1}
+    assert e["estimado"] == {"total": 3_100_000, "count": 1} and e["aduana"] == {"total": 1_190_000, "count": 1}
     assert t["notas_credito"] == {"total": -11_900, "count": 1}  # a negative adjustment inside its bucket, counted apart
     assert e["sin_fecha_de_pago"] == {"total": 119_000 - 11_900 + 45_000, "count": 2} and e["pagado"]["total"] == 119_000 + 119_000 + 25_000
     assert e["por_pagar"]["total"] == 119_000 + 300_000
@@ -357,11 +357,11 @@ def test_every_command_refuses_a_boolean_or_a_string_for_an_amount_and_a_day_bef
 
 def test_the_headline_can_leave_out_what_is_not_an_outflow_and_the_payer_counts_use_the_money_out_rows() -> None:
     din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
-    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_129_405, day=4)
+    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_100_000, day=4)
     note = _doc("n1", "mercaderia", "Tres", 8, neto=10_000, iva=1_900, doc_type=61, case=C2)
     out = _build([usd, _order("o1", paid_on=date(2026, 11, 6))], [din, note, _doc("d5", "mercaderia", "Tres", 7, case=C2)])
     t = out["totals"]
-    assert t["total_sin_duplicar"] == t["total"] - 1_190_000 - 3_129_405 and t["total"] == sum(r["total"] for r in out["rows"])
+    assert t["total_sin_duplicar"] == t["total"] - 1_190_000 - 3_100_000 and t["total"] == sum(r["total"] for r in out["rows"])
     assert t["aduana_iva_pagado"] == {"total": 190_000, "count": 1}
     assert max(p["count"] for p in t["paid_by"].values()) <= t["dinero_salido"]["count"]  # a credit note is not a payment in either count
 

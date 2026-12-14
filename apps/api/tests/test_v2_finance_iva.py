@@ -127,7 +127,7 @@ def test_a_ppm_only_payment_is_paid_when_the_official_iva_due_is_zero() -> None:
 
 
 def test_a_purchase_credit_note_with_no_invoice_never_makes_iva_to_pay() -> None:
-    rows = _by(iva_months(TODAY, {}, {date(2026, 2, 1): -10_217}, {}))
+    rows = _by(iva_months(TODAY, {}, {date(2026, 2, 1): -10_300}, {}))
     assert (rows["2026-02"]["vat_credit"], rows["2026-02"]["to_pay"], rows["2026-02"]["status"]) == (0, 0, "a_favor")
 
 

@@ -16,8 +16,8 @@ describe("gastosCalc", () => {
     expect(shortName(row({ supplier: "OHAUS — pedido 091-26", description: "Parte Ejemplo del pedido 091-26: kit" }))).toBe("OHAUS · pedido 091-26");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada" }))).toBe("Demoquim · pedido 990.001");
     expect(shortName(row({ supplier: "Importadora Demoquim Limitada", description: "Parte Ejemplo del carrito web: puntas" }))).toBe("Demoquim · pedido, parte Ejemplo");
-    expect(shortName(row({ source: "sii", supplier: "DHL EXPRESS (CHILE) LIMITADA", description: "flete folio 4812851" }))).toBe("Dhl Express (Chile) · flete 4812851");
-    expect(shortName(row({ source: "sii", kind: "empresa", supplier: "INMOBILIARIA SAN MATEO LIMITADA", description: "INMOBILIARIA SAN MATEO LIMITADA · folio 464 · tipo 34" }))).toBe("Inmobiliaria San Mateo · factura exenta 464");
+    expect(shortName(row({ source: "sii", supplier: "TRANSPORTES DEMO (CHILE) LIMITADA", description: "flete folio 9900002" }))).toBe("Transportes Demo (Chile) · flete 9900002");
+    expect(shortName(row({ source: "sii", kind: "empresa", supplier: "INMOBILIARIA DEMO LIMITADA", description: "INMOBILIARIA DEMO LIMITADA · folio 464 · tipo 34" }))).toBe("Inmobiliaria Demo · factura exenta 464");
     expect(shortName(row({ supplier: null, source: "manual", description: "servidores" }))).toBe("Servidores");
     expect(shortName(row({ source: "tgr", supplier: "SII / TGR", description: "Giro F29 folio 931" }))).toBe("giro F29");
   });
