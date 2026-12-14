@@ -7,6 +7,8 @@ from datetime import date
 from origenlab_api.v2.finance.commands import (
     ADD_ROW_PAYMENT,
     LINK_ORDER_DOCUMENT,
+    UNLINK_ORDER_DOCUMENT,
+    UnlinkOrderDocumentBody,
     REMOVE_ROW_PAYMENT,
     REMOVE_SUPPLIER_ORDER,
     RESTORE_SUPPLIER_ORDER,
@@ -112,3 +114,40 @@ def _repo(world):
 
 def _load_repo(world):
     return _load(_repo(world))
+
+
+@needs_db
+def test_an_order_paid_in_full_by_a_row_payment_is_owed_nowhere_and_owed_again_when_the_payment_is_removed(world) -> None:
+    from origenlab_api.v2.finance.calendario import read_pronostico
+    from origenlab_api.v2.finance.hoy import read_hoy
+
+    repo = _repo(world)
+    base = repo.resumen()["caja"][0]["sale_confirmado"]  # other tests' orders share this database
+    o = _order(world, amount=250_000, supplier="Proveedor Abonado")
+
+    def owed():
+        hoy = read_hoy(repo)
+        in_hoy = [p["order_id"] for i in hoy["sebastian"]["transferir"] for p in i["parts"]]
+        caja = repo.resumen()["caja"][0]["sale_confirmado"]
+        orders = [x for x in repo.supplier_orders()["items"] if x["order_id"] == o]
+        return o in in_hoy, caja - base, orders[0]["paid_on"]
+
+    assert owed() == (True, 250_000, None)
+    half = _pay(world, [{"subject_kind": "supplier_order", "subject_id": o, "amount_clp": 100_000}])
+    assert owed()[0] is True  # a part payment leaves it owed
+    _pay(world, [{"subject_kind": "supplier_order", "subject_id": o, "amount_clp": 150_000}])
+    assert owed() == (False, 0, PAID.isoformat())
+    assert read_pronostico(repo) is not None
+    _run(world, REMOVE_ROW_PAYMENT, RemoveRowPaymentBody(payment_group=half["payment_group"], note="error"))
+    assert owed()[0] is True
+
+
+@needs_db
+def test_the_history_of_both_ends_of_a_link_shows_the_link_and_the_unlink_and_a_stranger_sees_neither(world) -> None:
+    o, d, stranger = _order(world), _doc(world, 7101), _order(world, supplier="Proveedor Ajeno")
+    link = _run(world, LINK_ORDER_DOCUMENT, LinkOrderDocumentBody(supplier_order_id=o, purchase_document_id=d, kind="factura", note="es su factura"))
+    _run(world, UNLINK_ORDER_DOCUMENT, UnlinkOrderDocumentBody(link_id=link["link_id"], expected_version=1, reason="eran compras distintas", note="x"))
+    for kind, id_ in (("supplier_order", o), ("purchase_document", d)):
+        whats = [i["what"] for i in read_registro(_repo(world), kind, id_, 50)["items"] if i["subject"]["kind"] == "supplier_order_document"]
+        assert whats == ["Quitó el enlace pedido-factura", "Enlazó un pedido con una factura"]
+    assert not [i for i in read_registro(_repo(world), "supplier_order", stranger, 50)["items"] if i["subject"]["kind"] == "supplier_order_document"]

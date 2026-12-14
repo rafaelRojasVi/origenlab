@@ -23,7 +23,8 @@ from typing import Any
 from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.reparto import reparto_period, reparto_total
-from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, _r, shared_part
+from origenlab_api.v2.finance._util import _r
+from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, shared_part
 
 _TRANSFERS_SQL = """
 select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.version,
@@ -263,7 +264,7 @@ def read_mi_plata(repo: Any, period: str | None = None) -> dict[str, Any]:
 
     with repo.one_connection():
         repart = reparto_period(repo, period) if period else reparto_total(repo)
-        rows = build_gastos_and_compras(_load(repo), None)[0]["rows"]  # proof of payment is all-time: a cost paid in another month still backs this one
+        rows = build_gastos_and_compras(_load(repo), None, "gastos")[0]["rows"]  # proof of payment is all-time: a cost paid in another month still backs this one
         with repo._read() as cur:
             today = repo._today(cur)
             transfers, allocations, documents, shares, seba = run_batch(

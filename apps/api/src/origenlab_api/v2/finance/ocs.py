@@ -13,7 +13,8 @@ from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
 from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, _rows
+from origenlab_api.v2.finance._util import _rows
+from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load
 
 ALL_DAYS = 36500  # every won case, not just the last 90 days: a sale stays here until it is collected
 STEPS = [("oc", "OC recibida"), ("pedido", "Pedido al proveedor"), ("pagado", "Pagado por Sebastián"), ("llego", "Llegó"),
@@ -169,11 +170,14 @@ def _read_ocs(repo: Any) -> dict[str, Any]:
         f = by_ficha.get(cid)
         total = f["sale"]["total"] if f and f["sale"] else None
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
-        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, [])),
+        paid = sum(int(i["paid"]) for i in invoices.get(cid, []))
+        cobrado = f["cobrado"] if f else paid  # the ficha's: an advance counts as collected, exactly as the sale drawer says
+        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, cobrado,
                          [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")],
                          c["distributed_on"], bool(f) and f["cost"]["kind"] == "real"))
         c["distributed_on"] = _day(c["distributed_on"])
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None,
                   "won_amount": f["won_amount"] if f else None,
-                  "sin_monto": bool(f) and f["sale"] is None})
+                  "sin_monto": bool(f) and f["sale"] is None,
+                  "cobrado": cobrado, "por_cobrar": f["por_cobrar"] if f else None})
     return {"items": items}

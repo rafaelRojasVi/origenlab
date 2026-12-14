@@ -18,10 +18,11 @@ today is `overdue`. Supplier orders are paid up front: they leave on `ordered_on
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
+from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_paid_on
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
 from origenlab_api.v2.finance.reads import HAS_COST_SQL, run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
@@ -72,10 +73,10 @@ select o.id::text as case_id, o.title, org.name as org_name,
    and {won_total_sql()} - coalesce(inv.invoiced, 0) > {INVOICE_TOLERANCE}
 """
 
-_ORDERS_SQL = """
+_ORDERS_SQL = f"""
 select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, so.amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
- where so.removed_at is null and so.paid_on is null and so.amount_clp is not null and so.amount_clp > 0
+ where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0 and {order_paid_on()} is null
 """
 
 
@@ -107,10 +108,6 @@ select o.id::text as id, o.title, org.name as org_name,
    and not {HAS_COST_SQL}
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
-
-
-def _r(x: Decimal | int) -> int:
-    return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def _move(when: date, amount: int, direction: str, kind: str, label: str, case_id: str | None,
@@ -188,10 +185,6 @@ def estimated_costs(today: date, cases: list[dict[str, Any]]) -> tuple[list[dict
 
 def _month(d: date) -> date:
     return d.replace(day=1)
-
-
-def _next_month(d: date) -> date:
-    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
 
 
 def iva_movements(
@@ -316,11 +309,6 @@ def pronostico(today: date, movements: list[dict[str, Any]]) -> dict[str, Any]:
         "capital": {"amount": -low, "needed_by": first_negative and first_negative.isoformat(),
                     "low_on": low_on and low_on.isoformat(), "recovers_on": recovers_on and recovers_on.isoformat()},
     }
-
-
-def _rows(cur: Any) -> list[dict[str, Any]]:
-    names = [d.name for d in cur.description]
-    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
 
 
 def _load(repo: Any) -> tuple[date, dict[str, Any]]:

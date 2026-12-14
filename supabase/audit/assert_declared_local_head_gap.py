@@ -101,13 +101,13 @@ EXPECTED_EXTRA_TABLES = {
     "purchase_allocation",
     # 20261208100000_slice9_tax_giro.sql — DOMAIN.md §8 #80.
     "tax_giro",
-    # 20261215100000_slice9_partner_transfer.sql — DOMAIN.md §8 #81–#83.
+    # 20261215100000_slice9_finance_transfers.sql — DOMAIN.md §8 #81–#83.
     "partner_transfer",
     "partner_transfer_allocation",
     "finance_document",
-    # 20261215110000_slice9_supplier_order_document.sql — DOMAIN.md §8 #84.
+    # 20261215100000_slice9_finance_transfers.sql — DOMAIN.md §8 #84.
     "supplier_order_document",
-    # 20261215140000_slice9_row_payments_order_removal.sql — DOMAIN.md §8 #85.
+    # 20261215140000_slice9_finance_payments.sql — DOMAIN.md §8 #85.
     "row_payment",
     # 20261215150000_slice9_invoice_cession.sql — DOMAIN.md §8 #86–#87.
     "invoice_cession",
@@ -210,10 +210,10 @@ POST_SLICE0_FUNCTIONS = {
     # being retired once (pgTAP: 099_tender_bid_preparation.sql).
     "crm.opportunity_kind_fixed",
     "crm.bidder_document_retire_once",
-    # 20261215100000_slice9_partner_transfer.sql — the INVOKER guard that keeps an entrega's live allocations within
+    # 20261215100000_slice9_finance_transfers.sql — the INVOKER guard that keeps an entrega's live allocations within
     # its amount and a transfer from shrinking below, or being removed while it holds, them (pgTAP 129).
     "crm.partner_transfer_allocation_guard",
-    # 20261215120000_slice9_partner_transfer_guards.sql — the INVOKER guard on crm.partner_transfer itself: every change bumps the
+    # 20261215100000_slice9_finance_transfers.sql — the INVOKER guard on crm.partner_transfer itself: every change bumps the
     # version, confirmed_at is the database's now() and an edit clears the confirmation (pgTAP 131).
     "crm.partner_transfer_guard",
 }
@@ -436,7 +436,7 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.purchase_allocation.purchase_allocation_opportunity_id_fkey",
     "crm.purchase_allocation.purchase_allocation_allocated_by_operator_id_fkey",
     "crm.purchase_allocation.purchase_allocation_removed_by_operator_id_fkey",
-    # 20261215100000_slice9_partner_transfer.sql — twelve, all covered by plain unconditional indexes: the three operators
+    # 20261215100000_slice9_finance_transfers.sql — twelve, all covered by plain unconditional indexes: the three operators
     # of a transfer, the seven keys of an allocation and the two operators of a finance document.
     "crm.partner_transfer.partner_transfer_registered_by_operator_id_fkey",
     "crm.partner_transfer.partner_transfer_confirmed_by_operator_id_fkey",
@@ -450,15 +450,15 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.partner_transfer_allocation.partner_transfer_allocation_removed_by_operator_id_fkey",
     "crm.finance_document.finance_document_attached_by_operator_id_fkey",
     "crm.finance_document.finance_document_removed_by_operator_id_fkey",
-    # 20261215110000_slice9_supplier_order_document.sql — four, all covered by plain unconditional indexes: the order, the
+    # 20261215100000_slice9_finance_transfers.sql — four, all covered by plain unconditional indexes: the order, the
     # document and the two operators of a link.
     "crm.supplier_order_document.supplier_order_document_supplier_order_id_fkey",
     "crm.supplier_order_document.supplier_order_document_purchase_document_id_fkey",
     "crm.supplier_order_document.supplier_order_document_linked_by_operator_id_fkey",
     "crm.supplier_order_document.supplier_order_document_removed_by_operator_id_fkey",
-    # 20261215120000_slice9_partner_transfer_guards.sql — one, covered by a plain unconditional index: the last editor.
+    # 20261215100000_slice9_finance_transfers.sql — one, covered by a plain unconditional index: the last editor.
     "crm.partner_transfer.partner_transfer_updated_by_operator_id_fkey",
-    # 20261215140000_slice9_row_payments_order_removal.sql — four: who removed a supplier order; the file, the recorder and the
+    # 20261215140000_slice9_finance_payments.sql — four: who removed a supplier order; the file, the recorder and the
     # remover of a row payment.
     "crm.supplier_order.supplier_order_removed_by_operator_id_fkey",
     "crm.row_payment.row_payment_finance_document_id_fkey",

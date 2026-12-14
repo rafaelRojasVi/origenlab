@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
+from origenlab_api.v2.finance._util import order_paid_on
 from origenlab_api.v2.finance.calendario import (
     HAS_COST_SQL, _load, _rows, all_movements, pronostico,
 )
@@ -43,8 +44,8 @@ SII_COMMANDS = ("import_sii_purchases", "import_invoices", "import_sii_giros")
 
 _ANTICIPO_SQL = ("select anticipo_min_net from crm.partner_rule "
                  "where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1")
-_ORDERS_SQL = """
-select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.currency,
+_ORDERS_SQL = f"""
+select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, {order_paid_on()} as paid_on, so.currency,
        so.amount_original::float8 as amount_original, so.amount_clp, so.expected_arrival_on, so.received_on, so.notes,
        so.opportunity_id::text as case_id, so.quote_id::text as quote_id, o.title, org.name as org_name,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = so.opportunity_id

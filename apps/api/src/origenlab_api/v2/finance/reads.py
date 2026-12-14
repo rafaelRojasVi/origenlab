@@ -32,6 +32,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
+from origenlab_api.v2.finance._util import _iso, order_paid_on
 from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
 from origenlab_api.v2.finance.won_amount import estimate_factor, estimate_factor_sql, won_net_sql
@@ -212,9 +213,9 @@ select d.id::text as document_id, d.folio, d.supplier_name, d.supplier_rut, d.is
  order by d.issued_on desc, d.folio
 """
 
-_SUPPLIER_ORDERS_SQL = """
+_SUPPLIER_ORDERS_SQL = f"""
 select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on::text,
-       so.paid_on::text, so.amount_original, so.currency, so.amount_clp,
+       {order_paid_on()}::text as paid_on, so.amount_original, so.currency, so.amount_clp,
        so.expected_arrival_on::text, so.received_on::text, so.notes,
        so.created_at::text, so.updated_at::text,
        so.opportunity_id::text, so.quote_id::text,
@@ -503,10 +504,6 @@ def _business_days_left(today: date, month_end: date) -> int:
             count += 1
         d += timedelta(days=1)
     return count
-
-
-def _iso(v: Any) -> str | None:
-    return v.isoformat() if v is not None else None
 
 
 def _margen_mes(revisions: list[dict[str, Any]], lines: list[dict[str, Any]],

@@ -52,6 +52,9 @@ def _collect(db, case_id, share=1):
     _owner(db, "insert into crm.invoice (doc_type, folio, issued_on, paid_on, client_rut, client_name, total_amount, "
                "opportunity_id, case_link) values (33, %s, '2026-11-20', '2026-11-30', '76000000-1', 'CLIENTE FICTICIO SPA', "
                "%s, %s, 'operator')", int(case_id[:6], 16) + 1, int(total) // share, case_id)
+    # Collected means payment rows (a paid_on alone is not): one payment for the whole invoice.
+    _owner(db, "insert into crm.invoice_payment (invoice_id, paid_on, amount, recorded_by_operator_id) "
+               "select i.id, '2026-11-30', i.total_amount, (select id from platform.operator limit 1) from crm.invoice i where i.opportunity_id = %s", case_id)
 
 
 def _cost(db, case_id):
@@ -152,6 +155,9 @@ def _credit_note(db, case_id, amount, folio_offset=100):
     _owner(db, "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, total_amount, opportunity_id, "
                "case_link, reference_doc_type, reference_folio) values (61, %s, '2026-11-25', '76000000-1', 'CLIENTE FICTICIO SPA', "
                "%s, %s, 'operator', 33, %s)", folio + folio_offset, amount, case_id, folio)
+    # The client paid only what the credit note left: shrink (or, when it covers everything, drop) the payment the fixture recorded.
+    _owner(db, "delete from crm.invoice_payment p using crm.invoice i where i.id = p.invoice_id and i.opportunity_id = %s and i.doc_type = 33 and p.amount <= %s", case_id, amount)
+    _owner(db, "update crm.invoice_payment p set amount = p.amount - %s from crm.invoice i where i.id = p.invoice_id and i.opportunity_id = %s and i.doc_type = 33", amount, case_id)
 
 
 def test_a_sale_credited_to_99_percent_is_collected_by_its_1_percent_when_nothing_else_is_owed(db, world) -> None:

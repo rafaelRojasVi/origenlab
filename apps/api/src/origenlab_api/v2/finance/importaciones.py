@@ -15,7 +15,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from origenlab_api.v2.finance.venta import _LINES_SQL, _rows
+from origenlab_api.v2.finance._util import _rows
+from origenlab_api.v2.finance.venta import _LINES_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from

@@ -18,6 +18,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from origenlab_api.v2.finance._util import _next_month
 from origenlab_api.v2.finance.reads import run_batch
 
 _DEBIT_SQL = """
@@ -76,10 +77,6 @@ def giros_from(rows: list[dict[str, Any]], read_rows: list[dict[str, Any]]) -> t
     if read_on is not None:
         newest = max(newest, covered_through(read_on)) if newest else covered_through(read_on)
     return [r for r in rows if r["status"] == "vigente"], newest
-
-
-def _next_month(d: date) -> date:
-    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
 
 
 def iva_due_on(month: date) -> date:

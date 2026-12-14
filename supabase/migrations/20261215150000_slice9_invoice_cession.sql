@@ -91,19 +91,26 @@ alter table crm.finance_document
 do $$
 declare
   def text;
+  prev text;
 begin
   select pg_get_functiondef('crm.domain_event_is_valid(text, text, smallint, jsonb)'::regprocedure) into def;
+  prev := def;
   def := replace(def, '''row_payment''              then ''row_payment''',
                  '''row_payment''              then ''row_payment''' || chr(10) || '           when ''invoice_cession''          then ''invoice_cession''');
+  if def = prev then raise exception 'slice9: domain_event_is_valid was not changed (invoice_cession)'; end if;
   execute def;
 
   select pg_get_constraintdef(oid) into def from pg_constraint where conname = 'domain_event_aggregate_kind_check' and conrelid = 'crm.domain_event'::regclass;
+  prev := def;
   def := replace(def, '''row_payment''', '''row_payment'', ''invoice_cession''');
+  if def = prev then raise exception 'slice9: domain_event_aggregate_kind_check was not changed (invoice_cession)'; end if;
   alter table crm.domain_event drop constraint domain_event_aggregate_kind_check;
   execute 'alter table crm.domain_event add constraint domain_event_aggregate_kind_check ' || def;
 
   select pg_get_constraintdef(oid) into def from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass;
+  prev := def;
   def := replace(def, '''row_payment.removed''::text', '''row_payment.removed''::text, ''invoice_cession.ceded''::text, ''invoice_cession.undone''::text, ''invoice_cession.payout_recorded''::text, ''invoice_cession.payout_removed''::text, ''invoice_cession.release_recorded''::text');
+  if def = prev then raise exception 'slice9: domain_event_type_check was not changed (invoice_cession events)'; end if;
   alter table crm.domain_event drop constraint domain_event_type_check;
   execute 'alter table crm.domain_event add constraint domain_event_type_check ' || def;
 end $$;

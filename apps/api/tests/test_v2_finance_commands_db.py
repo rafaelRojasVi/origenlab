@@ -955,6 +955,16 @@ def test_one_won_amount_goal_calendario_ficha_hoy_and_margin_agree_after_an_over
     before = everything()
     assert (before["calendario"], before["meta"], before["hoy"]) == ([1_190_000], [1_000_000], [1_000_000])
     assert before["sale"]["neto"] == 1_000_000 and before["cost"]["neto"] == 500_000
+    # The Ventas list carries what is collected and what is left from the same balance as the ficha (an advance counts as collected),
+    # for a sale of any age: the screen no longer joins the 90-day /ventas read.
+    def ocs_row():
+        item = next(i for i in read_ocs(repo)["items"] if i["opportunity_id"] == case)
+        return item["cobrado"], item["por_cobrar"]
+
+    assert ocs_row() == (0, 1_190_000)
+    _owner(db, "update crm.opportunity set advance_received_on = %s, advance_received_clp = 500000 where id = %s", date(2027, 3, 12), case)
+    assert ocs_row() == (500_000, 690_000) == (read_venta(repo, case)["cobrado"], read_venta(repo, case)["por_cobrar"])
+    _owner(db, "update crm.opportunity set advance_received_on = null, advance_received_clp = null where id = %s", case)
 
     version = _owner(db, "select version from crm.opportunity where id = %s", case)[0][0]
     cases = V2CaseCommandRepository(psycopg.connect, runtime_dsn(db))

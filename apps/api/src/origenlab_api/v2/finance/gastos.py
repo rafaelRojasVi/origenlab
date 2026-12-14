@@ -20,9 +20,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from origenlab_api.v2.finance._util import _iso
 from origenlab_api.v2.finance.mi_plata import ENTREGA_COUNTS_SQL, DOCUMENTS_SQL, document_item
 from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reads import run_batch
+from origenlab_api.v2.invoices.balance import CESSION_DISCOUNT_SQL
 from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, pair_invoices, shared_part
 
 KINDS = ("caso", "empresa", "impuesto", "retiro")
@@ -45,14 +47,11 @@ select e.id::text as id, e.version, e.month, e.spent_on, e.paid_on, e.category, 
   from crm.expense e where e.removed_at is null
 """
 # The discount a factoring company kept of each ceded invoice with a payout: a cost of that sale, money that never arrived.
-_FACTORING_SQL = """
-select c.id::text as id, i.folio, c.factor_name, min(p.paid_on) as paid_on, o.id::text as opportunity_id, o.title as case_title, org.name as org_name,
-       (c.amount_ceded - sum(p.amount_received + p.retained_amount))::bigint as discount
-  from crm.invoice_cession c join crm.invoice i on i.id = c.invoice_id
-  join crm.invoice_cession_payout p on p.cession_id = c.id and p.kind = 'payout' and p.removed_at is null
+_FACTORING_SQL = f"""
+with d as ({CESSION_DISCOUNT_SQL})
+select d.cession_id::text as id, i.folio, d.factor_name, d.paid_on, o.id::text as opportunity_id, o.title as case_title, org.name as org_name, d.discount
+  from d join crm.invoice i on i.id = d.invoice_id
   left join crm.opportunity o on o.id = i.opportunity_id left join crm.organization org on org.id = o.organization_id
- where c.removed_at is null
- group by c.id, i.id, o.id, org.name having c.amount_ceded - sum(p.amount_received + p.retained_amount) > 0
 """
 _PAYMENTS_SQL = """
 select p.id::text as id, p.payment_group::text as payment_group, p.subject_kind, p.subject_id::text as subject_id, p.paid_on, p.amount,
@@ -91,10 +90,6 @@ def period_bounds(period: str | None) -> tuple[date, date] | None:
 
 def _in(bounds: tuple[date, date] | None, day: date | None) -> bool:
     return bounds is None or (day is not None and bounds[0] <= day < bounds[1])
-
-
-def _iso(d: Any) -> str | None:
-    return d.isoformat() if d else None
 
 
 def _case(opportunity_id: str | None, title: str | None, org_name: str | None = None) -> dict[str, Any] | None:
@@ -477,27 +472,27 @@ def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
                                      (_PAYMENTS_SQL, None), (_FACTORING_SQL, None)]))
 
 
-def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Both sections from ONE load of the tables (the workbook needs the two)."""
+def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: str | None, want: str = "both") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The sections asked for (`want` = gastos, compras or both) from ONE load of the tables; the other one is None, not built."""
     orders, docs, expenses, giros, retiros, allocs, files, links, shares, payments, factoring = loaded
     bounds = period_bounds(period)
-    return ({"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, bounds, links, shares, payments, factoring)},
-            {"period": period, **compras(orders, docs, files, bounds, links, shares, allocs, payments)})
+    return ({"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, bounds, links, shares, payments, factoring)} if want != "compras" else None,
+            {"period": period, **compras(orders, docs, files, bounds, links, shares, allocs, payments)} if want != "gastos" else None)
 
 
 def read_gastos(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/gastos?period=YYYY-MM|YYYY` (no period = everything)."""
     with repo.one_connection():
-        return build_gastos_and_compras(_load(repo), period)[0]
+        return build_gastos_and_compras(_load(repo), period, "gastos")[0]
 
 
 def read_separar_candidatos(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/separar-candidatos`."""
     with repo.one_connection():
-        return {"rows": separar_candidatos(build_gastos_and_compras(_load(repo), None)[0]["rows"])}
+        return {"rows": separar_candidatos(build_gastos_and_compras(_load(repo), None, "gastos")[0]["rows"])}
 
 
 def read_compras(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/compras?period=`: the SII purchase documents."""
     with repo.one_connection():
-        return build_gastos_and_compras(_load(repo), period)[1]
+        return build_gastos_and_compras(_load(repo), period, "compras")[1]

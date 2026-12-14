@@ -343,7 +343,7 @@ insert into expected_policies values
     ('crm', 'finance_document', 'origenlab_api', 'SELECT'),
     ('crm', 'finance_document', 'origenlab_api', 'INSERT'),
     ('crm', 'finance_document', 'origenlab_api', 'UPDATE'),
-    -- 20261215110000: crm.supplier_order_document — api select/insert/update, no worker policy.
+    -- 20261215100000: crm.supplier_order_document — api select/insert/update, no worker policy.
     ('crm', 'supplier_order_document', 'origenlab_api', 'SELECT'),
     ('crm', 'supplier_order_document', 'origenlab_api', 'INSERT'),
     ('crm', 'supplier_order_document', 'origenlab_api', 'UPDATE'),

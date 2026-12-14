@@ -18,6 +18,7 @@ parameters, so it can sit inside a statement that uses `%(name)s` or `%s` placeh
 """
 
 from __future__ import annotations
+from typing import Any
 
 INVOICE_BALANCE_SQL = """
 select i.id as invoice_id, a.billed, a.live_paid, p.paid,
@@ -46,3 +47,22 @@ select i.id as invoice_id, a.billed, a.live_paid, p.paid,
   cross join lateral (select a.live_paid as paid) p
  where i.doc_type in (33, 34)
 """
+
+
+# The factor's discount on a ceded invoice, in SQL: what remains of the amount ceded once the payouts and the retention are taken
+# out; one row per live cession that already has a payout and a positive discount. It is a cost of the sale, never a collection.
+# Used as a CTE: `with discount as ({CESSION_DISCOUNT_SQL}) …` (columns `cession_id`, `invoice_id`, `factor_name`, `paid_on`, `discount`).
+CESSION_DISCOUNT_SQL = """
+select c.id as cession_id, c.invoice_id, c.factor_name, min(p.paid_on) as paid_on,
+       (c.amount_ceded - sum(p.amount_received + p.retained_amount))::bigint as discount
+  from crm.invoice_cession c
+  join crm.invoice_cession_payout p on p.cession_id = c.id and p.kind = 'payout' and p.removed_at is null
+ where c.removed_at is null
+ group by c.id having c.amount_ceded - sum(p.amount_received + p.retained_amount) > 0
+"""
+
+
+def cession_discount(amount_ceded: int, payouts: list[dict[str, Any]]) -> int:
+    """The same rule in Python (CESSION_DISCOUNT_SQL): the amount ceded less what the factor paid and still retains; 0 before any payout."""
+    out = [p for p in payouts if p["kind"] == "payout"]
+    return int(amount_ceded) - sum(int(p["amount_received"]) + int(p["retained_amount"]) for p in out) if out else 0
