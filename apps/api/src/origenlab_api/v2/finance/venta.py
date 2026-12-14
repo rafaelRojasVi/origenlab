@@ -110,7 +110,10 @@ def _doc_line(d: dict[str, Any], ordered_from: frozenset[str] = frozenset()) -> 
     order with is that order's invoice: the order (taken with IVA) already holds its neto and IVA."""
     share = Decimal(str(d.get("share", 1)))
     sign = -1 if d["doc_type"] == 61 else 1
-    neto, iva = sign * _r(int(d["net_amount"]) * share), sign * _r(int(d["vat_recoverable"]) * share)
+    # Shared documents take the DIFFERENCE of the running rounded totals, so the cases add up to the whole to the peso.
+    before = Decimal(str(d.get("share_before", 0)))
+    neto = sign * (_r(int(d["net_amount"]) * (before + share)) - _r(int(d["net_amount"]) * before))
+    iva = sign * (_r(int(d["vat_recoverable"]) * (before + share)) - _r(int(d["vat_recoverable"]) * before))
     note = ""
     if d.get("classification") == "importacion":
         note = " · valor aduanero (mercadería, flete, seguro y arancel)"
@@ -287,11 +290,15 @@ select d.opportunity_id::text as case_id, d.doc_type, d.supplier_name, d.folio, 
    and not exists (select 1 from crm.purchase_allocation a where a.purchase_document_id = d.id and a.removed_at is null)
 """
 _ALLOCATIONS_SQL = """
-select a.opportunity_id::text as case_id, a.share, d.doc_type, d.supplier_name, d.folio, d.classification,
-       d.net_amount, d.vat_recoverable, d.issued_on
-  from crm.purchase_allocation a join crm.purchase_document d on d.id = a.purchase_document_id
- where a.removed_at is null and a.opportunity_id::text = any(%(ids)s)
- order by d.issued_on, d.folio
+select * from (
+  select a.opportunity_id::text as case_id, a.share, d.doc_type, d.supplier_name, d.folio, d.classification,
+         d.net_amount, d.vat_recoverable, d.issued_on,
+         coalesce(sum(a.share) over (partition by a.purchase_document_id order by a.opportunity_id
+                                     rows between unbounded preceding and 1 preceding), 0) as share_before
+    from crm.purchase_allocation a join crm.purchase_document d on d.id = a.purchase_document_id
+   where a.removed_at is null) x
+ where x.case_id = any(%(ids)s)
+ order by x.issued_on, x.folio
 """
 # One row per day and currency, a manual rate before Banco Central, BDE before mindicador (as `quotes/inputs.py`).
 _FX_SQL = """

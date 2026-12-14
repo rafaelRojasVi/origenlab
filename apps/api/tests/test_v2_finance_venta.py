@@ -262,3 +262,12 @@ def test_a_shared_out_sale_carries_its_day_and_what_each_partner_took() -> None:
             "distributed_sebastian": 845_000, "distributed_tatiana": 250_000}
     f = ficha(_inp(case=case))
     assert (f["distributed_on"], f["distributed"]) == ("2026-12-02", {"sebastian": 845_000, "tatiana": 250_000})
+
+
+def test_a_document_shared_between_cases_adds_up_to_the_whole_to_the_peso() -> None:
+    # 100 pesos split in thirds: each case takes the difference of the running rounded totals, so the parts sum to 100.
+    parts = []
+    for before, share in (("0", "0.33333"), ("0.33333", "0.33333"), ("0.66666", "0.33334")):
+        d = _doc("mercaderia", 100, 19, share) | {"share_before": Decimal(before)}
+        parts.append(ficha(_inp(allocations=[d]))["cost"]["lines"][0])
+    assert sum(p["neto"] for p in parts) == 100 and sum(p["iva"] for p in parts) == 19

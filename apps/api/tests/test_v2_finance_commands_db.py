@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -596,6 +597,16 @@ def _case(world, title, stage="lead"):
         return case
 
 
+def test_shares_that_only_miss_the_whole_by_rounding_are_closed_by_the_last_one() -> None:
+    ids = ["00000000-0000-4000-8000-00000000000%d" % i for i in (1, 2, 3)]
+    fields = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": i, "share": 0.3333} for i in ids]))
+    assert sum(fields["allocations"].values()) == 1
+    half = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}]))
+    assert sum(half["allocations"].values()) == Decimal("0.5")  # a real partial allocation stays partial
+
+
 @needs_db
 def test_a_purchase_document_is_allocated_replaced_and_removed_and_the_importaciones_read_shows_it(world) -> None:
     from origenlab_api.v2.finance.importaciones import read_importaciones
@@ -1074,3 +1085,17 @@ def _run_sql(world, sql, params):
         cur.execute("set role origenlab_owner")
         cur.execute(sql, params)
         return cur.fetchall()
+
+
+@needs_db
+def test_a_document_linked_directly_to_a_case_is_not_allocated_away_from_it_and_a_partial_split_is_flagged(world) -> None:
+    flete = _doc(world, 1003, "flete", "2026-10-25", 100_000, 19_000)
+    a, b = _case(world, "Balanza A"), _case(world, "Balanza B")
+    _owner(world["db"], "update crm.purchase_document set opportunity_id = %s where id = %s", a, flete)
+    with pytest.raises(CommandRefused) as refused:
+        _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+            purchase_document_id=flete, allocations=[{"opportunity_id": b, "share": 1}], note="x"))
+    assert (refused.value.status_code, refused.value.code) == (409, "purchase_document_linked_to_case")
+    out = _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=flete, allocations=[{"opportunity_id": a, "share": 0.4}], note="x"))
+    assert out["unassigned_share"] == "0.60000"

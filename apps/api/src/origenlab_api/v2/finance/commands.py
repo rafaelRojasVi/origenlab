@@ -283,7 +283,12 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             if case in shares:
                 raise CommandRefused(422, "allocation_case_repeated", "a case may appear once per document")
             shares[case] = Decimal(str(a.share)).quantize(Decimal("0.00001"))
-        if sum(shares.values(), Decimal(0)) > 1:
+        total = sum(shares.values(), Decimal(0))
+        if shares and Decimal("0.9999") <= total < 1:  # 0.3333 three ways: the last one closes the whole to the peso
+            last = next(reversed(shares))
+            shares[last] += 1 - total
+            total = Decimal(1)
+        if total > 1:
             raise CommandRefused(422, "allocation_shares_over_one", "the shares of a document add up to at most 100 %")
         if any(v <= 0 for v in shares.values()):
             raise CommandRefused(422, "allocation_share_too_small", "a share must be at least 0,001 %")

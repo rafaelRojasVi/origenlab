@@ -30,6 +30,7 @@ by their `aggregate_id` (migration 20261122100000; `crm.domain_event.aggregate_i
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.command_core import CommandTransaction
@@ -460,13 +461,17 @@ class FinanceCommandRepository(CommandTransaction):
         # The API may not `select ... for update` the document (it holds select/insert only), so two
         # operators allocating one document queue on an advisory lock; the sum is checked after it.
         cur.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("purchase_allocation:" + doc_id,))
-        cur.execute("select classification from crm.purchase_document where id = %s", (doc_id,))
+        cur.execute("select classification, opportunity_id::text from crm.purchase_document where id = %s", (doc_id,))
         doc = cur.fetchone()
         if doc is None:
             raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
         if doc[0] == "nota_credito" or doc[0] == "gasto":
             raise CommandRefused(409, "purchase_document_not_allocatable",
                                  "only goods, freight and customs declarations are assigned to sales")
+        if wanted and doc[1] is not None and doc[1] not in wanted:
+            # The ficha counts a document's allocations INSTEAD of its direct link: dropping the link would drop that cost.
+            raise CommandRefused(409, "purchase_document_linked_to_case",
+                                 "this document is already linked to a case: include that case in the list")
         if wanted:
             cur.execute("select id::text, stage from crm.opportunity where id = any(%s::uuid[])", (list(wanted),))
             stages = dict(cur.fetchall())
@@ -505,7 +510,7 @@ class FinanceCommandRepository(CommandTransaction):
                          "note": fields["note"]},
                 operator=operator, receipt_id=receipt_id))
         return {"command": ALLOCATE_PURCHASE, "purchase_document_id": doc_id, "allocation_ids": added,
-                "event_ids": event_ids}
+                "unassigned_share": str(1 - sum(wanted.values(), Decimal(0))), "event_ids": event_ids}
 
     def _remove_purchase_allocation(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
