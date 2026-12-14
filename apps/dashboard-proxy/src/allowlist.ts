@@ -481,6 +481,9 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/allocate-partner-transfer$/,
   /^\/v2\/commands\/set-paid-by$/,
   /^\/v2\/commands\/remove-finance-document$/,
+  // «Es la misma compra» / «son compras distintas» (2026-12-15): the person's link between a supplier order and its document.
+  /^\/v2\/commands\/link-order-document$/,
+  /^\/v2\/commands\/unlink-order-document$/,
 ];
 
 /** A case command is UUIDs, a version, a stage, a revision or a quote number, and short texts. */

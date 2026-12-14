@@ -11,7 +11,7 @@ from typing import Any
 from origenlab_api.v2.finance.partners import paid_by_to_json
 
 AGGREGATES = ("partner_transfer", "finance_document", "expense", "supplier_order", "purchase_document", "purchase_allocation",
-              "tax_giro", "tax_period", "monthly_target", "partner_rule")
+              "tax_giro", "tax_period", "monthly_target", "partner_rule", "supplier_order_document")
 
 WHAT = {
     "partner_transfer.registered": "Registró una transferencia", "partner_transfer.updated": "Editó una transferencia",
@@ -22,6 +22,8 @@ WHAT = {
     "supplier_order.created": "Registró un pedido", "supplier_order.updated": "Editó un pedido",
     "purchase_document.imported": "Importó una factura de compra", "purchase_document.reclassified": "Reclasificó una factura de compra",
     "purchase_allocation.added": "Asignó una compra a un caso", "purchase_allocation.removed": "Quitó la asignación de una compra",
+    "supplier_order_document.linked": "Enlazó un pedido con una factura",
+    "supplier_order_document.unlinked": "Quitó el enlace pedido-factura",
     "tax_giro.recorded": "Registró un giro del SII", "tax_giro.closed": "Cerró un giro del SII",
     "tax_period.recorded": "Registró un periodo de IVA", "monthly_target.set": "Fijó la meta del mes", "partner_rule.set": "Cambió la regla de reparto",
 }
@@ -39,7 +41,10 @@ select e.recorded_at, e.aggregate_kind, e.aggregate_id::text as aggregate_id, e.
  where e.aggregate_kind = any(%(kinds)s)
    and (%(kind)s::text is null
         or (e.aggregate_kind = %(kind)s and e.aggregate_id::text = %(id)s)
-        or (e.aggregate_kind = 'finance_document' and e.payload ->> 'subject_kind' = %(kind)s and e.payload ->> 'subject_id' = %(id)s))
+        or (e.aggregate_kind = 'finance_document' and e.payload ->> 'subject_kind' = %(kind)s and e.payload ->> 'subject_id' = %(id)s)
+        or (e.aggregate_kind = 'supplier_order_document'
+            and ((%(kind)s = 'supplier_order' and e.payload ->> 'supplier_order_id' = %(id)s)
+                 or (%(kind)s = 'purchase_document' and e.payload ->> 'purchase_document_id' = %(id)s))))
  order by e.stream_position desc limit %(limit)s
 """
 
@@ -67,7 +72,9 @@ def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = Non
     for e in sorted(events, key=lambda e: e["recorded_at"], reverse=True):  # stable: same-instant events keep the loader's order
         p = e["payload"] or {}
         if subject is not None and (e["aggregate_kind"], e["aggregate_id"]) != subject and not (
-                e["aggregate_kind"] == "finance_document" and (p.get("subject_kind"), p.get("subject_id")) == subject):
+                e["aggregate_kind"] == "finance_document" and (p.get("subject_kind"), p.get("subject_id")) == subject) and not (
+                e["aggregate_kind"] == "supplier_order_document"
+                and subject in (("supplier_order", p.get("supplier_order_id")), ("purchase_document", p.get("purchase_document_id")))):
             continue
         on_row = e["aggregate_kind"] == "finance_document" and p.get("subject_kind") and p.get("subject_id")
         items.append({"at": e["recorded_at"].isoformat(), "who": e["operator"], "what": WHAT.get(e["event_type"], e["event_type"]),

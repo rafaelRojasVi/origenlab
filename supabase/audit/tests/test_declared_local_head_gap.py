@@ -60,7 +60,9 @@ TENDER_POLICY_COUNTS = {"bidder_profile": 3, "bidder_document": 4, "bid_preparat
                         # 20261208100000_slice9_tax_giro.sql
                         "tax_giro": 3,
                         # 20261215100000_slice9_partner_transfer.sql
-                        "partner_transfer": 3, "partner_transfer_allocation": 3, "finance_document": 3}
+                        "partner_transfer": 3, "partner_transfer_allocation": 3, "finance_document": 3,
+                        # 20261215110000_slice9_supplier_order_document.sql
+                        "supplier_order_document": 3}
 TENDER_TABLES = tuple(TENDER_POLICY_COUNTS)
 NOTICE_TABLE = "notice"
 
@@ -90,7 +92,7 @@ def _check(check_id, status="PASS", summary=None, findings=None, required=True):
 
 
 def current_head_report():
-    """The shape of a real local audit of current head (the 2026-12-15 partner transfer run: crm.partner_transfer/partner_transfer_allocation/finance_document +3 tables, +9 policies, +12 FKs, +1 function; the 2026-12-08 tax giro run: crm.tax_giro +1 table, +3 policies, +0 FKs; the 2026-12-06 purchase allocation run: crm.purchase_allocation +1 table, +3 policies, +4 FKs; the 2026-12-05 purchase register + tax period run: crm.purchase_document/tax_period +2 tables, +5 policies, +4 FKs; the 2026-11-12 slice-9 finance run: crm.expense/supplier_order/monthly_target/partner_rule +4 tables, +11 policies, +6 FKs, +1 sequence; the 2026-11-08 web consent run: crm.consent +1 table, +2 policies, +1 foreign key; the 2026-10-31 abonos run: crm.invoice_payment +1 table, +3 policies, +2 foreign keys; the 2026-10-30 Pagos run: crm.invoice +1 table, +3 policies, +2 foreign keys; the 2026-10-29 person_name run: crm.person_name +1 table, +4 policies, +2 foreign keys; the 2026-10-27 Pendientes run: crm.todo
+    """The shape of a real local audit of current head (the 2026-12-15 order-document link run: crm.supplier_order_document +1 table, +3 policies, +4 FKs; the 2026-12-15 partner transfer run: crm.partner_transfer/partner_transfer_allocation/finance_document +3 tables, +9 policies, +12 FKs, +1 function; the 2026-12-08 tax giro run: crm.tax_giro +1 table, +3 policies, +0 FKs; the 2026-12-06 purchase allocation run: crm.purchase_allocation +1 table, +3 policies, +4 FKs; the 2026-12-05 purchase register + tax period run: crm.purchase_document/tax_period +2 tables, +5 policies, +4 FKs; the 2026-11-12 slice-9 finance run: crm.expense/supplier_order/monthly_target/partner_rule +4 tables, +11 policies, +6 FKs, +1 sequence; the 2026-11-08 web consent run: crm.consent +1 table, +2 policies, +1 foreign key; the 2026-10-31 abonos run: crm.invoice_payment +1 table, +3 policies, +2 foreign keys; the 2026-10-30 Pagos run: crm.invoice +1 table, +3 policies, +2 foreign keys; the 2026-10-29 person_name run: crm.person_name +1 table, +4 policies, +2 foreign keys; the 2026-10-27 Pendientes run: crm.todo
     +1 table, +3 policies, +2 foreign keys; the 2026-10-26 prospect search run:
     evidence.prospect_search_run +1 table, +5 policies, +2 foreign keys; the 2026-10-25 prospect
     edit run: crm.prospect_edit +1 table, +3 policies, +2 foreign keys; the 2026-10-23 prospect
@@ -110,25 +112,25 @@ def current_head_report():
     checks = [_check(f"a{i:02d}") for i in (1, 2, 3, 6, 7, 11, 12)] + [
         _check("s01"),
         _check("a13", status="CORROBORATED", required=False),
-        _check("a04", "FAIL", {"relation_count": 81},
-               ["relations in scope: observed 81, expected 34"]),
+        _check("a04", "FAIL", {"relation_count": 82},
+               ["relations in scope: observed 82, expected 34"]),
         _check("a05", "FAIL", {"function_count": 41, "security_definer_count": 3}, [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             "3 entr(y|ies) are present here and not in the baseline: " + gap.EXPECTED_SECURITY_DEFINER,
             "functions in scope: observed 41, expected 3"]),
-        _check("a08", "FAIL", {"table_count": 79, "schema_count": 7}, [
-            "tables: 46 entr(y|ies) are present here and not in the baseline: "
+        _check("a08", "FAIL", {"table_count": 80, "schema_count": 7}, [
+            "tables: 47 entr(y|ies) are present here and not in the baseline: "
             + "; ".join(_table(t) for t in TABLES + SIGN_IN_TABLES + (SESSION_TABLE,)
                         + SLICE6_SELECT_ONLY_TABLES + SLICE6_FULL_TABLES + SLICE7_TABLES + SLICE4_TABLES
                         + TENDER_TABLES),
-            "table count: observed 79, expected 33"]),
-        _check("a09", "FAIL", {"policy_count": 270}, [
-            "RLS policy count: observed 270, expected 127",
+            "table count: observed 80, expected 33"]),
+        _check("a09", "FAIL", {"policy_count": 273}, [
+            "RLS policy count: observed 273, expected 127",
             "RLS policies: 2 entr(y|ies) in the baseline are absent here: " + REMOVED,
-            "RLS policies: 145 entr(y|ies) are present here and not in the baseline: " + policies]),
+            "RLS policies: 148 entr(y|ies) are present here and not in the baseline: " + policies]),
         _check("a10", "FAIL",
-               {"foreign_key_count": 229, "covered_count": 229, "covered_unconditionally": 177},
-               ["foreign keys: observed 229, expected 102"]),
+               {"foreign_key_count": 233, "covered_count": 233, "covered_unconditionally": 181},
+               ["foreign keys: observed 233, expected 102"]),
     ]
     return {
         "run": {"mode": "local", "simulated": False, "hosted_contacted": False},
@@ -322,11 +324,11 @@ class DeclaredGapTest(unittest.TestCase):
         a08["findings"][0] = head + sep + "; ".join(kept[1:]) + " ..."
         self.assert_refused(report, "a08 is truncated but names 11 tables, expected twelve")
 
-    def test_a_forty_seventh_extra_table_is_refused(self):
+    def test_a_forty_eighth_extra_table_is_refused(self):
         report = current_head_report()
         a08 = check_of(report, "a08")
-        a08["findings"][0] = a08["findings"][0].replace("46 entr(y|ies)", "47 entr(y|ies)", 1)
-        self.assert_refused(report, "a08 does not report exactly forty-six extra tables")
+        a08["findings"][0] = a08["findings"][0].replace("47 entr(y|ies)", "48 entr(y|ies)", 1)
+        self.assert_refused(report, "a08 does not report exactly forty-seven extra tables")
 
     def test_a_head_without_a_catalog_table_is_refused(self):
         report = current_head_report()
@@ -429,14 +431,14 @@ class DeclaredGapTest(unittest.TestCase):
     def test_the_throttle_update_policies_must_really_be_gone(self):
         report = current_head_report()
         a09 = check_of(report, "a09")
-        a09["findings"][2] = a09["findings"][2].replace("145 entr(y|ies)", "147 entr(y|ies)")
+        a09["findings"][2] = a09["findings"][2].replace("148 entr(y|ies)", "150 entr(y|ies)")
         a09["summary"]["policy_count"] = 240
-        self.assert_refused(report, "a09.policy_count: observed 240, expected 270")
+        self.assert_refused(report, "a09.policy_count: observed 240, expected 273")
 
     def test_the_historical_origin_foreign_key_is_declared(self):
-        self.assertEqual(111, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))
-        self.assertEqual(229, gap.EXPECTED_FOREIGN_KEY_COUNT)
-        self.assertEqual(177, gap.EXPECTED_COVERED_UNCONDITIONALLY)
+        self.assertEqual(115, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))
+        self.assertEqual(233, gap.EXPECTED_FOREIGN_KEY_COUNT)
+        self.assertEqual(181, gap.EXPECTED_COVERED_UNCONDITIONALLY)
         self.assertIn("platform.auth_session.(account_operator_id, sign_in_kind)"
                       " -> platform.operator.(id, sign_in_kind)", gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS)
 
@@ -486,7 +488,7 @@ class DeclaredGapTest(unittest.TestCase):
         a10 = check_of(report, "a10")
         a10["summary"].update(foreign_key_count=202, covered_count=202)
         a10["findings"] = ["foreign keys: observed 202, expected 102"]
-        self.assert_refused(report, "a10.foreign_key_count: observed 202, expected 229")
+        self.assert_refused(report, "a10.foreign_key_count: observed 202, expected 233")
 
     def test_another_required_check_failing_is_refused(self):
         report = current_head_report()

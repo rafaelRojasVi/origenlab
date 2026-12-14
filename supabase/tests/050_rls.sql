@@ -342,9 +342,13 @@ insert into expected_policies values
     ('crm', 'partner_transfer_allocation', 'origenlab_api', 'UPDATE'),
     ('crm', 'finance_document', 'origenlab_api', 'SELECT'),
     ('crm', 'finance_document', 'origenlab_api', 'INSERT'),
-    ('crm', 'finance_document', 'origenlab_api', 'UPDATE');
+    ('crm', 'finance_document', 'origenlab_api', 'UPDATE'),
+    -- 20261215110000: crm.supplier_order_document — api select/insert/update, no worker policy.
+    ('crm', 'supplier_order_document', 'origenlab_api', 'SELECT'),
+    ('crm', 'supplier_order_document', 'origenlab_api', 'INSERT'),
+    ('crm', 'supplier_order_document', 'origenlab_api', 'UPDATE');
 
-select is((select count(*)::int from expected_policies), 270, 'the matrix implies 270 policies');
+select is((select count(*)::int from expected_policies), 273, 'the matrix implies 273 policies');
 
 -- Posture.
 select is(

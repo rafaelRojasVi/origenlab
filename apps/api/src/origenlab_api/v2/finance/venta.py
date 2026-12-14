@@ -143,8 +143,33 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
         else:
             lines.append(line)
     docs = [*inp["docs"], *inp.get("allocations", [])]
-    dins = [d for d in docs if d.get("classification") == "importacion"]
-    foreign = [line for line in lines if line["currency"] != "CLP"]
+    # A person's link (`crm.supplier_order_document`) decides before any guess: a linked invoice or customs document replaces
+    # exactly the goods of the orders linked to it (what was paid to the supplier stays in `pagado`); «distinta» says the pair
+    # is NOT the same purchase. Anything unlinked keeps the guesses below, with their «revisar» warning.
+    doc_ids = {d["id"] for d in docs if d.get("id")}
+    order_line = {o["id"]: line for o, line in zip(inp["orders"], order_lines, strict=True) if line is not None and o.get("id")}
+    settled_orders: set[str] = set()
+    settled_docs: set[str] = set()
+    distinta: set[tuple[str, str]] = set()
+    for link in inp.get("links") or []:
+        o_id, d_id = link["supplier_order_id"], link["purchase_document_id"]
+        if link["kind"] == "distinta":
+            distinta.add((o_id, d_id))
+        elif o_id in order_line:
+            if d_id not in doc_ids:
+                warnings.append(f"revisar: el pedido a {order_line[o_id]['supplier']} está enlazado a un documento que no es de este caso; se cuenta el pedido")
+                continue
+            settled_docs.add(d_id)
+            if o_id not in settled_orders:
+                settled_orders.add(o_id)
+                line = order_line[o_id]
+                line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + (
+                    " · reemplazado por su factura (enlazada)" if link["kind"] == "factura" else " · ya cuenta en el valor aduanero (enlazado)"))
+    dins = [d for d in docs if d.get("classification") == "importacion" and d.get("id") not in settled_docs]
+    foreign_pairs = [(o, line) for o, line in zip(inp["orders"], order_lines, strict=True)
+                     if line is not None and line["currency"] != "CLP" and o.get("id") not in settled_orders
+                     and not any((o.get("id"), d.get("id")) in distinta for d in dins)]
+    foreign = [line for _, line in foreign_pairs]
     if dins and foreign:
         # shortcut: no order<->DIN link in the schema. The DIN's neto (CIF + duty) holds the foreign goods only when it is
         # the case's one DIN, allocated in full and at least as big as the goods; any other shape keeps both and warns.
@@ -155,6 +180,10 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
                 line.update(pagado=line["total"], total=0, neto=0, iva=0, source=line["source"] + " · ya cuenta en el valor aduanero")
         else:
             warnings.append("revisar: pedido y aduana pueden estar contando lo mismo")
+            reviews.append({"kind": "aduana",
+                            "orders": [{"id": o.get("id"), "supplier": o["supplier_name"], "total": line["total"]} for o, line in foreign_pairs],
+                            "documents": [{"id": d.get("id"), "folio": d.get("folio"),
+                                           "total": int(d["net_amount"]) + int(d["vat_recoverable"])} for d in dins]})
     # `docs` are documents linked to the whole case (share 1); `allocations` carry their own share.
     doc_lines = [(d, _doc_line(d)) for d in docs]
     lines += [line for _, line in doc_lines]
@@ -164,15 +193,18 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
     # counts both: a heuristic may warn, only certainty changes a number. One order per invoice, one invoice per order.
     # shortcut: orders carry no supplier RUT, so the name (spelling-tolerant: case and spaces) stands in for it.
     clp_orders = [(o, line) for o, line in zip(inp["orders"], order_lines, strict=True) if line is not None and o.get("currency") == "CLP"]
-    open_orders = list(clp_orders)
+    open_orders = [(o, ol) for o, ol in clp_orders if o.get("id") not in settled_orders]
     pending: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for d, line in doc_lines:
-        if d.get("classification") not in (None, "mercaderia") or line["neto"] + line["iva"] == 0:
+        if d.get("classification") not in (None, "mercaderia") or line["neto"] + line["iva"] == 0 or d.get("id") in settled_docs:
             continue
         same = lambda o: _supplier_key(o["supplier_name"]) == _supplier_key(d.get("supplier_name"))  # noqa: E731
         if not any(same(o) for o, _ in clp_orders):
             continue
-        mine = [(o, ol) for o, ol in open_orders if same(o)]
+        candidates = [(o, ol) for o, ol in open_orders if same(o)]
+        mine = [(o, ol) for o, ol in candidates if (o.get("id"), d.get("id")) not in distinta]
+        if candidates and not mine:
+            continue  # a person decided they are not the same purchase: both count, nothing to review
         total = line["neto"] + line["iva"]
         folio = str(d.get("folio") or "")
         hit = next(((o, ol) for o, ol in mine if len(folio) >= 5
@@ -184,7 +216,8 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
         open_orders.remove(hit)
         _drop(line)
     for o, ol in list(open_orders):
-        mine = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])]
+        mine = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])
+                and (o.get("id"), d.get("id")) not in distinta]
         sums = [c for n in range(2, min(len(mine), 8) + 1) for c in combinations(mine, n)
                 if sum(line["neto"] + line["iva"] for _, line in c) == ol["total"]]
         if len(sums) == 1:  # two different exact sums would be a guess
@@ -196,7 +229,8 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
         warnings.append(f"revisar: ¿esta factura es el mismo pedido? ({d['supplier_name']}" + (f" folio {d['folio']})" if d.get("folio") else ")"))
     # The ids a screen (or a later explicit order<->document link) needs to settle each open order with the invoices left.
     for o, ol in open_orders:
-        docs_left = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])]
+        docs_left = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])
+                     and (o.get("id"), d.get("id")) not in distinta]
         if docs_left:
             reviews.append({"order": {"id": o.get("id"), "supplier": o["supplier_name"], "total": ol["total"]},
                             "documents": [{"id": d.get("id"), "folio": d.get("folio"), "total": line["neto"] + line["iva"]} for d, line in docs_left]})
@@ -311,6 +345,8 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         "advance_received": {"on": case["advance_received_on"].isoformat(), "clp": advance} if advance else None,
         "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],
         "warnings": warnings, "reviews": reviews,
+        # The person's decisions this cost followed: `kind` factura / aduana (linked) or distinta (not the same purchase).
+        "links": [{k: l[k] for k in ("id", "supplier_order_id", "purchase_document_id", "kind")} for l in inp.get("links") or []],
     })
     return out
 
@@ -331,6 +367,14 @@ select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as 
    and (%(id)s::uuid is not null or %(only)s::text[] is not null
         or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date)
  order by o.closed_at desc
+"""
+# The person's order <-> document links of the cases' orders (a link is read by the case that holds the order; the document
+# must also be one of that case's, see `_cost`).
+_LINKS_SQL = """
+select l.id::text as id, l.supplier_order_id::text as supplier_order_id, l.purchase_document_id::text as purchase_document_id,
+       l.kind, so.opportunity_id::text as case_id
+  from crm.supplier_order_document l join crm.supplier_order so on so.id = l.supplier_order_id
+ where l.removed_at is null and so.opportunity_id::text = any(%(ids)s) order by l.linked_at
 """
 _LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
 _ORDERS_BY_CASE_SQL = """
@@ -410,12 +454,12 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
 
         # The statements below need only the cases just read: one round trip for all of them.
         queries = [(sql, {"ids": ids}) for sql in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL,
-                                                   _PAYMENTS_SQL, _OC_SQL)]
+                                                   _PAYMENTS_SQL, _OC_SQL, _LINKS_SQL)]
         queries += [(_LINES_SQL, {"ids": rev_ids}), (PARAMETERS_SQL, None), (_PPM_SQL, None), (_SPLIT_SQL, None)]
         if with_timeline:
             queries += [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None)]
-        orders, docs, allocs, invs, pays, oc_rows, line_rows, param_rows, ppm_rows, split_rows, *timeline = run_batch(cur, queries)
-        orders, docs, allocs, invs, pays = (_by_case(r) for r in (orders, docs, allocs, invs, pays))
+        orders, docs, allocs, invs, pays, oc_rows, link_rows, line_rows, param_rows, ppm_rows, split_rows, *timeline = run_batch(cur, queries)
+        orders, docs, allocs, invs, pays, links = (_by_case(r) for r in (orders, docs, allocs, invs, pays, link_rows))
         lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in line_rows])
         params = parameters_from([tuple(r.values()) for r in param_rows])
         fx: dict[str, dict[date, Decimal]] = {}
@@ -453,7 +497,7 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
         out.append(ficha({
             "case": c, "closed_on": c["closed_on"], "quote_currency": c["quote_currency"] or "?",
             "tax_rate": c["tax_rate"], "sale_net": sale_net, "estimate": estimate,
-            "orders": orders.get(cid, []), "docs": docs.get(cid, []), "allocations": allocs.get(cid, []), "fx": fx, "invoices": invs.get(cid, []),
+            "orders": orders.get(cid, []), "links": links.get(cid, []), "docs": docs.get(cid, []), "allocations": allocs.get(cid, []), "fx": fx, "invoices": invs.get(cid, []),
             "payments": pays.get(cid, []), "ppm_rate": ppm,
             "split_pct": Decimal(split) if split is not None else DEFAULT_SPLIT,
             "oc_on": oc.get(cid), "movements": movements,

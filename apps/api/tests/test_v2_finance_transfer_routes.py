@@ -152,3 +152,16 @@ def test_the_read_routes_are_get_only_and_validate_their_query() -> None:
     assert client.get("/v2/workspace/finance/gastos?period=2026-13", headers=HEADERS).status_code == 422
     assert client.get("/v2/workspace/finance/registro?subject_kind=expense", headers=HEADERS).status_code == 422
     assert client.get("/v2/workspace/finance/registro?subject_kind=nonsense&subject_id=" + ROW, headers=HEADERS).status_code == 422
+
+
+def test_link_and_unlink_reach_the_repository_with_the_operator_and_validate_their_body() -> None:
+    app, client = _client()
+    link = {"supplier_order_id": ROW, "purchase_document_id": DOC, "kind": "aduana", "note": "es su aduana"}
+    assert client.post("/v2/commands/link-order-document", headers=_ikey(), json=link).status_code == 200
+    call = app.state.v2_finance_command_repository.calls[-1]
+    assert call["command_name"] == "link_order_document" and call["fields"]["kind"] == "aduana"
+    assert client.post("/v2/commands/unlink-order-document", headers=_ikey(),
+                       json={"link_id": ROW, "expected_version": 1, "reason": "no era", "note": "x"}).status_code == 200
+    assert client.post("/v2/commands/link-order-document", headers=_ikey(), json={**link, "kind": "otra"}).status_code == 422
+    assert client.post("/v2/commands/unlink-order-document", headers=_ikey(), json={"link_id": ROW, "expected_version": 1, "reason": "", "note": "x"}).status_code == 422
+    assert client.post("/v2/commands/link-order-document", headers=HEADERS, json=link).status_code in (400, 422)

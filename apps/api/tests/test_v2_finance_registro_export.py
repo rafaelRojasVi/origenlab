@@ -78,3 +78,16 @@ def test_the_workbook_has_one_sheet_per_section_numbers_as_numbers_and_dates_as_
     assert row["Total"] == 119_000 and isinstance(row["Total"], int) and row["IVA"] == 19_000
     assert isinstance(row["Fecha"], (date, datetime)) and row["Referencias"] == "pedido o1 · SII d1"
     assert wb["Registro"]["A2"].value is not None and wb["Mi plata"]["B2"].value == 10
+
+
+def test_a_link_and_an_unlink_read_in_spanish_and_show_on_the_history_of_both_ends() -> None:
+    events = [_ev("supplier_order_document", "supplier_order_document.linked",
+                  {"supplier_order_id": "o1", "purchase_document_id": "d1", "kind": "factura", "note": "es su factura"}, "l1"),
+              _ev("supplier_order_document", "supplier_order_document.unlinked",
+                  {"supplier_order_id": "o1", "purchase_document_id": "d1", "kind": "factura", "reason": "eran compras distintas", "note": "x"}, "l1",
+                  at=datetime(2026, 11, 13, tzinfo=timezone.utc))]
+    for end in (("supplier_order", "o1"), ("purchase_document", "d1")):
+        items = registro(events, subject=end)["items"]
+        assert [i["what"] for i in items] == ["Quitó el enlace pedido-factura", "Enlazó un pedido con una factura"]
+        assert items[0]["reason"] == "eran compras distintas" and items[0]["subject"] == {"kind": "supplier_order_document", "id": "l1"}
+    assert registro(events, subject=("supplier_order", "o2"))["items"] == []
