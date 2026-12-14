@@ -128,6 +128,11 @@ def _doc_line(d: dict[str, Any]) -> dict[str, Any]:
             "source": f"{d['supplier_name']} {label} folio {d['folio']}{pct}{note}" if d.get("folio") else f"{d['supplier_name']} {label}{pct}{note}"}
 
 
+def _tol(d: dict[str, Any]) -> int:
+    # An allocated share is rounded per column (neto, IVA) and the order was typed by hand: 3 pesos; a whole document is exact.
+    return 3 if Decimal(str(d.get("share", 1))) < 1 else 0
+
+
 def _drop(line: dict[str, Any]) -> None:
     line.update(total=0, neto=0, iva=0, source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
 
@@ -177,7 +182,7 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
         folio = str(d.get("folio") or "")
         hit = next(((o, ol) for o, ol in mine if len(folio) >= 5
                     and re.search(rf"(?<!\d)(?<!\d[-/.,]){folio}(?![-/.,]?\d)", o.get("notes") or "")), None) \
-            or next(((o, ol) for o, ol in mine if total == ol["total"]), None)
+            or next(((o, ol) for o, ol in mine if abs(total - ol["total"]) <= _tol(d)), None)
         if hit is None:
             pending.append((d, line))
             continue
@@ -186,7 +191,7 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
     for o, ol in list(open_orders):
         mine = [(d, line) for d, line in pending if _supplier_key(d.get("supplier_name")) == _supplier_key(o["supplier_name"])]
         sums = [c for n in range(2, min(len(mine), 8) + 1) for c in combinations(mine, n)
-                if sum(line["neto"] + line["iva"] for _, line in c) == ol["total"]]
+                if abs(sum(line["neto"] + line["iva"] for _, line in c) - ol["total"]) <= sum(_tol(d) for d, _ in c)]
         if len(sums) == 1:  # two different exact sums would be a guess
             open_orders.remove((o, ol))
             for _, line in sums[0]:
