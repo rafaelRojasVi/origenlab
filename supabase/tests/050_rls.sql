@@ -332,9 +332,19 @@ insert into expected_policies values
     -- 20261208100000: crm.tax_giro — api select/insert/update, no worker policy.
     ('crm', 'tax_giro', 'origenlab_api', 'SELECT'),
     ('crm', 'tax_giro', 'origenlab_api', 'INSERT'),
-    ('crm', 'tax_giro', 'origenlab_api', 'UPDATE');
+    ('crm', 'tax_giro', 'origenlab_api', 'UPDATE'),
+    -- 20261215100000: crm.partner_transfer, crm.partner_transfer_allocation, crm.finance_document — api select/insert/update, no worker policy.
+    ('crm', 'partner_transfer', 'origenlab_api', 'SELECT'),
+    ('crm', 'partner_transfer', 'origenlab_api', 'INSERT'),
+    ('crm', 'partner_transfer', 'origenlab_api', 'UPDATE'),
+    ('crm', 'partner_transfer_allocation', 'origenlab_api', 'SELECT'),
+    ('crm', 'partner_transfer_allocation', 'origenlab_api', 'INSERT'),
+    ('crm', 'partner_transfer_allocation', 'origenlab_api', 'UPDATE'),
+    ('crm', 'finance_document', 'origenlab_api', 'SELECT'),
+    ('crm', 'finance_document', 'origenlab_api', 'INSERT'),
+    ('crm', 'finance_document', 'origenlab_api', 'UPDATE');
 
-select is((select count(*)::int from expected_policies), 261, 'the matrix implies 261 policies');
+select is((select count(*)::int from expected_policies), 270, 'the matrix implies 270 policies');
 
 -- Posture.
 select is(

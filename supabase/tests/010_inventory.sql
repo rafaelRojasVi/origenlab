@@ -1,4 +1,4 @@
--- Slice 0/2 — inventory proofs: seven schemas, exactly the reviewed 76 tables, ownership, RLS
+-- Slice 0/2 — inventory proofs: seven schemas, exactly the reviewed 79 tables, ownership, RLS
 -- posture, no SECURITY DEFINER function, pinned search_path, `public` empty, forbidden columns
 -- absent, send flags false. docs/DOMAIN.md §7; docs/ARCHITECTURE.md §3, §6.1, §6.2.
 begin;
@@ -52,9 +52,10 @@ select set_eq(
     'evidence.prospect_search_run', 'crm.todo', 'crm.person_name', 'crm.invoice', 'crm.invoice_payment',
     'crm.consent',
     'crm.expense', 'crm.supplier_order', 'crm.monthly_target', 'crm.partner_rule',
-    'crm.purchase_document', 'crm.tax_period', 'crm.purchase_allocation', 'crm.tax_giro'
+    'crm.purchase_document', 'crm.tax_period', 'crm.purchase_allocation', 'crm.tax_giro',
+    'crm.partner_transfer', 'crm.partner_transfer_allocation', 'crm.finance_document'
   ],
-  'exactly the reviewed 76 application tables exist');
+  'exactly the reviewed 79 application tables exist');
 
 select results_eq(
   $$ select n.nspname::text collate "default", count(*)::int
@@ -62,8 +63,8 @@ select results_eq(
       where c.relkind = 'r'
         and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
       group by 1 order by 1 $$,
-  $$ values ('catalog', 8), ('comms', 4), ('crm', 40), ('evidence', 7), ('outbound', 9), ('platform', 7), ('procurement', 1) $$,
-  'counts by schema: crm 40, comms 4, outbound 9, evidence 7, catalog 8, procurement 1, platform 7');
+  $$ values ('catalog', 8), ('comms', 4), ('crm', 43), ('evidence', 7), ('outbound', 9), ('platform', 7), ('procurement', 1) $$,
+  'counts by schema: crm 43, comms 4, outbound 9, evidence 7, catalog 8, procurement 1, platform 7');
 
 -- No views, materialized views, partitions or foreign tables in Slice 0.
 select is(
@@ -134,7 +135,8 @@ select set_eq(
         'evidence.document_line_review_guard', 'crm.opportunity_document_immutable',
         'crm.quote_line_authored_draft_only', 'crm.quote_revision_authored_frozen',
         'catalog.product_model_alias_guard',
-        'crm.opportunity_kind_fixed', 'crm.bidder_document_retire_once'],
+        'crm.opportunity_kind_fixed', 'crm.bidder_document_retire_once',
+        'crm.partner_transfer_allocation_guard'],
   'exactly the three Slice 0 helper functions, the five commercial-case guards, the stage guard, the historical-revision guard, the campaign-content guard, the two audience-freeze guards, the two campaign-planning guards, the four W10/contact-control functions, the three campaign-block functions, the archived-campaign guard, the campaign-content-archive guard, the note guard, the three sign-in version guards, the session guard, the audit-actor guard, the HMAC helper, the two PIN-attempt definers, the document-line review guard, the case-document guard, the quote-line draft guard, the issued-revision freeze, the model-alias guard, the case-kind guard and the bidder-document guard exist');
 
 -- `public` holds nothing.
@@ -157,13 +159,13 @@ select hasnt_column('crm', 'external_identifier', 'entity_id', 'external_identif
 select hasnt_column('crm', 'address', 'parent_type', 'address is bound by a typed FK, not a parent_type/parent_id pair');
 select col_not_null('crm', 'address', 'organization_id', 'address.organization_id is NOT NULL');
 
--- RLS enabled on all 76 tables and never forced (the owner crosses it by ownership).
+-- RLS enabled on all 79 tables and never forced (the owner crosses it by ownership).
 select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
       and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
       and c.relrowsecurity),
-  76, 'RLS is enabled on all 76 tables');
+  79, 'RLS is enabled on all 79 tables');
 select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
@@ -183,7 +185,7 @@ select is(
     where c.relkind = 'r'
       and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
       and obj_description(c.oid, 'pg_class') like 'DOMAIN.md §% #%'),
-  76, 'every table is commented with its DOMAIN.md inventory number (§7 or §8)');
+  79, 'every table is commented with its DOMAIN.md inventory number (§7 or §8)');
 
 select * from finish();
 rollback;

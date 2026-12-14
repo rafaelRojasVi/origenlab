@@ -1581,3 +1581,19 @@ their estimate. With no giro ever imported nothing changes. Migration `202612081
 **Convenio de pago (2026-12-09).** `crm.tax_giro.convenio` (text, null or 1–120 trimmed characters) holds the TGR resolution number(s) of the instalment plan that covers a giro; it is paid in cuotas at the TGR, not as one payment. `import-sii-giros` takes an optional `convenio` per giro: omitted = the read does not know, keep what is stored (the daily SII read omits it); empty string = not in a plan, store null; text = store it, trimmed. A change is recorded in the `tax_giro.recorded` payload. Finanzas › Hoy does not ask to pay a giro that has one and the `giros_vencidos` control ignores it; the cash calendar and the IVA page still list it in full. Migration `20261211100000_slice9_tax_giro_convenio.sql`; pgTAP `127_tax_giro_convenio.sql`.
 
 **Reclassify a purchase document (2026-12-07).** `reclassify-purchase` corrects `crm.purchase_document.classification` (gasto, mercaderia, flete; `importacion` and `nota_credito` are not reclassifiable): leaving `gasto` soft-removes its expense (`expense.removed`), becoming `gasto` restores it or creates it as the importer does and is refused while the document has live allocations; event `purchase_document.reclassified`. The API holds a column-level UPDATE of `classification` and `expense_id` and an update policy (same migration).
+
+### 7.22 «Finanzas desde cero» — what the partners hand over and take back, built 2026-12-15
+
+Sebastián's money in the company (entregas), what it was spent on, what came back to him and what Tatiana withdrew, plus a document on any finance row.
+
+| # | Schema.table | Unique responsibility | Key invariant |
+|---|---|---|---|
+| 81 | `crm.partner_transfer` | one movement between a partner (`partner_a` / `partner_b`) and the company: `direction` `in` (an entrega, or `paid_to` `proveedor` when the partner paid a supplier directly) or `out` («te volvió», a retiro), `transferred_on`, `amount_clp` (whole pesos > 0), who registered it and who confirmed it | confirmed by an operator other than the one who registered it; versioned; never deleted, removed with who, when and why and restorable; events `partner_transfer.registered` / `.updated` / `.confirmed` / `.removed` / `.restored` / `.allocated` |
+| 82 | `crm.partner_transfer_allocation` | what an `in` transfer paid for: `amount_clp` pointing at exactly one of a supplier order, a purchase document, an expense, a case or a retiro (`is_retiro`) | the live amounts of a transfer never exceed its amount; a transfer holding live allocations is neither shrunk below them nor removed (`crm.partner_transfer_allocation_guard`); the API inserts and removes (removal columns only) |
+| 83 | `crm.finance_document` | a PDF, JPEG or PNG on one finance row (`subject_kind` transfer, expense, supplier order, purchase document, invoice or giro + `subject_id`, no foreign key); bytes in `crm-documents` under `finance/<sha256>.<ext>` | one live copy of the same bytes per row; never rewritten or deleted, removed once; events `finance_document.attached` / `.removed` |
+
+`crm.supplier_order.paid_by` (`empresa`, `partner_a`, `partner_b`) says who paid an order, as `crm.expense.paid_by` does. Commands `upsert-partner-transfer`,
+`confirm-partner-transfer`, `remove-partner-transfer`, `restore-partner-transfer`, `allocate-partner-transfer` (replaces the whole split in one transaction, the old rows
+stay removed «reasignada»), `set-paid-by`, `attach-finance-document`, `remove-finance-document`; reads `mi-plata`, `gastos`, `compras`, `registro`, `export.xlsx` under
+`/v2/workspace/finance/`. «Te volvió» is the sum of `out` transfers to partner_b; the estimate of what is still owed to him comes from the one `reparto()` rule
+(`v2/finance/reparto.py`), never a second profit formula. Migration `20261215100000_slice9_partner_transfer.sql`; pgTAP `129_partner_transfer.sql`.
