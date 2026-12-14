@@ -410,6 +410,7 @@ class FinanceCommandRepository(CommandTransaction):
         cols = ("vat_debit", "vat_credit", "carried_credit", "ppm_rate", "ppm_amount", "f29_total",
                 "paid_on", "paid_amount", "source", "tax_notes")
         values = [fields[c] for c in cols]
+        self._not_in_future(cur, fields["paid_on"])
         cur.execute("select id::text, version from crm.tax_period where period = %s for update", (fields["period"],))
         existing = cur.fetchone()
         if existing is None:
@@ -612,11 +613,18 @@ class FinanceCommandRepository(CommandTransaction):
         return {"command": RECLASSIFY_PURCHASE, "purchase_document_id": doc_id, "classification": new,
                 "previous_classification": old, "expense_id": expense_id, "event_ids": event_ids}
 
+    @staticmethod
+    def _not_in_future(cur: Any, day: Any) -> None:
+        cur.execute("select (now() at time zone 'America/Santiago')::date")
+        if day is not None and day > cur.fetchone()[0]:
+            raise CommandRefused(422, "date_in_future", "this date is in the future")
+
     def _import_sii_giros(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
     ) -> dict[str, Any]:
         """Upsert the listed giros; every stored vigente giro not listed becomes cerrado on `read_on`."""
         read_on, giros = fields["read_on"], fields["giros"]
+        self._not_in_future(cur, read_on)
         cur.execute("select pg_advisory_xact_lock(hashtextextended('tax_giro', 0))")
         cur.execute("select max(greatest(last_seen_on, closed_seen_on)) from crm.tax_giro")
         newest = cur.fetchone()[0]

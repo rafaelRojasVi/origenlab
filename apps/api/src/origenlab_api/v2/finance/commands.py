@@ -175,7 +175,7 @@ class RecordTaxPeriodBody(DecisionBody):
     vat_debit: Annotated[int, Field(ge=0)] | None = None
     vat_credit: Annotated[int, Field(ge=0)] | None = None
     carried_credit: Annotated[int, Field(ge=0)] | None = None
-    ppm_rate: Annotated[float, Field(ge=0, le=1)] | None = None
+    ppm_rate: Annotated[float, Field(ge=0, le=0.1)] | None = None  # a fraction: 0.0025 is 0,25 %; 25 typed in a % form is no rate
     ppm_amount: Annotated[int, Field(ge=0)] | None = None
     f29_total: Annotated[int, Field(ge=0)] | None = None
     paid_on: date | None = None
