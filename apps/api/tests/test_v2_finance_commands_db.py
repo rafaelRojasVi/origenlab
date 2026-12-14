@@ -286,6 +286,22 @@ def test_a_credit_note_that_matches_no_gasto_exactly_changes_nothing_and_is_flag
 
 
 @needs_db
+def test_credit_notes_without_a_gasto_are_listed_only_for_the_requested_month(world) -> None:
+    partial = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;61;11/10/2026;0;100000;19000;0;119000\n"
+    _sii_upload(world, _SII_GASTO + partial)
+    assert [n["folio"] for n in _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]] == [61]
+    assert _reads(world).expenses(month="2026-11-01")["credit_notes_sin_gasto"] == []
+
+
+@needs_db
+def test_a_credit_note_whose_amount_repeats_in_the_previous_month_touches_nothing(world) -> None:
+    september = "7;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98764;09/09/2026;0;378151;71849;0;450000\n"
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;62;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, september + _SII_GASTO + exact)
+    assert _gasto_state(world) == [(378151, False, None)] and _gasto_state(world, 98764) == [(378151, False, None)]
+
+
+@needs_db
 def test_a_credit_note_that_arrives_before_its_factura_nets_it_when_the_factura_comes(world) -> None:
     exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;57;21/10/2026;0;378151;71849;0;450000\n"
     _sii_upload(world, exact)

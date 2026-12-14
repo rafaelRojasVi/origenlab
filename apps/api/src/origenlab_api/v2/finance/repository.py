@@ -384,7 +384,7 @@ class FinanceCommandRepository(CommandTransaction):
         """Apply the stored, not yet applied, notas de crédito of a supplier issued in `month` to the gasto they cancel.
 
         The file names no original document, so only an exact match applies: the supplier's one live SII gasto of
-        the same month whose amount is exactly the note's neto; it is then removed softly (reason «nota de crédito»,
+        the same month whose amount is exactly the note's neto, with no other of that amount in the previous month (a rent repeats); it is then removed softly (reason «nota de crédito»,
         an event, restorable). Any other shape changes nothing: the note shows in «nota de crédito sin gasto
         asociado» (`FinanceReadRepository.expenses`). A month in which a sale was already shared out is not touched.
         Runs when a note is stored and when a gasto is created, so the order of the two does not matter, and never
@@ -401,10 +401,10 @@ class FinanceCommandRepository(CommandTransaction):
             cur.execute("select 1 from crm.opportunity where distributed_on >= %s::date and distributed_on < %s::date + interval '1 month'", (month, month))
             if cur.fetchone() is not None:
                 continue
-            cur.execute("select id::text from crm.expense where source = 'sii_purchase' and removed_at is null and supplier_rut = %s "
-                        "and month = %s::date and amount_clp = %s for update", (rut, month, int(credit)))
+            cur.execute("select id::text, month = %s::date from crm.expense where source = 'sii_purchase' and removed_at is null and supplier_rut = %s "
+                        "and month in (%s::date, %s::date - interval '1 month') and amount_clp = %s for update", (month, rut, month, month, int(credit)))
             found = cur.fetchall()
-            if len(found) != 1:
+            if len(found) != 1 or not found[0][1]:
                 continue
             cur.execute("update crm.expense set removed_at = now(), removed_by_operator_id = %s, remove_reason = 'nota de crédito', "
                         "version = version + 1, updated_at = now() where id = %s", (operator.operator_id, found[0][0]))

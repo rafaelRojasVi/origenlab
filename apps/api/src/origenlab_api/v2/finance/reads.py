@@ -206,6 +206,7 @@ select d.id::text as document_id, d.folio, d.supplier_name, d.supplier_rut, d.is
        (d.total_amount - d.vat_recoverable) as amount_clp
   from crm.purchase_document d
  where d.doc_type = 61 and d.total_amount - d.vat_recoverable > 0
+   and date_trunc('month', d.issued_on)::date = %(month)s::date
    and not exists (select 1 from crm.domain_event e where e.aggregate_kind = 'expense'
                     and e.payload->>'credit_note' = '61:' || d.supplier_rut || ':' || d.folio)
  order by d.issued_on desc, d.folio
@@ -687,7 +688,7 @@ class FinanceReadRepository:
             names = [d.name for d in cur.description]
             rows = [{**r, "paid_by": paid_by_to_json(r["paid_by"])}
                     for r in (dict(zip(names, v, strict=True)) for v in cur.fetchall())]
-            cur.execute(_CREDIT_NOTES_SIN_GASTO_SQL)
+            cur.execute(_CREDIT_NOTES_SIN_GASTO_SQL, {"month": month})
             names = [d.name for d in cur.description]
             notes = [r for r in (dict(zip(names, v, strict=True)) for v in cur.fetchall())
                      if classify(r["supplier_name"]) is not None]  # a note of a goods supplier is not about a gasto
