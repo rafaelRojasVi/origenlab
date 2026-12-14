@@ -57,6 +57,22 @@ function Item({ it, onRestored }: { it: RegistroItem; onRestored: () => void }) 
   );
 }
 
+/**
+ * «Mostrar quitadas»: what was removed and not brought back since, built from the Registro (newest first) because
+ * `gastos` does not return removed rows. shortcut: sees only the last `limit` events, until the API has a read of removed rows.
+ */
+export function stillRemoved(items: RegistroItem[]): RegistroItem[] {
+  const newest = new Map<string, string>();
+  for (const it of items) if (!newest.has(it.subject.id)) newest.set(it.subject.id, it.event_type);
+  const out: RegistroItem[] = [];
+  const done = new Set<string>();
+  for (const it of items) {
+    if (!RESTORABLE.has(it.event_type) || newest.get(it.subject.id) !== it.event_type || done.has(it.subject.id)) continue;
+    done.add(it.subject.id); out.push(it);
+  }
+  return out;
+}
+
 export interface RegistroFilter { who: string; what: string; from: string; to: string }
 /** Who / what / date range (YYYY-MM-DD, local day of the event); empty means everything. */
 export function filterRegistro(items: RegistroItem[], f: RegistroFilter): RegistroItem[] {
@@ -89,12 +105,12 @@ function List({ items, onRestored }: { items: RegistroItem[]; onRestored: () => 
   );
 }
 
-export function RegistroPanel({ subject, title, onClose, onRestored }: { subject?: { kind: string; id: string }; title?: string; onClose: () => void; onRestored?: () => void }) {
+export function RegistroPanel({ subject, title, onClose, onRestored, removedOnly }: { subject?: { kind: string; id: string }; title?: string; onClose: () => void; onRestored?: () => void; removedOnly?: boolean }) {
   const [state, reload] = useResource(() => fetchRegistro(subject), [subject?.kind, subject?.id]);
   return (
-    <Drawer open onClose={onClose} width="wide" title={subject ? "Historial de esta fila" : "Registro"} subtitle={subject ? title : "Todo lo que se hizo en Finanzas, lo más nuevo primero."}>
+    <Drawer open onClose={onClose} width="wide" title={removedOnly ? "Quitadas" : subject ? "Historial de esta fila" : "Registro"} subtitle={removedOnly ? "Gastos y archivos que se quitaron y siguen quitados. «Restaurar» los devuelve." : subject ? title : "Todo lo que se hizo en Finanzas, lo más nuevo primero."}>
       <ResourceGate state={state} reload={reload} skeleton={<Skeleton rows={6} />} errorTitle="No se pudo cargar el registro">
-        {(d) => d.items.length === 0 ? <p className="text-[13px] text-ink-muted">Todavía no hay movimientos.</p> : <List items={d.items} onRestored={() => { reload(); onRestored?.(); }} />}
+        {(d) => { const items = removedOnly ? stillRemoved(d.items) : d.items; return items.length === 0 ? <p className="text-[13px] text-ink-muted">{removedOnly ? "No hay nada quitado." : "Todavía no hay movimientos."}</p> : <List items={items} onRestored={() => { reload(); onRestored?.(); }} />; }}
       </ResourceGate>
     </Drawer>
   );

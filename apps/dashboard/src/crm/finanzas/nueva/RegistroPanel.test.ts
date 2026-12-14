@@ -26,3 +26,12 @@ describe("Registro wording", () => {
     expect(filterRegistro(items, { who: "", what: "", from: "", to: "" })).toHaveLength(2);
   });
 });
+
+import { stillRemoved } from "./RegistroPanel";
+describe("stillRemoved", () => {
+  const ev = (event_type: string, id: string, at: string) => ({ at, who: "A", what: "x", event_type, subject: { kind: "expense", id }, changes: [], reason: null }) as never;
+  it("lists removals not brought back since, newest first, once per subject", () => {
+    const items = [ev("expense.restored", "e1", "3"), ev("expense.removed", "e1", "2"), ev("expense.removed", "e2", "2"), ev("finance_document.removed", "d1", "1"), ev("expense.created", "e2", "0")];
+    expect(stillRemoved(items).map((i) => i.subject.id)).toEqual(["e2", "d1"]);
+  });
+});

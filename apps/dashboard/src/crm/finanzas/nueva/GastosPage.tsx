@@ -14,7 +14,7 @@ import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
-import { fetchGastos, linkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
+import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader } from "./NuevaHeader";
@@ -29,7 +29,7 @@ const subjectKind = (r: GastoRow) => (r.refs.supplier_order_id ? "supplier_order
 const subjectId = (r: GastoRow) => r.refs.supplier_order_id ?? r.refs.expense_id!;
 const isManual = (r: GastoRow) => r.source === "manual" && !!r.refs.expense_id;
 
-function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
+function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQuitadas: () => void; data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
   const { run, pending } = useWrites<GastosData>(data, patch, reload);
   const [chip, setChip] = useState<Chip>("todos");
   const [q, setQ] = useState("");
@@ -92,7 +92,9 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const decide = (r: GastoRow, kind: "factura" | "distinta") => {
     const v = reviewOf(r);
     if (!v) return;
-    void run(r.id, (d) => ({ ...d, reviews: d.reviews?.filter((x) => x !== v) }), () => linkOrderDocument(v.order_id, v.purchase_document_id, kind), kind === "distinta" ? "Guardado: son compras distintas." : "Guardado: es la misma compra.");
+    let made: { link_id?: string; version?: number } = {};
+    const undo = { label: "Deshacer", run: () => { if (made.link_id) void run(r.id, (d) => d, () => unlinkOrderDocument(made.link_id!, made.version ?? 1), "Decisión deshecha."); } };
+    void run(r.id, (d) => ({ ...d, reviews: d.reviews?.filter((x) => x !== v) }), async () => { made = (await linkOrderDocument(v.order_id, v.purchase_document_id, kind)) as typeof made; }, kind === "distinta" ? "Guardado: son compras distintas." : "Guardado: es la misma compra.", { undo });
   };
 
   const cols: Col<GastoRow>[] = [
@@ -123,6 +125,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Gastos</h2>
         <button type="button" aria-pressed={chip === "sinarchivo"} onClick={() => setChip(chip === "sinarchivo" ? "todos" : "sinarchivo")} className={`min-h-8 rounded-full border px-2.5 text-[12px] font-semibold ${sinArchivo ? "border-warn/40 bg-warn-bg text-warn" : "border-line text-ink-muted"} ${chip === "sinarchivo" ? "ring-2 ring-brand-600" : ""}`}>{sinArchivo} sin comprobante</button>
+        <button type="button" onClick={() => onQuitadas()} className="min-h-8 rounded-full border border-line px-2.5 text-[12px] font-semibold text-ink-muted hover:text-ink">Mostrar quitadas</button>
         {refreshing ? <span role="status" className="text-[12px] text-ink-faint">Actualizando…</span> : null}
         <label className="flex items-center gap-1.5 text-[12px] text-ink-muted"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} /> Ver neto, exento e IVA</label>
         <span className="flex-1" />
@@ -187,13 +190,13 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
 
 export function GastosPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, refreshing, patch] = useResource(fetchGastos);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState<false | "registro" | "quitadas">(false);
   return (
     <div className="pb-10">
-      <NuevaHeader active="gastos" navigate={navigate} onRegistro={() => setAll(true)} />
-      {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} /> : null}
+      <NuevaHeader active="gastos" navigate={navigate} onRegistro={() => setAll("registro")} />
+      {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} removedOnly={all === "quitadas"} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar los gastos">
-        {(data) => <Body data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
+        {(data) => <Body onQuitadas={() => setAll("quitadas")} data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
       </ResourceGate>
     </div>
   );

@@ -51,6 +51,10 @@ export const setPaidBy = (kind: "supplier_order" | "expense", id: string, versio
 export const linkOrderDocument = (orderId: string, docId: string, kind: "factura" | "aduana" | "distinta", key = newCaseCommandKey()) =>
   post("/v2/commands/link-order-document", { supplier_order_id: orderId, purchase_document_id: docId, kind, note: kind === "distinta" ? "Son compras distintas." : "Es la misma compra." }, key);
 
+/** Takes a link back (the undo of a decision); `version` is the link's version from the answer that created it. */
+export const unlinkOrderDocument = (linkId: string, version: number, key = newCaseCommandKey()) =>
+  post("/v2/commands/unlink-order-document", { link_id: linkId, expected_version: version, reason: "Deshecho desde Gastos.", note: "Deshecho desde Gastos." }, key);
+
 /** «Pagado el»: the day a supplier order or a manual expense was paid; null clears it. */
 export const setPaidOn = (kind: "supplier_order" | "expense", id: string, version: number, paidOn: string | null, key = newCaseCommandKey()) =>
   post("/v2/commands/set-paid-on", { subject_kind: kind, subject_id: id, expected_version: version, paid_on: paidOn, note: "Fecha de pago cambiada desde Gastos." }, key);
