@@ -23,7 +23,7 @@ from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
-from origenlab_api.v2.finance.reads import HAS_COST_SQL, run_batch
+from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -319,11 +319,6 @@ def pronostico(today: date, movements: list[dict[str, Any]]) -> dict[str, Any]:
         "capital": {"amount": -low, "needed_by": first_negative and first_negative.isoformat(),
                     "low_on": low_on and low_on.isoformat(), "recovers_on": recovers_on and recovers_on.isoformat()},
     }
-
-
-def _rows(cur: Any) -> list[dict[str, Any]]:
-    names = [d.name for d in cur.description]
-    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
 
 
 def load_queries(today: date) -> list[tuple[str, Any]]:
