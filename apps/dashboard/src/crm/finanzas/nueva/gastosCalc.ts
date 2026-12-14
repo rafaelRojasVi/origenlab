@@ -9,7 +9,7 @@ export const CATEGORY_LABEL: Record<string, string> = { arriendo: "Arriendo", se
 const LEGAL = /\s+(Limitada|Ltda\.?|S\.A\.?|SpA|SA)\b\.?/gi;
 const CLASS: Record<string, string> = { mercaderia: "factura", nota_credito: "nota de crédito", flete: "flete", importacion: "importación" };
 
-/** «Importadora Soviquim Limitada» → «Soviquim»; «OHAUS — pedido 002-26» → «OHAUS»; ALL CAPS → Title Case. */
+/** «Importadora Demoquim Limitada» → «Demoquim»; «OHAUS — pedido 002-26» → «OHAUS»; ALL CAPS → Title Case. */
 export function shortSupplier(name: string): string {
   const base = name.split(" — ")[0].replace(LEGAL, "").replace(/^Importadora\s+/i, "").trim();
   return base === base.toUpperCase() && base.length > 5 ? base.toLowerCase().replace(/(?<![\p{L}\d])\p{L}/gu, (c) => c.toUpperCase()) : base;
