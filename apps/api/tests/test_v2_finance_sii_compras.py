@@ -113,3 +113,12 @@ def test_an_amount_that_is_not_whole_pesos_in_a_chilean_format_is_refused(total:
 def test_thousands_dots_are_still_read() -> None:
     f = parse_purchase_register(_file(_row(1, 33, "76.111.111-1", "Proveedor Ficticio", 10, "05/11/2026", "1.250")))
     assert f.expenses[0].amount_clp == 1250
+
+
+def test_the_iva_of_an_activo_fijo_is_recoverable_iva() -> None:
+    header = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+              "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total;Monto Neto Activo Fijo;IVA Activo Fijo\n")
+    row = "1;33;Del Giro;76543210-K;Panadería Ficticia;11;09/10/2026;0;0;0;0;119000;100000;19000\n"
+    parsed = parse_purchase_register((header + row).encode("latin-1"))
+    assert parsed.documents[0].vat_recoverable == 19_000
+    assert parsed.expenses[0].amount_clp == 100_000

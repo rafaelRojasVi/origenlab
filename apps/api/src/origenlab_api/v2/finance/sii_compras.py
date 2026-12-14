@@ -63,6 +63,7 @@ _AMOUNT_COLUMNS = {
     "vat_recoverable": "monto iva recuperable",
     "vat_non_recoverable": "monto iva no recuperable",
 }
+_OPTIONAL_COLUMNS = {"vat_fixed_asset": "iva activo fijo"}
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,7 @@ def _parse(data: bytes) -> PurchaseFile:
     if missing:
         raise _refuse("Este archivo no es el detalle del Registro de Compras del SII (RCV_COMPRA_…). "
                       "Faltan columnas: " + ", ".join(missing))
-    at = {key: header.index(name) for key, name in {**_COLUMNS, **_AMOUNT_COLUMNS}.items() if name in header}
+    at = {key: header.index(name) for key, name in {**_COLUMNS, **_AMOUNT_COLUMNS, **_OPTIONAL_COLUMNS}.items() if name in header}
     has_amounts = all(name in header for name in _AMOUNT_COLUMNS.values())
 
     expenses: list[PurchaseExpense] = []
@@ -197,6 +198,8 @@ def _parse(data: bytes) -> PurchaseFile:
         name = cell["supplier_name"] or rut
         amounts = {k: abs(_int(cell[k], line=line, column=col)) if cell.get(k) else 0
                    for k, col in _AMOUNT_COLUMNS.items()}
+        # The IVA of an activo fijo is credited like the recoverable one («IVA uso Comun» is only partly credited: not read).
+        amounts["vat_recoverable"] += abs(_int(cell["vat_fixed_asset"], line=line, column="IVA Activo Fijo")) if cell.get("vat_fixed_asset") else 0
         kind = classification_of(doc_type, name)
         if has_amounts:
             documents.append(PurchaseDocument(
