@@ -62,7 +62,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
           ) : <span className="text-ink-faint">{r.descuento ? "no salió plata: es el descuento del factoring" : "falta dato (viene del SII, sin pedido ni gasto que lo guarde)"}</span>}
         </dd>
         <dt className="text-ink-muted">Fecha de pago</dt><dd>{r.paid_on ? fmtDate(r.paid_on) : <span className="text-ink-faint">sin pagar</span>}</dd>
-        <dt className="text-ink-muted">De las entregas</dt><dd className="tabular-nums">{clp(r.allocated_clp)} cubiertos · falta {clp(r.pending_clp)}</dd>
+        <dt className="text-ink-muted">De las entregas</dt><dd className="tabular-nums">{clp(r.allocated_clp)} cubiertos · falta {clp(r.pending_clp)} <span className="font-sans text-[11px] text-ink-faint">(de la plata que Sebastián entregó, en Mi plata)</span></dd>
       </dl>
       {review ? (
         <section aria-label="Misma compra" className="rounded-lg border border-warn/30 bg-warn-bg p-3 text-[13px]">
@@ -76,7 +76,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
           <h3 className="text-[13px] font-bold text-ink">Pagos</h3>
           {onPay ? <button type="button" onClick={onPay} disabled={pending} className="text-[12px] font-medium text-accent underline underline-offset-2">+ Registrar pago</button> : null}
         </div>
-        <p className="mb-1 text-[12px] text-ink-muted">{r.pagado_en_parte ? <Badge tone="warn">pagado en parte</Badge> : null} Pagado {clp(r.pagado_clp ?? 0)} de {clp(r.total)}.</p>
+        <p className="mb-1 text-[12px] text-ink-muted">{r.pagado_en_parte ? <Badge tone="warn">pagado en parte</Badge> : null} {(r.pagado_clp ?? 0) === 0 && r.paid_on ? <>Marcado pagado el {fmtDate(r.paid_on)}{r.paid_by ? ` por ${PAID.find((x) => x.value === r.paid_by)?.label}` : ""}, sin transferencia registrada. Registra el pago para que cuente en Mi plata.</> : <>Pagado {clp(r.pagado_clp ?? 0)} de {clp(r.total)}.</>}</p>
         {(r.payments ?? []).length === 0 ? <p className="text-[12px] text-ink-faint">Sin pagos registrados.</p> : (
           <ul className="divide-y divide-line rounded-md border border-line text-[13px]">
             {(r.payments ?? []).map((p) => (

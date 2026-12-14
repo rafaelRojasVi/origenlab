@@ -18,7 +18,7 @@ import { RegistroPanel } from "./RegistroPanel";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
-function Body({ data }: { data: IvaData }) {
+function Body({ data, navigate }: { data: IvaData; navigate: Navigate }) {
   // The files of a giro live on its row in Gastos (refs.tax_giro_id); Impuestos reads them from there.
   const [gastos, reloadG, , patchG] = useResource(fetchGastos);
   const rowsG = gastos.kind === "ready" ? gastos.data.rows : [];
@@ -48,6 +48,7 @@ function Body({ data }: { data: IvaData }) {
     { key: "res", label: "= Resultado", align: "right", cell: (m) => { const r = resultOf(m); return r.tone === "none" ? <span className="text-ink-faint">{r.text}</span> : <Badge tone={r.tone}>{r.text} {clp(m.to_pay > 0 ? m.to_pay : m.leftover_credit)}</Badge>; } },
     { key: "src", label: "Origen", cell: (m) => <span className="text-ink-muted">{m.recorded ? `F29 ${m.recorded.source === "f29" ? "presentado" : "anotado"}` : "estimado"}</span> },
     { key: "vence", label: "Vence", cell: (m) => <span className="tabular-nums">{fmtDate(m.due_on)}</span> },
+    { key: "giro", label: "Cobro del SII", cell: (m) => { const g = giros.find((x) => x.period === m.period); return g ? <button type="button" onClick={(e) => { e.stopPropagation(); navigate("fin-gastos", g.id); }} className="text-left font-medium text-accent underline underline-offset-2">folio {g.folio} · {g.overdue ? "vencido" : "por pagar"}</button> : <span className="text-ink-faint">sin cobro</span>; } },
   ];
   const giroCols: Col<IvaGiro>[] = [
     { key: "folio", label: "Folio", cell: (g) => <span className="tabular-nums">{g.folio}</span>, total: `Total (${giros.length})` },
@@ -63,17 +64,17 @@ function Body({ data }: { data: IvaData }) {
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Impuestos</h2>
         <span className={`rounded-full border px-2.5 py-0.5 text-[12px] font-semibold ${overdue.length ? "border-bad/40 bg-bad-bg text-bad" : "border-line text-ink-muted"}`}>{overdue.length} cobros vencidos</span>
         <span className="flex-1" />
-        <p className="text-[12px] text-ink-muted">Para agregar un mes o un cobro, usa «Vista anterior».</p>
+        <p className="text-[12px] text-ink-muted">Los meses y los cobros vienen del SII. Toca un cobro para anotar quién lo pagó y cuándo.</p>
       </div>
       <section aria-label="Cobros del SII vencidos" className="mt-3 rounded-lg border border-line bg-canvas-raised px-5 py-3">
         <p className="text-[12px] text-ink-muted">Cobros del SII vencidos</p>
         <p className="text-[22px] font-bold tabular-nums leading-tight text-bad">{clp(overdue.reduce((a, g) => a + g.balance, 0))}</p>
         <p className="text-[11px] text-ink-faint">{overdue.length} cobros, con IVA</p>
       </section>
-      <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">IVA por mes <span className="text-[12px] font-normal text-ink-muted">el crédito de un mes no se suma al siguiente</span></h3>
+      <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">IVA por mes <span className="text-[12px] font-normal text-ink-muted">si un mes queda a favor, ese crédito se descuenta el mes siguiente; un F29 presentado manda sobre el cálculo</span></h3>
       <FinTable label="IVA por mes" cols={monthCols} rows={months} rowKey={(m) => m.period} maxHeight="40vh" empty="Todavía no hay meses con IVA." />
       <h3 className="mt-5 mb-2 text-[15px] font-bold text-ink">Todos los cobros del SII <span className="text-[12px] font-normal text-ink-muted">pagados y por pagar</span></h3>
-      <FinTable label="Cobros del SII" cols={giroCols} rows={giros} rowKey={(g) => String(g.folio)} maxHeight="40vh" rowClass={(g) => (g.overdue ? "bg-bad-bg/40" : "")} empty="No hay cobros del SII." />
+      <FinTable label="Cobros del SII" cols={giroCols} rows={giros} rowKey={(g) => String(g.folio)} onOpen={(g) => navigate("fin-gastos", g.id)} maxHeight="40vh" rowClass={(g) => (g.overdue ? "bg-bad-bg/40" : "")} empty="No hay cobros del SII." />
       {viewer ? <DocViewer title={`Cobro del SII ${data.giros.find((g) => g.id === viewer.giro)?.folio ?? ""}`} docs={docsOf(viewer.giro)} docId={viewer.docId} busy={pending.has(viewer.giro)} onSelect={(docId) => setViewer({ giro: viewer.giro, docId })} onClose={() => setViewer(null)}
         onAttach={(f) => attach(viewer.giro, f)} onRemove={(d) => setRemovingDoc({ giro: viewer.giro, d })} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.giro, removingDoc.d, r)} /> : null}
@@ -88,7 +89,7 @@ export function ImpuestosPage({ navigate }: { navigate: Navigate }) {
     <div className={FIN_ROOT}>
       <NuevaHeader active="impuestos" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
-      <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudo cargar Impuestos">{(d) => <Body data={d} />}</ResourceGate>
+      <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudo cargar Impuestos">{(d) => <Body data={d} navigate={navigate} />}</ResourceGate>
     </div>
   );
 }

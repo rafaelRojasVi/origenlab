@@ -196,7 +196,7 @@ function Pronostico({ data }: { data: PronosticoData }) {
           <tbody>
             {data.months.map((m) => (
               <tr key={m.month} className="border-t border-line">
-                <td className="py-1.5 text-left capitalize">{monthLabel(m.month)}</td>
+                <td className="py-1.5 text-left first-letter:uppercase">{monthLabel(m.month)}</td>
                 <td>{clp(m.entra)}</td>
                 <td>{clp(m.sale_proveedores)}</td>
                 <td>{clp(m.iva)}</td>

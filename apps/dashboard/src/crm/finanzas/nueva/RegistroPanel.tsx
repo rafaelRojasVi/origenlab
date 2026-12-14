@@ -10,7 +10,8 @@ import { plainError } from "./plainError";
 
 /** The ONE place that turns the API's raw registro values into Spanish, until the API does it. */
 const WORDS: Record<string, string> = { empresa: "falta dato", sebastian: "Sebastián", tatiana: "Tatiana", partner_a: "Sebastián", partner_b: "Tatiana", entrega: "Entrega", pago: "Pago", factura: "Factura", boleta: "Boleta", comprobante: "Comprobante", oc: "OC", aduana: "Aduana", otro: "Otro", manual: "A mano", otros: "Otros" };
-export const show = (v: unknown): string => (v === null || v === undefined || v === "" ? "—" : typeof v === "number" ? v.toLocaleString("es-CL") : typeof v === "boolean" ? (v ? "Sí" : "No") : WORDS[String(v)] ?? String(v));
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export const show = (v: unknown): string => (v === null || v === undefined || v === "" ? "—" : typeof v === "number" ? v.toLocaleString("es-CL") : typeof v === "string" && DAY.test(v) ? v.split("-").reverse().join("-") : typeof v === "boolean" ? (v ? "Sí" : "No") : WORDS[String(v)] ?? String(v));
 
 /** Removals the API cannot undo from here: a removed link (it is decided again with «es la misma compra»). A removed entrega is restored in Mi plata. */
 export const cannotUndo = (type: string) => type === "supplier_order_document.unlinked";
@@ -33,6 +34,10 @@ export async function restoreFrom(it: RegistroItem): Promise<void> {
   }
 }
 
+/** Where a registro entry's row lives: a Gastos row (its drawer opens), or the invoices page. */
+const rowHref = (s: { kind: string; id: string }): string | null =>
+  ["supplier_order", "expense", "purchase_document", "tax_giro"].includes(s.kind) ? `#/finanzas/gastos/${s.id}` : s.kind === "invoice" || s.kind === "invoice_cession" ? "#/finanzas/facturas" : null;
+
 function Item({ it, onRestored }: { it: RegistroItem; onRestored: () => void }) {
   const [state, setState] = useState<"idle" | "busy" | "done" | string>("idle");
   const restore = async () => {
@@ -41,7 +46,7 @@ function Item({ it, onRestored }: { it: RegistroItem; onRestored: () => void }) 
   };
   return (
     <li className="px-4 py-2.5 text-[13px]">
-      <p><b className="font-semibold text-ink">{it.what}</b> <span className="text-ink-muted">· {it.who} · {fmtDateTime(it.at)}</span></p>
+      <p><b className="font-semibold text-ink">{it.what}</b>{rowHref(it.subject) ? <> <a href={rowHref(it.subject)!} className="text-[12px] font-medium text-accent underline underline-offset-2">ver la fila</a></> : null} <span className="text-ink-muted">· {it.who} · {fmtDateTime(it.at)}</span></p>
       {RESTORABLE.has(it.event_type) ? (
         <p className="mt-1 text-[12px]">
           {state === "done" ? <span className="text-good">Devuelto.</span> : <button type="button" disabled={state === "busy"} onClick={() => void restore()} className="font-semibold text-accent underline underline-offset-2">Restaurar</button>}

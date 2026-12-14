@@ -521,7 +521,7 @@ export function ResourceGate<T>({
   return (
     <div role="alert" className="rounded-lg border border-bad/30 bg-bad-bg px-4 py-4">
       <p className="text-[13px] font-semibold text-bad">{errorTitle}</p>
-      <p className="mt-1 break-words text-xs text-ink-muted">{state.message}</p>
+      <p className="mt-1 break-words text-xs text-ink-muted">{/failed to fetch|networkerror|load failed/i.test(state.message) ? "No hay conexión con el servidor. Revisa tu internet y toca Reintentar." : state.message}</p>
       <button
         type="button"
         onClick={reload}

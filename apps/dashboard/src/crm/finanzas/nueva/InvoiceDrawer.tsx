@@ -107,6 +107,7 @@ export function InvoiceDrawer({ r, busy, error, actions: a }: { r: VentaInvoice;
       </dl>
       {error ? <p role="alert" className="mt-3 rounded-md border border-bad/40 bg-bad-bg px-3 py-2 text-[13px] text-bad">{error}</p> : null}
       <Section title="Papeles"><DocCell docs={r.documents} onOpen={a.onOpenDoc} onAttach={a.onAttach} disabled={busy} /></Section>
+      {r.alertas?.includes("pago_antes_de_emitir") ? <p role="note" className="mt-3 rounded-md border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[12px]"><b className="font-semibold text-warn">Hay un pago fechado antes de emitir la factura.</b> Revisa la fecha: corrígela con «Corregir» en «Pagos del cliente», o quita el pago si no es de esta factura.</p> : null}
       {r.cesion ? <CesionBox c={r.cesion as Cesion} alertas={r.alertas} busy={busy} a={a} /> : null}
       <Section title={ceded ? "Pagos del cliente (no cuentan: está cedida)" : "Pagos del cliente"} aside={!ceded && !isNote && r.por_cobrar > 0 && !collecting ? <button type="button" className={link} onClick={() => setCollecting(true)} disabled={busy}>+ Registrar cobro</button> : null}>
         {collecting ? <DateAmount initial={{ day: "", amount: r.por_cobrar }} label="Guardar cobro" busy={busy} onSave={(d, m) => { a.onCollect(d, m); setCollecting(false); }} onCancel={() => setCollecting(false)} /> : null}

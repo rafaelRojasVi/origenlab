@@ -66,6 +66,7 @@ export function PaymentSheet({ today, first, rows, busy, error, onClose, onSave 
               {single ? <span className="w-28 shrink-0 pt-1.5 text-right text-[13px] tabular-nums">{a.value !== null ? clp(a.value) : "—"}</span> : (
                 <div className="w-32 shrink-0">
                   <TextInput value={p.text} onChange={(v) => setPicked((ps) => ps.map((x, j) => (j === i ? { ...x, text: v } : x)))} placeholder="Monto" invalid={!lines[i].ok} />
+                  {a.value !== null && check && check.left > 0 ? <button type="button" onClick={() => setPicked((ps) => ps.map((x, j) => (j === i ? { ...x, text: String(Math.min(remaining(x.row), (amountEcho(x.text).value ?? 0) + check.left)) } : x)))} className="mt-0.5 text-[11px] font-medium text-accent underline underline-offset-2">Poner lo que falta</button> : null}
                   {!lines[i].ok ? <p className="mt-0.5 text-[11px] text-bad">{amountEcho(p.text).error ?? "Escribe el monto"}</p> : null}
                 </div>
               )}
@@ -75,7 +76,7 @@ export function PaymentSheet({ today, first, rows, busy, error, onClose, onSave 
         </ul>
         {others.length ? (
           <div className="mt-2">
-            <SelectInput id="pay-more" value="" onChange={(id) => { const r = rows.find((x) => x.id === id); if (r) setPicked((ps) => [...ps, { row: r, text: "" }]); }}
+            <SelectInput id="pay-more" value="" onChange={(id) => { const r = rows.find((x) => x.id === id); if (r) setPicked((ps) => [...ps.map((p, i) => (i === 0 && !p.text && a.value ? { ...p, text: String(Math.min(a.value, remaining(p.row))) } : p)), { row: r, text: "" }]); }}
               options={[{ value: "", label: "+ Pagar también otra fila…" }, ...others.slice(0, 80).map((r) => ({ value: r.id, label: `${shortName(r)} · falta ${clp(remaining(r))}` }))]} />
           </div>
         ) : null}
