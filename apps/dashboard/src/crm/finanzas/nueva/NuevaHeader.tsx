@@ -36,7 +36,7 @@ export function NuevaHeader({ active, navigate, actions, onRegistro }: { active:
           ))}
         </nav>
         <div className="flex items-center gap-2 py-1">
-          <a className="px-1 text-[12px] text-ink-faint underline-offset-2 hover:text-ink hover:underline" href={crmHash("fin-hoy")} onClick={(e) => { e.preventDefault(); navigate("fin-hoy"); }}>Vista anterior</a>
+          <a className="inline-flex items-center px-1 max-sm:min-h-11 text-[12px] text-ink-faint underline-offset-2 hover:text-ink hover:underline" href={crmHash("fin-hoy")} onClick={(e) => { e.preventDefault(); navigate("fin-hoy"); }}>Vista anterior</a>
           {onRegistro ? <button type="button" className={buttonClass("secondary")} onClick={onRegistro}>Registro</button> : null}
           <a className={buttonClass("primary")} href={operatorApiUrl("/v2/workspace/finance/export.xlsx")} download>Descargar Excel</a>
           {actions}
@@ -57,4 +57,4 @@ export function VistaAnteriorNote({ navigate }: { navigate: Navigate }) {
 }
 
 /** The root of every new Finanzas page: on a phone every button, select and box is at least 44 px tall (the shell's own header is not ours). */
-export const FIN_ROOT = "pb-10 max-sm:[&_button]:min-h-11 max-sm:[&_select]:min-h-11 max-sm:[&_input:not([type=checkbox]):not([type=file])]:min-h-11 max-sm:[&_a]:inline-flex max-sm:[&_a]:min-h-11 max-sm:[&_a]:items-center";
+export const FIN_ROOT = "pb-10 max-sm:[&_button]:min-h-11 max-sm:[&_select]:min-h-11 max-sm:[&_input:not([type=checkbox]):not([type=file])]:min-h-11";
