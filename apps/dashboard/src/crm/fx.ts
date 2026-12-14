@@ -36,9 +36,9 @@ export function parseAmount(text: string): number | null {
   let normalized: string;
   if (s.includes(",")) {
     const [whole, decimals] = s.split(",");
-    if (!/^(\d{1,3}(\.\d{3})*|\d+)$/.test(whole) || !/^\d+$/.test(decimals)) return null;
+    if (!/^([1-9]\d{0,2}(\.\d{3})*|\d+)$/.test(whole) || !/^\d+$/.test(decimals)) return null;
     normalized = `${whole.replace(/\./g, "")}.${decimals}`;
-  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+  } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
     normalized = s.replace(/\./g, "");
   } else if (/^\d+(\.\d+)?$/.test(s)) {
     normalized = s;

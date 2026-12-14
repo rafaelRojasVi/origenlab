@@ -63,8 +63,8 @@ export function amountTextToDecimal(text: string): string | null {
   if (!raw) return null;
   const s = raw.replace(/\s+/g, "").replace(MONEY_PREFIX, "");
   let out: string | null = null;
-  if (/^(\d{1,3}(\.\d{3})+|\d+),\d+$/.test(s)) out = s.replace(/\./g, "").replace(",", ".");
-  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) out = s.replace(/\./g, "");
+  if (/^([1-9]\d{0,2}(\.\d{3})+|\d+),\d+$/.test(s)) out = s.replace(/\./g, "").replace(",", ".");
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) out = s.replace(/\./g, "");
   else if (/^\d+(\.\d+)?$/.test(s)) out = s;
   return out === null ? raw : out.replace(/^0+(?=\d)/, "");
 }
