@@ -90,7 +90,7 @@ function PorFacturarStrip({ navigate }: { navigate: Navigate }) {
   return <div className="mt-4"><PorFacturar cases={casesToInvoice(pipe.data.items, inv.data.items)} navigate={navigate} /></div>;
 }
 
-export function FacturasPage({ navigate }: { navigate: Navigate; id?: string | null }) {
+export function FacturasPage({ navigate, id }: { navigate: Navigate; id?: string | null }) {
   const [state, reload, , patch] = useResource(fetchCompras);
   const [side, setSide] = useState<"compra" | "venta">("venta");
   const [all, setAll] = useState(false);
@@ -106,7 +106,7 @@ export function FacturasPage({ navigate }: { navigate: Navigate; id?: string | n
         <SiiUpload side={side} onDone={() => { reload(); setBump((n) => n + 1); }} />
       </div>
       {side === "venta" ? <PorFacturarStrip key={`pf${bump}`} navigate={navigate} /> : null}
-      {side === "venta" ? <FacturasVenta key={bump} navigate={navigate} /> : (
+      {side === "venta" ? <FacturasVenta key={bump} id={id} navigate={navigate} /> : (
         <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las facturas">
           {(d) => <Body data={d} patch={patch} reload={reload} navigate={navigate} />}
         </ResourceGate>

@@ -8,12 +8,18 @@ import type { CrmSection } from "../../crmRoute";
 import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../../caseCommands";
 import { Badge, Button, Drawer, EmptyState, ResourceGate, fmtDate, toast } from "../../ui";
 import { faltasOf } from "./ventaFalta";
+import { DocViewer } from "./DocViewer";
+import { fetchCaseDocumentUrl } from "../../caseDocuments";
+import { fetchVentaInvoices } from "./FacturasVenta";
+import { fetchGastos } from "./gastosApi";
+import { documentUrl } from "./docsApi";
+import type { FinDocument } from "./plataApi";
 import { useResource } from "../../useResource";
 import { fetchFinanceOcs, fetchFinanceVenta, financeRefusal, setCaseDistributed, type OcCase, type VentaFicha } from "../financeApi";
 import { PayForm } from "../HoyPay";
 import { clp } from "../hoyFormat";
 import { PipelineVertical } from "../VentaPipeline";
-import { AttachButton, VentaDocs } from "../VentaDocs";
+import { AttachButton } from "../VentaDocs";
 import { AdvanceReceived } from "../AdvanceReceived";
 import { WonAmount } from "../WonAmount";
 import { ivaLine, reservaNote } from "../ventaFicha";
@@ -172,6 +178,44 @@ function Reparto({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
   );
 }
 
+/** «Papeles»: every paper of the sale in one list, each opening in the viewer; what is missing is named. */
+export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
+  const [inv] = useResource(fetchVentaInvoices);
+  const [gas] = useResource(() => fetchGastos());
+  const [open, setOpen] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const caseDoc = (d: { document_id: string; original_filename: string; attached_at: string }, kind: string): FinDocument => ({ id: d.document_id, kind, filename: d.original_filename, content_type: /\.pdf$/i.test(d.original_filename) ? "application/pdf" : "image/jpeg", byte_size: 0, attached_at: d.attached_at, attached_by: "" });
+  const mine = <T extends { case: { id: string } | null; documents: FinDocument[] }>(rows: T[] | undefined) => (rows ?? []).filter((r) => r.case?.id === c.opportunity_id).flatMap((r) => r.documents);
+  const groups: Array<{ title: string; docs: FinDocument[]; missing: string; fin: boolean }> = [
+    { title: "OC del cliente", docs: c.purchase_orders.map((d) => caseDoc(d, "oc")), missing: "Falta la OC del cliente", fin: false },
+    { title: "Pedido al proveedor", docs: c.supplier_orders.map((d) => caseDoc(d, "oc")), missing: "Falta el pedido al proveedor", fin: false },
+    { title: "Facturas de venta", docs: mine(inv.kind === "ready" ? inv.data.rows : undefined), missing: inv.kind === "ready" ? "Falta la factura de venta" : "Cargando…", fin: true },
+    { title: "Facturas de compra y comprobantes", docs: mine(gas.kind === "ready" ? gas.data.rows : undefined), missing: gas.kind === "ready" ? "Ningún gasto de esta venta tiene papel" : "Cargando…", fin: true },
+  ];
+  const all = groups.flatMap((g) => g.docs);
+  const caseIds = new Set([...c.purchase_orders, ...c.supplier_orders].map((d) => d.document_id));
+  return (
+    <div className="grid gap-4" data-testid="papeles">
+      {groups.map((g) => (
+        <div key={g.title}>
+          <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink-muted">{g.title}</h4>
+          {g.docs.length === 0 ? <p><Badge tone="bad">{g.missing}</Badge></p> : (
+            <ul className="flex flex-col gap-1.5">{g.docs.map((d) => (
+              <li key={d.id}><button type="button" onClick={() => setOpen(d.id)} className="text-left text-[13px] text-accent underline underline-offset-2">{d.filename}</button> <span className="text-xs text-ink-muted">{fmtDate(d.attached_at)}</span></li>
+            ))}</ul>
+          )}
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        {c.purchase_orders.length === 0 ? <AttachButton c={c} kind="purchase_order" label="Adjuntar OC del cliente" ariaLabel={`Archivo de la OC del cliente de ${c.title}`} onChanged={onChanged} onError={setErr} /> : null}
+        {c.supplier_orders.length === 0 ? <AttachButton c={c} kind="supplier_order" label="Adjuntar pedido a proveedor" ariaLabel={`Archivo del pedido a proveedor de ${c.title}`} onChanged={onChanged} onError={setErr} /> : null}
+      </div>
+      {err ? <p role="alert" className="text-xs text-bad">{err}</p> : null}
+      {open ? <DocViewer title={saleName(c)} docs={all} docId={open} onSelect={setOpen} onClose={() => setOpen(null)} getUrl={(id) => caseIds.has(id) ? fetchCaseDocumentUrl(c.opportunity_id, id) : documentUrl(id).then((r) => r.url)} /> : null}
+    </div>
+  );
+}
+
 function Falta({ c, onChanged, navigate }: { c: OcCase; onChanged: () => void; navigate: Navigate }) {
   const [error, setError] = useState<string | null>(null);
   const f = c.falta;
@@ -213,7 +257,7 @@ function Sale({ f, c, reload, navigate }: { f: VentaFicha; c: OcCase; reload: ()
         </div>
         <div className="grid min-w-0 gap-4">
           <Panel title="Camino de la venta"><PipelineVertical steps={c.steps} /></Panel>
-          <Panel title="Documentos"><VentaDocs c={c} onChanged={reload} /></Panel>
+          <Panel title="Papeles"><Papeles c={c} onChanged={reload} /></Panel>
         </div>
       </div>
       {f.timeline.length > 0 ? (

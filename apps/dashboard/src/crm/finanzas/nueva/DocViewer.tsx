@@ -23,13 +23,13 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
   const found = docs.findIndex((d) => d.id === docId);
   const i = found < 0 ? 0 : found;
   const d = docs[i];
-  const [link, setLink] = useState<{ id: string; url: string } | { id: string; error: true } | null>(null);
+  const [link, setLink] = useState<{ id: string; url: string } | { id: string; error: true; status: number } | null>(null);
   const pick = useRef<HTMLInputElement>(null);
   const id = d?.id;
   useEffect(() => {
     if (!id || id.startsWith("tmp-")) return;
     let live = true;
-    getUrl(id).then((url) => live && setLink({ id, url })).catch(() => live && setLink({ id, error: true }));
+    getUrl(id).then((url) => live && setLink({ id, url })).catch((e: unknown) => live && setLink({ id, error: true, status: (e as { status?: number })?.status ?? 0 }));
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- getUrl is a stable choice per page
   }, [id]);
@@ -63,7 +63,7 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
       }>
       <div className="-m-5 h-[calc(100%+2.5rem)] min-h-[60vh] bg-canvas-sunken">
         {!ready ? <p role="status" className="p-6 text-[13px] text-ink-muted">{d.id.startsWith("tmp-") ? "Subiendo el archivo…" : "Abriendo el archivo…"}</p>
-          : "error" in ready ? <p role="alert" className="p-6 text-[13px] text-bad">No se pudo abrir el archivo. Prueba de nuevo en un momento.</p>
+          : "error" in ready ? <p role="alert" className="p-6 text-[13px] text-bad">{ready.status === 503 ? "El archivo no está en el almacenamiento del servidor, aunque el sistema lo tiene anotado. Avísale a Rafael para que lo vuelva a subir." : ready.status === 404 ? "Este archivo ya no existe." : ready.status === 0 ? "No se pudo abrir el archivo: revisa tu conexión y prueba de nuevo." : "No se pudo abrir el archivo. Prueba de nuevo en un momento."}</p>
           : isText(d) ? <div className="p-6 text-[13px] text-ink-muted"><p className="mb-3">Es un aviso en texto: se descarga, no se abre aquí.</p><a href={ready.url} download={d.filename} className="inline-flex h-11 items-center rounded-md border border-line bg-canvas-raised px-4 font-semibold text-ink hover:bg-canvas-sunken">Descargar {d.filename}</a></div>
           : isImage(d) ? <img src={ready.url} alt={d.filename} className="mx-auto max-h-full max-w-full object-contain" />
           : <iframe title={d.filename} src={ready.url} className="h-full min-h-[60vh] w-full border-0" />}

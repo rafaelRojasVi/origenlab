@@ -46,11 +46,13 @@ export function invoiceState(r: Pick<VentaInvoice, "total" | "cobrado" | "paymen
   return { text: r.cobrado > 0 ? `cobrado ${clp(r.cobrado)}` : "por cobrar", tone: "warn" };
 }
 
-function Body({ data, patch, reload, navigate }: { navigate: (s: CrmSection, id?: string | null) => void; data: VentaInvoices; patch: (c: (d: VentaInvoices) => VentaInvoices) => void; reload: () => void }) {
+function Body({ routeId, data, patch, reload, navigate }: { routeId: string | null; navigate: (s: CrmSection, id?: string | null) => void; data: VentaInvoices; patch: (c: (d: VentaInvoices) => VentaInvoices) => void; reload: () => void }) {
   const { run, pending } = useWrites<VentaInvoices>(data, patch, reload);
   const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: VentaInvoice; d: FinDocument } | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // The open invoice lives in the address (#/finanzas/facturas/<id>): Back closes it, reload keeps it, it can be linked.
+  const openId = routeId;
+  const setOpenId = (id: string | null) => navigate("fin-facturas", id);
   const [fixing, setFixing] = useState(false);
   const [fixError, setFixError] = useState<string | null>(null);
   const todayISO = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
@@ -151,7 +153,7 @@ function Body({ data, patch, reload, navigate }: { navigate: (s: CrmSection, id?
   );
 }
 
-export function FacturasVenta({ navigate }: { navigate: (s: CrmSection, id?: string | null) => void }) {
+export function FacturasVenta({ id, navigate }: { id?: string | null; navigate: (s: CrmSection, id?: string | null) => void }) {
   const [state, reload, , patch] = useResource(fetchVentaInvoices);
-  return <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudieron cargar las facturas de venta">{(d) => <Body data={d} patch={patch} reload={reload} navigate={navigate} />}</ResourceGate>;
+  return <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudieron cargar las facturas de venta">{(d) => <Body routeId={id ?? null} data={d} patch={patch} reload={reload} navigate={navigate} />}</ResourceGate>;
 }

@@ -144,7 +144,7 @@ function DayCell({ day, selected, onSelect }: { day: GridDay; selected: boolean;
         {Number(day.date.slice(8))}
       </span>
       {day.items.slice(0, 2).map((m, i) => <Chip key={i} m={m} />)}
-      {day.items.length > 2 ? <span className="text-[11px] font-medium text-ink-muted">+{day.items.length - 2} más</span> : null}
+      {day.items.length > 2 ? <span className="text-[11px] font-medium text-ink-muted">+{day.items.length - 2} movimiento{day.items.length - 2 === 1 ? "" : "s"} más</span> : null}
       {day.items.length > 0 ? (
         <span className="mt-auto text-[11px] tabular-nums text-ink-faint">{net < 0 ? "−" : "+"}{clpShort(net)}</span>
       ) : null}
@@ -180,7 +180,7 @@ function Pronostico({ data }: { data: PronosticoData }) {
   return (
     <section className="rounded-xl border border-line bg-raised px-4 pb-3 pt-3.5" aria-labelledby="cal-pronostico">
       <h2 id="cal-pronostico" className="text-[13px] font-bold">Pronóstico por mes</h2>
-      <p className="mb-2 mt-1 text-[14px] font-semibold">{capitalHeadline(data.capital, clp)}</p>
+      <p className="mb-2 mt-1 text-[14px] font-semibold">{capitalHeadline(data.capital, clp, data.today)}</p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] whitespace-nowrap text-right text-[12px]">
           <thead className="text-ink-muted">

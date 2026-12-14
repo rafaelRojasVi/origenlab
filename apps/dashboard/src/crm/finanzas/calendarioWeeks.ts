@@ -63,10 +63,12 @@ export function dayLabel(iso: string): string {
 export function capitalHeadline(
   c: { amount: number; needed_by: string | null; recovers_on: string | null },
   money: (n: number) => string,
+  today?: string,
 ): string {
   if (c.amount <= 0 || !c.needed_by) return "Sebastián no necesita poner capital en estos meses: lo que entra cubre lo que sale.";
   const back = c.recovers_on ? `le vuelve hacia el ${dayLabel(c.recovers_on)}` : "no le vuelve en estos 4 meses";
-  return `Sebastián necesita poner ~${money(c.amount)} antes del ${dayLabel(c.needed_by)}; ${back}.`;
+  const when = today && c.needed_by <= today ? "ya, desde el" : "antes del";
+  return `Sebastián necesita poner ~${money(c.amount)} ${when} ${dayLabel(c.needed_by)}; ${back}.`;
 }
 
 /** «diciembre 2026». */
@@ -143,7 +145,7 @@ export const chipTone = (m: CalendarMovement): ChipTone => (m.kind === "iva" ? "
 /** Who acts on a movement: the client pays, Seba transfers, Tati pays the IVA (or issues the factura first). */
 export function chipActor(m: CalendarMovement): string {
   if (m.kind === "iva") return "Tati paga IVA";
-  if (m.kind === "en_cuenta") return "Ya cobrado";
+  if (m.kind === "en_cuenta") return "Ya cobrado (está en la cuenta)";
   if (m.direction === "sale") return "Seba transfiere";
   if (m.estimated && (m.kind === "factura" || m.kind === "saldo")) return "Tati emite, cliente paga";
   return m.kind === "anticipo" ? "Cliente paga anticipo" : m.kind === "saldo" ? "Cliente paga saldo" : "Cliente paga";

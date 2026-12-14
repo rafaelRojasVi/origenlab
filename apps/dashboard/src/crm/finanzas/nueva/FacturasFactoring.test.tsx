@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthSessionContext } from "../../../context/AuthSessionContext";
 import type { AuthSessionState } from "../../../api/authClient";
 import { clearResourceCache } from "../../useResource";
+import { useState } from "react";
 import { FacturasVenta } from "./FacturasVenta";
+
+/** The page keeps the open invoice in the address; here a state stands in for it. */
+function Routed() { const [id, setId] = useState<string | null>(null); return <FacturasVenta id={id} navigate={(_s, i) => setId(i ?? null)} />; }
 
 // Every value below is invented; the repository is public.
 const INV = (over: Record<string, unknown> = {}) => ({
@@ -33,7 +37,7 @@ afterEach(() => { vi.unstubAllGlobals(); clearResourceCache(); });
 describe("a ceded invoice", () => {
   it("says it is ceded, explains both alerts with what to do, and registers the settlement with a retention", async () => {
     const posts = stub();
-    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><FacturasVenta navigate={() => undefined} /></AuthSessionContext.Provider>);
+    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><Routed /></AuthSessionContext.Provider>);
     fireEvent.click((await screen.findAllByText("501"))[0]);
     expect(await screen.findByText("Cedida a factoring")).toBeInTheDocument();
     expect(screen.getByText(/todavía no liquida/)).toBeInTheDocument();
