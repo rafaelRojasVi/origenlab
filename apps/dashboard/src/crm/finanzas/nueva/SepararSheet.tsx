@@ -6,10 +6,9 @@ import { useMemo, useState } from "react";
 import { FormField, SearchInput, TextInput } from "../../ui";
 import { amountEcho } from "./TransferSheet";
 import { FormSheet } from "./FormSheet";
-import type { GastoRow } from "./gastosApi";
 import { clp, queda } from "./plataCalc";
 import type { Transfer } from "./plataApi";
-import { defaultAmount, searchRows, targetOf, type DraftLine, type Target } from "./separar";
+import { defaultAmount, searchRows, targetOf, type Candidate, type DraftLine, type Target } from "./separar";
 
 interface Draft extends DraftLine { text: string }
 
@@ -24,7 +23,7 @@ function initial(t: Transfer): Draft[] {
 
 export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, onSave }: {
   transfer: Transfer;
-  rows: GastoRow[];
+  rows: Candidate[];
   rowsState: "loading" | "ready" | "error";
   busy: boolean;
   error: string | null;
@@ -33,19 +32,18 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
 }) {
   const [lines, setLines] = useState<Draft[]>(() => initial(transfer));
   const [q, setQ] = useState("");
-  const [withEmpresa, setWithEmpresa] = useState(false);
   const parsed = lines.map((l) => ({ ...l, amount_clp: amountEcho(l.text).value ?? 0, ok: amountEcho(l.text).value !== null }));
   const left = queda(transfer.amount_clp, parsed);
   const used = new Set(lines.map((l) => l.target.id));
   const shown = useMemo(
-    () => searchRows(rows.filter((r) => (withEmpresa ? r.kind === "caso" || r.kind === "empresa" : r.kind === "caso") && targetOf(r) && !used.has(targetOf(r)!.id)), q).slice(0, 40),
+    () => searchRows(rows.filter((r) => !used.has(r.target_id)), q).slice(0, 40),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, q, withEmpresa, lines],
+    [rows, q, lines],
   );
-  const add = (r: GastoRow) => {
-    const target = targetOf(r)!;
+  const add = (r: Candidate) => {
+    const target = targetOf(r);
     const amount = defaultAmount(Math.max(0, left), r);
-    setLines((ls) => [...ls, { key: target.id, amount_clp: amount, text: amount ? String(amount) : "", label: r.description ?? r.supplier ?? "Compra", target }]);
+    setLines((ls) => [...ls, { key: target.id, amount_clp: amount, text: amount ? String(amount) : "", label: [r.case?.org_name, r.label].filter(Boolean).join(" · "), target }]);
   };
   const addRetiro = () => setLines((ls) => [...ls, { key: `retiro-${ls.length}`, amount_clp: 0, text: String(Math.max(0, left) || ""), label: "Retiro de Tatiana", target: { field: "is_retiro", id: `retiro-${ls.length}` } }]);
   const valid = parsed.every((l) => l.ok) && left >= 0;
@@ -60,22 +58,18 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
       <FormField label="Buscar una compra, un caso o un proveedor" htmlFor="sp-q">
         <SearchInput value={q} onChange={setQ} label="Buscar una compra" placeholder="Proveedor, caso, monto…" className="!h-9 sm:!w-full" />
       </FormField>
-      <label className="flex items-center gap-2 text-[12px] text-ink-muted">
-        <input type="checkbox" checked={withEmpresa} onChange={(e) => setWithEmpresa(e.target.checked)} />
-        Mostrar también gastos que no son de un cliente
-      </label>
       <ul className="max-h-64 space-y-1.5 overflow-y-auto" aria-label="Compras para separar">
         {rowsState === "loading" ? <li className="text-[12px] text-ink-muted">Cargando compras…</li> : null}
         {rowsState === "error" ? <li className="text-[12px] text-bad">No se pudieron cargar las compras.</li> : null}
         {rowsState === "ready" && shown.length === 0 ? <li className="text-[12px] text-ink-muted">No hay compras con eso.</li> : null}
         {shown.map((r) => (
-          <li key={r.id}>
+          <li key={r.target_id}>
             <button type="button" onClick={() => add(r)} className="flex w-full items-center gap-3 rounded-md border border-line bg-canvas-raised px-3 py-1.5 text-left transition-colors hover:border-brand-600 hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium text-ink">{r.description ?? r.supplier}</span>
-                <span className="block truncate text-[11px] text-ink-muted">{[r.supplier, r.case?.title, r.date].filter(Boolean).join(" · ")}</span>
+                <span className="block truncate text-[13px] font-medium text-ink">{r.label}</span>
+                <span className="block truncate text-[11px] text-ink-muted">{[r.case?.org_name ?? "sin cliente", r.date].filter(Boolean).join(" · ")}</span>
               </span>
-              <span className="shrink-0 text-[12px] tabular-nums text-ink-muted">falta {clp(r.pending_clp > 0 ? r.pending_clp : r.total)}</span>
+              <span className="shrink-0 text-[12px] tabular-nums text-ink-muted">falta {clp(r.pending_clp)}</span>
               <span aria-hidden className="text-[18px] text-accent">+</span>
             </button>
           </li>

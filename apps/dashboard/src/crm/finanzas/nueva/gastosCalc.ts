@@ -1,7 +1,6 @@
 /** Pure rules of Gastos: the short name of a row, who it is for, the «pagado con» sums, the chips and the search. */
 import type { DocSubject } from "./docsApi";
-import type { GastoRow } from "./gastosApi";
-import { searchRows } from "./separar";
+import type { Estado, GastoRow } from "./gastosApi";
 
 /** The categories the API accepts for a manual expense (`upsert-expense`), as the owner reads them. */
 export const CATEGORY_LABEL: Record<string, string> = { arriendo: "Arriendo", servidores: "Servidores", contador: "Contador", telefono: "Teléfono", software: "Software", viajes: "Viajes", sueldos: "Sueldos", honorarios: "Honorarios", otros: "Otros" };
@@ -38,33 +37,41 @@ export function shortName(r: GastoRow): string {
   return `${shortSupplier(r.supplier)} · ${what}`;
 }
 
-/**
- * The client of a case. The API gives only the case title («Cliente — cotización», «Cotización 01112-26 — Cliente»,
- * «Solicitud de cotización — asunto»); the organization name wins when the caller knows it. null = no client in the title.
- */
-export function caseLabel(title: string, orgName?: string | null): string | null {
-  if (orgName) return orgName;
-  const parts = title.split(" — ");
-  if (parts.length < 2) return null;
-  const [a, b] = [parts[0], parts.slice(1).join(" — ")];
-  if (/^(cotizaci[oó]n|solicitud de cotizaci[oó]n)/i.test(a)) return /^solicitud/i.test(a) ? null : b;
-  return /^cotizaci[oó]n$/i.test(b.trim()) ? a : null;
-}
+/** The client of a case: its organization name (a domain stays as it is). */
+export const clientName = (c: { org_name: string | null } | null): string => c?.org_name || "Cliente sin identificar";
 
-export interface PaidBySums { sebastian: number; tatiana: number; falta: number; total: number }
-export function paidBySums(rows: GastoRow[]): PaidBySums {
-  const s: PaidBySums = { sebastian: 0, tatiana: 0, falta: 0, total: 0 };
-  for (const r of rows) {
-    s.total += r.total;
-    if (r.paid_by) s[r.paid_by] += r.total; else s.falta += r.total;
-  }
-  return s;
-}
-
-export type Chip = "todos" | "caso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo";
+export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo" | Estado;
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+/** A purchase for a client has its case; one without it (a shop's credit note) goes to «Sin caso», never inside the client's purchases. */
 export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[] {
-  const byChip = rows.filter((r) => (chip === "todos" ? true : chip === "sinpago" ? r.paid_on === null : chip === "sinarchivo" ? r.documents.length === 0 && docSubject(r) !== null : r.kind === chip));
-  return searchRows(byChip, q);
+  const byChip = rows.filter((r) => {
+    switch (chip) {
+      case "todos": return true;
+      case "caso": return r.kind === "caso" && r.case !== null;
+      case "sincaso": return r.kind === "caso" && r.case === null;
+      case "sinpago": return r.paid_on === null;
+      case "sinarchivo": return r.documents.length === 0 && docSubject(r) !== null;
+      case "gastado": case "por_pagar": case "estimado": case "aduana": return r.estado === chip;
+      default: return r.kind === chip;
+    }
+  });
+  const needle = plain(q.trim());
+  const digits = needle.replace(/\D/g, "");
+  return needle ? byChip.filter((r) => plain([r.supplier, r.description, r.case?.org_name, r.case?.title].filter(Boolean).join(" ")).includes(needle) || (digits.length >= 3 && String(r.total).includes(digits))) : byChip;
+}
+
+export type View = "tabla" | "tipo" | "caso";
+const KIND_TITLE: Record<GastoRow["kind"], string> = { caso: "Compras para un cliente", empresa: "Gastos de la empresa", impuesto: "Impuestos", retiro: "Retiros de Tatiana" };
+/** The same rows in groups for «Por tipo» / «Por caso»; the table view is one group without a title. */
+export function groupGastos(rows: GastoRow[], view: View): Array<{ key: string; title: string; rows: GastoRow[] }> {
+  if (view === "tabla") return [{ key: "all", title: "", rows }];
+  const groups = new Map<string, { key: string; title: string; rows: GastoRow[] }>();
+  for (const r of rows) {
+    const key = view === "tipo" ? r.kind : r.case?.id ?? "sin-caso";
+    const title = view === "tipo" ? KIND_TITLE[r.kind] : r.case ? clientName(r.case) : "Sin caso";
+    (groups.get(key) ?? groups.set(key, { key, title, rows: [] }).get(key)!).rows.push(r);
+  }
+  return [...groups.values()];
 }
 
 export function docSubject(r: GastoRow): { kind: DocSubject; id: string } | null {

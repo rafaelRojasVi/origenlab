@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
-import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Skeleton, toast } from "../../ui";
+import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { removeExpense, upsertExpense, type UpsertExpenseArgs } from "../financeApi";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
@@ -14,10 +14,10 @@ import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { canSetPaidBy, GastoDetail } from "./GastoDetail";
 import { GastoSheet } from "./GastoSheet";
-import { fetchGastos, linkOrderDocument, setPaidBy, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
-import { caseLabel, docSubject, filterGastos, paidBySums, shortName, type Chip } from "./gastosCalc";
+import { fetchGastos, linkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type Estado, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
+import { clientName, docSubject, filterGastos, groupGastos, shortName, type Chip, type View } from "./gastosCalc";
+import { PaidOnCell } from "./PaidOnCell";
 import { NuevaHeader } from "./NuevaHeader";
-import { fetchMiPlata } from "./plataApi";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
@@ -28,11 +28,6 @@ const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 const subjectKind = (r: GastoRow) => (r.refs.supplier_order_id ? "supplier_order" as const : "expense" as const);
 const subjectId = (r: GastoRow) => r.refs.supplier_order_id ?? r.refs.expense_id!;
 const isManual = (r: GastoRow) => r.source === "manual" && !!r.refs.expense_id;
-
-function Sum({ label, value, tone }: { label: string; value: number; tone?: "warn" }) {
-  return <div className="min-w-0"><p className="text-[12px] text-ink-muted">{label}</p><p className={`text-[22px] font-bold tabular-nums leading-tight ${tone === "warn" ? "text-warn" : "text-ink"}`}>{clp(value)}</p></div>;
-}
-const Op = ({ c }: { c: string }) => <span aria-hidden="true" className="self-center pb-3 text-[18px] text-ink-faint">{c}</span>;
 
 function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
   const { run, pending } = useWrites<GastosData>(data, patch, reload);
@@ -48,12 +43,11 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   const [removing, setRemoving] = useState<GastoRow | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: GastoRow; d: FinDocument } | null>(null);
   const rows = data.rows;
-  // The organization name only comes with Mi plata's por_caso; the gastos case carries just the title (contract gap).
-  const [plata] = useResource(fetchMiPlata);
-  const orgs = useMemo(() => new Map(plata.kind === "ready" ? plata.data.por_caso.map((c) => [c.case_id, c.org_name] as const) : []), [plata]);
-  const client = (r: GastoRow) => (r.case ? caseLabel(r.case.title, orgs.get(r.case.id)) : null);
   const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
-  const sums = paidBySums(shown);
+  const t = data.totals;
+  const filtered = chip !== "todos" || q.trim() !== "";
+  const totalShown = filtered ? shown.reduce((a, r) => a + r.total, 0) : t.total;
+  const [view, setView] = useState<View>("tabla");
   const open = rows.find((r) => r.id === openId) ?? null;
   const viewerRow = viewer ? rows.find((r) => r.id === viewer.rowId) ?? null : null;
   const count = (c: Chip) => filterGastos(rows, c, "").length;
@@ -62,6 +56,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
 
   const mapRow = (id: string, f: (r: GastoRow) => GastoRow) => (d: GastosData): GastosData => ({ ...d, rows: d.rows.map((r) => (r.id === id ? f(r) : r)) });
   const changePaidBy = (r: GastoRow, p: PaidBy) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), `Pagado con: ${PAID_LABEL[p]}.`);
+  const changePaidOn = (r: GastoRow, day: string | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_on: day, version: x.version + 1 })), () => setPaidOn(subjectKind(r), subjectId(r), r.version, day), day ? "Fecha de pago guardada." : "Fecha de pago quitada.");
   const attach = (r: GastoRow, file: File) => {
     const s = docSubject(r);
     const problem = docProblem(file);
@@ -73,7 +68,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   };
   const dropDoc = (r: GastoRow, d: FinDocument, reason: string) => {
     setRemovingDoc(null);
-    void run(r.id, mapRow(r.id, (x) => ({ ...x, documents: x.documents.filter((y) => y.id !== d.id) })), () => removeDocument(d.id, reason), "Archivo quitado.");
+    void run(r.id, mapRow(r.id, (x) => ({ ...x, documents: x.documents.filter((y) => y.id !== d.id) })), () => removeDocument(d.id, reason), "Archivo quitado.", { undo: { label: "Deshacer", run: () => void run(r.id, (x) => x, () => restoreDocument(d.id), "Archivo devuelto.") } });
   };
   const save = async (args: UpsertExpenseArgs) => {
     const existing = sheet?.edit ? rows.find((r) => r.id === sheet.edit) : undefined;
@@ -82,7 +77,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
     const fields = { description: args.expense_notes ?? args.category, total: args.amount_clp, paid_by: (args.paid_by === "sebastian" || args.paid_by === "tatiana" ? args.paid_by : null) as PaidBy | null, date: args.month };
     const optimistic = existing ? mapRow(id, (x) => ({ ...x, ...fields, version: x.version + 1 })) : (d: GastosData): GastosData => ({
       ...d, rows: [{ id, kind: "empresa", date: args.month, supplier: null, description: args.expense_notes ?? args.category, currency: "CLP", neto: null, exento: null, iva: null, total: args.amount_clp,
-        amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, version: 1, source: "manual",
+        amount_kind: "manual", case: null, paid_by: fields.paid_by, paid_on: null, paid: null, estado: "gastado", estimado: false, version: 1, source: "manual",
         refs: { supplier_order_id: null, purchase_document_ids: [], expense_id: id, tax_giro_id: null, transfer_id: null }, allocated_clp: 0, pending_clp: args.amount_clp, documents: [] }, ...d.rows] });
     const err = await run(id, optimistic, () => upsertExpense(args), existing ? "Gasto guardado." : "Gasto agregado.", { inline: true });
     setSaving(false);
@@ -90,7 +85,8 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   };
   const remove = (r: GastoRow, reason: string) => {
     setRemoving(null); setOpenId(null);
-    void run(r.id, (d) => ({ ...d, rows: d.rows.filter((x) => x.id !== r.id) }), () => removeExpense({ expense_id: r.refs.expense_id!, expected_version: r.version, reason }), "Gasto quitado.");
+    const undo = { label: "Deshacer", run: () => void run(r.id, (d) => d, () => restoreExpense(r.refs.expense_id!, r.version + 1), "Gasto devuelto.") };
+    void run(r.id, (d) => ({ ...d, rows: d.rows.filter((x) => x.id !== r.id) }), () => removeExpense({ expense_id: r.refs.expense_id!, expected_version: r.version, reason }), "Gasto quitado.", { undo });
   };
   const decide = (r: GastoRow, kind: "factura" | "distinta") => {
     const v = reviewOf(r);
@@ -100,14 +96,14 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
 
   const cols: Col<GastoRow>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
-    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[15rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
-    { key: "para", label: "Para", cell: (r) => (r.case ? <span className={`inline-block max-w-[10rem] truncate align-middle ${client(r) ? "" : "text-ink-faint"}`} title={r.case.title}>{client(r) ?? "Cliente sin identificar"}</span> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
+    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[15rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{r.estado === "estimado" ? <span className="ml-1.5"><Badge tone="warn">estimado</Badge></span> : r.estado === "aduana" ? <span className="ml-1.5"><Badge tone="warn">valor de aduana</Badge></span> : r.estado === "por_pagar" ? <span className="ml-1.5"><Badge tone="warn">por pagar</Badge></span> : null}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[10rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : r.kind === "caso" ? <Badge tone="bad">sin caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
       { key: "exento", label: "Exento", align: "right" as const, cell: (r: GastoRow) => (r.exento === null ? <span className="text-ink-faint">sin dato</span> : clp(r.exento)) },
       { key: "iva", label: "IVA", align: "right" as const, cell: (r: GastoRow) => (r.iva === null ? <span className="text-ink-faint">sin dato</span> : clp(r.iva)) },
     ] : []),
-    { key: "total", label: "Total con IVA", align: "right", cell: (r) => clp(r.total), total: clp(sums.total) },
+    { key: "total", label: "Total con IVA", align: "right", cell: (r) => <span className={r.estado === "estimado" || r.estado === "aduana" ? "italic text-ink-faint" : ""}>{clp(r.total)}</span>, total: clp(totalShown) },
     { key: "paga", label: "Pagó con", cell: (r) => canSetPaidBy(r) ? (
       <span onClick={(e) => e.stopPropagation()}>
         <select aria-label={`Pagado con, ${shortName(r)}`} value={r.paid_by ?? ""} disabled={pending.has(r.id)} onChange={(e) => void changePaidBy(r, e.target.value as PaidBy)}
@@ -115,10 +111,11 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
           {r.paid_by === null ? <option value="" disabled>falta dato</option> : null}
           {(Object.keys(PAID_LABEL) as PaidBy[]).map((p) => <option key={p} value={p}>{PAID_LABEL[p]}</option>)}
         </select>
-      </span>) : <span className="text-ink-faint" title="Viene del SII sin pedido ni gasto que guarde quién pagó">falta dato</span> },
+      </span>) : r.paid && r.paid.sebastian > 0 && r.paid.sin_dato === 0 ? <span title="Lo separado de una entrega de Sebastián">Sebastián (entrega)</span> : <span className="text-ink-faint" title="Viene del SII sin pedido ni gasto que guarde quién pagó">falta dato</span> },
+    { key: "pagado", label: "Pagado el", width: "8.5rem", cell: (r) => <PaidOnCell value={r.paid_on} editable={canSetPaidBy(r)} max={todayISO()} label={shortName(r)} disabled={pending.has(r.id)} onChange={(day) => void changePaidOn(r, day)} /> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
   ];
-  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["caso", "Compras para un cliente"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
+  const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["caso", "Compras para un cliente"], ["sincaso", "Sin caso"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];
 
   return (
     <>
@@ -139,20 +136,34 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
           </button>
         ))}
       </div>
-      <section aria-label="Quién pagó" className="mt-3 flex flex-wrap items-stretch gap-x-5 gap-y-2 rounded-lg border border-line bg-canvas-raised px-5 py-3">
-        <Sum label="Total con IVA" value={sums.total} /><Op c="=" />
-        <Sum label="Sebastián" value={sums.sebastian} /><Op c="+" />
-        <Sum label="Tatiana" value={sums.tatiana} /><Op c="+" />
-        <Sum label="Falta dato" value={sums.falta} tone={sums.falta ? "warn" : undefined} />
-        <p className="ml-auto max-w-xs self-center text-[12px] text-ink-muted">Cada gasto sale una sola vez, aunque tenga pedido y factura. «Pagó con» sale de cada fila.</p>
+      <section aria-label="Lo gastado" className="mt-3 flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-lg border border-line bg-canvas-raised px-5 py-3">
+        <button type="button" aria-pressed={chip === "gastado"} onClick={() => setChip(chip === "gastado" ? "todos" : "gastado")} className="min-w-0 text-left">
+          <span className="block text-[12px] text-ink-muted">Gastado <span className="text-ink-faint">({t.estado.gastado.count})</span></span>
+          <span className="block text-[26px] font-bold tabular-nums leading-tight text-ink">{clp(t.estado.gastado.total)}</span>
+        </button>
+        <span aria-hidden="true" className="mx-1 hidden w-px self-stretch bg-line sm:block" />
+        {([["por_pagar", "Por pagar"], ["estimado", "Estimado"], ["aduana", "Valor declarado en aduana (no es un pago)"]] as Array<[Estado, string]>).map(([k, label]) => (
+          <button key={k} type="button" aria-pressed={chip === k} onClick={() => setChip(chip === k ? "todos" : k)} className="min-w-0 text-left">
+            <span className="block text-[12px] text-ink-muted">{label} <span className="text-ink-faint">({t.estado[k].count})</span></span>
+            <span className="block text-[18px] font-semibold tabular-nums text-ink-muted">{clp(t.estado[k].total)}</span>
+          </button>
+        ))}
       </section>
-      <div className="mt-3">
-        <FinTable label="Gastos" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight="calc(100vh - 26rem)"
-          empty="No hay gastos con ese filtro." />
+      <p className="mt-2 text-[12px] text-ink-muted">Quién pagó, fila por fila (sin impuestos): Sebastián <b className="tabular-nums text-ink">{clp(t.paid_by.sebastian.total)}</b> + Tatiana <b className="tabular-nums text-ink">{clp(t.paid_by.tatiana.total)}</b> + falta dato <b className="tabular-nums text-warn">{clp(t.paid_by.sin_dato.total)}</b> = <b className="tabular-nums text-ink">{clp(t.paid_by.sebastian.total + t.paid_by.tatiana.total + t.paid_by.sin_dato.total)}</b>. Lo estimado y lo de aduana no son plata gastada.</p>
+      <div className="mt-2"><Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "tabla", label: "Tabla" }, { value: "tipo", label: "Por tipo" }, { value: "caso", label: "Por caso" }]} /></div>
+      <div className="mt-3 space-y-4">
+        {groupGastos(shown, view).map((g) => (
+          <section key={g.key} aria-label={g.title || "Gastos"}>
+            {g.title ? <h3 className="mb-1 flex items-baseline gap-2 text-[14px] font-bold text-ink">{g.title} <span className="text-[12px] font-normal text-ink-muted">{g.rows.length} · {clp(g.rows.reduce((a, r) => a + r.total, 0))}</span></h3> : null}
+            <FinTable label={g.title || "Gastos"} cols={view === "tabla" ? cols : cols.map((c) => ({ ...c, total: undefined }))} rows={g.rows} rowKey={(r) => r.id} onOpen={(r) => setOpenId(r.id)} rowClass={(r) => (pending.has(r.id) ? "opacity-60" : "")} maxHeight={view === "tabla" ? "calc(100vh - 28rem)" : "none"}
+              empty="No hay gastos con ese filtro." />
+          </section>
+        ))}
+        {shown.length === 0 ? <FinTable label="Gastos" cols={cols} rows={[]} rowKey={(r) => r.id} empty="No hay gastos con ese filtro." /> : null}
       </div>
       {sheet ? <GastoSheet key={sheet.edit ?? "new"} today={todayISO()} existing={sheet.edit ? rows.find((r) => r.id === sheet.edit) : undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
       {open && !sheet ? (
-        <GastoDetail r={open} client={client(open)} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
+        <GastoDetail r={open} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
           onCase={(id) => navigate("fin-venta", id)} />

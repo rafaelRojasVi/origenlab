@@ -13,7 +13,7 @@ export interface Compra {
   exento: number | null;
   iva: number | null;
   total: number;
-  case: { id: string; title: string } | null;
+  case: { id: string; title: string; org_name: string | null } | null;
   documents: FinDocument[];
 }
 export interface ComprasData { period: string | null; rows: Compra[]; totals: { neto: number; exento: number; iva: number; total: number; count: number } }

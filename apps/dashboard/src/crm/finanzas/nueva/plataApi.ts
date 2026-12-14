@@ -37,9 +37,11 @@ export interface MiPlata {
   tatiana: { corresponde: number; retiros: number; queda: number };
   alerts: Array<{ kind: string; allocation_id: string; transfer_id: string; amount_clp: number; expense_id: string | null; label: string }>;
   transfers: Transfer[];
-  por_caso: Array<{ case_id: string; title: string; org_name: string | null; cobrado_clp: number; gastado_clp: number; devuelto_estimado_clp: number }>;
+  por_caso: Array<{ case_id: string; title: string; org_name: string | null; compra_clp: number | null; cobrado_clp: number; gastado_clp: number; devuelto_estimado_clp: number }>;
 }
 
+/** `GET finance/separar-candidatos`: the purchases that still need money, one entry per purchase. */
+export const fetchSepararCandidatos = () => fetchJsonGet<{ rows: import("./separar").Candidate[] }>(operatorApiUrl("/v2/workspace/finance/separar-candidatos"));
 export const fetchMiPlata = () => fetchJsonGet<MiPlata>(operatorApiUrl("/v2/workspace/finance/mi-plata"));
 
 export interface UpsertTransferArgs {

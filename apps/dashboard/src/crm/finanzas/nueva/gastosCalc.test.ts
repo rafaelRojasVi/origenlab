@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { GastoRow } from "./gastosApi";
-import { caseLabel, docSubject, filterGastos, paidBySums, shortName, sourceText } from "./gastosCalc";
+import { clientName, docSubject, filterGastos, groupGastos, shortName, sourceText } from "./gastosCalc";
 
 const row = (over: Partial<GastoRow> = {}): GastoRow => ({
   id: "r1", kind: "caso", date: "2026-12-07", supplier: "Importadora Demo Limitada", description: "Pedido 170.041 del 03-12 (OC 0427-26): 100 tubos", currency: "CLP",
-  neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 01112-26 — Cliente Demo S.A." },
-  paid_by: "sebastian", paid_on: null, version: 1, source: "pedido",
+  neto: 100000, exento: 0, iva: 19000, total: 119000, amount_kind: "calculado", case: { id: "c1", title: "Cotización 01112-26 — Cliente Demo S.A.", org_name: "Cliente Demo S.A." },
+  paid_by: "sebastian", paid_on: null, paid: { sebastian: 119000, tatiana: 0, sin_dato: 0 }, estado: "gastado", estimado: false, version: 1, source: "pedido",
   refs: { supplier_order_id: "so1", purchase_document_ids: [], expense_id: null, tax_giro_id: null, transfer_id: null },
   allocated_clp: 0, pending_clp: 119000, documents: [], ...over,
 });
@@ -21,17 +21,23 @@ describe("gastosCalc", () => {
     expect(shortName(row({ supplier: null, source: "manual", description: "servidores" }))).toBe("Servidores");
     expect(shortName(row({ source: "tgr", supplier: "SII / TGR", description: "Giro F29 folio 931" }))).toBe("giro F29");
   });
-  it("says who an expense is for: organization first, then the client in the title, never the bare title", () => {
-    expect(caseLabel("x — cotización", "Cliente Demo S.A.")).toBe("Cliente Demo S.A.");
-    expect(caseLabel("Cotización 01112-26 — Cliente Demo S.A.")).toBe("Cliente Demo S.A.");
-    expect(caseLabel("Cliente Prueba Ltda — cotización")).toBe("Cliente Prueba Ltda");
-    expect(caseLabel("demo.cl — cotización")).toBe("demo.cl");
-    expect(caseLabel("Solicitud de cotización — asunto largo")).toBeNull();
-    expect(caseLabel("Solo un título")).toBeNull();
+  it("names the client by its organization, never from the title", () => {
+    expect(clientName({ org_name: "Cliente Demo S.A." })).toBe("Cliente Demo S.A.");
+    expect(clientName({ org_name: "demo.cl" })).toBe("demo.cl");
+    expect(clientName({ org_name: null })).toBe("Cliente sin identificar");
+    expect(clientName(null)).toBe("Cliente sin identificar");
   });
-  it("sums by who paid, with «falta dato» for those nobody set", () => {
-    const rows = [row({ total: 100 }), row({ id: "r2", total: 50, paid_by: "sebastian" }), row({ id: "r3", total: 7, paid_by: null }), row({ id: "r4", total: -3, paid_by: "tatiana" })];
-    expect(paidBySums(rows)).toEqual({ sebastian: 150, tatiana: -3, falta: 7, total: 154 });
+  it("keeps rows without a case out of the client purchases", () => {
+    const rows = [row(), row({ id: "r2", case: null })];
+    expect(filterGastos(rows, "caso", "").map((r) => r.id)).toEqual(["r1"]);
+    expect(filterGastos(rows, "sincaso", "").map((r) => r.id)).toEqual(["r2"]);
+  });
+  it("filters by estado, and groups the same rows by type or case", () => {
+    const rows = [row(), row({ id: "r2", estado: "estimado", estimado: true }), row({ id: "r3", kind: "empresa", case: null })];
+    expect(filterGastos(rows, "estimado", "").map((r) => r.id)).toEqual(["r2"]);
+    expect(groupGastos(rows, "tipo").map((g) => [g.title, g.rows.length])).toEqual([["Compras para un cliente", 2], ["Gastos de la empresa", 1]]);
+    expect(groupGastos(rows, "caso").map((g) => [g.title, g.rows.length])).toEqual([["Cliente Demo S.A.", 2], ["Sin caso", 1]]);
+    expect(groupGastos(rows, "tabla")).toHaveLength(1);
   });
   it("filters by chip and by search", () => {
     const rows = [row(), row({ id: "r2", kind: "empresa", case: null, paid_by: null, description: "Arriendo" }), row({ id: "r3", kind: "impuesto", case: null })];

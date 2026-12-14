@@ -13,6 +13,8 @@ const TEXT: Record<string, string> = {
   partner_transfer_not_entrega: "Solo una entrega se puede separar.",
   allocation_over_transfer: "Lo separado pasa del monto de la entrega.",
   allocation_target_not_found: "Esa compra ya no existe. Recarga y elige otra.",
+  expense_in_future: "La fecha no puede ser futura.",
+  paid_on_in_future: "La fecha de pago no puede ser futura.",
   date_in_future: "La fecha no puede ser futura.",
   document_already_attached: "Ese archivo ya está en esta fila.",
   document_already_removed: "Ese archivo ya estaba quitado.",

@@ -11,12 +11,11 @@ import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { DocViewer } from "./DocViewer";
 import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
-import { fetchGastos } from "./gastosApi";
 import { FinTable, type Col } from "./FinTable";
 import { Equation, Falta, TatianaStrip } from "./MiPlataTiles";
 import { NuevaHeader } from "./NuevaHeader";
-import { allocatedPatch, clp, purchasesByCase, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
-import { allocateTransfer, confirmTransfer, fetchMiPlata, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
+import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
+import { allocateTransfer, confirmTransfer, fetchMiPlata, fetchSepararCandidatos, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
 import { SepararSheet } from "./SepararSheet";
 import { TransferDetail } from "./TransferDetail";
 import { TransferSheet, type TransferMode } from "./TransferSheet";
@@ -30,8 +29,8 @@ const stateBadge = (t: Transfer) => <Badge tone={t.status === "quitada" ? "bad" 
 const sum = (ts: Transfer[], f: (t: Transfer) => number) => ts.reduce((s, t) => s + f(t), 0);
 
 function SepararLoader({ transfer, busy, error, onClose, onSave }: { transfer: Transfer; busy: boolean; error: string | null; onClose: () => void; onSave: Parameters<typeof SepararSheet>[0]["onSave"] }) {
-  const [gastos] = useResource(fetchGastos);
-  return <SepararSheet transfer={transfer} rows={gastos.kind === "ready" ? gastos.data.rows : []} rowsState={gastos.kind === "ready" ? "ready" : gastos.kind === "loading" ? "loading" : "error"} busy={busy} error={error} onClose={onClose} onSave={onSave} />;
+  const [cands] = useResource(fetchSepararCandidatos);
+  return <SepararSheet transfer={transfer} rows={cands.kind === "ready" ? cands.data.rows : []} rowsState={cands.kind === "ready" ? "ready" : cands.kind === "loading" ? "loading" : "error"} busy={busy} error={error} onClose={onClose} onSave={onSave} />;
 }
 
 function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; navigate: Navigate; patch: (c: (d: MiPlata) => MiPlata) => void; reload: () => void; refreshing: boolean }) {
@@ -39,7 +38,6 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const me = useMemo(() => session.kind === "signed_in"
     ? { id: session.profile?.id ?? session.operator.operatorId, name: session.profile?.displayName ?? session.operator.displayName } : { id: "", name: "Yo" }, [session]);
   const { run, pending } = useWrites<MiPlata>(data, patch, reload);
-  const [gastos] = useResource(fetchGastos);
   const [filter, setFilter] = useState<Filter>("todas");
   const [showRemoved, setShowRemoved] = useState(false);
   const [sheet, setSheet] = useState<{ mode: TransferMode; edit?: string; partner?: "tatiana" } | null>(null);
@@ -137,14 +135,13 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
-  const bought = purchasesByCase(gastos.kind === "ready" ? gastos.data.rows : []);
   const casoCols: Col<MiPlata["por_caso"][number]>[] = [
     { key: "caso", label: "Caso", cell: (c) => (
       <span className="whitespace-normal">
         <b className="font-semibold text-ink">{c.org_name ?? c.title}</b>
         {quoteRef(c.title) ? <span className="ml-1.5 whitespace-nowrap text-[11px] text-ink-faint">{quoteRef(c.title)}</span> : null}
       </span>) },
-    { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (gastos.kind === "ready" ? (bought[c.case_id] ? clp(bought[c.case_id]) : "—") : "…") },
+    { key: "compra", label: "Compra con IVA", align: "right", cell: (c) => (c.compra_clp ? clp(c.compra_clp) : "—") },
     { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => (c.gastado_clp ? clp(c.gastado_clp) : "—") },
     { key: "cobrado", label: "Cliente pagó", align: "right", cell: (c) => clp(c.cobrado_clp) },
     { key: "devuelve", label: "Te devuelve ≈", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">{clp(c.devuelto_estimado_clp)}</span> },

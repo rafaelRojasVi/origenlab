@@ -1,7 +1,7 @@
 /** The money equation of Mi plata (Entregado = Ya en gastos + Sin asignar · Te volvió) and the estimate of what is still owed. */
 import { Fragment } from "react";
 import { Badge } from "../../ui";
-import { clp, confirmedEntregado } from "./plataCalc";
+import { clp } from "./plataCalc";
 import type { MiPlata } from "./plataApi";
 
 function Tile({ label, value, sub, tone, big }: { label: string; value: number; sub?: string; tone?: "bad" | "accent"; big?: boolean }) {
@@ -18,14 +18,13 @@ const Op = ({ c }: { c: string }) => <span aria-hidden="true" className="self-ce
 export function Equation({ data }: { data: MiPlata }) {
   const f = data.figures;
   const pc = data.por_confirmar;
-  const c = confirmedEntregado(data);
   return (
     <section aria-label="Cuentas de Sebastián" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 rounded-lg border border-line bg-canvas-raised px-5 py-4">
-      <Tile big label="Entregado" value={c.entregado} sub={pc.entregas.count ? `+ ${clp(pc.entregas.clp)} por confirmar` : "todo confirmado"} />
+      <Tile big label="Entregado" value={f.entregado} sub={pc.entregas.count ? `+ ${clp(pc.entregas.clp)} por confirmar` : data.transfers.some((t) => t.direction === "in" && t.status !== "quitada") ? "todo confirmado" : "todavía no hay entregas"} />
       <Op c="=" />
       <Tile label="Ya en gastos" value={f.separado} />
       <Op c="+" />
-      <Tile label="Sin asignar" value={c.porAsignar} tone={c.porAsignar > 0 ? "accent" : undefined} sub={c.porAsignar > 0 ? "falta separarla en compras" : undefined} />
+      <Tile label="Sin asignar" value={f.por_separar} tone={f.por_separar > 0 ? "accent" : undefined} sub={f.por_separar > 0 ? "falta separarla en compras" : undefined} />
       <span aria-hidden="true" className="mx-1 hidden w-px self-stretch bg-line sm:block" />
       <Tile big label="Te volvió" value={f.te_volvio} sub={pc.pagos.count ? `${pc.pagos.count} pago${pc.pagos.count > 1 ? "s" : ""} por confirmar (${clp(pc.pagos.clp)})` : "pagos ya confirmados"} />
     </section>

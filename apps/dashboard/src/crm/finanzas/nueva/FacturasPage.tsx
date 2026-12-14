@@ -10,7 +10,7 @@ import { DocViewer } from "./DocViewer";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { classText, filterCompras, supplierText, typeText, type Compra, type ComprasData, type FacturaChip } from "./facturasCalc";
 import { FinTable, type Col } from "./FinTable";
-import { caseLabel } from "./gastosCalc";
+import { clientName } from "./gastosCalc";
 import { NuevaHeader } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
@@ -51,7 +51,7 @@ function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: Compr
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : "—") },
     { key: "tipo", label: "Documento", cell: (r) => (r.doc_type === 61 ? <Badge tone="warn">{typeText(r.doc_type)}</Badge> : <span>{typeText(r.doc_type)} <span className="text-ink-faint">· {classText(r.classification)}</span></span>) },
     { key: "prov", label: "Proveedor", cell: (r) => <span className="inline-block max-w-[16rem] truncate align-middle" title={r.supplier ?? ""}>{supplierText(r)}</span> },
-    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[14rem] truncate align-middle" title={r.case.title}>{caseLabel(r.case.title) ?? "Cliente sin identificar"}</span> : <span className="text-ink-faint">—</span>) },
+    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[14rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : <span className="text-ink-faint">—</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: Compra) => nd(r.neto), total: clp(filtered ? sum((r) => r.neto) : data.totals.neto) },
       { key: "iva", label: "IVA", align: "right" as const, cell: (r: Compra) => nd(r.iva), total: clp(filtered ? sum((r) => r.iva) : data.totals.iva) },

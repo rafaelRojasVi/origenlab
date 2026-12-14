@@ -519,6 +519,8 @@ export interface UpsertExpenseArgs {
   expense_id?: string;
   expected_version?: number;
   month: string;    // "2026-11-01"
+  /** The real day (the API takes `month` from it); not in the future. */
+  spent_on?: string;
   category: string;
   amount_clp: number;
   paid_by?: string;

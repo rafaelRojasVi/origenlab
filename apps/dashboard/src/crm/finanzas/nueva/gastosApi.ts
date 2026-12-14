@@ -11,9 +11,14 @@ export interface GastoRow {
   currency: string;
   neto: number | null; exento: number | null; iva: number | null; total: number;
   amount_kind: string;
-  case: { id: string; title: string } | null;
+  case: { id: string; title: string; org_name: string | null } | null;
   paid_by: PaidBy | null;
   paid_on: string | null;
+  paid_on_source?: string | null;
+  /** Pesos of this row by who paid (a split entrega counts as Sebastián's); null on tax rows. */
+  paid: { sebastian: number; tatiana: number; sin_dato: number } | null;
+  estado: Estado;
+  estimado: boolean;
   version: number;
   source: string;
   refs: { supplier_order_id: string | null; purchase_document_ids: string[]; expense_id: string | null; tax_giro_id: string | null; transfer_id: string | null };
@@ -23,16 +28,13 @@ export interface GastoRow {
   links?: Array<{ id: string; kind: string; supplier_order_id: string; purchase_document_id: string; version?: number }>;
   match?: "enlace" | "supuesto" | null;
 }
+export type Estado = "gastado" | "por_pagar" | "estimado" | "aduana";
 export interface GastoReview { order_id: string; purchase_document_id: string; supplier: string; order_total: number; document_total: number; folio: number | string | null }
-export interface GastosData { period: string | null; rows: GastoRow[]; reviews?: GastoReview[]; totals: Record<string, Record<string, number>> }
+type Money = { total: number; count: number };
+export interface GastosTotals { total: number; count: number; paid_by: { sebastian: Money; tatiana: Money; sin_dato: Money }; estado: Record<Estado, Money> }
+export interface GastosData { period: string | null; rows: GastoRow[]; reviews?: GastoReview[]; totals: GastosTotals }
 
-/**
- * «Pagó con» is only Sebastián or Tatiana. The API still answers `empresa` (a database default nobody chose) until it is removed:
- * this is the ONE place it becomes «falta dato» (null). Delete the map when the API sends null.
- */
-const chosen = (v: unknown): PaidBy | null => (v === "sebastian" || v === "tatiana" ? v : null);
-export const fetchGastos = (period?: string) =>
-  fetchJsonGet<GastosData>(operatorApiUrl("/v2/workspace/finance/gastos", period ? { period } : undefined)).then((d) => ({ ...d, rows: d.rows.map((r) => ({ ...r, paid_by: chosen(r.paid_by) })) }));
+export const fetchGastos = (period?: string) => fetchJsonGet<GastosData>(operatorApiUrl("/v2/workspace/finance/gastos", period ? { period } : undefined));
 
 import { newCaseCommandKey } from "../../caseCommands";
 import { post } from "../financeApi";
@@ -46,3 +48,15 @@ export const setPaidBy = (kind: "supplier_order" | "expense", id: string, versio
 /** «Es la misma compra» (factura) / «Son compras distintas» (distinta): one explicit link decides the sale's cost. */
 export const linkOrderDocument = (orderId: string, docId: string, kind: "factura" | "aduana" | "distinta", key = newCaseCommandKey()) =>
   post("/v2/commands/link-order-document", { supplier_order_id: orderId, purchase_document_id: docId, kind, note: kind === "distinta" ? "Son compras distintas." : "Es la misma compra." }, key);
+
+/** «Pagado el»: the day a supplier order or a manual expense was paid; null clears it. */
+export const setPaidOn = (kind: "supplier_order" | "expense", id: string, version: number, paidOn: string | null, key = newCaseCommandKey()) =>
+  post("/v2/commands/set-paid-on", { subject_kind: kind, subject_id: id, expected_version: version, paid_on: paidOn, note: "Fecha de pago cambiada desde Gastos." }, key);
+
+/** The undo of every removal. `version` is the row's version AFTER it was removed. */
+export const restoreExpense = (id: string, version: number, key = newCaseCommandKey()) =>
+  post("/v2/commands/restore-expense", { expense_id: id, expected_version: version, note: "Devuelto desde Finanzas." }, key);
+export const restoreDocument = (id: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/restore-finance-document", { document_id: id, note: "Devuelto desde Finanzas." }, key);
+export const restoreAllocation = (id: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/restore-purchase-allocation", { allocation_id: id, note: "Devuelta desde Finanzas." }, key);
