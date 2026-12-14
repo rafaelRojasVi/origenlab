@@ -55,7 +55,7 @@ function Body({ data, patch, reload }: { data: VentaInvoices; patch: (c: (d: Ven
   const cols: Col<VentaInvoice>[] = [
     { key: "folio", label: "Folio", width: "6rem", cell: (r) => (r.doc_type === 61 ? <span><Badge tone="warn">nota de crédito</Badge> {r.folio}</span> : <span className="tabular-nums">{r.folio}</span>), total: `Total (${data.rows.length})` },
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : "—") },
-    { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[11rem] truncate align-middle" title={r.client}>{r.case ? clientName(r.case) : r.client}</span> },
+    { key: "cliente", label: "Cliente", cell: (r) => <span className="inline-block max-w-[8rem] truncate align-middle" title={r.client}>{r.case ? clientName(r.case) : r.client}</span> },
     { key: "total", label: "Total con IVA", align: "right", cell: (r) => clp(r.total), total: clp(data.totals.total ?? 0) },
     { key: "estado", label: "Estado", cell: (r) => { const s = invoiceState(r); return <span className="inline-flex flex-col gap-0.5">{s.tone === "none" ? <Badge tone="warn">{s.text}</Badge> : <Badge tone={s.tone}>{s.text}</Badge>}{r.alertas?.includes("pago_antes_de_emitir") ? <Badge tone="bad">pago antes de emitir la factura</Badge> : null}</span>; } },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={(f) => attach(r, f)} disabled={pending.has(r.id)} /> },
