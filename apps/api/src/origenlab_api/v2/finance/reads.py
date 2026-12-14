@@ -561,6 +561,12 @@ class FinanceReadRepository:
         self._statement_timeout_ms = statement_timeout_ms
         self._clock = clock
 
+    def finance_document(self, document_id: str) -> dict[str, Any] | None:
+        """One live finance document (its storage path and name), or None for an unknown or removed one."""
+        rows = self._batch([("select storage_path, original_filename from crm.finance_document where id::text = %(id)s and removed_at is null",
+                             {"id": document_id})])[0]
+        return rows[0] if rows else None
+
     def _today(self, cur: Any) -> date:
         """The Santiago day: the injected clock's, else the database's."""
         if self._clock is not None:

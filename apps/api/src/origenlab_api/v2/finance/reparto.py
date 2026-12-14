@@ -22,7 +22,7 @@ crédito; upgrade when a real case needs it. Fichas are loaded one case at a tim
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -42,6 +42,7 @@ select i.opportunity_id::text, i.id::text, i.folio, i.paid_on, b.paid::bigint
  order by 4, 3
 """
 _EXPENSES_SQL = "select category, amount_clp, paid_by from crm.expense where month = %(start)s::date and removed_at is null"
+_ALL_EXPENSES_SQL = "select category, amount_clp, paid_by from crm.expense where removed_at is null"
 # The rule in force at the month's end, but never one that has not started yet (`valid_from` in the future).
 _RULE_SQL = ("select arriendo_pct_empresa, split_pct from crm.partner_rule "
              "where valid_from <= least(%(end)s::date - 1, (now() at time zone 'America/Santiago')::date) order by valid_from desc limit 1")
@@ -86,9 +87,10 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
         v = ventas.setdefault(p["case_id"], {"case_id": p["case_id"], "title": f["title"], "org_name": f["org_name"],
-                                             "cost_kind": f["cost"]["kind"], "entro": 0, "ganancia": Decimal(0)})
+                                             "cost_kind": f["cost"]["kind"], "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0)})
         v["entro"] += amount
         v["ganancia"] += part["ganancia"]
+        v["capital"] += part["capital"]
         if f["cost"]["kind"] == "estimado":
             warnings.append(f"«{f['title']}»: costo estimado, no real")
         if f["renta"]["rate"] is None:
@@ -120,9 +122,25 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
         "sebastian": {"capital": capital_r, "mitad": mitad_seba, "reembolso": reembolso_b,
                       "total": capital_r + mitad_seba + reembolso_b},
         "tatiana": {"mitad": a_repartir - mitad_seba, "reembolso": reembolso_a, "total": a_repartir - mitad_seba + reembolso_a},
-        "ventas": [{**v, "ganancia": _r(v["ganancia"])} for v in ventas.values()],
+        # What the sale returns to Sebastián before the month's expenses: his capital plus his share of its ganancia.
+        "ventas": [{**v, "ganancia": _r(v["ganancia"]), "capital": _r(v["capital"]), "sebastian": _r(v["capital"]) + _r(v["ganancia"] * pct)}
+                   for v in ventas.values()],
+        # Before the company's expenses and the PPM reserve (the reserva is a per-sale cost in the ficha): capital + his share of ganancia + reserva.
+        "sebastian_antes": capital_r + _r((ganancia + reserva) * pct),
         "sin_ficha": sin_ficha, "warnings": warnings,
     }
+
+
+def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any]) -> dict[str, Any]:
+    with repo.one_connection():
+        with repo._read() as cur:
+            payments, expenses, rule_rows = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query,
+                                                           (_RULE_SQL, {"end": end})])
+        rule = rule_rows[0] if rule_rows else None
+        ids = sorted({p["case_id"] for p in payments if p["case_id"]})
+        # One load for every case paid in the period (not one per case): `_load` batches its own reads.
+        fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
+        return reparto(month, payments, fichas, expenses, rule)
 
 
 def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
@@ -130,11 +148,13 @@ def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
     with repo.one_connection():
         with repo._read() as cur:
             month = month or repo._today(cur).isoformat()[:7]
-            start, end = month_bounds(month)
-            payments, expenses, rule_rows = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}),
-                                                           (_EXPENSES_SQL, {"start": start}), (_RULE_SQL, {"end": end})])
-        rule = rule_rows[0] if rule_rows else None
-        ids = sorted({p["case_id"] for p in payments if p["case_id"]})
-        # One load for every case paid in the month (not one per case): `_load` batches its own reads.
-        fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
-        return reparto(month, payments, fichas, expenses, rule)
+        start, end = month_bounds(month)
+        return _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}))
+
+
+def reparto_total(repo: Any) -> dict[str, Any]:
+    """The same rule over everything collected and spent so far (`month` is «todo»): «Mi plata»'s estimate of what is owed to Sebastián."""
+    with repo.one_connection():
+        with repo._read() as cur:
+            today = repo._today(cur)
+        return _compute(repo, "todo", date(2000, 1, 1), today + timedelta(days=1), (_ALL_EXPENSES_SQL, None))

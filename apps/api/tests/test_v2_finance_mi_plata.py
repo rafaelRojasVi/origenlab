@@ -1,0 +1,91 @@
+"""«Mi plata»: the pure assembly `mi_plata` (`v2/finance/mi_plata.py`). Fictitious names and amounts only.
+
+The estimate of what is still owed to Sebastián is the one `reparto()` rule's figure, never a second formula here.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from origenlab_api.v2.finance.mi_plata import mi_plata
+
+TODAY = date(2026, 11, 20)
+OP1, OP2 = {"id": "o1", "name": "Operadora Uno"}, {"id": "o2", "name": "Operador Dos"}
+
+
+def _t(tid, partner="partner_b", direction="in", amount=100_000, paid_to="empresa", confirmed=False, removed=False, day=10):
+    return {"id": tid, "partner": partner, "direction": direction, "transferred_on": date(2026, 11, day), "amount_clp": amount,
+            "paid_to": paid_to, "notes": None, "version": 1, "registered_by_id": "o1", "registered_by_name": "Operadora Uno",
+            "confirmed_at": datetime(2026, 11, day, 12, tzinfo=timezone.utc) if confirmed else None,
+            "confirmed_by_id": "o2" if confirmed else None, "confirmed_by_name": "Operador Dos" if confirmed else None,
+            "removed_at": datetime(2026, 11, day, 13, tzinfo=timezone.utc) if removed else None,
+            "removed_by_name": "Operador Dos" if removed else None, "remove_reason": "duplicada" if removed else None}
+
+
+def _a(aid, tid, amount, kind, target_id=None, label="", case_id=None, case_title=None):
+    return {"id": aid, "transfer_id": tid, "amount_clp": amount, "target_kind": kind, "target_id": target_id, "label": label,
+            "case_id": case_id, "case_title": case_title, "note": None}
+
+
+# What reparto() answers over everything collected so far (fed by hand: its own tests prove the rule).
+REPARTO = {"entro": 595_000, "capital": 297_500, "reserva": 1_250, "ganancia": 248_750, "gastos": 20_000, "a_repartir": 228_750,
+           "sebastian": {"capital": 297_500, "mitad": 114_375, "reembolso": 5_000, "total": 416_875}, "sebastian_antes": 422_500,
+           "tatiana": {"mitad": 114_375, "reembolso": 0, "total": 114_375}, "split_pct": 0.5, "warnings": ["«Balanza»: costo estimado, no real"],
+           "sin_ficha": [], "ventas": [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real",
+                                        "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875}]}
+
+
+def _read(transfers, allocations, documents=(), reparto=REPARTO):
+    return mi_plata(list(transfers), list(allocations), list(documents), reparto, TODAY)
+
+
+def test_the_four_figures_entregado_is_separado_plus_por_separar_and_te_volvio_counts_only_payments_to_the_partner() -> None:
+    transfers = [_t("e1", confirmed=True), _t("e2", amount=50_000, paid_to="proveedor", confirmed=True), _t("e3", amount=20_000),
+                 _t("p1", direction="out", amount=60_000), _t("r1", partner="partner_a", direction="out", amount=25_000),
+                 _t("x", amount=999_999, removed=True)]
+    allocations = [_a("a1", "e1", 40_000, "expense", "ex1", "servidores"),
+                   _a("a2", "e1", 30_000, "supplier_order", "so1", "Proveedor Uno", "c1", "Balanza")]
+    out = _read(transfers, allocations)
+    assert out["figures"] == {"entregado": 170_000, "separado": 120_000, "por_separar": 50_000, "te_volvio": 60_000}
+    assert out["figures"]["entregado"] == out["figures"]["separado"] + out["figures"]["por_separar"]
+    assert out["por_confirmar"] == {"entregas": {"count": 1, "clp": 20_000}, "pagos": {"count": 1, "clp": 60_000}}
+    kinds = {t["id"]: t["kind"] for t in out["transfers"]}
+    assert kinds == {"e1": "entrega", "e2": "entrega", "e3": "entrega", "p1": "te_volvio", "r1": "retiro", "x": "entrega"}
+    removed = next(t for t in out["transfers"] if t["id"] == "x")
+    assert removed["removed"]["reason"] == "duplicada" and removed["status"] == "quitada"
+
+
+def test_an_entrega_lists_its_allocations_confirmation_and_what_is_left_to_separate() -> None:
+    doc = {"id": "d1", "subject_kind": "partner_transfer", "subject_id": "e1", "kind": "comprobante", "original_filename": "c.pdf",
+           "content_type": "application/pdf", "byte_size": 10, "attached_at": datetime(2026, 11, 10, tzinfo=timezone.utc), "attached_by_name": "Operadora Uno"}
+    out = _read([_t("e1", confirmed=True)], [_a("a1", "e1", 40_000, "expense", "ex1", "servidores")], [doc])
+    [e] = out["transfers"]
+    assert (e["status"], e["confirmed"]["by"]["name"], e["registered_by"]["id"]) == ("confirmada", "Operador Dos", "o1")
+    assert (e["allocated_clp"], e["por_separar_clp"]) == (40_000, 60_000)
+    assert e["allocations"][0]["target"] == {"kind": "expense", "id": "ex1", "label": "servidores"}
+    assert [d["id"] for d in e["documents"]] == ["d1"] and e["date"] == "2026-11-10" and e["partner"] == "sebastian"
+
+
+def test_what_is_still_owed_comes_from_reparto_before_and_after_expenses_and_is_marked_an_estimate() -> None:
+    out = _read([_t("p1", direction="out", amount=100_000)], [])
+    f = out["falta_entregar"]
+    assert (f["cobrado_clp"], f["antes_de_gastos_y_ppm"], f["despues_de_gastos"], f["te_volvio"]) == (595_000, 422_500, 416_875, 100_000)
+    assert (f["falta_antes"], f["falta_despues"], f["estimado"]) == (322_500, 316_875, True)
+    assert f["warnings"] == ["«Balanza»: costo estimado, no real"]
+
+
+def test_tatiana_corresponde_retiro_and_queda_count_transfers_out_and_retiro_allocations() -> None:
+    transfers = [_t("e1", amount=100_000), _t("r1", partner="partner_a", direction="out", amount=25_000)]
+    out = _read(transfers, [_a("a1", "e1", 10_000, "retiro")])
+    assert out["tatiana"] == {"corresponde": 114_375, "retiros": 35_000, "queda": 79_375}
+
+
+def test_money_of_sebastian_paying_a_company_expense_is_an_alert_and_a_case_collects_what_it_spent_and_returned() -> None:
+    allocations = [_a("a1", "e1", 40_000, "expense", "ex1", "servidores"),
+                   _a("a2", "e1", 30_000, "supplier_order", "so1", "Proveedor Uno", "c1", "Balanza"),
+                   _a("a3", "e1", 5_000, "case", "c2", "Balanza", "c2", "Otro caso")]
+    out = _read([_t("e1")], allocations)
+    assert [(a["kind"], a["allocation_id"], a["amount_clp"]) for a in out["alerts"]] == [("seba_en_gasto_empresa", "a1", 40_000)]
+    por_caso = {c["case_id"]: c for c in out["por_caso"]}
+    assert por_caso["c1"]["gastado_clp"] == 30_000 and por_caso["c1"]["devuelto_estimado_clp"] == 421_875
+    assert por_caso["c2"]["gastado_clp"] == 5_000 and por_caso["c2"]["devuelto_estimado_clp"] == 0

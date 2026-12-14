@@ -1,0 +1,119 @@
+"""«Gastos» and «Facturas de compra»: the pure builders (`v2/finance/gastos.py`). Fictitious names and amounts only.
+
+Every outflow appears once; the same purchase kept as a supplier order and as an SII document is ONE row naming both.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from origenlab_api.v2.finance.gastos import compras, gastos, period_bounds
+
+C1, C2 = "c1", "c2"
+
+
+def _order(oid, supplier="Proveedor Uno", amount=119_000, currency="CLP", amount_clp=None, case=C1, paid_by="empresa", day=3, paid_on=None):
+    return {"id": oid, "version": 1, "supplier_name": supplier, "ordered_on": date(2026, 11, day), "paid_on": paid_on,
+            "amount_original": amount, "currency": currency, "amount_clp": amount if amount_clp is None and currency == "CLP" else amount_clp,
+            "paid_by": paid_by, "opportunity_id": case, "case_title": {C1: "Balanza", C2: "Estufa"}.get(case), "notes": None}
+
+
+def _doc(did, cls="mercaderia", supplier="Proveedor Uno", folio=10, neto=100_000, iva=19_000, exento=0, doc_type=33, case=C1, expense_id=None,
+         day=5, cases=()):
+    return {"id": did, "doc_type": doc_type, "supplier_rut": "76111111-1", "supplier_name": supplier, "folio": folio,
+            "issued_on": date(2026, 11, day), "exempt_amount": exento, "net_amount": neto, "vat_recoverable": iva, "vat_non_recoverable": 0,
+            "total_amount": neto + iva + exento, "classification": cls, "opportunity_id": case, "expense_id": expense_id,
+            "case_title": {C1: "Balanza", C2: "Estufa"}.get(case), "alloc_cases": list(cases)}
+
+
+def _expense(eid, amount=45_000, source="manual", paid_by="empresa", month=date(2026, 11, 1), category="servidores"):
+    return {"id": eid, "version": 1, "month": month, "category": category, "amount_clp": amount, "paid_by": paid_by, "notes": None,
+            "source": source, "external_ref": None}
+
+
+GIRO = {"id": "g1", "folio": 77, "period": date(2026, 10, 1), "form": 29, "issued_on": date(2026, 11, 12), "due_on": date(2026, 11, 28),
+        "balance": 300_000, "status": "vigente", "convenio": None}
+RETIRO = {"id": "t9", "transferred_on": date(2026, 11, 14), "amount_clp": 25_000, "notes": "retiro", "version": 1}
+DOCFILE = {"id": "f1", "subject_kind": "supplier_order", "subject_id": "o1", "kind": "factura", "original_filename": "f.pdf",
+           "content_type": "application/pdf", "byte_size": 9, "attached_at": datetime(2026, 11, 6, tzinfo=timezone.utc), "attached_by_name": "Operadora Uno"}
+
+
+def _alloc(target_kind, target_id, amount, transfer="t1"):
+    return {"id": f"a-{target_id}", "transfer_id": transfer, "transfer_date": date(2026, 11, 9), "amount_clp": amount,
+            "target_kind": target_kind, "target_id": target_id}
+
+
+def _build(orders=(), docs=(), expenses=(), giros=(), retiros=(), allocs=(), files=(), period="2026-11"):
+    return gastos(list(orders), list(docs), list(expenses), list(giros), list(retiros), list(allocs), list(files), period_bounds(period))
+
+
+def test_a_period_is_a_month_or_a_year() -> None:
+    assert period_bounds("2026-11") == (date(2026, 11, 1), date(2026, 12, 1))
+    assert period_bounds("2026-12") == (date(2026, 12, 1), date(2027, 1, 1))
+    assert period_bounds("2026") == (date(2026, 1, 1), date(2027, 1, 1))
+    assert period_bounds(None) is None
+
+
+def test_a_purchase_kept_as_an_order_and_an_sii_document_is_one_row_with_both_references() -> None:
+    out = _build([_order("o1")], [_doc("d1")], allocs=[_alloc("supplier_order", "o1", 30_000)], files=[DOCFILE])
+    [row] = out["rows"]
+    assert row["kind"] == "caso" and row["refs"] == {"supplier_order_id": "o1", "purchase_document_ids": ["d1"], "expense_id": None,
+                                                     "tax_giro_id": None, "transfer_id": None}
+    assert (row["neto"], row["iva"], row["exento"], row["total"]) == (100_000, 19_000, 0, 119_000)  # the document's, not a calculation
+    assert (row["allocated_clp"], row["pending_clp"]) == (30_000, 89_000)
+    assert row["case"] == {"id": C1, "title": "Balanza"} and [d["filename"] for d in row["documents"]] == ["f.pdf"]
+    assert len(out["rows"]) == 1
+
+
+def test_an_order_without_a_document_is_netted_with_iva_a_foreign_one_has_none_and_nothing_unknown_is_invented() -> None:
+    out = _build([_order("o1", amount=119_000), _order("o2", supplier="Proveedor Dos", amount=1_000, currency="USD", amount_clp=900_000, case=C2),
+                  _order("o3", supplier="Proveedor Tres", amount=500, currency="USD", amount_clp=None, case=C2)])
+    by = {r["refs"]["supplier_order_id"]: r for r in out["rows"]}
+    assert (by["o1"]["neto"], by["o1"]["iva"], by["o1"]["total"], by["o1"]["amount_kind"]) == (100_000, 19_000, 119_000, "calculado")
+    assert (by["o2"]["neto"], by["o2"]["iva"], by["o2"]["total"], by["o2"]["currency"], by["o2"]["amount_original"]) == (900_000, 0, 900_000, "USD", 1_000)
+    assert (by["o3"]["neto"], by["o3"]["iva"], by["o3"]["total"]) == (None, None, None)  # no pesos known: «sin dato»
+
+
+def test_unmatched_documents_are_their_own_rows_and_a_nota_de_credito_is_negative() -> None:
+    out = _build(docs=[_doc("d2", "flete", "Courier Ficticio", 5, 50_000, 9_500), _doc("d3", "nota_credito", "Proveedor Uno", 11, 10_000, 1_900, doc_type=61)])
+    rows = {r["refs"]["purchase_document_ids"][0]: r for r in out["rows"]}
+    assert (rows["d2"]["total"], rows["d2"]["supplier"]) == (59_500, "Courier Ficticio")
+    assert (rows["d3"]["neto"], rows["d3"]["iva"], rows["d3"]["total"]) == (-10_000, -1_900, -11_900)
+
+
+def test_an_sii_expense_is_one_row_with_its_document_and_a_manual_one_has_no_iva_to_show() -> None:
+    d4 = _doc("d4", "gasto", "Inmobiliaria Ficticia", 290, neto=0, iva=0, exento=875_000, case=None, expense_id="e1", day=1)
+    out = _build(docs=[d4], expenses=[_expense("e1", 875_000, "sii_purchase", month=date(2026, 11, 1), category="arriendo"), _expense("e2", 45_000)])
+    by = {r["refs"]["expense_id"]: r for r in out["rows"]}
+    assert len(out["rows"]) == 2
+    assert (by["e1"]["exento"], by["e1"]["total"], by["e1"]["refs"]["purchase_document_ids"], by["e1"]["source"]) == (875_000, 875_000, ["d4"], "sii")
+    assert (by["e2"]["neto"], by["e2"]["iva"], by["e2"]["total"], by["e2"]["source"], by["e2"]["date"]) == (None, None, 45_000, "manual", "2026-11-01")
+    assert all(r["kind"] == "empresa" for r in out["rows"])
+
+
+def test_giros_are_impuestos_and_a_retiro_is_a_retiro_and_the_period_filters_by_the_row_date() -> None:
+    out = _build(giros=[GIRO], retiros=[RETIRO], orders=[_order("o9", day=3)])
+    assert sorted(r["kind"] for r in out["rows"]) == ["caso", "impuesto", "retiro"]
+    giro = next(r for r in out["rows"] if r["kind"] == "impuesto")
+    assert (giro["total"], giro["date"], giro["source"], giro["refs"]["tax_giro_id"]) == (300_000, "2026-11-28", "tgr", "g1")
+    assert [r["kind"] for r in _build(giros=[GIRO], retiros=[RETIRO], period="2026-10")["rows"]] == []
+    assert len(_build(giros=[GIRO], retiros=[RETIRO], period="2026")["rows"]) == 2
+    assert len(_build(giros=[GIRO], retiros=[RETIRO], period=None)["rows"]) == 2
+
+
+def test_totals_keep_neto_exento_iva_and_total_apart_and_count_what_has_no_data() -> None:
+    out = _build([_order("o1")], [_doc("d1")], [_expense("e2", 45_000)], [GIRO], [RETIRO])
+    t = out["totals"]["caso"]
+    assert (t["neto"], t["iva"], t["total"], t["count"]) == (100_000, 19_000, 119_000, 1)
+    e = out["totals"]["empresa"]
+    assert (e["neto"], e["total"], e["sin_dato"]) == (0, 45_000, 1)
+    assert out["totals"]["all"]["total"] == 119_000 + 45_000 + 300_000 + 25_000
+
+
+def test_compras_lists_each_sii_document_once_with_the_order_and_expense_it_matches() -> None:
+    d4 = _doc("d4", "gasto", "Inmobiliaria Ficticia", 290, neto=0, iva=0, exento=875_000, case=None, expense_id="e1", day=1)
+    out = compras([_order("o1")], [_doc("d1"), d4], [], period_bounds("2026-11"))
+    rows = {r["id"]: r for r in out["rows"]}
+    assert (rows["d1"]["supplier_order_id"], rows["d1"]["total"], rows["d1"]["classification"]) == ("o1", 119_000, "mercaderia")
+    assert (rows["d4"]["expense_id"], rows["d4"]["exento"]) == ("e1", 875_000)
+    assert out["totals"]["total"] == 119_000 + 875_000 and out["totals"]["neto"] == 100_000

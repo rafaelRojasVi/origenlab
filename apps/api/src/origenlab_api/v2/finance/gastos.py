@@ -1,0 +1,230 @@
+"""«Gastos» and «Facturas de compra»: every outflow once, with its neto, exento, IVA and total.
+
+`gastos` and `compras` are the pure builders (no database, no clock); `read_gastos` / `read_compras` load the rows.
+
+* One row per real outflow. The same purchase kept as a supplier order and as an SII document is ONE row naming both
+  (the document's amounts win; the match is `venta.py`'s: a local mercadería invoice from a supplier the case already
+  has a CLP order with). An SII expense is its expense row plus its document.
+* kind: `caso` (a supplier order or a purchase document of a case), `empresa` (an expense of the company),
+  `impuesto` (a tax giro), `retiro` (a partner_a withdrawal recorded as a transfer).
+* An order without a document has no IVA stated: CLP orders are taken with IVA (neto = total / 1.19), foreign ones have none,
+  and `amount_kind` says «calculado». A manual expense states no breakdown: neto/IVA are null («sin dato»), never invented.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from origenlab_api.v2.finance.mi_plata import DOCUMENTS_SQL, document_item
+from origenlab_api.v2.finance.partners import paid_by_to_json
+from origenlab_api.v2.finance.reads import run_batch
+from origenlab_api.v2.finance.venta import _supplier_key
+
+KINDS = ("caso", "empresa", "impuesto", "retiro")
+
+_ORDERS_SQL = """
+select so.id::text as id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.amount_original, so.currency, so.amount_clp,
+       so.paid_by, so.opportunity_id::text as opportunity_id, o.title as case_title, so.notes
+  from crm.supplier_order so left join crm.opportunity o on o.id = so.opportunity_id
+"""
+_DOCS_SQL = """
+select d.id::text as id, d.doc_type, d.supplier_rut, d.supplier_name, d.folio, d.issued_on, d.exempt_amount, d.net_amount,
+       d.vat_recoverable, d.vat_non_recoverable, d.total_amount, d.classification, d.opportunity_id::text as opportunity_id,
+       d.expense_id::text as expense_id, o.title as case_title
+  from crm.purchase_document d left join crm.opportunity o on o.id = d.opportunity_id
+"""
+_EXPENSES_SQL = """
+select e.id::text as id, e.version, e.month, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
+  from crm.expense e where e.removed_at is null
+"""
+_GIROS_SQL = """
+select g.id::text as id, g.folio, g.period, g.form, g.issued_on, g.due_on, g.balance, g.status, g.convenio from crm.tax_giro g
+"""
+_RETIROS_SQL = """
+select t.id::text as id, t.transferred_on, t.amount_clp, t.notes, t.version from crm.partner_transfer t
+ where t.removed_at is null and t.partner = 'partner_a' and t.direction = 'out'
+"""
+_ALLOCS_SQL = """
+select a.id::text as id, a.transfer_id::text as transfer_id, t.transferred_on as transfer_date, a.amount_clp,
+       case when a.supplier_order_id is not null then 'supplier_order' when a.purchase_document_id is not null then 'purchase_document'
+            when a.expense_id is not null then 'expense' end as target_kind,
+       coalesce(a.supplier_order_id, a.purchase_document_id, a.expense_id)::text as target_id
+  from crm.partner_transfer_allocation a join crm.partner_transfer t on t.id = a.transfer_id
+ where a.removed_at is null and t.removed_at is null and (a.supplier_order_id is not null or a.purchase_document_id is not null or a.expense_id is not null)
+"""
+
+
+def period_bounds(period: str | None) -> tuple[date, date] | None:
+    """`YYYY-MM` or `YYYY` -> [start, end); None = everything."""
+    if not period:
+        return None
+    y, m = int(period[:4]), (int(period[5:7]) if len(period) > 4 else 1)
+    end = date(y + (m == 12 or len(period) == 4), 1 if len(period) == 4 or m == 12 else m + 1, 1)
+    return date(y, m, 1), end
+
+
+def _in(bounds: tuple[date, date] | None, day: date | None) -> bool:
+    return bounds is None or (day is not None and bounds[0] <= day < bounds[1])
+
+
+def _iso(d: Any) -> str | None:
+    return d.isoformat() if d else None
+
+
+def _case(opportunity_id: str | None, title: str | None) -> dict[str, Any] | None:
+    return {"id": opportunity_id, "title": title} if opportunity_id else None
+
+
+def _sign(d: dict[str, Any]) -> int:
+    return -1 if d["doc_type"] == 61 else 1
+
+
+def _amounts(d: dict[str, Any]) -> dict[str, int]:
+    s = _sign(d)
+    return {"neto": s * int(d["net_amount"]), "exento": s * int(d["exempt_amount"]), "iva": s * int(d["vat_recoverable"]),
+            "total": s * int(d["total_amount"])}
+
+
+def _order_amounts(o: dict[str, Any]) -> dict[str, int | None]:
+    total = o["amount_clp"]
+    if total is None:
+        return {"neto": None, "exento": None, "iva": None, "total": None}
+    total = int(total)
+    if o["currency"] != "CLP":
+        return {"neto": total, "exento": 0, "iva": 0, "total": total}
+    neto = round(total / 1.19)
+    return {"neto": neto, "exento": 0, "iva": total - neto, "total": total}
+
+
+def _match(orders: list[dict[str, Any]], d: dict[str, Any]) -> dict[str, Any] | None:
+    """The CLP order of the same case and supplier that this local mercadería invoice restates (venta.py's rule)."""
+    if d.get("classification") not in (None, "mercaderia") or d["doc_type"] == 61 or not d.get("opportunity_id"):
+        return None
+    key = _supplier_key(d["supplier_name"])
+    return next((o for o in orders if o["currency"] == "CLP" and o["opportunity_id"] == d["opportunity_id"]
+                 and _supplier_key(o["supplier_name"]) == key), None)
+
+
+def _row(*, kind: str, date_: date | None, supplier: str | None, description: str, amounts: dict[str, int | None], refs: dict[str, Any],
+         source: str, amount_kind: str, case: dict[str, Any] | None = None, paid_by: str | None = None, paid_on: date | None = None,
+         version: int | None = None, currency: str = "CLP", amount_original: int | None = None) -> dict[str, Any]:
+    ref = next((f"{k}:{v}" for k, v in refs.items() if k != "purchase_document_ids" and v), None) or f"purchase_document:{refs['purchase_document_ids'][0]}"
+    return {"id": ref, "kind": kind, "date": _iso(date_), "supplier": supplier, "description": description, "currency": currency,
+            "amount_original": amount_original, **amounts, "amount_kind": amount_kind, "case": case,
+            "paid_by": paid_by and paid_by_to_json(paid_by), "paid_on": _iso(paid_on), "version": version, "source": source, "refs": refs}
+
+
+def _refs(**kw: Any) -> dict[str, Any]:
+    return {"supplier_order_id": None, "purchase_document_ids": [], "expense_id": None, "tax_giro_id": None, "transfer_id": None, **kw}
+
+
+def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: list[dict[str, Any]], giros: list[dict[str, Any]],
+           retiros: list[dict[str, Any]], allocs: list[dict[str, Any]], files: list[dict[str, Any]],
+           bounds: tuple[date, date] | None) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    by_expense = {e["id"]: e for e in expenses}
+    matched: dict[str, list[dict[str, Any]]] = {}
+    own_docs: list[dict[str, Any]] = []
+    expense_docs: dict[str, list[dict[str, Any]]] = {}
+    for d in docs:
+        if d["expense_id"] and d["expense_id"] in by_expense:
+            expense_docs.setdefault(d["expense_id"], []).append(d)
+        elif (o := _match(orders, d)) is not None:
+            matched.setdefault(o["id"], []).append(d)
+        elif d.get("classification") != "gasto":
+            own_docs.append(d)
+    for o in orders:
+        ds = matched.get(o["id"], [])
+        amounts, kind_ = (_order_amounts(o), "calculado") if not ds else (
+            {k: sum(_amounts(d)[k] for d in ds) for k in ("neto", "exento", "iva", "total")}, "documento")
+        rows.append(_row(kind="caso", date_=ds[0]["issued_on"] if ds else o["ordered_on"], supplier=o["supplier_name"],
+                         description=o["notes"] or "Pedido al proveedor", amounts=amounts,
+                         refs=_refs(supplier_order_id=o["id"], purchase_document_ids=[d["id"] for d in ds]), source="pedido+sii" if ds else "pedido",
+                         amount_kind=kind_, case=_case(o["opportunity_id"], o["case_title"]), paid_by=o["paid_by"], paid_on=o["paid_on"],
+                         version=o["version"], currency=o["currency"], amount_original=int(o["amount_original"]) if o["amount_original"] is not None else None))
+    for d in own_docs:
+        rows.append(_row(kind="caso" if d["opportunity_id"] or d["classification"] != "gasto" else "empresa", date_=d["issued_on"], supplier=d["supplier_name"],
+                         description=f"{d['classification'] or 'compra'} folio {d['folio']}", amounts=_amounts(d), refs=_refs(purchase_document_ids=[d["id"]]),
+                         source="sii", amount_kind="documento", case=_case(d["opportunity_id"], d["case_title"])))
+    for e in expenses:
+        ds = expense_docs.get(e["id"], [])
+        if ds:
+            amounts, kind_, day, supplier = ({k: sum(_amounts(d)[k] for d in ds) for k in ("neto", "exento", "iva", "total")}, "documento",
+                                             ds[0]["issued_on"], ds[0]["supplier_name"])
+        else:
+            amounts, kind_, day, supplier = ({"neto": None, "exento": None, "iva": None, "total": int(e["amount_clp"])}, "manual", e["month"], None)
+        rows.append(_row(kind="empresa", date_=day, supplier=supplier, description=e["notes"] or e["category"], amounts=amounts,
+                         refs=_refs(expense_id=e["id"], purchase_document_ids=[d["id"] for d in ds]), source="sii" if ds else "manual",
+                         amount_kind=kind_, paid_by=e["paid_by"], version=e["version"]))
+    for g in giros:
+        if g["status"] != "vigente":
+            continue
+        rows.append(_row(kind="impuesto", date_=g["due_on"], supplier="SII / TGR", description=f"Giro F{g['form']} folio {g['folio']}",
+                         amounts={"neto": None, "exento": None, "iva": None, "total": int(g["balance"])}, refs=_refs(tax_giro_id=g["id"]),
+                         source="tgr", amount_kind="giro"))
+    for t in retiros:
+        rows.append(_row(kind="retiro", date_=t["transferred_on"], supplier=None, description=t["notes"] or "Retiro",
+                         amounts={"neto": None, "exento": None, "iva": None, "total": int(t["amount_clp"])}, refs=_refs(transfer_id=t["id"]),
+                         source="transferencia", amount_kind="transferencia", paid_by="partner_a", version=t["version"]))
+    rows = [r for r in rows if _in(bounds, date.fromisoformat(r["date"]) if r["date"] else None)]
+
+    allocated: dict[tuple[str, str], int] = {}
+    for a in allocs:
+        allocated[(a["target_kind"], a["target_id"])] = allocated.get((a["target_kind"], a["target_id"]), 0) + int(a["amount_clp"])
+    docs_of: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for f in files:
+        docs_of.setdefault((f["subject_kind"], f["subject_id"]), []).append(document_item(f))
+    for r in rows:
+        keys = [("supplier_order", r["refs"]["supplier_order_id"]), ("expense", r["refs"]["expense_id"]), ("tax_giro", r["refs"]["tax_giro_id"]),
+                ("partner_transfer", r["refs"]["transfer_id"]), *(("purchase_document", i) for i in r["refs"]["purchase_document_ids"])]
+        r["allocated_clp"] = sum(allocated.get(k, 0) for k in keys)
+        r["pending_clp"] = r["total"] - r["allocated_clp"] if r["total"] is not None and r["kind"] in ("caso", "empresa") else None
+        r["documents"] = [d for k in keys for d in docs_of.get(k, [])]
+    rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
+
+    def total(keep: Any) -> dict[str, int]:
+        sel = [r for r in rows if keep(r)]
+        s = lambda k: sum(r[k] or 0 for r in sel)  # noqa: E731
+        return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(sel),
+                "sin_dato": sum(1 for r in sel if r["neto"] is None)}
+
+    return {"rows": rows, "totals": {**{k: total(lambda r, k=k: r["kind"] == k) for k in KINDS}, "all": total(lambda r: True)}}
+
+
+def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: list[dict[str, Any]], bounds: tuple[date, date] | None) -> dict[str, Any]:
+    docs_of: dict[str, list[dict[str, Any]]] = {}
+    for f in files:
+        if f["subject_kind"] == "purchase_document":
+            docs_of.setdefault(f["subject_id"], []).append(document_item(f))
+    rows = []
+    for d in docs:
+        if not _in(bounds, d["issued_on"]):
+            continue
+        o = _match(orders, d)
+        rows.append({"id": d["id"], "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],
+                     "supplier_rut": d["supplier_rut"], "classification": d["classification"], **_amounts(d),
+                     "iva_no_recuperable": _sign(d) * int(d["vat_non_recoverable"]), "case": _case(d["opportunity_id"], d["case_title"]),
+                     "supplier_order_id": o["id"] if o else None, "expense_id": d["expense_id"], "documents": docs_of.get(d["id"], [])})
+    rows.sort(key=lambda r: (r["date"] or "", r["folio"]), reverse=True)
+    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total")} | {"count": len(rows)}}
+
+
+def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
+    with repo._read() as cur:
+        return tuple(run_batch(cur, [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None), (_RETIROS_SQL, None),
+                                     (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None)]))
+
+
+def read_gastos(repo: Any, period: str | None) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/gastos?period=YYYY-MM|YYYY` (no period = everything)."""
+    with repo.one_connection():
+        orders, docs, expenses, giros, retiros, allocs, files = _load(repo)
+    return {"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, period_bounds(period))}
+
+
+def read_compras(repo: Any, period: str | None) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/compras?period=`: the SII purchase documents."""
+    with repo.one_connection():
+        orders, docs, _e, _g, _r, _a, files = _load(repo)
+    return {"period": period, **compras(orders, docs, files, period_bounds(period))}

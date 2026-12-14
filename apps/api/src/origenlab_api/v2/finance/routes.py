@@ -100,13 +100,16 @@ from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.ocs import read_ocs
 from origenlab_api.v2.finance.hoy import read_hoy
+from origenlab_api.v2.finance.export import read_export
+from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+from origenlab_api.v2.finance.mi_plata import read_mi_plata
+from origenlab_api.v2.finance.registro import AGGREGATES, read_registro
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
 from origenlab_api.v2.finance.sii_compras import parse_purchase_register
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.repository import FinanceCommandRepository
 from origenlab_api.v2.cockpit_routes import Operator
-from origenlab_api.v2.command_core import CommandTransaction
 
 finance_command_router = APIRouter(prefix="/v2/commands", tags=["v2-commands"])
 finance_read_router = APIRouter(
@@ -237,6 +240,48 @@ def finance_reparto(
 ) -> dict[str, Any]:
     """«Reparto del mes» on a cash basis (`finance/reparto.py`); default: the current Santiago month."""
     return read_reparto(repo, month)
+
+
+_PERIOD = Annotated[str | None, Query(pattern=r"^20[0-9]{2}(-(0[1-9]|1[0-2]))?$")]
+
+
+@finance_read_router.get("/mi-plata")
+def finance_mi_plata(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Mi plata» (`finance/mi_plata.py`): the four figures, what is still owed to Sebastián (an estimate), Tatiana's share, the transfers."""
+    return read_mi_plata(repo)
+
+
+@finance_read_router.get("/gastos")
+def finance_gastos(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -> dict[str, Any]:
+    """«Gastos»: every outflow once (`finance/gastos.py`); `period` is `YYYY-MM` or `YYYY`."""
+    return read_gastos(repo, period)
+
+
+@finance_read_router.get("/compras")
+def finance_compras(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -> dict[str, Any]:
+    """The SII purchase documents, each once, with the order and expense it matches."""
+    return read_compras(repo, period)
+
+
+@finance_read_router.get("/registro")
+def finance_registro(
+    _: Operator, repo: FinanceReadRepo,
+    subject_kind: Annotated[Literal[AGGREGATES] | None, Query()] = None,  # type: ignore[valid-type]
+    subject_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> dict[str, Any]:
+    """«Registro»: who changed what, when and why; of one row with `subject_kind` + `subject_id`, else of everything."""
+    if (subject_kind is None) != (subject_id is None):
+        raise HTTPException(422, detail={"code": "subject_incomplete", "message": "give both subject_kind and subject_id, or neither"})
+    return read_registro(repo, subject_kind, str(subject_id) if subject_id else None, limit)
+
+
+@finance_read_router.get("/export.xlsx")
+def finance_export(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -> Response:
+    """One workbook: a sheet per section and the Registro."""
+    name = f"finanzas-{period or 'todo'}.xlsx"
+    return Response(read_export(repo, period), headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @finance_read_router.get("/venta/{opportunity_id}")

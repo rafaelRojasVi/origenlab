@@ -350,3 +350,56 @@ def test_a_document_attaches_to_any_finance_row_once_and_is_removed_with_a_reaso
         [(subject,)] = _owner(world["db"], f"select id::text from {table} limit 1") or [(None,)]
         if subject:
             assert _attach(world, _doc_fields(kind, subject, "c" * 64))["document"]["subject_kind"] == kind
+
+
+# ------------------------------------------------------------------ the reads over the same rows
+
+@needs_db
+def test_the_reads_show_a_transfer_its_split_its_document_and_its_history_and_the_workbook_opens(world) -> None:
+    import io
+
+    import psycopg
+    from openpyxl import load_workbook
+
+    from origenlab_api.v2.finance.export import read_export
+    from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.registro import read_registro
+
+    today = date.today()
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: today)
+    order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(
+        supplier_name="Proveedor Lectura", ordered_on=today, amount_original=119_000, currency="CLP", note="pedido de lectura"))
+    expense = _expense(world, 40_000)
+    t = _entrega(world, 100_000, transferred_on=today)
+    _run(world, ALLOCATE_PARTNER_TRANSFER, AllocatePartnerTransferBody(
+        transfer_id=t["transfer_id"], expected_version=1, note="separo", allocations=[
+            _alloc(amount_clp=60_000, supplier_order_id=order["order_id"]), _alloc(amount_clp=10_000, expense_id=expense)]))
+    _attach(world, _doc_fields("partner_transfer", t["transfer_id"], "d" * 64))
+    _attach(world, _doc_fields("supplier_order", order["order_id"], "e" * 64))
+    _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(
+        partner="sebastian", direction="out", transferred_on=today, amount_clp=25_000, note="te volvió"))
+
+    mi = read_mi_plata(repo)
+    mine = next(x for x in mi["transfers"] if x["id"] == t["transfer_id"])
+    assert (mine["allocated_clp"], mine["por_separar_clp"], mine["status"], len(mine["documents"])) == (70_000, 30_000, "por_confirmar", 1)
+    assert [a["target"]["kind"] for a in mine["allocations"]] == ["supplier_order", "expense"]
+    f = mi["figures"]
+    assert f["entregado"] == f["separado"] + f["por_separar"] and f["te_volvio"] >= 25_000
+    assert any(a["expense_id"] == expense for a in mi["alerts"])
+
+    gas = read_gastos(repo, None)
+    row = next(r for r in gas["rows"] if r["refs"]["supplier_order_id"] == order["order_id"])
+    assert (row["total"], row["neto"], row["iva"], row["allocated_clp"], row["pending_clp"], len(row["documents"])) == (119_000, 100_000, 19_000, 60_000, 59_000, 1)
+    exp = next(r for r in gas["rows"] if r["refs"]["expense_id"] == expense)
+    assert (exp["kind"], exp["total"], exp["neto"], exp["allocated_clp"]) == ("empresa", 40_000, None, 10_000)
+    assert read_compras(repo, f"{today:%Y}")["totals"]["count"] == len(read_compras(repo, f"{today:%Y}")["rows"])  # answers with no SII documents
+
+    reg = read_registro(repo, "partner_transfer", t["transfer_id"])
+    assert [i["what"] for i in reg["items"]][-1] == "Registró una transferencia"
+    assert {"Repartió una entrega", "Adjuntó un documento"} <= {i["what"] for i in reg["items"]}
+    assert len(read_registro(repo, None, None)["items"]) >= len(reg["items"])
+
+    wb = load_workbook(io.BytesIO(read_export(repo, None)))
+    assert "Registro" in wb.sheetnames and wb["Gastos"].max_row >= 3

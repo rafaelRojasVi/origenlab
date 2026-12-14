@@ -1,0 +1,85 @@
+"""«Registro»: who changed what, when and why, read from the append-only `crm.domain_event` rows of the finance aggregates.
+
+`registro` is the pure formatter; `read_registro` loads the events. Only finance aggregates are read, and only the
+payload fields named in `FIELD_LABELS` are shown as changes, so a note or an id can never be mistaken for a figure.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from origenlab_api.v2.finance.partners import paid_by_to_json
+
+AGGREGATES = ("partner_transfer", "finance_document", "expense", "supplier_order", "purchase_document", "purchase_allocation",
+              "tax_giro", "tax_period", "monthly_target", "partner_rule")
+
+WHAT = {
+    "partner_transfer.registered": "Registró una transferencia", "partner_transfer.updated": "Editó una transferencia",
+    "partner_transfer.confirmed": "Confirmó una transferencia", "partner_transfer.removed": "Quitó una transferencia",
+    "partner_transfer.restored": "Devolvió una transferencia", "partner_transfer.allocated": "Repartió una entrega",
+    "finance_document.attached": "Adjuntó un documento", "finance_document.removed": "Quitó un documento",
+    "expense.created": "Registró un gasto", "expense.updated": "Editó un gasto", "expense.removed": "Quitó un gasto",
+    "supplier_order.created": "Registró un pedido", "supplier_order.updated": "Editó un pedido",
+    "purchase_document.imported": "Importó una factura de compra", "purchase_document.reclassified": "Reclasificó una factura de compra",
+    "purchase_allocation.added": "Asignó una compra a un caso", "purchase_allocation.removed": "Quitó la asignación de una compra",
+    "tax_giro.recorded": "Registró un giro del SII", "tax_giro.closed": "Cerró un giro del SII",
+    "tax_period.recorded": "Registró un periodo de IVA", "monthly_target.set": "Fijó la meta del mes", "partner_rule.set": "Cambió la regla de reparto",
+}
+FIELD_LABELS = {
+    "amount_clp": "Monto", "transferred_on": "Fecha", "partner": "Socio", "direction": "Sentido", "paid_to": "Pagado a", "notes": "Notas",
+    "paid_by": "Pagó", "month": "Mes", "category": "Categoría", "supplier_name": "Proveedor", "ordered_on": "Fecha del pedido",
+    "currency": "Moneda", "classification": "Clasificación", "kind": "Tipo", "original_filename": "Archivo", "share": "Parte",
+    "balance": "Saldo", "due_on": "Vence", "folio": "Folio",
+}
+_PARTNER_FIELDS = {"paid_by", "partner"}
+
+_SQL = """
+select e.recorded_at, e.aggregate_kind, e.aggregate_id::text as aggregate_id, e.event_type, e.payload, op.display_name as operator
+  from crm.domain_event e left join platform.operator op on op.id = e.actor_operator_id
+ where e.aggregate_kind = any(%(kinds)s)
+   and (%(kind)s::text is null
+        or (e.aggregate_kind = %(kind)s and e.aggregate_id::text = %(id)s)
+        or (e.aggregate_kind = 'finance_document' and e.payload ->> 'subject_kind' = %(kind)s and e.payload ->> 'subject_id' = %(id)s))
+ order by e.stream_position desc limit %(limit)s
+"""
+
+
+def _show(field: str, value: Any) -> Any:
+    return paid_by_to_json(value) if field in _PARTNER_FIELDS and isinstance(value, str) else value
+
+
+def _change(field: str, before: Any, after: Any) -> dict[str, Any]:
+    return {"field": field, "label": FIELD_LABELS[field], "before": _show(field, before), "after": _show(field, after)}
+
+
+def _changes(p: dict[str, Any]) -> list[dict[str, Any]]:
+    before, after = p.get("before"), p.get("after")
+    if isinstance(before, dict) and isinstance(after, dict):
+        return [_change(f, before.get(f), after.get(f)) for f in FIELD_LABELS if f in after and before.get(f) != after.get(f)]
+    if p.get("field") in FIELD_LABELS:
+        return [_change(p["field"], before, after)]
+    return [_change(f, None, p[f]) for f in FIELD_LABELS if p.get(f) is not None]
+
+
+def registro(events: list[dict[str, Any]], subject: tuple[str, str] | None = None) -> dict[str, Any]:
+    items = []
+    for e in sorted(events, key=lambda e: e["recorded_at"], reverse=True):  # stable: same-instant events keep the loader's order
+        p = e["payload"] or {}
+        if subject is not None and (e["aggregate_kind"], e["aggregate_id"]) != subject and not (
+                e["aggregate_kind"] == "finance_document" and (p.get("subject_kind"), p.get("subject_id")) == subject):
+            continue
+        on_row = e["aggregate_kind"] == "finance_document" and p.get("subject_kind") and p.get("subject_id")
+        items.append({"at": e["recorded_at"].isoformat(), "who": e["operator"], "what": WHAT.get(e["event_type"], e["event_type"]),
+                      "event_type": e["event_type"],
+                      "subject": {"kind": p["subject_kind"], "id": p["subject_id"]} if on_row else {"kind": e["aggregate_kind"], "id": e["aggregate_id"]},
+                      "changes": _changes(p), "reason": p.get("reason") or p.get("note")})
+    return {"items": items}
+
+
+def read_registro(repo: Any, subject_kind: str | None, subject_id: str | None, limit: int = 200) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/registro[?subject_kind=&subject_id=]`: newest first, at most `limit` events."""
+    with repo._read() as cur:
+        cur.execute(_SQL, {"kinds": list(AGGREGATES), "kind": subject_kind, "id": subject_id, "limit": limit})
+        cols = [c.name for c in cur.description]
+        events = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+    return registro(events)

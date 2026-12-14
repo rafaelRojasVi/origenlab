@@ -43,8 +43,10 @@ def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> N
     assert r["a_repartir"] == 28_750
     assert r["sebastian"] == {"capital": 297_500, "mitad": 14_375, "reembolso": 0, "total": 311_875}
     assert r["tatiana"] == {"mitad": 14_375, "reembolso": 200_000, "total": 214_375}
+    # Before the company's expenses and the PPM reserve: capital + half of (ganancia + reserva) = 297.500 + 125.000.
+    assert r["sebastian_antes"] == 422_500
     assert r["ventas"] == [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real",
-                            "entro": 595_000, "ganancia": 248_750}]
+                            "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875}]
 
 
 def test_a_sale_total_of_zero_splits_nothing_and_a_payment_above_the_sale_counts_the_sale_once() -> None:

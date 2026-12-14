@@ -137,3 +137,18 @@ def test_the_signed_link_opens_a_live_document_and_a_removed_one_is_a_404() -> N
     ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS)
     assert ok.status_code == 200 and ok.json()["filename"] == "c.pdf" and ok.headers["cache-control"] == "no-store"
     assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS).status_code == 404
+
+
+def test_the_read_routes_are_get_only_and_validate_their_query() -> None:
+    app, client = _client()
+
+    class Repo:
+        def __getattr__(self, name):
+            raise AssertionError(name)
+
+    app.state.v2_finance_read_repository = Repo()
+    for path in ("mi-plata", "gastos", "compras", "registro", "export.xlsx"):
+        assert client.post(f"/v2/workspace/finance/{path}", headers=HEADERS).status_code == 405, path
+    assert client.get("/v2/workspace/finance/gastos?period=2026-13", headers=HEADERS).status_code == 422
+    assert client.get("/v2/workspace/finance/registro?subject_kind=expense", headers=HEADERS).status_code == 422
+    assert client.get("/v2/workspace/finance/registro?subject_kind=nonsense&subject_id=" + ROW, headers=HEADERS).status_code == 422
