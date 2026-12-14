@@ -56,6 +56,14 @@ def test_a_sale_total_of_zero_splits_nothing_and_a_payment_above_the_sale_counts
     assert (r["entro"], r["ganancia"], r["capital"]) == (2_000_000, 497_500, 595_000)
 
 
+def test_two_payments_of_the_same_sale_count_the_sale_once_in_total() -> None:
+    f = _ficha()
+    r = reparto("2026-11", [_pay(1_190_000), _pay(1_190_000, folio=2)], {"c1": f}, [], RULE)
+    assert (r["ganancia"], r["capital"], r["iva"]) == (497_500, 595_000, 95_000)
+    r = reparto("2026-11", [_pay(900_000), _pay(900_000, folio=2)], {"c1": f}, [], RULE)  # 0.756 + 0.244 of the sale
+    assert r["ganancia"] == 497_500
+
+
 def test_rent_counts_in_full_without_a_company_share_and_a_partner_b_expense_goes_to_sebastian() -> None:
     exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": "empresa"},
            {"category": "otros", "amount_clp": 10_000, "paid_by": "partner_b"}]

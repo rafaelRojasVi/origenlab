@@ -62,6 +62,7 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     entro = iva = capital = reserva = ganancia = Decimal(0)
     ventas: dict[str, dict[str, Any]] = {}
     sin_ficha: list[dict[str, Any]] = []
+    taken: dict[str, Decimal] = {}
     for p in payments:
         amount = int(p["amount"])
         entro += amount
@@ -77,8 +78,10 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
         if reason:
             sin_ficha.append({"folio": p["folio"], "case_id": p["case_id"], "paid_on": p["paid_on"].isoformat(), "amount": amount, "reason": reason})
             continue
-        # A payment above the sale counts the sale once; a sale of 0 has nothing to split.
-        share = min(Decimal(amount) / f["sale"]["total"], Decimal(1)) if f["sale"]["total"] else Decimal(0)
+        # The payments of one sale count it once in all (shortcut: the month's own payments; an earlier month's are not
+        # read, upgrade if a sale is paid twice across months); a sale of 0 has nothing to split.
+        share = min(Decimal(amount) / f["sale"]["total"], 1 - taken.get(p["case_id"], 0)) if f["sale"]["total"] else Decimal(0)
+        taken[p["case_id"]] = taken.get(p["case_id"], 0) + share
         part = {"iva": (f["iva_a_pagar_venta"] or 0) * share, "capital": f["cost"]["total"] * share,
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
