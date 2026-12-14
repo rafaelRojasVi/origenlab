@@ -9,7 +9,7 @@ import { ChipBar } from "./ChipBar";
 import { DocCell } from "./DocCell";
 import { DocViewer } from "./DocViewer";
 import { FinTable, type Col } from "./FinTable";
-import { NuevaHeader } from "./NuevaHeader";
+import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import { RegistroPanel } from "./RegistroPanel";
 import { filterVentas, ventaRows, type VentaChip, type VentaMoney, type VentaRow } from "./ventasCalc";
@@ -67,7 +67,7 @@ export function VentasPage({ navigate }: { navigate: Navigate }) {
   const [all, setAll] = useState(false);
   const money_: VentaMoney[] = ventas.kind === "ready" ? ventas.data.items.map((v) => ({ case_id: v.case_id, cobrado: v.cobrado, por_cobrar: v.por_cobrar })) : [];
   return (
-    <div className="pb-10">
+    <div className={FIN_ROOT}>
       <NuevaHeader active="ventas" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={ocs} reload={reloadOcs} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las ventas">

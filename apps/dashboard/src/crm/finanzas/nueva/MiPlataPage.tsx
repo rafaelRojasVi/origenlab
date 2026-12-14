@@ -13,7 +13,7 @@ import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { Equation, Falta, TatianaStrip } from "./MiPlataTiles";
-import { NuevaHeader } from "./NuevaHeader";
+import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
 import { allocateTransfer, confirmTransfer, fetchMiPlata, fetchSepararCandidatos, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
 import { SepararSheet } from "./SepararSheet";
@@ -232,7 +232,7 @@ export function MiPlataPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, refreshing, patch] = useResource(fetchMiPlata);
   const [all, setAll] = useState(false);
   return (
-    <div className="pb-10">
+    <div className={FIN_ROOT}>
       <NuevaHeader active="plata" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} cards /></div>} errorTitle="No se pudo cargar Mi plata">

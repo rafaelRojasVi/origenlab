@@ -12,7 +12,7 @@ import { classText, filterCompras, supplierText, typeText, type Compra, type Com
 import { FacturasVenta } from "./FacturasVenta";
 import { FinTable, type Col } from "./FinTable";
 import { clientName } from "./gastosCalc";
-import { NuevaHeader } from "./NuevaHeader";
+import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { RegistroPanel } from "./RegistroPanel";
@@ -83,7 +83,7 @@ export function FacturasPage({ navigate }: { navigate: Navigate }) {
   const [side, setSide] = useState<"compra" | "venta">("venta");
   const [all, setAll] = useState(false);
   return (
-    <div className="pb-10">
+    <div className={FIN_ROOT}>
       <NuevaHeader active="facturas" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <div className="mt-4 flex flex-wrap items-center gap-3">

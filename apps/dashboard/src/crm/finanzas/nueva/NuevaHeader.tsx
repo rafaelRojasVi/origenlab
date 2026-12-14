@@ -55,3 +55,6 @@ export function VistaAnteriorNote({ navigate }: { navigate: Navigate }) {
     </p>
   );
 }
+
+/** The root of every new Finanzas page: on a phone every button, select and box is at least 44 px tall (the shell's own header is not ours). */
+export const FIN_ROOT = "pb-10 max-sm:[&_button]:min-h-11 max-sm:[&_select]:min-h-11 max-sm:[&_input:not([type=checkbox]):not([type=file])]:min-h-11 max-sm:[&_a]:inline-flex max-sm:[&_a]:min-h-11 max-sm:[&_a]:items-center";

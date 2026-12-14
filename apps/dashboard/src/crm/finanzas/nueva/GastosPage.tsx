@@ -17,7 +17,7 @@ import { GastoSheet } from "./GastoSheet";
 import { fetchGastos, linkOrderDocument, unlinkOrderDocument, restoreDocument, restoreExpense, setPaidBy, setPaidOn, type GastoRow, type GastosData, type PaidBy } from "./gastosApi";
 import { clientName, docSubject, filterGastos, groupGastos, paidByLine, shortName, type Chip, type View } from "./gastosCalc";
 import { PaidOnCell } from "./PaidOnCell";
-import { NuevaHeader } from "./NuevaHeader";
+import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
@@ -192,7 +192,7 @@ export function GastosPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, refreshing, patch] = useResource(fetchGastos);
   const [all, setAll] = useState<false | "registro" | "quitadas">(false);
   return (
-    <div className="pb-10">
+    <div className={FIN_ROOT}>
       <NuevaHeader active="gastos" navigate={navigate} onRegistro={() => setAll("registro")} />
       {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} removedOnly={all === "quitadas"} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar los gastos">

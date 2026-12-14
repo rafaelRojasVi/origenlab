@@ -12,7 +12,7 @@ import { useResource } from "../../useResource";
 import { fetchFinanceIva, type IvaData, type IvaGiro, type IvaMonth } from "../financeApi";
 import { FinTable, type Col } from "./FinTable";
 import { dueText, hasMovement, periodText, resultOf } from "./impuestosCalc";
-import { NuevaHeader } from "./NuevaHeader";
+import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import { RegistroPanel } from "./RegistroPanel";
 
@@ -85,7 +85,7 @@ export function ImpuestosPage({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceIva);
   const [all, setAll] = useState(false);
   return (
-    <div className="pb-10">
+    <div className={FIN_ROOT}>
       <NuevaHeader active="impuestos" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudo cargar Impuestos">{(d) => <Body data={d} />}</ResourceGate>
