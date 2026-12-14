@@ -1,5 +1,6 @@
 /** Facturas › De venta: invoices we issued (`GET finance/facturas-venta`), with what was collected and the files (subject_kind invoice). */
 import { useState } from "react";
+import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, fmtDate, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { fetchJsonGet, operatorApiUrl } from "../../../api/operatorClient";
@@ -45,7 +46,7 @@ export function invoiceState(r: Pick<VentaInvoice, "total" | "cobrado" | "paymen
   return { text: r.cobrado > 0 ? `cobrado ${clp(r.cobrado)}` : "por cobrar", tone: "warn" };
 }
 
-function Body({ data, patch, reload }: { data: VentaInvoices; patch: (c: (d: VentaInvoices) => VentaInvoices) => void; reload: () => void }) {
+function Body({ data, patch, reload, navigate }: { navigate: (s: CrmSection, id?: string | null) => void; data: VentaInvoices; patch: (c: (d: VentaInvoices) => VentaInvoices) => void; reload: () => void }) {
   const { run, pending } = useWrites<VentaInvoices>(data, patch, reload);
   const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: VentaInvoice; d: FinDocument } | null>(null);
@@ -118,7 +119,7 @@ function Body({ data, patch, reload }: { data: VentaInvoices; patch: (c: (d: Ven
       {openRow ? <InvoiceDrawer r={openRow} busy={fixing || sheetBusy} error={fixError} actions={{
         onClose: () => setOpenId(null), onCorrect: (pid, day, amt) => void correct(openRow, pid, day, amt), onCollect: (d, m) => void collect(openRow, d, m),
         onRemovePayment: (id) => setConfirm({ kind: "pay", id }), onOpenDoc: (d) => setViewer({ rowId: openRow.id, docId: d.id }), onAttach: (f) => attach(openRow, f),
-        onSale: (id) => { window.location.hash = `#/finanzas/casos/${id}`; }, onHistory: () => setHistory(true),
+        onSale: (id) => navigate("fin-casos", id), onHistory: () => setHistory(true),
         onCede: () => { setSheetError(null); setSheet("ceder"); }, onPayout: (m) => { setSheetError(null); setSheet(m); }, onUndoCession: () => setConfirm({ kind: "undo" }),
         onRemovePayout: (id) => setConfirm({ kind: "payout", id }), onOpenCessionDoc: (d) => setCessionViewer(d.id),
         onAttachCession: (f) => { const c = openRow.cesion; if (c) void act(openRow, () => attachDocument("invoice_cession", c.id, f, "comprobante"), "Archivo adjuntado a la cesión."); },
@@ -150,7 +151,7 @@ function Body({ data, patch, reload }: { data: VentaInvoices; patch: (c: (d: Ven
   );
 }
 
-export function FacturasVenta() {
+export function FacturasVenta({ navigate }: { navigate: (s: CrmSection, id?: string | null) => void }) {
   const [state, reload, , patch] = useResource(fetchVentaInvoices);
-  return <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudieron cargar las facturas de venta">{(d) => <Body data={d} patch={patch} reload={reload} />}</ResourceGate>;
+  return <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={6} /></div>} errorTitle="No se pudieron cargar las facturas de venta">{(d) => <Body data={d} patch={patch} reload={reload} navigate={navigate} />}</ResourceGate>;
 }

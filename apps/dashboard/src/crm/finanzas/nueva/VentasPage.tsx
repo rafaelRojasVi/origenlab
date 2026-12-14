@@ -11,6 +11,7 @@ import { DocViewer } from "./DocViewer";
 import { FinTable, type Col } from "./FinTable";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
+import { VentaDrawer } from "./VentaDrawer";
 import { RegistroPanel } from "./RegistroPanel";
 import { filterVentas, ventaRows, type VentaChip, type VentaMoney, type VentaRow } from "./ventasCalc";
 
@@ -22,7 +23,7 @@ function Tile({ label, value, note }: { label: string; value: number; note?: str
   return <div><p className="text-[12px] text-ink-muted">{label}</p><p className="text-[22px] font-bold tabular-nums leading-tight text-ink">{clp(value)}</p><p className="text-[11px] text-ink-faint">{note ?? "con IVA"}</p></div>;
 }
 
-function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
+function Body({ rows, navigate, routeId }: { rows: VentaRow[]; navigate: Navigate; routeId: string | null }) {
   const [chip, setChip] = useState<VentaChip>("todas");
   const [q, setQ] = useState("");
   const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
@@ -37,6 +38,8 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
     { key: "vendido", label: "Vendido", align: "right", cell: (r) => money(r.total), total: clp(sum(shown, (r) => r.total)) },
     { key: "cobrado", label: "Cobrado", align: "right", cell: (r) => money(r.cobrado), total: <>{clp(sum(shown, (r) => r.cobrado))}{sinDato ? <span className="ml-1.5 text-[11px] font-normal text-ink-faint">{sinDato} sin dato</span> : null}</> },
     { key: "cobrar", label: "Por cobrar", align: "right", cell: (r) => money(r.porCobrar), total: clp(sum(shown, (r) => r.porCobrar)) },
+    { key: "costo", label: "Costo", cell: (r) => (r.costKind === "real" ? <Badge tone="good">real</Badge> : r.costKind === "estimado" ? <Badge tone="warn">estimado</Badge> : r.costKind === "mixto" ? <Badge tone="warn">mixto</Badge> : <Badge tone="bad">falta</Badge>) },
+    { key: "ganancia", label: "Ganancia", align: "right", cell: (r) => (r.ganancia === null ? <span className="text-ink-faint">sin dato</span> : <span title={r.costKind === "real" ? "Con costo real" : "Estimada: el costo todavía no es real"}>{r.costKind === "real" ? "" : "≈ "}{clp(r.ganancia)}</span>), total: clp(sum(shown, (r) => r.ganancia)) },
     { key: "falta", label: "Qué falta", cell: (r) => <span className="inline-block max-w-[10rem] truncate align-middle" title={r.falta}>{r.falta || "—"}</span> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.docs} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} /> },
   ];
@@ -53,15 +56,16 @@ function Body({ rows, navigate }: { rows: VentaRow[]; navigate: Navigate }) {
         <Tile label="Vendido" value={sum(shown, (r) => r.total)} />
         <Tile label="Cobrado" value={sum(shown, (r) => r.cobrado)} note={sinDato ? `con IVA · ${sinDato} sin dato` : undefined} />
         <Tile label="Por cobrar" value={sum(shown, (r) => r.porCobrar)} />
-        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. «Cobrado» incluye los anticipos de casos sin factura, por eso es más que el cobrado de Facturas. Costo y ganancia están dentro de cada caso: haz clic en la fila.</p>
+        <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. «Cobrado» incluye los anticipos de casos sin factura, por eso es más que el cobrado de Facturas. Haz clic en la fila.</p>
       </section>
-      <div className="mt-3"><FinTable label="Ventas" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-venta", r.id)} maxHeight="calc(100vh - 26rem)" empty="No hay ventas con ese filtro." /></div>
+      <div className="mt-3"><FinTable label="Ventas" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-casos", r.id)} maxHeight="calc(100vh - 26rem)" empty="No hay ventas con ese filtro." /></div>
+      {routeId ? <VentaDrawer id={routeId} navigate={navigate} onClose={() => navigate("fin-casos")} /> : null}
       {viewerRow ? <DocViewer title={viewerRow.client} docs={viewerRow.docs} docId={viewer!.docId} getUrl={(id) => fetchCaseDocumentUrl(viewerRow.id, id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)} /> : null}
     </>
   );
 }
 
-export function VentasPage({ navigate }: { navigate: Navigate }) {
+export function VentasPage({ navigate, id = null }: { navigate: Navigate; id?: string | null }) {
   const [ocs, reloadOcs] = useResource(fetchFinanceOcs);
   const [ventas] = useResource(fetchFinanceVentas);
   const [all, setAll] = useState(false);
@@ -71,7 +75,7 @@ export function VentasPage({ navigate }: { navigate: Navigate }) {
       <NuevaHeader active="ventas" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={ocs} reload={reloadOcs} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las ventas">
-        {(d) => <Body rows={ventaRows(d.items, money_)} navigate={navigate} />}
+        {(d) => <Body rows={ventaRows(d.items, money_)} navigate={navigate} routeId={id} />}
       </ResourceGate>
     </div>
   );

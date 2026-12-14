@@ -15,6 +15,8 @@ export interface VentaRow {
   falta: string;
   docs: FinDocument[];
   distributed: boolean;
+  costKind: "real" | "estimado" | "mixto" | "sin_costo" | null;
+  ganancia: number | null;
 }
 
 export interface VentaMoney { case_id: string; cobrado: number; por_cobrar: number | null }
@@ -37,6 +39,8 @@ export function ventaRows(ocs: OcCase[], money: VentaMoney[]): VentaRow[] {
       falta: c.falta?.text ?? (c.terminada ? "Nada" : ""),
       docs: po.map((d) => ({ id: d.document_id, kind: "oc", filename: d.original_filename, content_type: typeOf(d.original_filename), byte_size: 0, attached_at: d.attached_at, attached_by: "" })),
       distributed: !!c.distributed_on,
+      costKind: c.cost_kind,
+      ganancia: c.ganancia_real,
     };
   });
 }

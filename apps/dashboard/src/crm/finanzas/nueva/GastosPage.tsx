@@ -2,7 +2,7 @@
  * «Gastos» · Finanzas desde cero: every outflow once. Six columns, one line per expense, a sticky header and totals;
  * the rest (neto, exento, IVA, supplier, origin) is one click away. «Pagó con» is edited in the cell.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
@@ -31,12 +31,22 @@ const subjectKind = (r: GastoRow) => docSubject(r)!.kind as PaidSubject;
 const subjectId = (r: GastoRow) => docSubject(r)!.id;
 const isManual = (r: GastoRow) => r.source === "manual" && !!r.refs.expense_id;
 
-function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQuitadas: () => void; data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
+function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }: { routeId: string | null; onQuitadas: () => void; data: GastosData; navigate: Navigate; patch: (c: (d: GastosData) => GastosData) => void; reload: () => void; refreshing: boolean }) {
   const { run, pending } = useWrites<GastosData>(data, patch, reload);
   const [chip, setChip] = useState<Chip>("todos");
   const [q, setQ] = useState("");
   const [wide, setWide] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const rows = data.rows;
+  const [openId, setOpenState] = useState<string | null>(null);
+  // The open row lives in the address (#/finanzas/gastos/<id>): Back closes it, a reload keeps it, a purchase invoice from Facturas lands here.
+  const matchRoute = (id: string) => rows.find((r) => { const s = docSubject(r); return s?.id === id || r.refs.purchase_document_ids.includes(id); })?.id ?? null;
+  const setOpenId = (rowId: string | null) => {
+    setOpenState(rowId);
+    const sid = rowId ? docSubject(rows.find((r) => r.id === rowId)!)?.id ?? null : null;
+    if (!rowId || (sid && routeId !== sid)) navigate("fin-gastos", sid);
+  };
+  useEffect(() => { if (routeId && rows.length) setOpenState(matchRoute(routeId)); else if (!routeId) setOpenState(null); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeId, rows.length > 0]);
   const [sheet, setSheet] = useState<{ edit?: string } | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -48,7 +58,6 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
   const [removingOrder, setRemovingOrder] = useState<GastoRow | null>(null);
   const [removingPay, setRemovingPay] = useState<{ r: GastoRow; group: string } | null>(null);
   const [removingDoc, setRemovingDoc] = useState<{ r: GastoRow; d: FinDocument } | null>(null);
-  const rows = data.rows;
   const shown = useMemo(() => filterGastos(rows, chip, q), [rows, chip, q]);
   const t = data.totals;
   const pl = paidByLine(t);
@@ -211,7 +220,7 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
         <GastoDetail r={open} review={reviewOf(open)} pending={pending.has(open.id)} onClose={() => setOpenId(null)} onPaidBy={(p) => void changePaidBy(open, p)}
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
-          onCase={(id) => navigate("fin-venta", id)}
+          onCase={(id) => navigate("fin-casos", id)}
           onPay={payable(open) ? () => { setPayError(null); setPaying(open); setOpenId(null); } : undefined} onRemovePayment={(g) => setRemovingPay({ r: open, group: g })}
           onRemoveOrder={open.refs.supplier_order_id ? () => setRemovingOrder(open) : undefined} />
       ) : null}
@@ -227,7 +236,7 @@ function Body({ data, navigate, patch, reload, refreshing, onQuitadas }: { onQui
   );
 }
 
-export function GastosPage({ navigate }: { navigate: Navigate }) {
+export function GastosPage({ navigate, id = null }: { navigate: Navigate; id?: string | null }) {
   const [state, reload, refreshing, patch] = useResource(fetchGastos);
   const [all, setAll] = useState<false | "registro" | "quitadas">(false);
   return (
@@ -235,7 +244,7 @@ export function GastosPage({ navigate }: { navigate: Navigate }) {
       <NuevaHeader active="gastos" navigate={navigate} onRegistro={() => setAll("registro")} />
       {all ? <RegistroPanel onClose={() => setAll(false)} onRestored={reload} removedOnly={all === "quitadas"} /> : null}
       <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar los gastos">
-        {(data) => <Body onQuitadas={() => setAll("quitadas")} data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
+        {(data) => <Body routeId={id} onQuitadas={() => setAll("quitadas")} data={data} navigate={navigate} patch={patch} reload={reload} refreshing={refreshing} />}
       </ResourceGate>
     </div>
   );

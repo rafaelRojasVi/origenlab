@@ -156,11 +156,11 @@ function Section({
     case "fin-plata":
       return <MiPlataPage navigate={navigate} />;
     case "fin-gastos":
-      return <GastosPage navigate={navigate} />;
+      return <GastosPage navigate={navigate} id={id} />;
     case "fin-casos":
-      return <VentasPage navigate={navigate} />;
+      return <VentasPage navigate={navigate} id={id} />;
     case "fin-facturas":
-      return <FacturasPage navigate={navigate} />;
+      return <FacturasPage navigate={navigate} id={id} />;
     case "fin-iva":
       return <ImpuestosPage navigate={navigate} />;
     case "fin-calendario":

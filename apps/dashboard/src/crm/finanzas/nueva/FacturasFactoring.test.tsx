@@ -33,7 +33,7 @@ afterEach(() => { vi.unstubAllGlobals(); clearResourceCache(); });
 describe("a ceded invoice", () => {
   it("says it is ceded, explains both alerts with what to do, and registers the settlement with a retention", async () => {
     const posts = stub();
-    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><FacturasVenta /></AuthSessionContext.Provider>);
+    render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><FacturasVenta navigate={() => undefined} /></AuthSessionContext.Provider>);
     fireEvent.click((await screen.findAllByText("501"))[0]);
     expect(await screen.findByText("Cedida a factoring")).toBeInTheDocument();
     expect(screen.getByText(/todavía no liquida/)).toBeInTheDocument();

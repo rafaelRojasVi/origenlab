@@ -22,7 +22,7 @@ type Navigate = (section: CrmSection, id?: string | null) => void;
 const fetchCompras = () => fetchJsonGet<ComprasData>(operatorApiUrl("/v2/workspace/finance/compras"));
 const nd = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
 
-function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: ComprasData) => ComprasData) => void; reload: () => void }) {
+function Body({ data, patch, reload, navigate }: { navigate: Navigate; data: ComprasData; patch: (c: (d: ComprasData) => ComprasData) => void; reload: () => void }) {
   const { run, pending } = useWrites<ComprasData>(data, patch, reload);
   const [chip, setChip] = useState<FacturaChip>("todas");
   const [q, setQ] = useState("");
@@ -69,8 +69,8 @@ function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: Compr
         <SearchInput value={q} onChange={setQ} label="Buscar una factura" placeholder="Buscar…" className="!h-9 sm:!w-64" />
       </div>
       <div className="mt-3"><ChipBar label="Filtrar facturas" value={chip} onChange={setChip} options={[{ id: "todas", label: "Todas", count: count("todas") }, { id: "mercaderia", label: "Mercadería", count: count("mercaderia") }, { id: "flete", label: "Fletes", count: count("flete") }, { id: "gasto", label: "Gastos", count: count("gasto") }, { id: "nc", label: "Notas de crédito", count: count("nc") }]} /></div>
-      <p className="mt-2 text-[12px] text-ink-muted">Facturas que los proveedores nos emitieron, del SII. Las notas de crédito restan.</p>
-      <div className="mt-3"><FinTable label="Facturas de compra" cols={cols} rows={shown} rowKey={(r) => r.id} maxHeight="calc(100vh - 22rem)" empty="No hay facturas con ese filtro." /></div>
+      <p className="mt-2 text-[12px] text-ink-muted">Facturas que los proveedores nos emitieron, del SII. Las notas de crédito restan. Haz clic en una para ver quién la pagó, cuándo y sus papeles.</p>
+      <div className="mt-3"><FinTable label="Facturas de compra" cols={cols} rows={shown} rowKey={(r) => r.id} onOpen={(r) => navigate("fin-gastos", r.id)} maxHeight="calc(100vh - 22rem)" empty="No hay facturas con ese filtro." /></div>
       {viewerRow ? <DocViewer title={`${typeText(viewerRow.doc_type)} ${viewerRow.folio}`} docs={viewerRow.documents} docId={viewer!.docId} busy={pending.has(viewerRow.id)} onSelect={(docId) => setViewer({ rowId: viewerRow.id, docId })} onClose={() => setViewer(null)}
         onAttach={(f) => attach(viewerRow, f)} onRemove={(d) => setRemovingDoc({ r: viewerRow, d })} /> : null}
       {removingDoc ? <ConfirmDialog title="Quitar archivo" lines={[removingDoc.d.filename, "Queda en el Registro con quién lo quitó y por qué."]} requireReason reasonMax={500} confirmLabel="Quitar" onCancel={() => setRemovingDoc(null)} onConfirm={(r) => dropDoc(removingDoc.r, removingDoc.d, r)} /> : null}
@@ -78,7 +78,7 @@ function Body({ data, patch, reload }: { data: ComprasData; patch: (c: (d: Compr
   );
 }
 
-export function FacturasPage({ navigate }: { navigate: Navigate }) {
+export function FacturasPage({ navigate }: { navigate: Navigate; id?: string | null }) {
   const [state, reload, , patch] = useResource(fetchCompras);
   const [side, setSide] = useState<"compra" | "venta">("venta");
   const [all, setAll] = useState(false);
@@ -90,9 +90,9 @@ export function FacturasPage({ navigate }: { navigate: Navigate }) {
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Facturas</h2>
         <Segmented<"compra" | "venta"> label="Tipo de factura" value={side} onChange={setSide} options={[{ value: "venta", label: "De venta" }, { value: "compra", label: "De compra" }]} />
       </div>
-      {side === "venta" ? <FacturasVenta /> : (
+      {side === "venta" ? <FacturasVenta navigate={navigate} /> : (
         <ResourceGate state={state} reload={reload} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las facturas">
-          {(d) => <Body data={d} patch={patch} reload={reload} />}
+          {(d) => <Body data={d} patch={patch} reload={reload} navigate={navigate} />}
         </ResourceGate>
       )}
     </div>
