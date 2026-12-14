@@ -1280,6 +1280,9 @@ def test_pedidos_estimados_skips_a_won_case_whose_cost_is_a_purchase_document(wo
                "where id = %s", quote, case)
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY)
     assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # no cost on record yet
+    freight = _doc(world, 4002, "flete", "2026-11-10", 50_000, 9_500)
+    _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, freight)
+    assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # freight alone is not the goods' cost
     doc = _doc(world, 4001, "mercaderia", "2026-11-10", 400_000, 76_000)
     _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
     assert case not in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # its cost is real now

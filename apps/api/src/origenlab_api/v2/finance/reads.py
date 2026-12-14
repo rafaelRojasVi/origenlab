@@ -451,11 +451,14 @@ where b.balance > 0
 order by i.issued_on asc
 """
 
-# A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
-# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
+# A won case `o` whose cost is already real: a supplier order, a goods or customs document linked to it, or allocated to it
+# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`). A freight, a nota
+# de crédito or a gasto document is not the goods: it does not hide the estimated supplier order.
 HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
-        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
-        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id))"""
+        or exists (select 1 from crm.purchase_allocation a join crm.purchase_document pd on pd.id = a.purchase_document_id
+                    where a.opportunity_id = o.id and a.removed_at is null and pd.classification in ('mercaderia', 'importacion'))
+        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id
+                    and pd.classification in ('mercaderia', 'importacion')))"""
 
 _PEDIDOS_ESTIMADOS_SQL = f"""
 -- Won cases with no supplier order at all; estimated cost from principal item line
