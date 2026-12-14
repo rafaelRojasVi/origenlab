@@ -18,8 +18,11 @@ export function BulkBar({ hidden = 0, n, totalClp, today, busy, progress, failur
   onClear: () => void;
 }) {
   const [day, setDay] = useState("");
+  const [bad, setBad] = useState(false);
+  const [reset, setReset] = useState(0);
   const future = day > today;
-  useEffect(() => { if (n === 0) setDay(""); }, [n]);
+  // No rows left: the typed text goes too (a remount clears what a typo left in the box).
+  useEffect(() => { if (n === 0) { setDay(""); setBad(false); setReset((k) => k + 1); } }, [n]);
   if (n === 0 && failures.length === 0) return null;
   const on = day && !future ? day : undefined;
   return (
@@ -27,10 +30,10 @@ export function BulkBar({ hidden = 0, n, totalClp, today, busy, progress, failur
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <p className="text-[14px] font-bold text-ink" aria-live="polite">{n} {n === 1 ? "fila" : "filas"} · <span className="tabular-nums">{clp(totalClp)}</span> <span className="text-[11px] font-normal text-ink-muted">con IVA</span></p>
         <div className="flex items-center gap-1.5"><span className="text-[12px] text-ink-muted">Pagó con:</span>
-          <Button variant="primary" disabled={busy || n === 0} onClick={() => onPay("sebastian", on)}>Sebastián</Button>
-          <Button variant="primary" disabled={busy || n === 0} onClick={() => onPay("tatiana", on)}>Tatiana</Button>
+          <Button variant="primary" disabled={busy || n === 0 || bad || future} onClick={() => onPay("sebastian", on)}>Sebastián</Button>
+          <Button variant="primary" disabled={busy || n === 0 || bad || future} onClick={() => onPay("tatiana", on)}>Tatiana</Button>
         </div>
-        <label className="block text-[12px] text-ink-muted">Pagado el (opcional)<div className="w-36"><DayInput value={day} onChange={setDay} invalid={future} label="Pagado el, para todas" /></div></label>
+        <label className="block text-[12px] text-ink-muted">Pagado el (opcional)<div className="w-36"><DayInput key={reset} value={day} onChange={setDay} onBad={setBad} invalid={future} label="Pagado el, para todas" /></div></label>
         {on ? <Button variant="secondary" disabled={busy || n === 0} onClick={() => onPay(undefined, on)}>Solo la fecha</Button> : null}
         {assignable > 0 ? (
           <label className="block text-[12px] text-ink-muted">Caso ({assignable} sin caso)

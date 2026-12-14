@@ -2,7 +2,7 @@
  * «Gastos» · Finanzas desde cero: every outflow once. Six columns, one line per expense, a sticky header and totals;
  * the rest (neto, exento, IVA, supplier, origin) is one click away. «Pagó con» is edited in the cell.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, Drawer, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
@@ -173,6 +173,8 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     const paid = Math.min(r.total, payments.reduce((a, p) => a + p.amount_clp, 0));
     return { ...r, payments, pagado_clp: paid, pagado_en_parte: paid > 0 && paid < r.total };
   };
+  // A retry after a failed payment reuses the receipt already uploaded: it must not be attached twice.
+  const receipt = useRef<{ file: File; id: string } | null>(null);
   const pay = async (a: PaymentArgs) => {
     const lines = a.lines;
     const temp = (l: PaymentLine): RowPayment => ({ id: `tmp-${Date.now()}-${l.subject_id}`, payment_group: `tmp-${Date.now()}`, paid_on: a.paid_on, amount_clp: l.amount_clp, paid_by: a.paid_by ?? null, document_id: null, subject_kind: l.subject_kind, subject_id: l.subject_id });
@@ -181,11 +183,12 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     const first = docSubject(a.firstRow)!;
     const err = await run("pay", optimistic, async () => {
       // The receipt must be on one of the rows before the payment can point at it.
-      const doc = a.file ? await attachDocument(first.kind, first.id, a.file, "comprobante") : null;
+      if (a.file && receipt.current?.file !== a.file) receipt.current = { file: a.file, id: (await attachDocument(first.kind, first.id, a.file, "comprobante")).id };
+      const doc = a.file ? { id: receipt.current!.id } : null;
       await addRowPayment({ paid_on: a.paid_on, ...(a.paid_by ? { paid_by: a.paid_by } : {}), ...(doc ? { finance_document_id: doc.id } : {}), lines });
     }, lines.length > 1 ? `Pago guardado en ${lines.length} filas.` : "Pago guardado.", { inline: true });
     setSaving(false);
-    if (err) setPayError(err); else setPaying(null);
+    if (err) setPayError(err); else { receipt.current = null; setPaying(null); }
   };
   const dropPayment = (r: GastoRow, group: string) => {
     setRemovingPay(null);
@@ -307,7 +310,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
           onEdit={isManual(open) ? () => { setSheetError(null); setSheet({ edit: open.id }); } : undefined} onRemove={isManual(open) ? () => setRemoving(open) : undefined}
           onAttach={(f) => attach(open, f)} onOpenDoc={(d) => { setOpenId(null); setViewer({ rowId: open.id, docId: d.id }); }} onHistory={() => { const sj = docSubject(open); setOpenId(null); setRegistro({ subject: sj ? { kind: sj.kind, id: sj.id } : undefined, title: shortName(open) }); }} onRemoveDoc={(d) => setRemovingDoc({ r: open, d })} onReview={(k) => decide(open, k)}
           onCase={(id) => navigate("fin-casos", id)}
-          onEditOrder={open.refs.supplier_order_id ? () => { const id = open.refs.supplier_order_id!; setOpenId(null); void fetchFinanceSupplierOrders().then((l) => { const o = l.items.find((x) => x.order_id === id); if (o) setPedido({ existing: o }); else toast("No se pudo cargar el pedido.", "bad"); }).catch(() => toast("No se pudo cargar el pedido.", "bad")); } : undefined}
+          onEditOrder={open.refs.supplier_order_id ? () => { const id = open.refs.supplier_order_id!; setOpenId(null); void fetchFinanceSupplierOrders().then((l) => { const o = l.items.find((x) => x.order_id === id); if (o) { setSheetError(null); setPedido({ existing: o }); } else toast("No se pudo cargar el pedido.", "bad"); }).catch(() => toast("No se pudo cargar el pedido.", "bad")); } : undefined}
           onRealOrder={open.estado === "estimado" && open.case ? () => { setSheetError(null); setPedido({ caseId: open.case!.id, amountClp: open.total }); setOpenId(null); } : undefined}
           onPay={payable(open) ? () => { setPayError(null); setPaying(open); setOpenId(null); } : undefined} onRemovePayment={(g) => setRemovingPay({ r: open, group: g })}
           onRemoveOrder={open.refs.supplier_order_id ? () => setRemovingOrder(open) : undefined} />

@@ -30,3 +30,10 @@ describe("ventaRows", () => {
     expect(filterVentas(rows, "todas", "terc").map((r) => r.id)).toEqual(["c3"]);
   });
 });
+
+describe("«repartir»", () => {
+  it("does not treat an unknown balance as zero", () => {
+    const rows = ventaRows([oc({ opportunity_id: "known" }), oc({ opportunity_id: "unknown" })], [{ case_id: "known", cobrado: 119000, por_cobrar: 0 }]);
+    expect(filterVentas(rows, "repartir", "").map((r) => r.id)).toEqual(["known"]);
+  });
+});

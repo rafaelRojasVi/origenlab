@@ -28,4 +28,15 @@ describe("useWrites", () => {
     window.dispatchEvent(after);
     expect(after.defaultPrevented).toBe(false);
   });
+  it("a refused write undoes only itself: the other pending write stays applied", async () => {
+    let page = { a: 0, b: 0 };
+    const patch = (f: (d: typeof page) => typeof page) => { page = f(page); };
+    const { result } = renderHook(() => useWrites<typeof page>(page, patch, vi.fn()));
+    let finishA: () => void = () => {};
+    let pa: Promise<unknown> = Promise.resolve();
+    await act(async () => { pa = result.current.run("a", (d) => ({ ...d, a: 1 }), () => new Promise<void>((r) => { finishA = r; }), "ok", { inline: true }); });
+    await act(async () => { await result.current.run("b", (d) => ({ ...d, b: 1 }), () => Promise.reject(new TypeError("Failed to fetch")), "ok", { inline: true }); });
+    expect(page).toEqual({ a: 1, b: 0 });
+    await act(async () => { finishA(); await pa; });
+  });
 });

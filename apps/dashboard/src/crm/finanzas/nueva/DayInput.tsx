@@ -16,7 +16,7 @@ export const dayFirst = (iso: string) => (iso ? iso.split("-").reverse().join("-
  * Controlled by an ISO day. A text that is not a real day reports "" (so a form's «required» blocks saving) and
  * keeps what was typed, marked red; a form that wants a «not in the future» rule passes `invalid`.
  */
-export function DayInput({ id, value, onChange, invalid, label, className = "" }: { id?: string; value: string; onChange: (iso: string) => void; invalid?: boolean; label?: string; className?: string }) {
+export function DayInput({ id, value, onChange, invalid, label, className = "", onBad }: { id?: string; value: string; onChange: (iso: string) => void; invalid?: boolean; onBad?: (bad: boolean) => void; label?: string; className?: string }) {
   const [text, setText] = useState(dayFirst(value));
   const typedOk = text.trim() === "" || parseDayFirst(text) !== null;
   // The parent changed the value (reset, edit another row): show it, unless it is what the text already says.
@@ -25,7 +25,7 @@ export function DayInput({ id, value, onChange, invalid, label, className = "" }
     <>
     <input id={id} aria-label={label} value={text} placeholder="dd-mm-aaaa" inputMode="numeric" autoComplete="off" aria-invalid={invalid || !typedOk}
       title={!typedOk ? "Escribe un día real, como 10-12-2026" : undefined}
-      onChange={(e) => { setText(e.target.value); onChange(parseDayFirst(e.target.value) ?? ""); }}
+      onChange={(e) => { const iso = parseDayFirst(e.target.value); setText(e.target.value); onBad?.(e.target.value.trim() !== "" && iso === null); onChange(iso ?? ""); }}
       className={`h-10 w-full rounded-md border bg-canvas-raised px-3 text-[14px] focus-visible:border-brand-600 ${invalid || !typedOk ? "border-bad" : "border-line-strong"} ${className}`} />
     {!typedOk ? <p role="alert" className="mt-1 text-[12px] text-bad">Escribe un día real, como 10-12-2026.</p> : null}
     </>

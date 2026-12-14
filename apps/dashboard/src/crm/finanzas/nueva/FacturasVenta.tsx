@@ -1,5 +1,5 @@
 /** Facturas › De venta: invoices we issued (`GET finance/facturas-venta`), with what was collected and the files (subject_kind invoice). */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, fmtDate, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
@@ -63,6 +63,8 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<null | { kind: "undo" } | { kind: "payout"; id: string } | { kind: "pay"; id: string } | { kind: "convert"; id: string }>(null);
   const [history, setHistory] = useState(false);
+  // A retry after a failed settlement reuses the file already uploaded: it must not be attached twice.
+  const uploaded = useRef<{ file: File; id: string } | null>(null);
   const [cessionViewer, setCessionViewer] = useState<string | null>(null);
   const cedido = cedidoLine(data.rows, data.totals.cedido_sin_liquidar);
     const openRow = openId ? data.rows.find((r) => r.id === openId) ?? null : null;
@@ -91,7 +93,7 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
     if (!err) reload();
     return err;
   };
-  const sheetAct = async (r: VentaInvoice, command: () => Promise<unknown>, done: string) => { const err = await act(r, command, done); if (err) setSheetError(err); else setSheet(null); };
+  const sheetAct = async (r: VentaInvoice, command: () => Promise<unknown>, done: string) => { const err = await act(r, command, done); if (err) setSheetError(err); else { uploaded.current = null; setSheet(null); } };
   const collect = async (r: VentaInvoice, paidOn: string, amount: number) => {
     const err = await act(r, () => markInvoicePaid({ invoice_id: r.id, invoice_version: r.version, paid_on: paidOn, amount }), "Cobro registrado.");
     if (err) setFixError(err);
@@ -127,14 +129,15 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
         onSale: (id) => navigate("fin-casos", id), onHistory: () => setHistory(true),
         onCede: () => { setSheetError(null); setSheet("ceder"); }, onPayout: (m) => { setSheetError(null); setSheet(m); }, onConvertPayment: (id) => setConfirm({ kind: "convert", id }), onUndoCession: () => setConfirm({ kind: "undo" }),
         onRemovePayout: (id) => setConfirm({ kind: "payout", id }), onOpenCessionDoc: (d) => setCessionViewer(d.id),
-        onAttachCession: (f) => { const c = openRow.cesion; if (c) void act(openRow, () => attachDocument("invoice_cession", c.id, f, "comprobante"), "Archivo adjuntado a la cesión."); },
+        onAttachCession: (f) => { const c = openRow.cesion; const bad = docProblem(f); if (c && bad) toast(bad, "bad"); else if (c) void act(openRow, () => attachDocument("invoice_cession", c.id, f, "comprobante"), "Archivo adjuntado a la cesión."); },
       }} /> : null}
       {openRow && sheet === "ceder" ? <CederSheet total={openRow.total} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => void sheetAct(openRow, () => cedeInvoice({ invoice_id: openRow.id, expected_version: openRow.version, ...a }), "Factura cedida.")} /> : null}
       {openRow?.cesion && (sheet === "payout" || sheet === "release") ? <PayoutSheet mode={sheet} cesion={openRow.cesion} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => {
         const c = openRow.cesion!;
         void sheetAct(openRow, async () => {
           // The settlement file goes on the cession first; the payout then points at it.
-          const doc = a.file ? await attachDocument("invoice_cession", c.id, a.file, "comprobante") : null;
+          if (a.file && uploaded.current?.file !== a.file) uploaded.current = { file: a.file, id: (await attachDocument("invoice_cession", c.id, a.file, "comprobante")).id };
+          const doc = a.file ? { id: uploaded.current!.id } : null;
           const base = { cession_id: c.id, paid_on: a.paid_on, amount_received: a.amount_received, ...(doc ? { finance_document_id: doc.id } : {}) };
           if (sheet === "release") await recordCessionRelease(base); else await recordCessionPayout({ ...base, ...(a.retained_amount ? { retained_amount: a.retained_amount } : {}) });
         }, sheet === "release" ? "Retención liberada." : "Liquidación registrada.");

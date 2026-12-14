@@ -69,7 +69,9 @@ export interface RegistroFilter { who: string; what: string; from: string; to: s
 /** Who / what / date range (YYYY-MM-DD, local day of the event); empty means everything. */
 export function filterRegistro(items: RegistroItem[], f: RegistroFilter): RegistroItem[] {
   return items.filter((i) => {
-    const day = i.at.slice(0, 10);
+    // The calendar day the operator sees (the same clock as fmtDateTime), not the UTC one.
+    const t = new Date(i.at);
+    const day = Number.isNaN(t.getTime()) ? i.at.slice(0, 10) : t.toLocaleDateString("sv-SE");
     return (!f.who || i.who === f.who) && (!f.what || i.what === f.what) && (!f.from || day >= f.from) && (!f.to || day <= f.to);
   });
 }

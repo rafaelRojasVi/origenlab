@@ -2,7 +2,7 @@
  * «Separar»: split an entrega into lines, each one a purchase (or a retiro). Search, tap a purchase to add it,
  * type the amount of each line; «queda por separar» follows every keystroke. Saving replaces the whole split.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FormField, SearchInput, TextInput } from "../../ui";
 import { amountEcho } from "./TransferSheet";
 import { FormSheet } from "./FormSheet";
@@ -31,6 +31,7 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
   onSave: (lines: DraftLine[]) => void;
 }) {
   const [lines, setLines] = useState<Draft[]>(() => initial(transfer));
+  const retiroSeq = useRef(0);
   const [q, setQ] = useState("");
   const parsed = lines.map((l) => ({ ...l, amount_clp: amountEcho(l.text).value ?? 0, ok: amountEcho(l.text).value !== null }));
   const left = queda(transfer.amount_clp, parsed);
@@ -45,7 +46,8 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
     const amount = defaultAmount(Math.max(0, left), r);
     setLines((ls) => [...ls, { key: target.id, amount_clp: amount, text: amount ? String(amount) : "", label: [r.case?.org_name, r.label].filter(Boolean).join(" · "), target }]);
   };
-  const addRetiro = () => setLines((ls) => [...ls, { key: `retiro-${ls.length}`, amount_clp: 0, text: String(Math.max(0, left) || ""), label: "Retiro de Tatiana", target: { field: "is_retiro", id: `retiro-${ls.length}` } }]);
+  // A counter, not the list length: removing a line and adding another must not repeat a key.
+  const addRetiro = () => { const k = `retiro-${++retiroSeq.current}`; setLines((ls) => [...ls, { key: k, amount_clp: 0, text: String(Math.max(0, left) || ""), label: "Retiro de Tatiana", target: { field: "is_retiro", id: k } }]); };
   const valid = parsed.every((l) => l.ok) && left >= 0;
   return (
     <FormSheet wide title={`Separar ${clp(transfer.amount_clp)}`} subtitle="Elige en qué compras se fue esta plata." onClose={onClose}

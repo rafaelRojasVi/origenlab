@@ -26,6 +26,7 @@ export function PedidoSheet({ today, init, cases, busy, error, onClose, onSave }
   const [currency, setCurrency] = useState(ex?.currency ?? "CLP");
   const [amount, setAmount] = useState(ex ? String(ex.amount_original) : init?.amountClp ? String(init.amountClp) : "");
   const [clpText, setClpText] = useState(ex && ex.currency !== "CLP" && ex.amount_clp ? String(ex.amount_clp) : "");
+  const initClp = ex && ex.currency !== "CLP" && ex.amount_clp ? String(ex.amount_clp) : "";
   const [paidOn, setPaidOn] = useState(ex?.paid_on ?? "");
   const [arrival, setArrival] = useState(ex?.expected_arrival_on ?? "");
   const [received, setReceived] = useState(ex?.received_on ?? "");
@@ -41,7 +42,7 @@ export function PedidoSheet({ today, init, cases, busy, error, onClose, onSave }
   return (
     <FormSheet title={ex ? "Editar pedido" : "Pedido a proveedor"} subtitle="Un pedido real: reemplaza al costo estimado de la cotización." onClose={onClose} busy={busy} canSubmit={canSubmit} error={error} submitLabel="Guardar pedido"
       onSubmit={() => onSave({ ...(ex ? { order_id: ex.order_id, expected_version: ex.version } : {}), ...(arrival ? { expected_arrival_on: arrival } : {}), ...(received ? { received_on: received } : {}), supplier_name: supplier.trim(), ordered_on: orderedOn, amount_original: a.value!, currency, ...(caseId ? { opportunity_id: caseId } : {}), ...(paidOn ? { paid_on: paidOn } : {}),
-        ...(foreign ? (c.value ? { amount_clp: c.value } : {}) : {}), ...(!foreign ? { amount_clp: a.value! } : {}), ...(notes.trim() ? { order_notes: notes.trim() } : {}) })}>
+        ...(foreign ? (c.value && (clpText !== initClp || (a.value === ex?.amount_original && currency === ex?.currency) || !ex) ? { amount_clp: c.value } : {}) : {}), ...(!foreign ? { amount_clp: a.value! } : {}), ...(notes.trim() ? { order_notes: notes.trim() } : {}) })}>
       <FormField label="Venta a la que se compró (opcional)" htmlFor="ped-case"><SelectInput id="ped-case" value={caseId} onChange={setCaseId} options={[{ value: "", label: cases ? "Sin venta" : "Cargando ventas…" }, ...(cases ?? []).map((x) => ({ value: x.id, label: x.label }))]} /></FormField>
       <FormField label="Proveedor" htmlFor="ped-sup" required><TextInput id="ped-sup" value={supplier} onChange={setSupplier} placeholder="Nombre del proveedor" /></FormField>
       <div className="grid gap-4 sm:grid-cols-2">
