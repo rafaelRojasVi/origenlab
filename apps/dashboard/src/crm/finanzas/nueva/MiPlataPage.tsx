@@ -113,7 +113,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const docCell = (t: Transfer) => t.documents.length ? <span className="text-ink-muted">{t.documents.length} archivo{t.documents.length > 1 ? "s" : ""}</span> : <span className="text-warn">falta</span>;
 
   const entregaCols: Col<Transfer>[] = [
-    { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: "Total (sin las por confirmar ni quitadas)" },
+    { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: <span title="No cuenta las por confirmar ni las quitadas">Total confirmado</span> },
     { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada"), (t) => t.amount_clp)) },
     { key: "estado", label: "Estado", cell: stateBadge },
     { key: "gastos", label: "Ya en gastos", align: "right", cell: (t) => clp(t.amount_clp - t.por_separar_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada"), (t) => t.amount_clp - t.por_separar_clp)) },
@@ -125,7 +125,6 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: "Total confirmado" },
     { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(pagos.filter((t) => t.status === "confirmada"), (t) => t.amount_clp)) },
     { key: "estado", label: "Estado", cell: stateBadge },
-    { key: "nota", label: "Nota", cell: (t) => <span className="text-ink-muted">{t.notes ?? ""}</span> },
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
@@ -138,10 +137,10 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "acc", label: "", align: "right", cell: actions },
   ];
   const casoCols: Col<MiPlata["por_caso"][number]>[] = [
-    { key: "caso", label: "Caso", cell: (c) => <span className="inline-block max-w-[14rem] truncate align-middle" title={c.org_name ? `${c.title} · ${c.org_name}` : c.title}>{c.title}</span> },
-    { key: "cobrado", label: "Cliente pagó", align: "right", cell: (c) => clp(c.cobrado_clp) },
-    { key: "gastado", label: "De tus entregas", align: "right", cell: (c) => clp(c.gastado_clp) },
-    { key: "devuelve", label: "Te devuelve (est.)", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">≈ {clp(c.devuelto_estimado_clp)}</span> },
+    { key: "caso", label: "Caso", cell: (c) => <span className="inline-block max-w-[11rem] truncate align-middle" title={c.org_name ? `${c.title} · ${c.org_name}` : c.title}>{c.title}</span> },
+    { key: "cobrado", label: "Pagó", align: "right", cell: (c) => clp(c.cobrado_clp) },
+    { key: "gastado", label: "Gastado", align: "right", cell: (c) => clp(c.gastado_clp) },
+    { key: "devuelve", label: "Te devuelve ≈", align: "right", cell: (c) => <span title="Estimado: sale de lo cobrado">{clp(c.devuelto_estimado_clp)}</span> },
   ];
   const sheetTransfer = sheet?.edit ? byId(sheet.edit) : null;
   const sepTransfer = byId(separar);
@@ -166,13 +165,13 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
           </div>
         ) : null}
       </div>
-      <div className="mt-5 grid items-start gap-5 min-[1100px]:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+      <section className="mt-5">
+        <h3 className="mb-2 text-[15px] font-bold text-ink">Entregas <span className="text-[13px] font-normal text-ink-muted">lo que Sebastián puso</span></h3>
+        <FinTable label="Entregas" cols={entregaCols} rows={entregas} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="44vh"
+          empty="Todavía no hay entregas. Cuando Sebastián ponga plata, regístrala aquí con su comprobante." />
+      </section>
+      <div className="mt-5 grid items-start gap-5 min-[1100px]:grid-cols-2">
         <div className="space-y-5">
-          <section>
-            <h3 className="mb-2 text-[15px] font-bold text-ink">Entregas <span className="text-[13px] font-normal text-ink-muted">lo que Sebastián puso</span></h3>
-            <FinTable label="Entregas" cols={entregaCols} rows={entregas} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="46vh"
-              empty="Todavía no hay entregas. Cuando Sebastián ponga plata, regístrala aquí con su comprobante." />
-          </section>
           <section>
             <h3 className="mb-2 text-[15px] font-bold text-ink">Pagos a Sebastián <span className="text-[13px] font-normal text-ink-muted">lo que ya le volvió</span></h3>
             <FinTable label="Pagos a Sebastián" cols={pagoCols} rows={pagos} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="30vh"
@@ -193,7 +192,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <aside className="space-y-3">
           <section>
             <h3 className="mb-2 text-[15px] font-bold text-ink">En qué se fue <span className="text-[13px] font-normal text-ink-muted">por caso</span></h3>
-            <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-venta", c.case_id)} maxHeight="46vh"
+            <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-venta", c.case_id)} maxHeight="40vh"
               empty="Todavía no hay entregas repartidas en compras de un cliente." />
           </section>
           <TatianaStrip data={data} />
