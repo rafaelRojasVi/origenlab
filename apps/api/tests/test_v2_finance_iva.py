@@ -88,3 +88,18 @@ def test_without_an_official_total_the_ppm_comes_off_the_payment() -> None:
     est = {"paid_on": "2026-11-18", "paid_amount": 1_000, "source": "estimado", "ppm_amount": 300, "carried_credit": None}
     assert _status(est) == "vencido"  # only 700 of the 800 IVA
     assert _status(est | {"paid_amount": 1_100}) == "pagado"
+
+
+def test_the_next_month_starts_from_the_remanente_the_official_f29_left() -> None:
+    oct_f29 = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 0, "vat_debit": 1_000, "vat_credit": 1_300,
+               "carried_credit": 0}
+    rows = _by(iva_months(TODAY, {date(2026, 10, 1): 1_000}, {date(2026, 10, 1): 1_200}, {date(2026, 10, 1): oct_f29}))
+    assert rows["2026-10"]["leftover_credit"] == 200  # the app's own estimate of October stays as it is
+    assert (rows["2026-11"]["carried_credit"], rows["2026-11"]["carried_from"]) == (300, "f29")  # but November starts from the F29's 300
+    assert rows["2026-12"]["carried_from"] == "estimado"  # December chains from November's estimate
+
+
+def test_without_the_figures_of_an_official_f29_the_chain_is_the_estimate() -> None:
+    oct_f29 = {"paid_on": None, "paid_amount": None, "source": "f29", "f29_total": 0, "carried_credit": None}
+    rows = _by(iva_months(TODAY, {date(2026, 10, 1): 1_000}, {date(2026, 10, 1): 1_200}, {date(2026, 10, 1): oct_f29}))
+    assert (rows["2026-11"]["carried_credit"], rows["2026-11"]["carried_from"]) == (200, "estimado")

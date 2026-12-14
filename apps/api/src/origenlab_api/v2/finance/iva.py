@@ -118,12 +118,12 @@ def iva_months(
     """
     first = min([*debit, *credit, *periods, date(today.year, 1, 1)])
     rows: list[dict[str, Any]] = []
-    carried = 0
+    carried, carried_from = 0, "estimado"
     month = first
     while month <= today.replace(day=1):
         recorded = periods.get(month)
         if recorded is not None and recorded.get("carried_credit") is not None:
-            carried = int(recorded["carried_credit"])
+            carried, carried_from = int(recorded["carried_credit"]), "f29" if recorded.get("source") == "f29" else "estimado"
         d, c = int(debit.get(month, 0)), int(credit.get(month, 0))
         net = d - c - carried
         due_on = iva_due_on(month)
@@ -132,12 +132,16 @@ def iva_months(
         if month.year >= (from_year or today.year):
             rows.append({
                 "period": month.strftime("%Y-%m"), "vat_debit": d, "vat_credit": c, "difference": d - c,
-                "carried_credit": carried, "to_pay": max(0, net), "leftover_credit": max(0, -net),
+                "carried_credit": carried, "carried_from": carried_from, "to_pay": max(0, net), "leftover_credit": max(0, -net),
                 "due_on": due_on.isoformat(), "status": status,
                 "recorded": recorded,
                 "official": recorded if recorded is not None and recorded.get("source") == "f29" else None,
             })
-        carried = max(0, -net)
+        carried, carried_from = max(0, -net), "estimado"
+        if (recorded is not None and recorded.get("source") == "f29" and recorded.get("vat_debit") is not None
+                and recorded.get("vat_credit") is not None and recorded.get("carried_credit") is not None):
+            # The F29's own figures say what it left; the next month starts from that, not from the documents' estimate.
+            carried, carried_from = max(0, int(recorded["carried_credit"]) + int(recorded["vat_credit"]) - int(recorded["vat_debit"])), "f29"
         month = _next_month(month)
     return rows
 
