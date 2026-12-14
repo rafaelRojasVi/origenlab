@@ -73,7 +73,7 @@ select o.id::text as case_id, o.title, org.name as org_name,
 """
 
 _ORDERS_SQL = """
-select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, so.opportunity_id::text as case_id
+select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, so.amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
  where so.paid_on is null and so.amount_clp is not null and so.amount_clp > 0
 """
@@ -155,8 +155,10 @@ def expected_movements(
         if rest > INVOICE_TOLERANCE:
             out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
     for o in orders:
-        out.append(_move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
-                         f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today))
+        foreign = o.get("currency", "CLP") != "CLP"  # the peso amount of a foreign order is an estimate at some day's rate
+        m = _move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
+                  f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today)
+        out.append({**m, "estimado": True, "original": {"amount": float(o["amount_original"]), "currency": o["currency"]}} if foreign else m)
     horizon = today + timedelta(days=horizon_days)
     kept = [m for m in out if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]
     return sorted(kept, key=lambda m: (m["date"], m["direction"], m["label"]))

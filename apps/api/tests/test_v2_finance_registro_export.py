@@ -135,6 +135,16 @@ def test_the_f29_a_person_recorded_shows_its_figures() -> None:
 
 # -- review H: the workbook ------------------------------------------------------------------------------------------
 
+def _venta(day, doc_type, folio, client, total):
+    from origenlab_api.v2.finance.ventas_facturas import facturas_venta
+
+    neto = round(total / 1.19)
+    inv = {"id": f"i{folio}", "doc_type": doc_type, "folio": folio, "issued_on": day, "client_rut": "76000000-1", "client_name": client, "net_amount": neto,
+           "exempt_amount": 0, "vat_amount": total - neto, "total_amount": total, "paid_on": None, "reference_doc_type": None, "reference_folio": None,
+           "case_id": None, "case_title": None, "org_name": None}
+    return facturas_venta([inv], [], [], None)["rows"][0]
+
+
 def _book(period=None, transfers=(), ventas=(), reg_items=(), mi_figures=None):
     b = period_bounds(period)
     mi = {"figures": mi_figures or {"entregado": 0, "separado": 0, "por_separar": 0, "te_volvio": 0}, "transfers": list(transfers)}
@@ -151,15 +161,14 @@ def test_a_cell_that_starts_like_a_formula_is_text_in_every_sheet() -> None:
     evil = '=HYPERLINK("http://example.invalid","clic")'
     item = {"at": WHEN.isoformat(), "who": "+cmd", "what": "@x", "changes": [{"label": "-1+1", "before": "\t=1", "after": "\r=2"}], "reason": evil}
     wb = _book(transfers=[_tr("2026-11-10", note=evil)], reg_items=[item],
-               ventas=[{"issued_on": date(2026, 11, 3), "doc_type": 33, "folio": 1, "client_name": "=1+1", "net_amount": 1, "exempt_amount": 0,
-                        "vat_amount": 0, "total_amount": 1, "paid": 0}])
+               ventas=[_venta(date(2026, 11, 3), 33, 1, "=1+1", 1)])
     for ws in wb.worksheets:
         for row in ws.iter_rows(min_row=2):
             for c in row:
                 assert c.data_type != "f", (ws.title, c.coordinate, c.value)
                 if isinstance(c.value, str) and c.value[:1] in "=+-@\t\r":
-                    pytest.fail(f"{ws.title}!{c.coordinate} {c.value!r} still starts like a formula")
-    assert wb["Entregas"]["I2"].value == "'" + evil and wb["Registro"]["D2"].value == "'-1+1"
+                    assert c.data_type == "s" and c.quotePrefix, (ws.title, c.coordinate, c.value)  # text, not a formula; no visible apostrophe
+    assert wb["Entregas"]["I2"].value == evil and wb["Registro"]["D2"].value == "-1+1"
 
 
 def test_the_period_limits_the_entregas_the_registro_and_the_figures_and_a_credit_note_is_negative() -> None:
@@ -167,9 +176,25 @@ def test_the_period_limits_the_entregas_the_registro_and_the_figures_and_a_credi
     back = _tr("2026-11-12", amount=5, kind="te_volvio", status="confirmada", allocated=0)
     reg = [{"at": "2026-11-10T12:00:00+00:00", "who": "a", "what": "w", "changes": [], "reason": None},
            {"at": "2026-10-01T12:00:00+00:00", "who": "b", "what": "w2", "changes": [], "reason": None}]
-    credit = {"issued_on": date(2026, 11, 4), "doc_type": 61, "folio": 9, "client_name": "Cliente Uno", "net_amount": 1_000, "exempt_amount": 0,
-              "vat_amount": 190, "total_amount": 1_190, "paid": 0}
+    credit = _venta(date(2026, 11, 4), 61, 9, "Cliente Uno", 1_190)
     wb = _book("2026-11", [inside, outside, back], [credit], reg)
     assert wb["Entregas"].max_row == 3 and wb["Registro"].max_row == 2
     assert [wb["Mi plata"][f"B{r}"].value for r in (2, 3, 4, 5)] == [100, 30, 70, 5]
     assert [c.value for c in wb["Facturas de venta"][2]][4:8] == [-1_000, 0, -190, -1_190]
+
+
+def test_the_workbook_speaks_spanish_has_estado_and_who_paid_in_pesos_and_writes_chile_time() -> None:
+    from origenlab_api.v2.finance.gastos import gastos as build
+
+    b = period_bounds(None)
+    order = {"id": "o1", "version": 1, "supplier_name": "Proveedor Uno", "ordered_on": date(2026, 11, 3), "paid_on": date(2026, 11, 6), "amount_original": 119_000,
+             "currency": "CLP", "amount_clp": 119_000, "paid_by": "partner_b", "opportunity_id": None, "case_title": None, "notes": None}
+    gas = build([order], [], [], [], [], [], [], b)
+    mi = {"figures": {}, "transfers": [_tr("2026-11-10", kind="te_volvio", status="por_confirmar")]}
+    late = {"at": "2026-11-11T00:23:00+00:00", "who": "a", "what": "w", "changes": [], "reason": None}  # 21:23 on the 10th in Chile (UTC-3)
+    wb = load_workbook(io.BytesIO(workbook(None, mi, gas, compras([], [], [], b), [], [], {"items": [late]})))
+    head = [c.value for c in wb["Gastos"][1]]
+    row = dict(zip(head, [c.value for c in wb["Gastos"][2]], strict=True))
+    assert (row["Estado"], row["Pagó Sebastián"], row["Pagó Tatiana"], row["Pagó con"], row["Origen"]) == ("Pagado", 119_000, 0, "Sebastián", "Pedido")
+    assert [c.value for c in wb["Entregas"][2]][1:3] == ["Pago a Sebastián", "Sebastián"] and wb["Entregas"]["E2"].value == "Por confirmar"
+    assert wb["Registro"]["A2"].value.isoformat() == "2026-11-10T21:23:00"

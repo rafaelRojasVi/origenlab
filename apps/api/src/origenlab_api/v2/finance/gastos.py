@@ -20,7 +20,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from origenlab_api.v2.finance.mi_plata import DOCUMENTS_SQL, document_item
+from origenlab_api.v2.finance.mi_plata import ENTREGA_COUNTS_SQL, DOCUMENTS_SQL, document_item
 from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, pair_invoices, shared_part
@@ -61,7 +61,7 @@ select a.id::text as id, a.transfer_id::text as transfer_id, t.transferred_on as
             when a.expense_id is not null then 'expense' end as target_kind,
        coalesce(a.supplier_order_id, a.purchase_document_id, a.expense_id)::text as target_id
   from crm.partner_transfer_allocation a join crm.partner_transfer t on t.id = a.transfer_id
- where a.removed_at is null and t.removed_at is null and (a.supplier_order_id is not null or a.purchase_document_id is not null or a.expense_id is not null)
+ where a.removed_at is null and """ + ENTREGA_COUNTS_SQL + """ and (a.supplier_order_id is not null or a.purchase_document_id is not null or a.expense_id is not null)
 """
 
 
@@ -289,31 +289,41 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
             rest, who = total_ - put, r["paid_by"]
             r["paid"] = {"sebastian": put + (rest if who == "sebastian" else 0), "tatiana": rest if who == "tatiana" else 0,
                          "sin_dato": rest if who not in ("sebastian", "tatiana") else 0}
-        # What is money actually spent: a customs declaration is not an outflow; an order in a foreign currency nobody has paid or
-        # invoiced is an estimate; an order, or a giro, still to be paid is «por pagar». shortcut: «unconfirmed order» = foreign + unpaid.
-        has_paper = r["source"] in ("sii", "pedido+sii") or r["amount_kind"] == "documento"
-        if mine and all(d.get("classification") == "importacion" for d in mine) and r["source"] == "sii":
-            r["estado"] = "aduana"
-        elif r["source"] == "pedido" and not r["paid_on"]:
-            r["estado"] = "estimado" if r["currency"] != "CLP" else "por_pagar"
-        elif r["kind"] == "impuesto":
+        # Which bucket the money is in. pagado = a payment date or a payment comprobante; sin_fecha_de_pago = a real document or entry
+        # exists but nothing proves or dates the payment; por_pagar = an order not paid nor invoiced, or a giro; estimado = the same in a
+        # foreign currency; aduana = the declared value of a customs entry (not an outflow; paid cash under it is pagado).
+        # shortcut: «unconfirmed order» = foreign + unpaid + no document.
+        proof = bool(r["paid_on"]) or any(d["kind"] == "comprobante" for d in r["documents"])
+        r["nota_credito"] = bool(mine) and all(d["doc_type"] == 61 for d in mine)
+        if r["kind"] == "impuesto":
             r["estado"] = "por_pagar"
+        elif r["kind"] == "retiro":
+            r["estado"] = "pagado"
+        elif mine and r["source"] == "sii" and all(d.get("classification") == "importacion" for d in mine):
+            r["estado"] = "pagado" if proof else "aduana"
+        elif r["source"] == "pedido":
+            r["estado"] = "pagado" if proof else ("estimado" if r["currency"] != "CLP" else "por_pagar")
         else:
-            r["estado"] = "gastado" if (r["paid_on"] or has_paper or r["kind"] in ("retiro", "empresa")) else "por_pagar"
+            r["estado"] = "pagado" if proof else "sin_fecha_de_pago"
         r["estimado"] = r["estado"] == "estimado"
+        r["group"] = ("aduana" if r["estado"] == "aduana" else "estimado" if r["estado"] == "estimado" else "impuestos" if r["kind"] == "impuesto"
+                      else "retiros" if r["kind"] == "retiro" else "empresa" if r["kind"] == "empresa" else "caso" if r["case"] else "falta_el_caso")
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
 
-    def total(keep: Any) -> dict[str, int]:
+    def total(keep: Any) -> dict[str, Any]:
         sel = [r for r in rows if keep(r)]
         s = lambda k: sum(r[k] or 0 for r in sel)  # noqa: E731
-        payers = {k: [r for r in sel if r["paid"] and r["paid"][k]] for k in ("sebastian", "tatiana", "sin_dato")}
-        return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(sel),
+        counted = lambda rs: [r for r in rs if r["total"] and not r["nota_credito"]]  # noqa: E731  a 0-peso row and a credit note are not counted
+        out_ = [r for r in sel if r["estado"] in ("pagado", "sin_fecha_de_pago")]  # the money-out rows: what paid_by is computed over
+        payers = {k: [r for r in out_ if r["paid"] and r["paid"][k]] for k in ("sebastian", "tatiana", "sin_dato")}
+        return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(counted(sel)),
                 "sin_dato": sum(1 for r in sel if r["neto"] is None),
-                # «falta dato» is `paid_by.sin_dato`: rows nobody said who paid (a tax giro has no payer to choose)
+                # dinero_salido = pagado + sin_fecha_de_pago; `paid_by` covers exactly those rows (never estimado nor aduana, no giros)
+                "dinero_salido": {"total": sum(r["total"] or 0 for r in out_), "count": len(counted(out_))},
                 "paid_by": {k: {"total": sum(r["paid"][k] for r in rs), "count": len(rs)} for k, rs in payers.items()},
-                # «gastado» never holds an estimate or a customs declaration (see `estado` on each row)
-                "estado": {e: {"total": sum(r["total"] or 0 for r in sel if r["estado"] == e), "count": sum(1 for r in sel if r["estado"] == e)}
-                           for e in ("gastado", "por_pagar", "estimado", "aduana")}}
+                "notas_credito": {"total": sum(r["total"] or 0 for r in sel if r["nota_credito"]), "count": sum(1 for r in sel if r["nota_credito"])},
+                "estado": {e: {"total": sum(r["total"] or 0 for r in sel if r["estado"] == e), "count": len(counted([r for r in sel if r["estado"] == e]))}
+                           for e in ("pagado", "sin_fecha_de_pago", "por_pagar", "estimado", "aduana")}}
 
     every = total(lambda r: True)
     return {"rows": rows, "reviews": reviews,
@@ -346,7 +356,7 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
             _case(cases[0]["id"], cases[0]["title"], cases[0]["org_name"]) if len(cases) == 1 else None)
         tot = _amounts(d)["total"]
         put = min(split.get(d["id"], 0), max(tot, 0))
-        who = o["paid_by"] and paid_by_to_json(o["paid_by"]) if o else None
+        who = o["paid_by"] and paid_by_to_json(o["paid_by"]) if o and len(cases) < 2 else None  # a shared factura: whose the rest is is unknown
         paid = {"sebastian": put + (tot - put if who == "sebastian" else 0), "tatiana": tot - put if who == "tatiana" else 0,
                 "sin_dato": tot - put if who not in ("sebastian", "tatiana") else 0}
         rows.append({"id": d["id"], "paid": paid, "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],

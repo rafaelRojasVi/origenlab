@@ -65,6 +65,14 @@ select d.id::text as id, d.subject_kind, d.subject_id::text as subject_id, d.kin
  where d.removed_at is null order by d.attached_at, d.id
 """
 
+#: THE rule for «does an entrega count as money put in»: confirmed and not removed. Every read and the workbook use it.
+ENTREGA_COUNTS_SQL = "t.removed_at is null and t.confirmed_at is not null"
+
+
+def counts_as_money(t: dict[str, Any]) -> bool:
+    return t["removed_at"] is None and bool(t["confirmed_at"])
+
+
 _KIND = {("partner_b", "in"): "entrega", ("partner_b", "out"): "te_volvio", ("partner_a", "out"): "retiro", ("partner_a", "in"): "aporte"}
 
 
@@ -129,13 +137,13 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
 
     entregas, pagos = bit("entrega"), bit("te_volvio")
     by_id = {i["id"]: i for i in items}
-    confirmed = [t for t in entregas if t["confirmed_at"]]  # an unconfirmed entrega is «por confirmar», not also «entregado»
+    confirmed = [t for t in entregas if counts_as_money(t)]  # an unconfirmed entrega is «por confirmar», not also «entregado»
     entregado = sum(int(t["amount_clp"]) for t in confirmed)
     separado = sum(int(t["amount_clp"]) if t["paid_to"] == "proveedor" else by_id[t["id"]]["allocated_clp"] for t in confirmed)
     te_volvio = sum(int(t["amount_clp"]) for t in pagos)
     pending = lambda ts: {"count": sum(1 for t in ts if not t["confirmed_at"]),  # noqa: E731
                           "clp": sum(int(t["amount_clp"]) for t in ts if not t["confirmed_at"])}
-    entrega_ids = {t["id"] for t in entregas}
+    entrega_ids = {t["id"] for t in confirmed}
     live_allocs = [a for a in allocations if a["transfer_id"] in entrega_ids]
     retiros = sum(int(t["amount_clp"]) for t in bit("retiro")) + sum(int(a["amount_clp"]) for a in live_allocs if a["target_kind"] == "retiro")
     corresponde = int(repart["tatiana"]["mitad"])

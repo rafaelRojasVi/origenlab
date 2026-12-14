@@ -289,7 +289,8 @@ def test_gastos_and_mi_plata_follow_a_document_to_its_case_through_its_allocatio
     _owner(world["db"], "insert into crm.purchase_allocation (purchase_document_id, opportunity_id, share, allocated_by_operator_id) values (%s, %s, 1, %s)",
            doc, case, world["one"])
     t = _entrega(world, 500_000, transferred_on=TODAY)
-    _split(world, t, 1, purchase_document_id=doc)
+    _run(world, CONFIRM_PARTNER_TRANSFER, ConfirmPartnerTransferBody(transfer_id=t["transfer_id"], expected_version=1, note="ok"), who="two")
+    _split(world, t, 2, purchase_document_id=doc)
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
     mine = [r for r in read_gastos(repo, None)["rows"] if r["case"] and r["case"]["id"] == case]
     assert len(mine) == 1 and mine[0]["refs"] == {**mine[0]["refs"], "supplier_order_id": order, "purchase_document_ids": [doc]}  # one purchase, one row
@@ -322,7 +323,7 @@ def test_an_expense_keeps_the_day_it_was_paid_and_a_future_day_is_refused(world)
     mine = [r for r in read_gastos(repo, None)["rows"] if r["refs"]["expense_id"] == made["expense_id"]]
     assert [r["date"] for r in mine] == ["2026-11-12"]
     with pytest.raises(CommandRefused) as late:
-        _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=date(2099, 1, 1), spent_on=date(2099, 1, 15), category="otros", amount_clp=1, note="futuro"))
+        _run(world, UPSERT_EXPENSE, UpsertExpenseBody.model_construct(month=date(2099, 1, 1), spent_on=date(2099, 1, 15), category="otros", amount_clp=1, note="futuro", paid_by=None, expense_id=None, expected_version=None, expense_notes=None))
     assert (late.value.status_code, late.value.code) == (422, "expense_in_future")
 
 
@@ -398,7 +399,7 @@ def test_the_day_an_order_or_an_expense_was_paid_is_set_by_a_command_and_never_i
     assert done["version"] == 2
     [(day,)] = _owner(world["db"], "select paid_on from crm.expense where id = %s", e["expense_id"])
     assert day == date(2026, 11, 20)
-    late = _refused(world, SET_PAID_ON, SetPaidOnBody(subject_kind="expense", subject_id=e["expense_id"], expected_version=2, paid_on=date(2099, 1, 1), note="x"))
+    late = _refused(world, SET_PAID_ON, SetPaidOnBody.model_construct(subject_kind="expense", subject_id=e["expense_id"], expected_version=2, paid_on=date(2099, 1, 1), note="x"))
     assert (late.status_code, late.code) == (422, "date_in_future")
     order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(supplier_name="Proveedor Pago", ordered_on=date(2026, 11, 2), amount_original=1_000, currency="CLP", note="p"))
     _run(world, SET_PAID_ON, SetPaidOnBody(subject_kind="supplier_order", subject_id=order["order_id"], expected_version=1, paid_on=date(2026, 11, 3), note="c"))
@@ -434,3 +435,60 @@ def test_sales_invoices_are_listed_by_folio_with_their_case_cobrado_and_files_an
     _owner(world["db"], "insert into crm.tax_giro (folio, period, form, issued_on, due_on, balance, status, first_seen_on, last_seen_on) "
                         "values (4412, date '2026-10-01', 29, date '2026-11-12', date '2026-11-28', 1000, 'vigente', date '2026-11-12', date '2026-11-12')")
     assert all(g["id"] for g in read_iva(repo)["giros"])
+
+
+@needs_db
+def test_an_unconfirmed_entrega_counts_as_money_nowhere_not_in_the_tiles_nor_the_rows_nor_the_workbook(world) -> None:
+    import io
+
+    import psycopg
+    from openpyxl import load_workbook
+
+    from origenlab_api.v2.finance.commands import CONFIRM_PARTNER_TRANSFER, ConfirmPartnerTransferBody
+    from origenlab_api.v2.finance.export import read_export
+    from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    tag = uuid.uuid4().hex[:6]
+    case = _owner(world["db"], "insert into crm.opportunity (title, stage, owner_operator_id) values (%s, 'lead', %s) returning id::text", f"Caso conf {tag}", world["one"])[0][0]
+    orders = [_run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(supplier_name=f"Prov {n} {tag}", ordered_on=date(2026, 11, 2), amount_original=500_000, currency="CLP",
+                                                                          note="p", opportunity_id=case))["order_id"] for n in ("U", "C")]
+    unconfirmed = _entrega(world, 40_000, transferred_on=date(2026, 11, 9))
+    confirmed = _entrega(world, 60_000, transferred_on=date(2026, 11, 10))
+    _run(world, CONFIRM_PARTNER_TRANSFER, ConfirmPartnerTransferBody(transfer_id=confirmed["transfer_id"], expected_version=1, note="ok"), who="two")
+    _split(world, unconfirmed, 1, supplier_order_id=orders[0], amount_clp=40_000)
+    _split(world, confirmed, 2, supplier_order_id=orders[1], amount_clp=20_000)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    mine = lambda rows: {r["refs"]["supplier_order_id"]: r for r in rows if r["refs"]["supplier_order_id"] in orders}  # noqa: E731
+    mi = read_mi_plata(repo)
+    assert mi["figures"]["entregado"] >= 60_000 and mi["por_confirmar"]["entregas"]["clp"] >= 40_000
+    base = mi["figures"]
+    rows = mine(read_gastos(repo, None)["rows"])
+    assert (rows[orders[0]]["allocated_clp"], rows[orders[0]]["paid"]["sebastian"]) == (0, 0)
+    assert (rows[orders[1]]["allocated_clp"], rows[orders[1]]["paid"]["sebastian"]) == (20_000, 20_000)
+    assert {c["case_id"]: c["gastado_clp"] for c in mi["por_caso"]}[case] == 20_000
+    assert not [c for c in read_separar_candidatos(repo)["rows"] if c["target_id"] == orders[0] and c["pending_clp"] != 500_000]
+    wb = load_workbook(io.BytesIO(read_export(repo, None)))
+    figs = {wb["Mi plata"][f"A{r}"].value: wb["Mi plata"][f"B{r}"].value for r in range(2, 6)}
+    assert (figs["Entregado"], figs["Separado"], figs["Por separar"]) == (base["entregado"], base["separado"], base["por_separar"])
+
+
+@needs_db
+def test_pago_con_can_be_cleared_back_to_nobody_by_the_set_command_and_by_both_upserts(world) -> None:
+    from origenlab_api.v2.finance.commands import SET_PAID_BY, SetPaidByBody
+
+    e = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=date(2026, 11, 1), category="otros", amount_clp=5, paid_by="sebastian", note="x"))
+    cleared = _run(world, SET_PAID_BY, SetPaidByBody(subject_kind="expense", subject_id=e["expense_id"], expected_version=1, paid_by=None, note="me equivoqué"))
+    assert cleared["paid_by"] is None
+    [(p,)] = _owner(world["db"], "select paid_by from crm.expense where id = %s", e["expense_id"])
+    assert p is None
+    _run(world, SET_PAID_BY, SetPaidByBody(subject_kind="expense", subject_id=e["expense_id"], expected_version=2, paid_by="tatiana", note="x"))
+    kept = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(expense_id=e["expense_id"], expected_version=3, month=date(2026, 11, 1), category="otros", amount_clp=6, note="x"))
+    assert _owner(world["db"], "select paid_by from crm.expense where id = %s", e["expense_id"]) == [("partner_a",)]  # omitted = keep
+    _run(world, UPSERT_EXPENSE, UpsertExpenseBody(expense_id=e["expense_id"], expected_version=kept["version"], month=date(2026, 11, 1), category="otros", amount_clp=6, paid_by=None, note="x"))
+    assert _owner(world["db"], "select paid_by from crm.expense where id = %s", e["expense_id"]) == [(None,)]  # explicit null = nobody
+    o = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(supplier_name="Proveedor Nulo", ordered_on=date(2026, 11, 2), amount_original=100, currency="CLP", paid_by="sebastian", note="x"))
+    _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(order_id=o["order_id"], expected_version=1, supplier_name="Proveedor Nulo", ordered_on=date(2026, 11, 2),
+                                                               amount_original=100, currency="CLP", paid_by=None, note="x"))
+    assert _owner(world["db"], "select paid_by from crm.supplier_order where id = %s", o["order_id"]) == [(None,)]
