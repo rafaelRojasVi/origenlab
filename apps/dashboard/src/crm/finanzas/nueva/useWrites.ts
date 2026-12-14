@@ -1,5 +1,5 @@
 import { refusalOfError } from "../../../api/refusalEnvelope";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "../../ui";
 import { plainError } from "./plainError";
 
@@ -12,6 +12,14 @@ export function useWrites<T>(data: T | undefined, patch: (change: (d: T) => T) =
   const inFlight = useRef(new Set<string>());
   const latest = useRef(data);
   latest.current = data;
+
+  // Reloading or closing the tab while a save is on its way would lose it: let the browser ask first.
+  useEffect(() => {
+    if (pending.size === 0) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending.size]);
 
   const run = useCallback(async (id: string, optimistic: (d: T) => T, command: () => Promise<unknown>, done: string, opts: { undo?: { label: string; run: () => void }; inline?: boolean } = {}): Promise<string | null> => {
     if (inFlight.current.has(id)) return "Ya se está guardando.";

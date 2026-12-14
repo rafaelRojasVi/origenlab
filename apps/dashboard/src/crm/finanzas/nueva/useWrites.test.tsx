@@ -15,4 +15,17 @@ describe("useWrites", () => {
     expect(patch).toHaveBeenLastCalledWith(expect.any(Function));
     expect(patch.mock.calls.at(-1)![0]({ n: 5 })).toEqual({ n: 1 });
   });
+  it("while a save is on its way, closing the tab asks first", async () => {
+    let finish: () => void = () => {};
+    const { result } = renderHook(() => useWrites<{ n: number }>({ n: 1 }, vi.fn(), vi.fn()));
+    let p: Promise<unknown> = Promise.resolve();
+    await act(async () => { p = result.current.run("a", (d) => d, () => new Promise<void>((r) => { finish = r; }), "ok"); });
+    const during = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(during);
+    expect(during.defaultPrevented).toBe(true);
+    await act(async () => { finish(); await p; });
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  });
 });
