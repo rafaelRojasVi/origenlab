@@ -100,7 +100,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             cur.execute(
                 """
                 update crm.expense
-                   set month = %s, category = %s, amount_clp = %s, paid_by = %s,
+                   set month = %s, category = %s, amount_clp = %s, paid_by = coalesce(%s, paid_by),
                        notes = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
@@ -224,7 +224,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                     (opportunity_id, quote_id, supplier_name, ordered_on, paid_on,
                      amount_original, currency, amount_clp, expected_arrival_on, received_on,
                      notes, created_by_operator_id, paid_by)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, coalesce(%s, 'empresa'))
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 returning id::text, version
                 """,
                 (fields["opportunity_id"], fields["quote_id"], fields["supplier_name"],
@@ -343,7 +343,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                 insert into crm.expense
                     (month, category, amount_clp, paid_by, notes, source, external_ref, supplier_rut,
                      created_by_operator_id)
-                values (%s, %s, %s, 'empresa', %s, 'sii_purchase', %s, %s, %s)
+                values (%s, %s, %s, null, %s, 'sii_purchase', %s, %s, %s)
                 returning id::text
                 """,
                 (doc["month"], doc["category"], doc["amount_clp"], doc["notes"], doc["external_ref"],
@@ -613,7 +613,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             if found is None:
                 cur.execute(
                     "insert into crm.expense (month, category, amount_clp, paid_by, notes, source, external_ref, "
-                    "supplier_rut, created_by_operator_id) values (%s, %s, %s, 'empresa', %s, 'sii_purchase', %s, %s, %s) "
+                    "supplier_rut, created_by_operator_id) values (%s, %s, %s, null, %s, 'sii_purchase', %s, %s, %s) "
                     "returning id::text",
                     (issued_on.replace(day=1), classify(name) or "otros", total,
                      f"{name} · folio {folio} · tipo {doc_type}", ref, rut, operator.operator_id))

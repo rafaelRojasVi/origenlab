@@ -177,3 +177,11 @@ def test_an_upload_to_a_row_that_is_not_there_stores_no_object() -> None:
     r = _upload(client, subject_id=GONE)
     assert r.status_code == 404 and "subject_not_found" in r.text
     assert app.state.case_document_storage.objects == {} and app.state.v2_finance_command_repository.calls == []
+
+
+def test_an_upload_needs_no_note() -> None:
+    app, client = _client()
+    r = client.post("/v2/commands/attach-finance-document", headers=_ikey(), data={"subject_kind": "expense", "subject_id": ROW},
+                    files={"file": ("f.pdf", PDF, "application/pdf")})
+    assert r.status_code == 200, r.text
+    assert app.state.v2_finance_command_repository.calls[0]["fields"]["note"] is None

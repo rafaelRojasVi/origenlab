@@ -43,7 +43,8 @@ select a.id::text as id, a.transfer_id::text as transfer_id, a.amount_clp, a.not
        coalesce(a.supplier_order_id, a.purchase_document_id, a.expense_id, a.opportunity_id)::text as target_id,
        coalesce(so.supplier_name, pd.supplier_name || ' · folio ' || pd.folio, e.category || coalesce(' · ' || e.notes, ''), o.title, 'Retiro') as label,
        coalesce(a.opportunity_id, so.opportunity_id, pd.opportunity_id)::text as case_id,
-       coalesce(o.title, so_o.title, pd_o.title) as case_title
+       coalesce(o.title, so_o.title, pd_o.title) as case_title,
+       coalesce(o_org.name, so_org.name, pd_org.name) as case_org
   from crm.partner_transfer_allocation a
   left join crm.supplier_order so on so.id = a.supplier_order_id
   left join crm.opportunity so_o on so_o.id = so.opportunity_id
@@ -51,6 +52,9 @@ select a.id::text as id, a.transfer_id::text as transfer_id, a.amount_clp, a.not
   left join crm.opportunity pd_o on pd_o.id = pd.opportunity_id
   left join crm.expense e on e.id = a.expense_id
   left join crm.opportunity o on o.id = a.opportunity_id
+  left join crm.organization o_org on o_org.id = o.organization_id
+  left join crm.organization so_org on so_org.id = so_o.organization_id
+  left join crm.organization pd_org on pd_org.id = pd_o.organization_id
  where a.removed_at is null
 """
 #: Live documents of every finance row (a transfer's, an order's, …), with who attached them.
@@ -93,14 +97,14 @@ def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[s
     }
 
 
-def _spent_per_case(a: dict[str, Any], shares: dict[str, list[dict[str, Any]]]) -> list[tuple[str | None, str | None, int]]:
+def _spent_per_case(a: dict[str, Any], shares: dict[str, list[dict[str, Any]]]) -> list[tuple[str | None, str | None, str | None, int]]:
     """(case id, title, pesos) an allocation was spent on. A purchase document has no case of its own: its cases are its live
     `purchase_allocation` rows and the amount follows their shares (to the peso); anything else names its case directly."""
     amount = int(a["amount_clp"])
     if a["target_kind"] == "purchase_document" and (parts := shares.get(a["target_id"])):
-        out = [(p["case_id"], p["case_title"], shared_part(amount, Decimal(p["share_before"]), Decimal(p["share"]))) for p in parts]
-        return [x for x in out if x[2]]
-    return [(a["case_id"], a["case_title"], amount)] if a["case_id"] else []
+        out = [(p["case_id"], p["case_title"], p.get("org_name"), shared_part(amount, Decimal(p["share_before"]), Decimal(p["share"]))) for p in parts]
+        return [x for x in out if x[3]]
+    return [(a["case_id"], a["case_title"], a.get("case_org"), amount)] if a["case_id"] else []
 
 
 def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]], documents: list[dict[str, Any]],
@@ -138,8 +142,8 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
     for sh in shares or []:
         by_doc.setdefault(sh["document_id"], []).append(sh)
     for a in live_allocs:
-        for case_id, title, amount in _spent_per_case(a, by_doc):
-            c = por_caso.setdefault(case_id, {"case_id": case_id, "title": title, "org_name": None,
+        for case_id, title, org, amount in _spent_per_case(a, by_doc):
+            c = por_caso.setdefault(case_id, {"case_id": case_id, "title": title, "org_name": org,
                                               "cobrado_clp": 0, "gastado_clp": 0, "devuelto_estimado_clp": 0})
             c["gastado_clp"] += amount
     return {

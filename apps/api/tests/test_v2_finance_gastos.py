@@ -69,7 +69,7 @@ def test_a_purchase_kept_as_an_order_and_an_sii_document_is_one_row_with_both_re
                                                      "tax_giro_id": None, "transfer_id": None}
     assert (row["neto"], row["iva"], row["exento"], row["total"]) == (100_000, 19_000, 0, 119_000)  # the document's, not a calculation
     assert (row["allocated_clp"], row["pending_clp"]) == (30_000, 89_000)
-    assert row["case"] == {"id": C1, "title": "Balanza"} and [d["filename"] for d in row["documents"]] == ["f.pdf"]
+    assert row["case"] == {"id": C1, "title": "Balanza", "org_name": None} and [d["filename"] for d in row["documents"]] == ["f.pdf"]
     assert len(out["rows"]) == 1
 
 
@@ -175,14 +175,14 @@ def test_an_allocated_document_and_the_order_it_restates_are_one_row_in_the_orde
     out = _build([_order("o1")], [_doc("d1", case=None)], shares=[_share("d1", C1, 1)])
     [row] = out["rows"]
     assert row["refs"]["supplier_order_id"] == "o1" and row["refs"]["purchase_document_ids"] == ["d1"]
-    assert (row["total"], row["case"]) == (119_000, {"id": C1, "title": "Balanza"})
+    assert (row["total"], row["case"]) == (119_000, {"id": C1, "title": "Balanza", "org_name": None})
     assert out["totals"]["all"]["total"] == 119_000 and out["reviews"][0]["purchase_document_id"] == "d1"
 
 
 def test_an_allocated_document_without_an_order_shows_its_case() -> None:
     out = _build(docs=[_doc("d1", "flete", case=None)], shares=[_share("d1", C2, 1)])
     [row] = out["rows"]
-    assert (row["kind"], row["case"]) == ("caso", {"id": C2, "title": "Estufa"})
+    assert (row["kind"], row["case"]) == ("caso", {"id": C2, "title": "Estufa", "org_name": None})
 
 
 def test_a_shared_document_is_one_row_per_case_that_adds_up_to_the_document_to_the_peso() -> None:
@@ -226,5 +226,24 @@ def test_money_split_to_an_allocated_document_counts_on_each_of_its_rows() -> No
 def test_compras_names_the_case_of_an_allocated_document() -> None:
     out = compras([_order("o1")], [_doc("d1", case=None)], [], period_bounds("2026-11"), shares=[_share("d1", C1, 1)])
     [row] = out["rows"]
-    assert (row["case"], row["supplier_order_id"]) == ({"id": C1, "title": "Balanza"}, "o1")
-    assert row["cases"] == [{"id": C1, "title": "Balanza", "share": 1.0}]
+    assert (row["case"], row["supplier_order_id"]) == ({"id": C1, "title": "Balanza", "org_name": None}, "o1")
+    assert row["cases"] == [{"id": C1, "title": "Balanza", "org_name": None, "share": 1.0}]
+
+
+# -- who paid, the totals line and the client name ----------------------------------------------------------------------
+
+def test_nobody_chose_is_null_and_the_totals_count_it_apart_from_each_payer_without_a_period() -> None:
+    out = _build([_order("o1", paid_by=None), _order("o2", supplier="Dos", amount=238_000, paid_by="partner_b", case=C2)],
+                 expenses=[_expense("e1", paid_by="empresa"), _expense("e2", 10_000, paid_by="partner_a"), _expense("e3", 7_000, paid_by=None)],
+                 giros=[GIRO], period=None)
+    assert {r["refs"]["supplier_order_id"]: r["paid_by"] for r in out["rows"] if r["refs"]["supplier_order_id"]} == {"o1": None, "o2": "sebastian"}
+    t = out["totals"]
+    assert t["total"] == t["all"]["total"] == 119_000 + 238_000 + 45_000 + 10_000 + 7_000 + 300_000 and t["count"] == 6
+    assert t["paid_by"] == {"sebastian": {"total": 238_000, "count": 1}, "empresa": {"total": 45_000, "count": 1},
+                            "tatiana": {"total": 10_000, "count": 1}, "sin_dato": {"total": 119_000 + 7_000, "count": 2}}  # a giro has no payer to choose
+
+
+def test_a_case_carries_the_client_name() -> None:
+    o = {**_order("o1"), "org_name": "Instituto Ficticio"}
+    [row] = _build([o])["rows"]
+    assert row["case"] == {"id": C1, "title": "Balanza", "org_name": "Instituto Ficticio"}

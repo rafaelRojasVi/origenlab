@@ -29,14 +29,16 @@ KINDS = ("caso", "empresa", "impuesto", "retiro")
 
 _ORDERS_SQL = """
 select so.id::text as id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.amount_original, so.currency, so.amount_clp,
-       so.paid_by, so.opportunity_id::text as opportunity_id, o.title as case_title, so.notes
+       so.paid_by, so.opportunity_id::text as opportunity_id, o.title as case_title, org.name as org_name, so.notes
   from crm.supplier_order so left join crm.opportunity o on o.id = so.opportunity_id
+  left join crm.organization org on org.id = o.organization_id
 """
 _DOCS_SQL = """
 select d.id::text as id, d.doc_type, d.supplier_rut, d.supplier_name, d.folio, d.issued_on, d.exempt_amount, d.net_amount,
        d.vat_recoverable, d.vat_non_recoverable, d.total_amount, d.classification, d.opportunity_id::text as opportunity_id,
-       d.expense_id::text as expense_id, o.title as case_title
+       d.expense_id::text as expense_id, o.title as case_title, org.name as org_name
   from crm.purchase_document d left join crm.opportunity o on o.id = d.opportunity_id
+  left join crm.organization org on org.id = o.organization_id
 """
 _EXPENSES_SQL = """
 select e.id::text as id, e.version, e.month, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
@@ -80,8 +82,8 @@ def _iso(d: Any) -> str | None:
     return d.isoformat() if d else None
 
 
-def _case(opportunity_id: str | None, title: str | None) -> dict[str, Any] | None:
-    return {"id": opportunity_id, "title": title} if opportunity_id else None
+def _case(opportunity_id: str | None, title: str | None, org_name: str | None = None) -> dict[str, Any] | None:
+    return {"id": opportunity_id, "title": title, "org_name": org_name} if opportunity_id else None
 
 
 def _sign(d: dict[str, Any]) -> int:
@@ -120,11 +122,11 @@ def _virtual(docs: list[dict[str, Any]], shares: list[dict[str, Any]]) -> list[d
         if not parts:
             out.append({**d, "share": Decimal(1), "share_before": Decimal(0)})
             continue
-        out += [{**d, "opportunity_id": p["case_id"], "case_title": p["case_title"], "share": Decimal(p["share"]),
+        out += [{**d, "opportunity_id": p["case_id"], "case_title": p["case_title"], "org_name": p.get("org_name"), "share": Decimal(p["share"]),
                  "share_before": Decimal(p["share_before"])} for p in parts]
         held = sum((Decimal(p["share"]) for p in parts), Decimal(0))
         if held < 1:
-            out.append({**d, "opportunity_id": None, "case_title": None, "share": 1 - held, "share_before": held})
+            out.append({**d, "opportunity_id": None, "case_title": None, "org_name": None, "share": 1 - held, "share_before": held})
     return out
 
 
@@ -212,14 +214,14 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
                    description=o["notes"] or "Pedido al proveedor", amounts=amounts,
                    refs=_refs(supplier_order_id=o["id"], purchase_document_ids=list(dict.fromkeys(d["id"] for d in [*ds, *also]))),
                    source="pedido+sii" if ds or also else "pedido",
-                   amount_kind=kind_, case=_case(o["opportunity_id"], o["case_title"]), paid_by=o["paid_by"], paid_on=o["paid_on"],
+                   amount_kind=kind_, case=_case(o["opportunity_id"], o["case_title"], o.get("org_name")), paid_by=o["paid_by"], paid_on=o["paid_on"],
                    version=o["version"], currency=o["currency"], amount_original=int(o["amount_original"]) if o["amount_original"] is not None else None)
         row["_docs"] = ds
         rows.append(row)
     for d in own_docs:
         row = _row(kind="caso" if d["opportunity_id"] or d["classification"] != "gasto" else "empresa", date_=d["issued_on"], supplier=d["supplier_name"],
                    description=f"{d['classification'] or 'compra'} folio {d['folio']}", amounts=_amounts(d), refs=_refs(purchase_document_ids=[d["id"]]),
-                   source="sii", amount_kind="documento", case=_case(d["opportunity_id"], d["case_title"]))
+                   source="sii", amount_kind="documento", case=_case(d["opportunity_id"], d["case_title"], d.get("org_name")))
         if d["id"] in split:  # one row per case of the same document: each its own key
             row["id"] += f":{d['opportunity_id'] or 'sin_caso'}"
         row["_docs"] = [d]
@@ -283,11 +285,16 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
     def total(keep: Any) -> dict[str, int]:
         sel = [r for r in rows if keep(r)]
         s = lambda k: sum(r[k] or 0 for r in sel)  # noqa: E731
+        payers = {k: [r for r in sel if r["paid_by"] == k and r["kind"] != "impuesto"] for k in ("sebastian", "empresa", "tatiana")}
+        payers["sin_dato"] = [r for r in sel if r["paid_by"] not in ("sebastian", "empresa", "tatiana") and r["kind"] != "impuesto"]
         return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(sel),
-                "sin_dato": sum(1 for r in sel if r["neto"] is None)}
+                "sin_dato": sum(1 for r in sel if r["neto"] is None),
+                # «falta dato» is `paid_by.sin_dato`: rows nobody said who paid (a tax giro has no payer to choose)
+                "paid_by": {k: {"total": sum(r["total"] or 0 for r in rs), "count": len(rs)} for k, rs in payers.items()}}
 
+    every = total(lambda r: True)
     return {"rows": rows, "reviews": reviews,
-            "totals": {**{k: total(lambda r, k=k: r["kind"] == k) for k in KINDS}, "all": total(lambda r: True)}}
+            "totals": {**every, **{k: total(lambda r, k=k: r["kind"] == k) for k in KINDS}, "all": every}}
 
 
 def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: list[dict[str, Any]], bounds: tuple[date, date] | None,
@@ -306,12 +313,14 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
             continue
         linked = [l for l in links if l["purchase_document_id"] == d["id"] and l["kind"] != "distinta"]
         o = by_id.get(linked[0]["supplier_order_id"]) if linked else next((assigned[id(v)][0] for v in vdocs if v["id"] == d["id"] and id(v) in assigned), None)
-        cases = [{"id": v["opportunity_id"], "title": v["case_title"], "share": float(v["share"])} for v in vdocs if v["id"] == d["id"] and v["opportunity_id"]]
-        case = _case(d["opportunity_id"], d["case_title"]) or (_case(cases[0]["id"], cases[0]["title"]) if len(cases) == 1 else None)
+        cases = [{"id": v["opportunity_id"], "title": v["case_title"], "org_name": v.get("org_name"), "share": float(v["share"])} for v in vdocs if v["id"] == d["id"] and v["opportunity_id"]]
+        case = _case(d["opportunity_id"], d["case_title"], d.get("org_name")) or (
+            _case(cases[0]["id"], cases[0]["title"], cases[0]["org_name"]) if len(cases) == 1 else None)
         rows.append({"id": d["id"], "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],
                      "supplier_rut": d["supplier_rut"], "classification": d["classification"], **_amounts(d),
                      "iva_no_recuperable": _sign(d) * int(d["vat_non_recoverable"]), "case": case, "cases": cases,
-                     "supplier_order_id": o["id"] if o else None, "expense_id": d["expense_id"], "documents": docs_of.get(d["id"], []),
+                     "supplier_order_id": o["id"] if o else None, "paid_by": o["paid_by"] and paid_by_to_json(o["paid_by"]) if o else None,
+                     "expense_id": d["expense_id"], "documents": docs_of.get(d["id"], []),
                      "links": [{"id": l["id"], "kind": l["kind"], "supplier_order_id": l["supplier_order_id"]} for l in links
                                if l["purchase_document_id"] == d["id"]]})
     rows.sort(key=lambda r: (r["date"] or "", r["folio"]), reverse=True)

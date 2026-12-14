@@ -541,11 +541,11 @@ class AttachFinanceDocumentForm(BaseModel):
     subject_kind: Literal[DOCUMENT_SUBJECT_KINDS]  # type: ignore[valid-type]
     subject_id: str
     kind: Literal[DOCUMENT_KINDS] = "otro"  # type: ignore[valid-type]
-    note: Annotated[str, Field(min_length=1, max_length=2000)]
+    note: Annotated[str, Field(max_length=2000)] | None = None  # a file needs no explanation
 
 
 _ATTACH_FINANCE_OPENAPI = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
-    "type": "object", "required": ["subject_kind", "subject_id", "note", "file"],
+    "type": "object", "required": ["subject_kind", "subject_id", "file"],
     "properties": {
         "subject_kind": {"type": "string", "enum": list(DOCUMENT_SUBJECT_KINDS)},
         "subject_id": {"type": "string", "format": "uuid"},
@@ -601,7 +601,7 @@ async def attach_finance_document(request: Request, operator: Deciding,
         await run_in_threadpool(get_finance_read_repository(request).check_finance_subject, parsed.subject_kind, subject_id)
     except CommandRefused as exc:
         raise HTTPException(exc.status_code, detail=_detail(exc)) from exc
-    fields = {"subject_kind": parsed.subject_kind, "subject_id": subject_id, "kind": parsed.kind, "note": parsed.note.strip(),
+    fields = {"subject_kind": parsed.subject_kind, "subject_id": subject_id, "kind": parsed.kind, "note": (parsed.note or "").strip() or None,
               "original_filename": filename, "_data": data}
     return await run_in_threadpool(_execute_attach, request, operator, key, fields)
 

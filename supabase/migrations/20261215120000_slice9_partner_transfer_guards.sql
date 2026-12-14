@@ -10,7 +10,25 @@
 --     set (no back-dating) and moves only with its confirmer, any change to what the transfer says (partner, direction,
 --     date, amount, paid_to, notes) clears the confirmation, and a date cannot be in the Santiago future.
 
+--   * «Nobody chose» is representable: crm.expense.paid_by and crm.supplier_order.paid_by are nullable with no default. A row
+--     whose «empresa» no command ever set (no expense.updated / supplier_order.updated event with field = paid_by) goes to null;
+--     a partner value stays (a person chose it). A manual expense created with an explicit «empresa» also goes to null:
+--     the history cannot tell it from the old default, and choosing again costs one click.
+
 set role origenlab_owner;
+
+alter table crm.expense alter column paid_by drop not null, alter column paid_by drop default;
+alter table crm.supplier_order alter column paid_by drop not null, alter column paid_by drop default;
+update crm.expense e set paid_by = null
+ where e.paid_by = 'empresa' and not exists (
+   select 1 from crm.domain_event ev where ev.aggregate_kind = 'expense' and ev.aggregate_id::text = e.id::text
+      and ev.event_type = 'expense.updated' and ev.payload ->> 'field' = 'paid_by');
+update crm.supplier_order o set paid_by = null
+ where o.paid_by = 'empresa' and not exists (
+   select 1 from crm.domain_event ev where ev.aggregate_kind = 'supplier_order' and ev.aggregate_id::text = o.id::text
+      and ev.event_type = 'supplier_order.updated' and ev.payload ->> 'field' = 'paid_by');
+comment on column crm.expense.paid_by is 'Who paid: empresa, partner_a or partner_b; null = nobody chose yet.';
+comment on column crm.supplier_order.paid_by is 'Who paid the order: the company or a partner, as crm.expense.paid_by; null = nobody chose yet.';
 
 alter table crm.partner_transfer add column updated_by_operator_id uuid references platform.operator (id);
 update crm.partner_transfer set updated_by_operator_id = registered_by_operator_id;

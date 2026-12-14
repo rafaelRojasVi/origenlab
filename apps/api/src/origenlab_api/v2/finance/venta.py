@@ -119,10 +119,11 @@ def cobrado(paid: int, advance: int) -> int:
 
 #: One live `crm.purchase_allocation` row per case, with the share already given to the cases before it (ordered like `_ALLOCATIONS_SQL`).
 DOC_SHARES_SQL = """
-select a.purchase_document_id::text as document_id, a.opportunity_id::text as case_id, o.title as case_title, a.share,
+select a.purchase_document_id::text as document_id, a.opportunity_id::text as case_id, o.title as case_title, org.name as org_name, a.share,
        coalesce(sum(a.share) over (partition by a.purchase_document_id order by a.opportunity_id
                                    rows between unbounded preceding and 1 preceding), 0) as share_before
   from crm.purchase_allocation a join crm.opportunity o on o.id = a.opportunity_id
+  left join crm.organization org on org.id = o.organization_id
  where a.removed_at is null order by a.purchase_document_id, a.opportunity_id
 """
 

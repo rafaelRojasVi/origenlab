@@ -288,14 +288,14 @@ def test_paid_by_is_set_on_an_order_and_on_an_expense_with_before_and_after(worl
     order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(
         supplier_name="Proveedor Ficticio", ordered_on=date(2026, 11, 2), amount_original=90_000, currency="CLP", note="pedido"))
     [(default,)] = _owner(world["db"], "select paid_by from crm.supplier_order where id = %s", order["order_id"])
-    assert default == "empresa"
+    assert default is None  # nobody chose yet: the screen says «falta dato», not «empresa»
     done = _run(world, SET_PAID_BY, SetPaidByBody(subject_kind="supplier_order", subject_id=order["order_id"],
                                                   expected_version=1, paid_by="sebastian", note="lo pagó él"))
     assert (done["event_type"], done["version"]) == ("supplier_order.updated", 2)
     [(paid_by,)] = _owner(world["db"], "select paid_by from crm.supplier_order where id = %s", order["order_id"])
     assert paid_by == "partner_b"
     event = _events(world, "supplier_order", order["order_id"])[-1]
-    assert (event[1]["before"], event[1]["after"], event[1]["field"]) == ("empresa", "partner_b", "paid_by")
+    assert (event[1]["before"], event[1]["after"], event[1]["field"]) == (None, "partner_b", "paid_by")
     assert _refused(world, SET_PAID_BY, SetPaidByBody(subject_kind="supplier_order", subject_id=order["order_id"],
                                                       expected_version=1, paid_by="empresa", note="x")) == (409, "stale_version")
     expense = _expense(world)

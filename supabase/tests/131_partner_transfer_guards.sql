@@ -2,7 +2,7 @@
 -- Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(19);
 
 grant origenlab_api to session_user with set true, inherit false;
 
@@ -75,6 +75,13 @@ select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer_allocat
   remove_reason = 'reasignada' where id = '99000000-0000-4000-8000-0000000000d8' $$)
   || pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer_allocation set removed_at = null, removed_by_operator_id = null, remove_reason = null
   where id = '99000000-0000-4000-8000-0000000000d7' $$), 'okok', 'allocation: swapping which one is live stays within the transfer');
+
+-- paid_by: nobody chose
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, category, amount_clp, paid_by) values (date '2026-11-01', 'otros', 5, null) $$),
+  'ok', 'expense.paid_by: nobody chose is representable');
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_order (supplier_name, ordered_on, amount_original, amount_clp)
+  values ('Proveedor Ficticio', date '2026-11-02', 10, 10) $$), 'ok', 'supplier_order.paid_by: no default any more');
+select is((select paid_by from crm.supplier_order where supplier_name = 'Proveedor Ficticio' and amount_original = 10), null, 'supplier_order.paid_by: null until someone chooses');
 
 select * from finish();
 rollback;

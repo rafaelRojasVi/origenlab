@@ -214,3 +214,82 @@ def test_a_credit_note_a_stranger_or_a_total_that_differs_is_not_linked_as_the_i
     assert _run(world, LINK_ORDER_DOCUMENT, _link(world, o, small, partial=True))["kind"] == "factura"
     assert _run(world, LINK_ORDER_DOCUMENT, _link(world, o, _doc(world, 8104)))["kind"] == "factura"  # the same total: no flag needed
     assert _refused(world, LINK_ORDER_DOCUMENT, _link(world, o, _doc(world, 8105, doc_type=61), kind="aduana")).code == "link_document_is_credit_note"
+
+
+# ------------------------------------------------------------------ the same file on two rows
+
+def _attach_fields(kind, subject_id, sha="a" * 64, note="comprobante"):
+    return {"subject_kind": kind, "subject_id": subject_id, "kind": "factura", "note": note, "storage_path": f"finance/{sha}.pdf", "sha256": sha,
+            "content_type": "application/pdf", "byte_size": 9, "original_filename": "f.pdf"}
+
+
+@needs_db
+def test_one_file_attaches_to_several_rows_and_only_twice_on_the_same_row_is_refused(world) -> None:
+    e1, e2 = _expense(world)["expense_id"], _expense(world)["expense_id"]
+    first = _exec(world, ATTACH_FINANCE_DOCUMENT, _attach_fields("expense", e1), "1" * 64)
+    second = _exec(world, ATTACH_FINANCE_DOCUMENT, _attach_fields("expense", e2), "2" * 64)  # another row, same bytes
+    assert first["document"]["document_id"] != second["document"]["document_id"]
+    with pytest.raises(CommandRefused) as same:
+        _exec(world, ATTACH_FINANCE_DOCUMENT, _attach_fields("expense", e1), "3" * 64)
+    assert (same.value.status_code, same.value.code) == (409, "document_already_attached")
+    assert _exec(world, ATTACH_FINANCE_DOCUMENT, _attach_fields("expense", e2, "b" * 64, note=None), "4" * 64)["document"]["kind"] == "factura"
+
+
+@needs_db
+def test_what_the_409_of_a_second_attach_really_is_a_reused_idempotency_key(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+
+    e1, e2 = _expense(world)["expense_id"], _expense(world)["expense_id"]
+    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+    key = "pytest-same-file-key"  # a screen that derives its key from the file hash sends the same key for the same bytes
+    repo.execute(command_name=ATTACH_FINANCE_DOCUMENT, operator=_op(world), fields=_attach_fields("expense", e1), idempotency_key=key, digest="1" * 64)
+    with pytest.raises(CommandRefused) as exc:
+        repo.execute(command_name=ATTACH_FINANCE_DOCUMENT, operator=_op(world), fields=_attach_fields("expense", e2), idempotency_key=key, digest="2" * 64)
+    assert exc.value.code == "idempotency_key_reused"
+
+
+@needs_db
+def test_a_company_expense_read_from_the_sii_costs_its_neto_not_the_total_with_recoverable_iva(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.reparto import reparto_total
+
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    before = reparto_total(repo)["gastos"]
+    ref = f"33:76111111-1:{uuid.uuid4().int % 10**6}"
+    [(eid,)] = _owner(world["db"], "insert into crm.expense (month, category, amount_clp, paid_by, source, external_ref, supplier_rut) "
+                                   "values (date '2026-11-01', 'otros', 119000, null, 'sii_purchase', %s, '76111111-1') returning id::text", ref)  # an old row: total WITH IVA
+    _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, vat_recoverable, "
+                        "total_amount, classification, expense_id, source_file_sha256) values (33, '76111111-1', 'Proveedor Gasto', %s, date '2026-11-05', "
+                        "100000, 19000, 119000, 'gasto', %s, repeat('0', 64))", int(ref.split(":")[2]), eid)
+    assert reparto_total(repo)["gastos"] - before == 100_000
+
+
+@needs_db
+def test_gastos_and_mi_plata_follow_a_document_to_its_case_through_its_allocation(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.gastos import read_gastos
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    tag = uuid.uuid4().hex[:6]
+    [(case,)] = _owner(world["db"], "insert into crm.opportunity (title, stage, owner_operator_id) values (%s, 'lead', %s) returning id::text",
+                       f"Caso asignado {tag}", world["one"])
+    order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(
+        supplier_name=f"Proveedor {tag}", ordered_on=date(2026, 11, 2), amount_original=119_000, currency="CLP", note="pedido", opportunity_id=case))["order_id"]
+    [(doc,)] = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, vat_recoverable, "
+                                   "total_amount, classification, source_file_sha256) values (33, '76333333-3', %s, 9901, date '2026-11-05', 100000, 19000, "
+                                   "119000, 'mercaderia', repeat('0', 64)) returning id::text", f"Proveedor {tag}")
+    _owner(world["db"], "insert into crm.purchase_allocation (purchase_document_id, opportunity_id, share, allocated_by_operator_id) values (%s, %s, 1, %s)",
+           doc, case, world["one"])
+    t = _entrega(world, 500_000, transferred_on=TODAY)
+    _split(world, t, 1, purchase_document_id=doc)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    mine = [r for r in read_gastos(repo, None)["rows"] if r["case"] and r["case"]["id"] == case]
+    assert len(mine) == 1 and mine[0]["refs"] == {**mine[0]["refs"], "supplier_order_id": order, "purchase_document_ids": [doc]}  # one purchase, one row
+    assert mine[0]["total"] == 119_000 and mine[0]["allocated_clp"] == 10_000
+    assert {c["case_id"]: c["gastado_clp"] for c in read_mi_plata(repo)["por_caso"]}[case] == 10_000

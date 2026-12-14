@@ -120,7 +120,8 @@ class UpsertExpenseBody(DecisionBody):
     month: date  # e.g. 2026-11-01
     category: str
     amount_clp: Annotated[int, Field(gt=0)]
-    paid_by: str = "empresa"
+    #: Omitted = nobody chose yet (a new expense), or keep what is stored (an edit).
+    paid_by: str | None = None
     expense_notes: str | None = None
 
 
@@ -385,8 +386,8 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         if body.category not in EXPENSE_CATEGORIES:
             raise CommandRefused(422, "expense_category_invalid",
                                  f"category must be one of {sorted(EXPENSE_CATEGORIES)}")
-        paid_by = paid_by_from_json(body.paid_by)
-        if paid_by is None:
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by is not None else None
+        if body.paid_by is not None and paid_by is None:
             raise CommandRefused(422, "expense_paid_by_invalid",
                                  f"paid_by must be one of {sorted(EXPENSE_PAID_BY)}")
         _require_version(body.expense_id, body.expected_version)
