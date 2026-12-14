@@ -185,7 +185,7 @@ export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) 
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const caseDoc = (d: { document_id: string; original_filename: string; attached_at: string }, kind: string): FinDocument => ({ id: d.document_id, kind, filename: d.original_filename, content_type: /\.pdf$/i.test(d.original_filename) ? "application/pdf" : "image/jpeg", byte_size: 0, attached_at: d.attached_at, attached_by: "" });
-  const mine = <T extends { case: { id: string } | null; documents: FinDocument[] }>(rows: T[] | undefined) => (rows ?? []).filter((r) => r.case?.id === c.opportunity_id).flatMap((r) => r.documents);
+  const mine = <T extends { case: { id: string } | null; documents: FinDocument[] }>(rows: T[] | undefined) => (rows ?? []).filter((r) => r.case?.id === c.opportunity_id).flatMap((r) => r.documents).filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i);
   const groups: Array<{ title: string; docs: FinDocument[]; missing: string; fin: boolean }> = [
     { title: "OC del cliente", docs: c.purchase_orders.map((d) => caseDoc(d, "oc")), missing: "Falta la OC del cliente", fin: false },
     { title: "Pedido al proveedor", docs: c.supplier_orders.map((d) => caseDoc(d, "oc")), missing: "Falta el pedido al proveedor", fin: false },
