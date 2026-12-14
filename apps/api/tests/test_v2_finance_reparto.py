@@ -47,6 +47,15 @@ def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> N
                             "entro": 595_000, "ganancia": 248_750}]
 
 
+def test_a_sale_total_of_zero_splits_nothing_and_a_payment_above_the_sale_counts_the_sale_once() -> None:
+    f = _ficha()
+    zero = {**f, "sale": {**f["sale"], "total": 0}}
+    r = reparto("2026-11", [_pay(100_000)], {"c1": zero}, [], RULE)
+    assert (r["entro"], r["ganancia"], r["capital"], r["iva"]) == (100_000, 0, 0, 0)
+    r = reparto("2026-11", [_pay(2_000_000)], {"c1": f}, [], RULE)
+    assert (r["entro"], r["ganancia"], r["capital"]) == (2_000_000, 497_500, 595_000)
+
+
 def test_rent_counts_in_full_without_a_company_share_and_a_partner_b_expense_goes_to_sebastian() -> None:
     exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": "empresa"},
            {"category": "otros", "amount_clp": 10_000, "paid_by": "partner_b"}]

@@ -16,7 +16,7 @@ def _by(rows):
 def test_the_difference_is_debit_minus_credit_and_due_on_the_20th_of_the_next_month() -> None:
     rows = _by(iva_months(TODAY, {date(2026, 11, 1): 190_000}, {date(2026, 11, 1): 76_000}, {}))
     nov = rows["2026-11"]
-    assert (nov["difference"], nov["to_pay"], nov["leftover_credit"], nov["due_on"]) == (114_000, 114_000, 0, "2026-12-20")
+    assert (nov["difference"], nov["to_pay"], nov["leftover_credit"], nov["due_on"]) == (114_000, 114_000, 0, "2026-12-21")
     assert nov["status"] == "por_pagar"
     assert rows["2026-12"]["to_pay"] == 0 and rows["2026-12"]["status"] == "a_favor"
     assert list(rows)[0] == "2026-01" and list(rows)[-1] == "2026-12"  # every month of the year up to now
@@ -53,3 +53,10 @@ def test_a_typed_opening_remanente_replaces_the_chained_one() -> None:
 def test_notas_de_credito_are_already_netted_in_the_inputs_and_may_leave_a_negative_difference() -> None:
     rows = _by(iva_months(TODAY, {date(2026, 11, 1): -19}, {}, {}))
     assert rows["2026-11"]["to_pay"] == 0 and rows["2026-11"]["leftover_credit"] == 19
+
+
+def test_a_due_date_on_a_weekend_moves_to_the_next_monday() -> None:
+    rows = _by(iva_months(date(2026, 12, 28), {}, {}, {}))
+    # 20 Dec 2026 is a Sunday, 20 Nov 2026 a Friday, 20 Feb 2027 a Saturday.
+    assert (rows["2026-11"]["due_on"], rows["2026-10"]["due_on"]) == ("2026-12-21", "2026-11-20")
+    assert iva_months(date(2027, 2, 10), {}, {}, {}, from_year=2027)[0]["due_on"] == "2027-02-22"

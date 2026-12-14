@@ -93,3 +93,12 @@ def test_a_file_without_the_vat_columns_stores_no_purchase_document() -> None:
             "1;33;76543210-K;Inmobiliaria Ficticia SpA;5;05/10/2026;450000\n").encode()
     parsed = parse_purchase_register(bare)
     assert parsed.documents == [] and len(parsed.expenses) == 1
+
+
+def test_a_gasto_costs_its_neto_plus_the_iva_it_cannot_recover_not_the_recoverable_iva() -> None:
+    header = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+              "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n")
+    rows = ("1;33;Del Giro;76543210-K;Panadería Ficticia;11;09/10/2026;0;1000;190;0;1190\n"
+            "2;33;Del Giro;76543211-8;Panadería Ficticia;12;09/10/2026;0;1000;0;190;1190\n")
+    parsed = parse_purchase_register((header + rows).encode("latin-1"))
+    assert [e.amount_clp for e in parsed.expenses] == [1000, 1190]

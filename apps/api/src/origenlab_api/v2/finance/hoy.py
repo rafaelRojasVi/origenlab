@@ -41,6 +41,8 @@ LOAD_DAYS = 400
 CELL_DAYS = (30, 60, 90)
 SII_COMMANDS = ("import_sii_purchases", "import_invoices", "import_sii_giros")
 
+_ANTICIPO_SQL = ("select anticipo_min_net from crm.partner_rule "
+                 "where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1")
 _ORDERS_SQL = """
 select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.currency,
        so.amount_original::float8 as amount_original, so.amount_clp, so.expected_arrival_on, so.received_on, so.notes,
@@ -284,7 +286,7 @@ def _read_hoy(repo: Any) -> dict[str, Any]:
             w["invoiced_net"] = facturado.get(w["case_id"], 0)
         cur.execute(_SII_READ_SQL, {"names": list(SII_COMMANDS)})
         sii_read_at = cur.fetchone()[0]
-        cur.execute("select anticipo_min_net from crm.partner_rule order by valid_from desc limit 1")
+        cur.execute(_ANTICIPO_SQL)
         anticipo_min_net = int((cur.fetchone() or [ANTICIPO_MIN_NET])[0])
     # «Aparta para el IVA» needs the ficha of every sale with something to collect, also one won over 90 days ago.
     owed = {m["case_id"] for m in moves if "invoice_id" in m} | {w["case_id"] for w in data["won"]}

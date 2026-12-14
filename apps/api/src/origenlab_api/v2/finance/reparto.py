@@ -42,7 +42,9 @@ select i.opportunity_id::text, i.id::text, i.folio, i.paid_on, b.paid::bigint
  order by 4, 3
 """
 _EXPENSES_SQL = "select category, amount_clp, paid_by from crm.expense where month = %(start)s::date and removed_at is null"
-_RULE_SQL = "select arriendo_pct_empresa, split_pct from crm.partner_rule order by valid_from desc limit 1"
+# The rule in force at the month's end, but never one that has not started yet (`valid_from` in the future).
+_RULE_SQL = ("select arriendo_pct_empresa, split_pct from crm.partner_rule "
+             "where valid_from <= least(%(end)s::date - 1, (now() at time zone 'America/Santiago')::date) order by valid_from desc limit 1")
 _MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
@@ -75,7 +77,8 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
         if reason:
             sin_ficha.append({"folio": p["folio"], "case_id": p["case_id"], "paid_on": p["paid_on"].isoformat(), "amount": amount, "reason": reason})
             continue
-        share = Decimal(amount) / f["sale"]["total"]
+        # A payment above the sale counts the sale once; a sale of 0 has nothing to split.
+        share = min(Decimal(amount) / f["sale"]["total"], Decimal(1)) if f["sale"]["total"] else Decimal(0)
         part = {"iva": (f["iva_a_pagar_venta"] or 0) * share, "capital": f["cost"]["total"] * share,
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
@@ -126,7 +129,7 @@ def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
             month = month or repo._today(cur).isoformat()[:7]
             start, end = month_bounds(month)
             payments, expenses, rule_rows = run_batch(cur, [(_PAYMENTS_SQL, {"start": start, "end": end}),
-                                                           (_EXPENSES_SQL, {"start": start}), (_RULE_SQL, None)])
+                                                           (_EXPENSES_SQL, {"start": start}), (_RULE_SQL, {"end": end})])
         rule = rule_rows[0] if rule_rows else None
         ids = sorted({p["case_id"] for p in payments if p["case_id"]})
         # One load for every case paid in the month (not one per case): `_load` batches its own reads.

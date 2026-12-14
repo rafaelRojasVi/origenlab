@@ -226,7 +226,7 @@ def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
     assert [s["reason"] for s in first["skipped"]] == ["mercaderia_o_flete", "nota_de_credito"]
     rows = _owner(world["db"], "select external_ref, category, amount_clp, month, source, supplier_rut "
                                "from crm.expense order by external_ref")
-    assert rows == [("33:76543210-K:98765", "arriendo", 450000, date(2026, 10, 1), "sii_purchase", "76543210-K")]
+    assert rows == [("33:76543210-K:98765", "arriendo", 378151, date(2026, 10, 1), "sii_purchase", "76543210-K")]  # the neto: the recoverable IVA is no cost
     # Every document is kept, with its IVA; the nota de crédito stays positive; re-uploading adds nothing.
     assert (first["documents_stored"], second["documents_stored"], second["documents_already_on_record"]) == (3, 0, 3)
     docs = _owner(world["db"], "select doc_type, folio, classification, vat_recoverable, expense_id is not null "
@@ -290,7 +290,7 @@ def test_a_monthly_target_is_set_under_its_uuid_aggregate(world) -> None:
 @needs_db
 def test_a_partner_rule_takes_the_dashboards_names_and_reads_back_both(world) -> None:
     body = SetPartnerRuleBody.model_validate({
-        "valid_from": "2027-01-01", "rule_name": "opcion_d", "arriendo_clp": 300000, "sueldo_tatiana": 100000,
+        "valid_from": "2026-11-15", "rule_name": "opcion_d", "arriendo_clp": 300000, "sueldo_tatiana": 100000,
         "tasa_sebastian": 0.015, "split_pct": 0.5, "anticipo_min_net": 2_500_000, "note": "nueva regla"})
     out = _run(world, SET_PARTNER_RULE, body)
     [(aggregate_id, salary, rate)] = _owner(world["db"], "select aggregate_id::text, partner_a_salary, partner_b_rate "
@@ -536,7 +536,7 @@ def test_the_iva_read_chains_the_remanente_and_shows_the_recorded_f29(world) -> 
     out = read_iva(_reads(world))
     by = {m["period"]: m for m in out["months"]}
     assert (by["2026-10"]["difference"], by["2026-10"]["to_pay"], by["2026-10"]["leftover_credit"]) == (-81, 0, 81)
-    assert (by["2026-11"]["carried_credit"], by["2026-11"]["to_pay"], by["2026-11"]["due_on"]) == (81, 90, "2026-12-20")
+    assert (by["2026-11"]["carried_credit"], by["2026-11"]["to_pay"], by["2026-11"]["due_on"]) == (81, 90, "2026-12-21")
     assert by["2026-11"]["status"] == "por_pagar" and by["2026-10"]["status"] == "a_favor"
     assert by["2026-10"]["recorded"]["ppm_amount"] == 500 and by["2026-10"]["official"] is None
 
@@ -902,7 +902,7 @@ def test_goods_that_become_a_gasto_get_an_expense_and_customs_and_credit_notes_a
     done = _reclassify(world, doc, "gasto")
     assert done["classification"] == "gasto" and done["expense_id"]
     assert _owner(world["db"], "select amount_clp, category, source from crm.expense where id = %s", done["expense_id"]) == [
-        (595_000, "otros", "sii_purchase")]
+        (500_000, "otros", "sii_purchase")]  # the neto, not the total
 
     din = _doc(world, next(_FOLIOS), "importacion", "2026-10-20", 4_000_000, 760_000)
     credit = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, "
@@ -999,3 +999,45 @@ def test_a_historical_import_sale_is_a_clp_sale_once_it_has_an_amount_and_is_fla
     assert "Venta histórica con monto" not in labels(flagged("ventas_sin_monto"))
     assert "Venta histórica con monto" not in labels(flagged("ventas_sin_costo"))
     assert "Venta histórica con monto" not in labels(flagged("facturas_sobre_lo_ganado"))
+
+
+@needs_db
+def test_updating_an_f29_without_the_figures_it_does_not_show_keeps_the_stored_ones(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-10", vat_debit=190_000, vat_credit=90_000, carried_credit=40_000, ppm_amount=2500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-10", expected_version=first["version"], ppm_amount=3000, note="x"))
+    rows = _owner(world["db"], "select vat_debit, vat_credit, carried_credit, ppm_amount from crm.tax_period "
+                               "where period = '2026-10-01'")
+    assert rows == [(190_000, 90_000, 40_000, 3000)]
+
+
+@needs_db
+def test_a_partner_rule_dated_in_the_future_does_not_apply_before_its_day(world) -> None:
+    from origenlab_api.v2.finance.hoy import _ANTICIPO_SQL
+    from origenlab_api.v2.finance.reparto import _RULE_SQL, read_reparto
+    from origenlab_api.v2.finance.venta import _PPM_SQL, _SPLIT_SQL
+
+    for valid_from, name, split in (("2026-12-01", "opcion_a", 0.45), ("2099-01-01", "opcion_b", 0.4)):
+        _run(world, SET_PARTNER_RULE, SetPartnerRuleBody.model_validate({
+            "valid_from": valid_from, "rule_name": name, "arriendo_clp": 1, "sueldo_tatiana": 1, "tasa_sebastian": 0.01,
+            "split_pct": split, "anticipo_min_net": 2_000_000 if split == 0.45 else 9_000_000, "note": "x"}))
+    _owner(world["db"], "delete from crm.tax_period")
+    for period, rate in (("2026-10-01", 0.0025), ("2099-03-01", 0.9)):
+        _owner(world["db"], "insert into crm.tax_period (period, ppm_rate, source) values (%s, %s, 'estimado')", period, rate)
+    reads = _reads(world)
+    assert reads.settings()["partner_rule"]["rule_name"] == "opcion_a"
+    assert read_reparto(reads, "2026-12")["split_pct"] == 0.45
+    day = {"end": date(2027, 1, 1)}
+    for sql, expected in ((_SPLIT_SQL, 0.45), (_RULE_SQL, 0.45), (_ANTICIPO_SQL, 2_000_000), (_PPM_SQL, 0.0025)):
+        [row] = _run_sql(world, sql, day)
+        assert float(row[-1] if sql is _RULE_SQL else row[0]) == expected, sql
+
+
+def _run_sql(world, sql, params):
+    import psycopg
+
+    with psycopg.connect(world["db"]) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute(sql, params)
+        return cur.fetchall()

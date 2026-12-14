@@ -22,7 +22,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_inputs, iva_inputs_from, iva_months, read_giros
+from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, read_giros
 from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -83,8 +83,11 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, 
 # the line starts with, so recording a payment never makes Sebastián's figure worse.
 # shortcut: only recorded advances count as cash; paid facturas do not (no sale is marked «repartida» yet and there is
 # no bank balance). Replace with the bank balance once «Movimientos» reads the bank.
-_EN_CUENTA_SQL = """
-select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp
+_EN_CUENTA_SQL = f"""
+with invoice_balance as ({INVOICE_BALANCE_SQL})
+select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp,
+       coalesce((select sum(b.paid) from crm.invoice i join invoice_balance b on b.invoice_id = i.id
+                  where i.opportunity_id = o.id), 0) as invoice_paid
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won' and o.advance_received_clp is not null and o.distributed_on is null
@@ -247,7 +250,7 @@ def iva_movements(
         net = debit.get(month, 0) - credit.get(month, 0) - carry
         carry = max(0, -net)
         if month not in paid_months and net > 0 and not (giro_cutoff is not None and month <= giro_cutoff):
-            out.append(_move(_next_month(month).replace(day=20), net, "sale", "iva",
+            out.append(_move(iva_due_on(month), net, "sale", "iva",
                              f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today))
         month = _next_month(month)
     return out
@@ -363,10 +366,27 @@ def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[st
             for r in rows if int(r["advance_received_clp"]) > 0]
 
 
+def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The open facturas less the advance of their own case that is already in the account (`en_cuenta` counts it as cash).
+
+    Only the part of the advance that no paid factura already accounts for is taken off, oldest factura first; a
+    factura left with nothing to collect is dropped. Without this, advance + factura of one sale count twice."""
+    left = {r["case_id"]: max(int(r["advance_received_clp"]) - int(r.get("invoice_paid", 0)), 0) for r in en_cuenta}
+    out = []
+    for inv in invoices:
+        take = min(left.get(inv["case_id"], 0), int(inv["balance"]))
+        if inv["case_id"] in left:
+            left[inv["case_id"]] -= take
+        if int(inv["balance"]) - take > 0:
+            out.append({**inv, "balance": int(inv["balance"]) - take})
+    return out
+
+
 def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple[list[dict[str, Any]], int]:
     """The three sources plus the estimated costs and the IVA, by date, and the cases skipped for no full cost."""
-    base = expected_movements(today, data["invoices"], data["won"], data["orders"], horizon_days)
-    base += en_cuenta_movements(today, data.get("en_cuenta", []))
+    en_cuenta = data.get("en_cuenta", [])
+    base = expected_movements(today, net_of_advances(data["invoices"], en_cuenta), data["won"], data["orders"], horizon_days)
+    base += en_cuenta_movements(today, en_cuenta)
     costs, skipped = estimated_costs(today, data["cost_cases"])
     iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days,
                         data["giros"], data["giro_cutoff"])

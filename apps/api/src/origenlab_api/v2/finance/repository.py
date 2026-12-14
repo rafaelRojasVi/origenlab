@@ -402,7 +402,8 @@ class FinanceCommandRepository(CommandTransaction):
             cur.execute(
                 """
                 update crm.tax_period
-                   set vat_debit = %s, vat_credit = %s, carried_credit = %s, ppm_rate = %s, ppm_amount = %s,
+                   set vat_debit = coalesce(%s, vat_debit), vat_credit = coalesce(%s, vat_credit),
+                       carried_credit = coalesce(%s, carried_credit), ppm_rate = %s, ppm_amount = %s,
                        f29_total = %s, paid_on = %s, paid_amount = %s, source = %s, notes = %s,
                        set_by_operator_id = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
@@ -509,7 +510,7 @@ class FinanceCommandRepository(CommandTransaction):
         cur.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("purchase_allocation:" + doc_id,))
         cur.execute(
             "select classification, expense_id::text, doc_type, supplier_rut, supplier_name, folio, issued_on, "
-            "total_amount, opportunity_id is not null from crm.purchase_document where id = %s", (doc_id,))
+            "total_amount - vat_recoverable, opportunity_id is not null from crm.purchase_document where id = %s", (doc_id,))
         doc = cur.fetchone()
         if doc is None:
             raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")

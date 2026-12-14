@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -131,10 +132,10 @@ def finance_mes(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
 def finance_expenses(
     _: Operator,
     repo: FinanceReadRepo,
-    month: Annotated[str | None, Query()] = None,
+    month: Annotated[date | None, Query()] = None,
 ) -> dict[str, Any]:
     """Expenses for a calendar month (`?month=YYYY-MM-DD`; default: current Santiago month)."""
-    return repo.expenses(month=month)
+    return repo.expenses(month=month.isoformat() if month else None)
 
 
 @finance_read_router.get("/supplier-orders")

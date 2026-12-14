@@ -82,6 +82,13 @@ def _next_month(d: date) -> date:
     return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
 
 
+def iva_due_on(month: date) -> date:
+    """The day the IVA of `month` is due: the 20th of the next month, or the Monday after when that is a weekend.
+    shortcut: public holidays are not handled; upgrade when a due date lands on one and the owner is misled."""
+    due = _next_month(month).replace(day=20)
+    return due + timedelta(days=(7 - due.weekday()) % 7 if due.weekday() >= 5 else 0)
+
+
 def iva_months(
     today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]],
     *, from_year: int | None = None,
@@ -102,7 +109,7 @@ def iva_months(
             carried = int(recorded["carried_credit"])
         d, c = int(debit.get(month, 0)), int(credit.get(month, 0))
         net = d - c - carried
-        due_on = _next_month(month).replace(day=20)
+        due_on = iva_due_on(month)
         paid = recorded is not None and recorded.get("paid_on") is not None
         status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
         if month.year >= (from_year or today.year):

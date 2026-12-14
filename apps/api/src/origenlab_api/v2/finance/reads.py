@@ -217,6 +217,7 @@ with active_rule as (
   select rule_name, arriendo_clp, partner_b_rate, partner_a_salary,
          arriendo_pct_empresa, split_pct, anticipo_min_net, valid_from::text, notes
     from crm.partner_rule
+   where valid_from <= (now() at time zone 'America/Santiago')::date
    order by valid_from desc
    limit 1
 ),

@@ -212,8 +212,10 @@ def _parse(data: bytes) -> PurchaseFile:
         if kind != "gasto":
             skipped.append({**who, "reason": "mercaderia_o_flete"})
             continue
+        # Owner 2026-12-14: a gasto costs its neto plus the IVA it cannot recover (the recoverable IVA is not a cost).
+        cost = total - amounts["vat_recoverable"] if has_amounts else total
         expenses.append(PurchaseExpense(
-            external_ref=ref, month=issued_on.replace(day=1), amount_clp=total, category=classify(name) or "otros",
+            external_ref=ref, month=issued_on.replace(day=1), amount_clp=cost, category=classify(name) or "otros",
             supplier_rut=rut, notes=f"{name} · folio {folio} · tipo {doc_type}"))
     if not expenses and not skipped:
         raise _refuse("el archivo no trae ningún documento")

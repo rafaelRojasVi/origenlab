@@ -314,8 +314,9 @@ select opportunity_id::text as case_id, min((attached_at at time zone 'America/S
   from crm.opportunity_document
  where kind = 'purchase_order' and removed_at is null and opportunity_id::text = any(%(ids)s) group by 1
 """
-_PPM_SQL = "select ppm_rate from crm.tax_period where ppm_rate is not null order by period desc limit 1"
-_SPLIT_SQL = "select split_pct from crm.partner_rule order by valid_from desc limit 1"
+_PPM_SQL = ("select ppm_rate from crm.tax_period where ppm_rate is not null "
+            "and period <= date_trunc('month', (now() at time zone 'America/Santiago')::date) order by period desc limit 1")
+_SPLIT_SQL = "select split_pct from crm.partner_rule where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1"
 
 
 def _rows(cur: Any) -> list[dict[str, Any]]:

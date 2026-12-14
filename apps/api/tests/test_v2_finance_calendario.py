@@ -13,6 +13,7 @@ from origenlab_api.v2.finance.calendario import (
     estimated_costs,
     expected_movements,
     iva_movements,
+    net_of_advances,
     pronostico,
     totals,
 )
@@ -255,11 +256,11 @@ def test_iva_leaves_on_the_20th_of_next_month_and_a_paid_month_is_not_repeated()
 
 
 def test_iva_projects_future_months_from_expected_sales_less_estimated_import_iva() -> None:
-    # Won case, 1 190 000 with IVA, delivered 2027-01-10: débito 190 000 in January, due 2027-02-20.
+    # Won case, 1 190 000 with IVA, delivered 2027-01-10: débito 190 000 in January, due 2027-02-20 (a Saturday: Monday 22nd).
     won = [_won(delivery=date(2027, 1, 10))]
     costs, _ = estimated_costs(TODAY, [_case(product=0, imports=100_000, won_on=date(2027, 1, 5))])
     moves = iva_movements(TODAY, _iva_rows(), won, costs, set(), 120)
-    assert [(m["date"], m["amount_clp"]) for m in moves] == [("2027-02-20", 171_000)]  # 190 000 - 19 000
+    assert [(m["date"], m["amount_clp"]) for m in moves] == [("2027-02-22", 171_000)]  # 190 000 - 19 000
     # The same month marked paid in crm.tax_period is not repeated.
     assert iva_movements(TODAY, _iva_rows(), won, costs, {date(2027, 1, 1)}, 120) == []
 
@@ -355,3 +356,24 @@ def test_an_empty_giros_read_silences_the_estimates_of_the_periods_already_due_b
     rows[1]["status"] = "por_pagar"
     out = iva_movements(TODAY, rows, [], [], set(), 120, [], covered_through(TODAY))
     assert [(m["date"], m["amount_clp"]) for m in out] == [("2026-12-20", 70_000)]  # October is gone, November stays
+
+
+def test_a_received_advance_is_not_also_expected_from_the_factura_of_the_same_sale() -> None:
+    # Sale 1.190.000, advance 595.000 in the bank, a factura for the other 595.000 still open. The advance is in
+    # the account (en_cuenta), the factura is the rest, and the won remainder (what is not invoiced) is the advance:
+    # the three sources must add up to the sale, not to 1.785.000.
+    cash = [{"case_id": "c2", "title": "Balanza", "org_name": None, "advance_received_on": date(2026, 12, 2),
+             "advance_received_clp": 595_000, "invoice_paid": 0}]
+    factura = _inv(date(2026, 12, 1), 595_000, terms="anticipo_50_factura_30") | {"case_id": "c2"}
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=595_000) | {
+        "invoiced": 595_000, "advance_received_clp": 595_000}
+    moves = [*expected_movements(TODAY, net_of_advances([factura], cash), [won], []), *en_cuenta_movements(TODAY, cash)]
+    assert sum(m["amount_clp"] for m in moves) == 1_190_000
+    # A factura for the FULL amount, issued after the advance, expects only what the advance did not cover.
+    full = _inv(date(2026, 12, 3), 1_190_000) | {"case_id": "c2"}
+    assert [i["balance"] for i in net_of_advances([full], cash)] == [595_000]
+    # An advance already matched by a paid factura (the advance was invoiced and paid) reduces nothing.
+    assert [i["balance"] for i in net_of_advances([full], [{**cash[0], "invoice_paid": 595_000}])] == [1_190_000]
+    # Another case's factura is untouched, and so is a factura with no case.
+    other = _inv(date(2026, 12, 3), 50_000) | {"case_id": "c9"}
+    assert [i["balance"] for i in net_of_advances([other], cash)] == [50_000]
