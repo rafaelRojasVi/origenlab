@@ -23,7 +23,7 @@ export interface InvoiceActions {
   onSale: (caseId: string) => void;
   onHistory: () => void;
   onCede: () => void;
-  onPayout: (mode: "payout" | "release") => void;
+  onPayout: (mode: "payout" | "release", initial?: { day: string; amount: number }) => void;
   onUndoCession: () => void;
   onRemovePayout: (payoutId: string) => void;
   onOpenCessionDoc: (d: FinDocument) => void;
@@ -118,7 +118,7 @@ export function InvoiceDrawer({ r, busy, error, actions: a }: { r: VentaInvoice;
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1">{fmtDate(p.paid_on)} · <span className="tabular-nums">{clp(p.amount_clp)}</span></span>
                   {editing !== p.id ? (ceded
-                    ? <button type="button" onClick={() => a.onRemovePayment(p.id)} disabled={busy} className={link}>Quitar pago</button>
+                    ? <span className="flex flex-wrap gap-x-3">{r.cesion?.falta_liquidacion && p.amount_clp <= r.cesion.amount_ceded && p.amount_clp >= r.cesion.amount_ceded * 0.8 ? <button type="button" onClick={() => a.onPayout("payout", { day: p.paid_on, amount: p.amount_clp })} disabled={busy} className={link}>Es la liquidación del factoring</button> : null}<button type="button" onClick={() => a.onRemovePayment(p.id)} disabled={busy} className={link}>Quitar pago</button></span>
                     : <button type="button" onClick={() => setEditing(p.id)} disabled={busy} className={link}>Corregir</button>) : null}
                 </div>
                 {editing === p.id ? <><DateAmount initial={{ day: p.paid_on, amount: p.amount_clp }} label="Guardar corrección" busy={busy} onSave={(d, m) => { a.onCorrect(p.id, d, m); setEditing(null); }} onCancel={() => setEditing(null)} /><p className="mt-1 text-[12px] text-ink-muted">Se quita este pago y se registra el correcto.</p></> : null}

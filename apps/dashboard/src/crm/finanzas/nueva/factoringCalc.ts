@@ -19,7 +19,7 @@ export const CESION_STATE: Record<Cesion["estado"], string> = {
 export function cesionAlerts(alertas: string[] | undefined): Array<{ key: string; text: string; fix: string }> {
   const out: Array<{ key: string; text: string; fix: string }> = [];
   if (alertas?.includes("falta_liquidacion")) out.push({ key: "falta_liquidacion", text: "El factoring todavía no liquida: esta factura no cuenta como cobrada.", fix: "Cuando te depositen, usa «Registrar liquidación»." });
-  if (alertas?.includes("pagos_de_cliente_no_cuentan")) out.push({ key: "pagos_de_cliente_no_cuentan", text: "Esta factura tiene pagos del cliente anotados, pero al estar cedida no cuentan.", fix: "Quita cada pago de abajo con «Quitar pago»: se anotaron por error." });
+  if (alertas?.includes("pagos_de_cliente_no_cuentan")) out.push({ key: "pagos_de_cliente_no_cuentan", text: "Esta factura tiene pagos del cliente anotados, pero al estar cedida no cuentan.", fix: "Si ese pago en realidad fue lo que depositó el factoring, usa «Es la liquidación del factoring» en el pago. Si el cliente pagó a la empresa, deshaz la cesión. Quita un pago solo si de verdad se anotó por error." });
   return out;
 }
 

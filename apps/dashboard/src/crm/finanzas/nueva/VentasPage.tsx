@@ -12,6 +12,8 @@ import { FinTable, type Col } from "./FinTable";
 import { MetaYCobro } from "./MetaYCobro";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
+import { cedidoByCase } from "./cedidoCalc";
+import { fetchVentaInvoices } from "./FacturasVenta";
 import { VentaFichaDrawer } from "./VentaFicha";
 import { RegistroPanel } from "./RegistroPanel";
 import { filterVentas, ventaRows, type VentaChip, type VentaMoney, type VentaRow } from "./ventasCalc";
@@ -24,7 +26,7 @@ function Tile({ label, value, note }: { label: string; value: number; note?: str
   return <div><p className="text-[12px] text-ink-muted">{label}</p><p className="text-[22px] font-bold tabular-nums leading-tight text-ink">{clp(value)}</p><p className="text-[11px] text-ink-faint">{note ?? "con IVA"}</p></div>;
 }
 
-function Body({ rows, navigate, routeId }: { rows: VentaRow[]; navigate: Navigate; routeId: string | null }) {
+function Body({ rows, cedido, cedidoN, navigate, routeId }: { rows: VentaRow[]; cedido: number; cedidoN: number; navigate: Navigate; routeId: string | null }) {
   const [chip, setChip] = useState<VentaChip>("todas");
   const [q, setQ] = useState("");
   const [viewer, setViewer] = useState<{ rowId: string; docId: string } | null>(null);
@@ -60,6 +62,7 @@ function Body({ rows, navigate, routeId }: { rows: VentaRow[]; navigate: Navigat
         <Tile label="Vendido" value={sum(shown, (r) => r.total)} />
         <Tile label="Cobrado" value={sum(shown, (r) => r.cobrado)} note={sinDato ? `con IVA · ${sinDato} sin dato` : undefined} />
         <Tile label="Por cobrar" value={sum(shown, (r) => r.porCobrar)} />
+        {cedidoN > 0 ? <Tile label="Cedido a factoring" value={cedido} note={`falta la liquidación · ${cedidoN} ${cedidoN === 1 ? "factura" : "facturas"} · con IVA`} /> : null}
         <p className="ml-auto max-w-xs text-[12px] text-ink-muted">Montos con IVA. «Cobrado» incluye los anticipos de casos sin factura, por eso es más que el cobrado de Facturas. Haz clic en la fila.</p>
       </section>
       <MetaYCobro />
@@ -74,13 +77,15 @@ export function VentasPage({ navigate, id = null }: { navigate: Navigate; id?: s
   const [ocs, reloadOcs] = useResource(fetchFinanceOcs);
   const [ventas] = useResource(fetchFinanceVentas);
   const [all, setAll] = useState(false);
+  const [fac] = useResource(fetchVentaInvoices);
+  const cedidas = fac.kind === "ready" ? cedidoByCase(fac.data.rows) : new Map();
   const money_: VentaMoney[] = ventas.kind === "ready" ? ventas.data.items.map((v) => ({ case_id: v.case_id, cobrado: v.cobrado, por_cobrar: v.por_cobrar })) : [];
   return (
     <div className={FIN_ROOT}>
       <NuevaHeader active="ventas" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={ocs} reload={reloadOcs} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las ventas">
-        {(d) => <Body rows={ventaRows(d.items, money_)} navigate={navigate} routeId={id} />}
+        {(d) => <Body rows={ventaRows(d.items, money_).map((r) => (cedidas.has(r.id) ? { ...r, falta: `Registrar la liquidación del factoring (factura ${cedidas.get(r.id)!.map((x: { folio: number }) => x.folio).join(", ")})` } : r))} cedido={[...cedidas.values()].flat().reduce((a: number, x: { total: number }) => a + x.total, 0)} cedidoN={[...cedidas.values()].flat().length} navigate={navigate} routeId={id} />}
       </ResourceGate>
     </div>
   );

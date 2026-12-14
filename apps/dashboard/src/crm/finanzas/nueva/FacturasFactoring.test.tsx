@@ -42,6 +42,10 @@ describe("a ceded invoice", () => {
     expect(await screen.findByText("Cedida a factoring")).toBeInTheDocument();
     expect(screen.getByText(/todavía no liquida/)).toBeInTheDocument();
     expect(screen.getByText(/al estar cedida no cuentan/)).toBeInTheDocument();
+    // A client payment that looks like the deposit offers the one-click path instead of «quita el pago».
+    fireEvent.click(screen.getByRole("button", { name: "Es la liquidación del factoring" }));
+    expect(screen.getByLabelText(/Monto que te depositaron/)).toHaveValue("1000000");
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     fireEvent.click(screen.getByRole("button", { name: "+ Registrar liquidación" }));
     fireEvent.change(screen.getByLabelText(/Fecha en que te depositaron/), { target: { value: "10-11-2026" } });
     fireEvent.change(screen.getByLabelText(/Monto que te depositaron/), { target: { value: "900.000" } });

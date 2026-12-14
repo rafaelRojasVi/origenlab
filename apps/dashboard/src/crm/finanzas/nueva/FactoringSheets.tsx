@@ -33,9 +33,9 @@ export function CederSheet({ total, today, busy, error, onClose, onSave }: { tot
 
 export interface PayoutArgs { paid_on: string; amount_received: number; retained_amount?: number; file?: File }
 
-export function PayoutSheet({ mode, cesion, today, busy, error, onClose, onSave }: { mode: "payout" | "release"; cesion: Cesion; today: string; busy: boolean; error: string | null; onClose: () => void; onSave: (a: PayoutArgs) => void }) {
-  const [date, setDate] = useState(today);
-  const [rec, setRec] = useState("");
+export function PayoutSheet({ mode, cesion, today, busy, error, onClose, onSave, initial }: { initial?: { day: string; amount: number }; mode: "payout" | "release"; cesion: Cesion; today: string; busy: boolean; error: string | null; onClose: () => void; onSave: (a: PayoutArgs) => void }) {
+  const [date, setDate] = useState(initial?.day ?? today);
+  const [rec, setRec] = useState(initial ? String(initial.amount) : "");
   const [ret, setRet] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [fileProblem, setFileProblem] = useState<string | null>(null);

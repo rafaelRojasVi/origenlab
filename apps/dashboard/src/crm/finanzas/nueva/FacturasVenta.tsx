@@ -17,6 +17,7 @@ import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
 import { CESION_STATE, type Cesion } from "./factoringCalc";
 import { InvoiceDrawer } from "./InvoiceDrawer";
+import { cedidoLine } from "./cedidoCalc";
 import { correctPayment } from "./invoiceCorrect";
 import { markInvoicePaid, markInvoiceUnpaid } from "../../pagos/invoiceApi";
 import { plainError } from "./plainError";
@@ -62,6 +63,8 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
   const [confirm, setConfirm] = useState<null | { kind: "undo" } | { kind: "payout"; id: string } | { kind: "pay"; id: string }>(null);
   const [history, setHistory] = useState(false);
   const [cessionViewer, setCessionViewer] = useState<string | null>(null);
+  const cedido = cedidoLine(data.rows, data.totals.cedido_sin_liquidar);
+  const [payInit, setPayInit] = useState<{ day: string; amount: number } | null>(null);
   const openRow = openId ? data.rows.find((r) => r.id === openId) ?? null : null;
   const correct = async (r: VentaInvoice, paymentId: string, paidOn: string, amount: number) => {
     const before = data;
@@ -116,18 +119,18 @@ function Body({ routeId, data, patch, reload, navigate }: { routeId: string | nu
   ];
   return (
     <>
-      <p className="mt-3 text-[12px] text-ink-muted">{sinArchivo} sin comprobante · Cobrado <b className="tabular-nums text-ink">{clp(data.totals.cobrado ?? 0)}</b> · Por cobrar <b className="tabular-nums text-ink">{clp(data.totals.por_cobrar ?? 0)}</b> · «Cobrado» solo cuenta pagos registrados (y anticipos anotados), no el estado «pagada» del SII; por eso puede diferir de Ventas. Las notas de crédito restan y anulan su factura.</p>
+      <p className="mt-3 text-[12px] text-ink-muted">{sinArchivo} sin comprobante · Cobrado <b className="tabular-nums text-ink">{clp(data.totals.cobrado ?? 0)}</b> · Por cobrar <b className="tabular-nums text-ink">{clp(data.totals.por_cobrar ?? 0)}</b>{cedido.n > 0 ? <> · Cedido a factoring, falta la liquidación: <b className="tabular-nums text-ink">{cedido.n} · {clp(cedido.total)}</b></> : null} · «Cobrado» solo cuenta pagos registrados (y anticipos anotados), no el estado «pagada» del SII; por eso puede diferir de Ventas. Las notas de crédito restan y anulan su factura.</p>
       <div className="mt-3"><FinTable label="Facturas de venta" cols={cols} rows={data.rows} rowKey={(r) => r.id} onOpen={(r) => { setFixError(null); setOpenId(r.id); }} maxHeight="calc(100vh - 22rem)" empty="Todavía no hay facturas de venta." /></div>
       {openRow ? <InvoiceDrawer r={openRow} busy={fixing || sheetBusy} error={fixError} actions={{
         onClose: () => setOpenId(null), onCorrect: (pid, day, amt) => void correct(openRow, pid, day, amt), onCollect: (d, m) => void collect(openRow, d, m),
         onRemovePayment: (id) => setConfirm({ kind: "pay", id }), onOpenDoc: (d) => setViewer({ rowId: openRow.id, docId: d.id }), onAttach: (f) => attach(openRow, f),
         onSale: (id) => navigate("fin-casos", id), onHistory: () => setHistory(true),
-        onCede: () => { setSheetError(null); setSheet("ceder"); }, onPayout: (m) => { setSheetError(null); setSheet(m); }, onUndoCession: () => setConfirm({ kind: "undo" }),
+        onCede: () => { setSheetError(null); setSheet("ceder"); }, onPayout: (m, init) => { setSheetError(null); setPayInit(init ?? null); setSheet(m); }, onUndoCession: () => setConfirm({ kind: "undo" }),
         onRemovePayout: (id) => setConfirm({ kind: "payout", id }), onOpenCessionDoc: (d) => setCessionViewer(d.id),
         onAttachCession: (f) => { const c = openRow.cesion; if (c) void act(openRow, () => attachDocument("invoice_cession", c.id, f, "comprobante"), "Archivo adjuntado a la cesión."); },
       }} /> : null}
       {openRow && sheet === "ceder" ? <CederSheet total={openRow.total} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => void sheetAct(openRow, () => cedeInvoice({ invoice_id: openRow.id, expected_version: openRow.version, ...a }), "Factura cedida.")} /> : null}
-      {openRow?.cesion && (sheet === "payout" || sheet === "release") ? <PayoutSheet mode={sheet} cesion={openRow.cesion} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => {
+      {openRow?.cesion && (sheet === "payout" || sheet === "release") ? <PayoutSheet initial={payInit ?? undefined} mode={sheet} cesion={openRow.cesion} today={todayISO} busy={sheetBusy} error={sheetError} onClose={() => setSheet(null)} onSave={(a) => {
         const c = openRow.cesion!;
         void sheetAct(openRow, async () => {
           // The settlement file goes on the cession first; the payout then points at it.
