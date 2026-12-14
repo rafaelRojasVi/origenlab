@@ -28,17 +28,17 @@ function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate 
       <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el reparto">
         {(r) => (
           <>
-            <p className="text-[18px] font-semibold tracking-tight" data-testid="reparto-headline">{repartoHeadline(r, clp)} <span className="block text-[12px] font-normal text-warn">Cifras de Sebastián: si todo lo sin dato fuera suyo.</span></p>
+            <p className="text-[18px] font-semibold tracking-tight" data-testid="reparto-headline">{repartoHeadline(r, clp)} {r.probado ? <span className="block text-[12px] font-normal text-warn">Si todo lo sin dato fuera suyo: a Sebastián {clp(r.sebastian.total)} (capital {clp(r.sebastian.capital)}). Es el tope, no lo probado.</span> : null}</p>
             <div className="grid max-w-md grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-[13px]">
               <span>Entró (cobrado)</span><strong>{clp(r.entro)}</strong>
               <span className="text-ink-muted">IVA de esas ventas (al SII)</span><span className="text-ink-muted">{clp(r.iva)}</span>
-              <span>Capital que vuelve a Sebastián</span><span>{clp(r.capital)}</span>
+              <span>Capital que vuelve a Sebastián{r.probado ? " (si todo lo sin dato fuera suyo)" : ""}</span><span>{clp(r.capital)}</span>
               <span>Reserva de renta</span><span>{clp(r.reserva)}</span>
               <span>Ganancia de lo cobrado</span><span>{signed(r.ganancia)}</span>
               <span>− Gastos del mes</span><span>{clp(r.gastos)}</span>
               <span className="border-t border-line-strong pt-1 font-semibold">= A repartir</span>
               <strong className="border-t border-line-strong pt-1">{signed(r.a_repartir)}</strong>
-              <span>Sebastián: capital + {Math.round(r.split_pct * 100)} %</span><span>{clp(r.sebastian.total)}</span>
+              <span>Sebastián: capital {r.probado ? "probado " : ""}+ {Math.round(r.split_pct * 100)} %</span><span>{clp(r.probado ? r.probado.sebastian_total : r.sebastian.total)}</span>
               <span>Tatiana: {Math.round((1 - r.split_pct) * 100)} %{r.tatiana.reembolso > 0 ? ` + reembolso ${clp(r.tatiana.reembolso)}` : ""}</span><span>{clp(r.tatiana.total)}</span>
             </div>
             {r.ventas.length > 0 && (

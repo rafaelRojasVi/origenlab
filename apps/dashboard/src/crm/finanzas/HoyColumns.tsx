@@ -47,6 +47,9 @@ function LinkButton({ onClick, href, children }: { onClick: () => void; href: st
 }
 
 /** Supplier orders still unpaid. No assumption about who pays: «Registrar pago» opens the order in Gastos, where the payer is chosen by hand. */
+/** A part that already has payments says how much is left: «pagado $X de $Y» (the amount shown is what falta). */
+export const partNote = (p: { total_clp?: number; paid_clp?: number }): string => (p.paid_clp && p.total_clp ? ` · pagado ${clp(p.paid_clp)} de ${clp(p.total_clp)}, falta lo que ves` : "");
+
 export function SebastianColumn({ data, today, navigate }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload?: () => void; patch?: Patch }) {
   const t = data.transferir;
   return (
@@ -64,8 +67,8 @@ export function SebastianColumn({ data, today, navigate }: { data: HoyData["seba
           const caseId = item.parts.find((p) => p.case_id)?.case_id;
           return (
             <ActRow key={item.id} rank={i + 1} title={`${item.supplier} · pedido del ${shortDate(item.ordered_on, Number(today.slice(0, 4)))}`}
-              why={single ? single.label : `${plural(item.parts.length, "pedido", "pedidos")} el mismo día al mismo proveedor.`}
-              parts={item.parts.map((p) => ({ label: p.label, amount: p.amount_clp }))} chips={chips} amount={item.amount_clp}
+              why={single ? `${single.label}${partNote(single)}` : `${plural(item.parts.length, "pedido", "pedidos")} el mismo día al mismo proveedor.`}
+              parts={item.parts.map((p) => ({ label: `${p.label}${partNote(p)}`, amount: p.amount_clp }))} chips={chips} amount={item.amount_clp}
               link={caseId ? <LinkButton href={crmHash("fin-casos", caseId)} onClick={() => navigate("fin-casos", caseId)}>Ver la venta</LinkButton> : null}
               action={<Button variant="primary" className="!h-10 !px-4 !text-[13px] max-sm:flex-1" onClick={() => navigate("fin-gastos", item.parts[0]?.order_id ?? null)}>Registrar pago</Button>} />
           );

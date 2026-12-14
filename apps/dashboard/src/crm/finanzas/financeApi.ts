@@ -77,6 +77,8 @@ export interface SupplierOrder {
   amount_original: number;
   currency: string;
   amount_clp: number | null;
+  /** What is still owed: the total minus the live part payments. */
+  owed_clp?: number | null;
   expected_arrival_on: string | null;
   received_on: string | null;
   notes: string | null;
@@ -249,7 +251,10 @@ export interface HoyPart {
   label: string;
   case_id: string | null;
   quote_id: string | null;
+  /** What is still owed on this order (the total minus the live part payments). */
   amount_clp: number;
+  total_clp?: number;
+  paid_clp?: number;
   currency: string;
   amount_original: number;
   ordered_on: string;
@@ -467,6 +472,8 @@ export interface RepartoData {
   a_repartir: number;
   split_pct: number;
   sebastian: { capital: number; mitad: number; reembolso: number; total: number };
+  /** The proven reading: only capital with proof counts as Sebastián's. `sebastian` above counts all the cost («si todo lo sin dato fuera suyo»). */
+  probado?: { capital: number; capital_de_tatiana?: number; capital_sin_respaldo?: number; capital_estimado?: number; sebastian_antes?: number; sebastian_total: number; nota?: string };
   tatiana: { mitad: number; reembolso: number; total: number };
   ventas: Array<{ case_id: string; title: string; org_name: string | null; cost_kind: "real" | "estimado" | "mixto"; entro: number; ganancia: number }>;
   sin_ficha: Array<{ folio: number; case_id: string | null; paid_on: string; amount: number; reason: string }>;
