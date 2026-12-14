@@ -5,6 +5,7 @@ Every name and amount is fictitious."""
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -392,3 +393,8 @@ def test_an_advance_larger_than_the_open_factura_is_not_counted_again_on_the_rem
             "iva_rows": [], "paid_months": set(), "giros": [], "giro_cutoff": None}
     moves, _ = all_movements(TODAY, data, 120)
     assert sum(m["amount_clp"] for m in moves) == 1_000
+
+
+def test_an_exempt_won_case_projects_no_iva_debit() -> None:
+    won = [_won(delivery=date(2027, 1, 10), amount=1_000) | {"tax_rate": Decimal("0")}]
+    assert iva_movements(TODAY, _iva_rows(), won, [], set(), 120) == []

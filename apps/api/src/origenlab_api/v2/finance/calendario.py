@@ -59,7 +59,7 @@ select i.id::text as invoice_id, i.version as invoice_version, i.folio, i.issued
 _WON_SQL = f"""
 select o.id::text as case_id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
-       o.payment_terms, o.expected_delivery_on, o.advance_received_on, o.advance_received_clp,
+       o.payment_terms, o.expected_delivery_on, o.advance_received_on, o.advance_received_clp, qr.tax_rate,
        {won_total_sql()} - coalesce(inv.invoiced, 0) as amount,
        coalesce(inv.invoiced, 0) as invoiced
   from crm.opportunity o
@@ -222,7 +222,8 @@ def iva_movements(
     for w in won:
         delivery = w["expected_delivery_on"] or w["won_on"] + timedelta(days=DEFAULT_DELIVERY_GAP_DAYS)
         month = max(_month(delivery), current)
-        debit[month] = debit.get(month, 0) + _r(Decimal(int(w["amount"])) * IVA_RATE / (1 + IVA_RATE))
+        rate = Decimal(str(w["tax_rate"])) if w.get("tax_rate") is not None else IVA_RATE  # 0 for an exempt quote
+        debit[month] = debit.get(month, 0) + _r(Decimal(int(w["amount"])) * rate / (1 + rate))
     for c in costs:
         month = max(_month(date.fromisoformat(c["date"])), current)
         credit[month] = credit.get(month, 0) + c["iva_credit"]
