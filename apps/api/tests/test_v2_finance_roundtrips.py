@@ -177,3 +177,38 @@ def test_every_finance_read_is_byte_identical_and_within_its_round_trips(db) -> 
     expected = json.loads(GOLDEN.read_text())
     assert {k: v for k, v in golden.items() if v != expected[k]} == {}, "a read's JSON changed"
     assert {k: n for k, n in trips.items() if n > BUDGET[k]} == {}, f"round trips over budget: {trips}"
+
+
+#: a command's round trips: claim + write + event + receipt + commit, with BEGIN and the timeout sent as one
+COMMAND_BUDGET = 5
+
+
+@needs_db
+def test_a_finance_command_costs_few_round_trips_and_a_replay_returns_the_same_answer(db) -> None:
+    from origenlab_api.v2.commands import request_digest
+    from origenlab_api.v2.finance.commands import UPSERT_EXPENSE, UpsertExpenseBody, validated_finance
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.identity import OperatorIdentity
+
+    owner = psycopg.connect(db, autocommit=True)
+    owner.execute("set role origenlab_owner")
+    [(op,)] = owner.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) values "
+                            "(gen_random_uuid(), 'cmd-' || gen_random_uuid() || '@example.test', 'Admin Ficticia', 'admin', 'active') "
+                            "returning id::text").fetchall()
+    operator = OperatorIdentity(operator_id=op, email_norm="admin@example.test", display_name="Admin Ficticia", role="admin", status="active")
+    body = UpsertExpenseBody(month=date(2026, 12, 1), category="servidores", amount_clp=45000, paid_by="empresa", note="hosting")
+    counted = Counted()
+    repo = FinanceCommandRepository(counted, runtime_dsn(db))
+
+    def run(key: str) -> dict[str, Any]:
+        return repo.execute(command_name=UPSERT_EXPENSE, operator=operator, fields=validated_finance(UPSERT_EXPENSE, body),
+                            idempotency_key=key, digest=request_digest(UPSERT_EXPENSE, body))
+
+    first = run("rt-cmd-1")
+    written = counted.trips
+    again = run("rt-cmd-1")
+    assert again["replayed"] is True and again["expense_id"] == first["expense_id"]
+    assert written <= COMMAND_BUDGET, f"a command cost {written} round trips"
+    assert owner.execute("select count(*) from crm.expense where amount_clp = 45000 and category = 'servidores'").fetchone() == (1,)
+    assert owner.execute("select count(*) from crm.domain_event where aggregate_kind = 'expense' and aggregate_id = %s",
+                         (first["expense_id"],)).fetchone() == (1,)
