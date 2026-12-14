@@ -118,3 +118,15 @@ def test_a_stale_version_is_refused_and_the_body_has_no_default_day(db, world) -
     assert (stale.value.status_code, stale.value.code) == (409, "case_version_conflict")
     with pytest.raises(ValidationError):
         SetCaseDistributedBody(opportunity_id="x", opportunity_version=1)  # distributed_on left out
+
+
+def test_a_sale_with_a_nota_de_credito_is_collected_when_nothing_is_owed_any_more(db, world) -> None:
+    case_id, version = _won_case(db, world)
+    _collect(db, case_id)  # factura 1.190 marked paid
+    _cost(db, case_id)
+    folio = int(case_id[:6], 16) + 1
+    _owner(db, "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, total_amount, opportunity_id, "
+               "case_link, reference_doc_type, reference_folio) values (61, %s, '2026-11-25', '76000000-1', 'CLIENTE FICTICIO SPA', "
+               "100, %s, 'operator', 33, %s)", folio + 100, case_id, folio)
+    done = _set(db, world, case_id, version, DAY)  # the client paid 1.090: the factura less its nota
+    assert done["distributed_on"] == "2026-12-01"
