@@ -91,5 +91,5 @@ export function docSubject(r: GastoRow): { kind: DocSubject; id: string } | null
   return null;
 }
 
-const SOURCE: Record<string, string> = { pedido: "Pedido al proveedor", "pedido+sii": "Pedido y su factura del SII", sii: "Factura del SII", manual: "Anotado a mano", tgr: "Giro de la Tesorería", transferencia: "Transferencia" };
+const SOURCE: Record<string, string> = { pedido: "Pedido al proveedor", "pedido+sii": "Pedido y su factura del SII", sii: "Factura del SII", manual: "Anotado a mano", tgr: "Giro de la Tesorería", transferencia: "Transferencia", factoring: "Descuento de factoring" };
 export const sourceText = (s: string): string => SOURCE[s] ?? s;

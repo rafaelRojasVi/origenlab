@@ -59,7 +59,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
               <option value="">Falta dato</option>
               {PAID.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
-          ) : <span className="text-ink-faint">falta dato (viene del SII, sin pedido ni gasto que lo guarde)</span>}
+          ) : <span className="text-ink-faint">{r.descuento ? "no salió plata: es el descuento del factoring" : "falta dato (viene del SII, sin pedido ni gasto que lo guarde)"}</span>}
         </dd>
         <dt className="text-ink-muted">Fecha de pago</dt><dd>{r.paid_on ? fmtDate(r.paid_on) : <span className="text-ink-faint">sin pagar</span>}</dd>
         <dt className="text-ink-muted">De las entregas</dt><dd className="tabular-nums">{clp(r.allocated_clp)} cubiertos · falta {clp(r.pending_clp)}</dd>

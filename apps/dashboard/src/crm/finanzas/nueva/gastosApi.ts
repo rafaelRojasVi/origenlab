@@ -25,9 +25,11 @@ export interface GastoRow {
   pagado_en_parte?: boolean;
   payments?: RowPayment[];
   nota_credito?: boolean;
+  /** The discount of a factoring cession: a cost of the sale that never left a partner's pocket. */
+  descuento?: boolean;
   version: number;
   source: string;
-  refs: { supplier_order_id: string | null; purchase_document_ids: string[]; expense_id: string | null; tax_giro_id: string | null; transfer_id: string | null };
+  refs: { invoice_cession_id?: string | null; supplier_order_id: string | null; purchase_document_ids: string[]; expense_id: string | null; tax_giro_id: string | null; transfer_id: string | null };
   allocated_clp: number;
   pending_clp: number;
   documents: FinDocument[];
@@ -83,5 +85,16 @@ export const removeRowPayment = (paymentGroup: string, key = newCaseCommandKey()
 /** «Quitar pedido»: the reason is the note. */
 export const removeSupplierOrder = (id: string, version: number, reason: string, key = newCaseCommandKey()) =>
   post("/v2/commands/remove-supplier-order", { order_id: id, expected_version: version, note: reason }, key);
+/** Factoring: ceder a sales invoice, record what the factor paid, release a retention, remove a payout, undo the cession. */
+export const cedeInvoice = (a: { invoice_id: string; expected_version: number; ceded_on: string; factor_name: string; factor_rut?: string; amount_ceded?: number }, key = newCaseCommandKey()) =>
+  post("/v2/commands/cede-invoice", { ...a, note: "Cedida a factoring desde Facturas." }, key);
+export const undoInvoiceCession = (cessionId: string, version: number, reason: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/undo-invoice-cession", { cession_id: cessionId, expected_version: version, note: reason }, key);
+export const recordCessionPayout = (a: { cession_id: string; paid_on: string; amount_received: number; retained_amount?: number; finance_document_id?: string }, key = newCaseCommandKey()) =>
+  post("/v2/commands/record-cession-payout", { ...a, note: "Liquidación registrada desde Facturas." }, key);
+export const recordCessionRelease = (a: { cession_id: string; paid_on: string; amount_received: number; finance_document_id?: string }, key = newCaseCommandKey()) =>
+  post("/v2/commands/record-cession-release", { ...a, note: "Retención liberada registrada desde Facturas." }, key);
+export const removeCessionPayout = (payoutId: string, reason: string, key = newCaseCommandKey()) =>
+  post("/v2/commands/remove-cession-payout", { payout_id: payoutId, note: reason }, key);
 export const restoreSupplierOrder = (id: string, version: number, key = newCaseCommandKey()) =>
   post("/v2/commands/restore-supplier-order", { order_id: id, expected_version: version, note: "Devuelto desde Gastos." }, key);

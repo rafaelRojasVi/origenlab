@@ -4,7 +4,7 @@ import { newCaseCommandKey } from "../../caseCommands";
 import { post } from "../financeApi";
 import type { FinDocument } from "./plataApi";
 
-export type DocSubject = "partner_transfer" | "expense" | "supplier_order" | "purchase_document" | "invoice" | "tax_giro";
+export type DocSubject = "partner_transfer" | "expense" | "supplier_order" | "purchase_document" | "invoice" | "tax_giro" | "invoice_cession";
 export type DocKind = "factura" | "boleta" | "comprobante" | "oc" | "aduana" | "otro";
 
 export const MAX_DOC_BYTES = 20 * 1024 * 1024;

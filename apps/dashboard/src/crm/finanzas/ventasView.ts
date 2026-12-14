@@ -55,6 +55,7 @@ export function costSplit(f: VentaFicha): { goods: number; freight: number; hasF
   let freight = 0;
   let hasFreight = false;
   for (const l of f.cost.lines) {
+    if (l.kind === "factoring") continue; // its own line: a discount, not goods or freight
     if (l.kind && FREIGHT.has(l.kind)) { freight += l.neto; hasFreight = true; } else goods += l.neto;
   }
   return { goods, freight, hasFreight };

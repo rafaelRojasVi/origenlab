@@ -53,6 +53,7 @@ function VentaSinIvaRow({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: ()
 function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => void }) {
   const split = costSplit(f);
   const final = profitIsFinal(f, c);
+  const factoringNeto = f.cost.lines.filter((l) => l.kind === "factoring").reduce((a, l) => a + l.neto, 0);
   const estImport = f.cost.lines.some((l) => l.kind === "est_import");
   const freightSources: Source[] = f.cost.lines.some((l) => l.kind === "est_import") ? [SRC.est] : split.hasFreight ? [SRC.sii] : [];
   return (
@@ -63,6 +64,7 @@ function LaPlata({ f, c, reload }: { f: VentaFicha; c: OcCase; reload: () => voi
         {f.cost.kind === "mixto" ? <p className="mb-1 text-[12px] font-semibold text-warn">Costo mixto: pedido real, importación estimada.</p> : null}
         <MoneyRow label="Costo del proveedor" value={f.cost.kind === "sin_costo" ? "Sin pedido" : `− ${clp(split.goods)}`} sources={costSources(f, c)} dashed={f.cost.kind === "estimado"} />
         <MoneyRow label={estImport ? "Fletes y aduana (estimado)" : "Fletes y aduana"} value={split.hasFreight ? `− ${clp(split.freight)}` : "Sin dato"} sources={freightSources} dashed={estImport && split.hasFreight} />
+        {factoringNeto > 0 ? <MoneyRow label="Factoring (descuento)" note="Diferencia de precio de la cesión: un costo de esta venta, no plata que puso Sebastián. Sin IVA." value={`− ${clp(factoringNeto)}`} sources={[SRC.sii]} /> : null}
         <MoneyRow label="Reserva de renta" note={reservaNote(f)} value={`− ${clp(f.renta.reserva)}`} sources={[SRC.mano]} />
         <MoneyRow total label={`Ganancia ${final ? "final" : "estimada"}`} note={f.ganancia_real === null ? "No se puede calcular: falta el costo del proveedor." : undefined}
           value={f.ganancia_real === null ? "-" : `${final ? "" : "≈ "}${clp(f.ganancia_real)}`} sources={f.ganancia_real === null ? undefined : [final ? { tone: "good", text: "Final" } : SRC.est]} />
