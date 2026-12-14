@@ -355,7 +355,7 @@ _MIN_IDENTITY = 4
 _LIMIT = {_SIX: Decimal("1e12"), _FOUR: Decimal("1e14")}
 
 
-def _line_amount(field: str, value: Any, step: Decimal, whole: bool = False) -> Decimal | None:
+def _line_amount(field: str, value: Any, step: Decimal, whole: bool = False, drop_fraction: bool = False) -> Decimal | None:
     if value is None or value == "":
         return None
     try:
@@ -369,6 +369,8 @@ def _line_amount(field: str, value: Any, step: Decimal, whole: bool = False) -> 
     if number >= _LIMIT[step]:
         raise ValueError(f"{field}: too large for the column")
     if whole and number != number.to_integral_value():
+        if drop_fraction:  # a unit price of a divided quote (10.000 / 6) is legitimate but never stored as fractional pesos
+            return None
         raise ValueError(f"{field}: CLP is whole pesos (is a thousands dot read as a decimal point?)")
     if number != number.quantize(step):
         raise ValueError(f"{field}: more decimals than the column holds")
@@ -440,7 +442,7 @@ def document_lines(extraction: Mapping[str, Any], currency: str, *,
         total = _line_amount(f"{at}.line_total", line.get("line_total"), _FOUR, currency == "CLP")
         written.append({"line_no": n + 1, **strings, "kind": kind, "model_key": model_key(strings["model"]),
                         "qty": _line_amount(f"{at}.qty", line.get("qty"), _SIX),
-                        "unit_price": _line_amount(f"{at}.unit_price", line.get("unit_price"), _FOUR, currency == "CLP"),
+                        "unit_price": _line_amount(f"{at}.unit_price", line.get("unit_price"), _FOUR, currency == "CLP", True),
                         "line_total": total, "currency": currency, "optional": optional, "extractor": extractor})
         checked.append({"item": line.get("item"), "model": line.get("model"), "line_total": total})
     return written, checked, held
