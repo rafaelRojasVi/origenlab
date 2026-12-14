@@ -9,6 +9,7 @@ from datetime import date, timedelta
 import pytest
 
 from origenlab_api.v2.finance.calendario import (
+    all_movements,
     en_cuenta_movements,
     estimated_costs,
     expected_movements,
@@ -377,3 +378,17 @@ def test_a_received_advance_is_not_also_expected_from_the_factura_of_the_same_sa
     # Another case's factura is untouched, and so is a factura with no case.
     other = _inv(date(2026, 12, 3), 50_000) | {"case_id": "c9"}
     assert [i["balance"] for i in net_of_advances([other], cash)] == [50_000]
+
+
+def test_an_advance_larger_than_the_open_factura_is_not_counted_again_on_the_remainder() -> None:
+    # Sale 1.000 (IVA incl.), advance 500 in the bank, one open factura of 300: the factura is covered by the
+    # advance, the 200 left over also comes off the 700 not yet invoiced. The sources add up to the sale.
+    cash = [{"case_id": "c2", "title": "Balanza", "org_name": None, "advance_received_on": date(2026, 12, 2),
+             "advance_received_clp": 500, "invoice_paid": 0}]
+    factura = _inv(date(2026, 12, 1), 300) | {"case_id": "c2"}
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=700) | {
+        "invoiced": 300, "advance_received_clp": 500}
+    data = {"invoices": [factura], "won": [won], "orders": [], "en_cuenta": cash, "cost_cases": [],
+            "iva_rows": [], "paid_months": set(), "giros": [], "giro_cutoff": None}
+    moves, _ = all_movements(TODAY, data, 120)
+    assert sum(m["amount_clp"] for m in moves) == 1_000

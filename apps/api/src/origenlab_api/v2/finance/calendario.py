@@ -148,6 +148,7 @@ def expected_movements(
         if w.get("invoiced"):
             # Something is already invoiced (the advance): only the remainder is left, all of it «saldo».
             rest_kind = "saldo" if terms.startswith("anticipo_50") else "factura"
+            rest = max(total - int(w.get("advance_unused", 0)), 0)  # advance beyond the open facturas pays the remainder
         elif w.get("advance_received_clp"):
             # The advance is already in the bank: no «Anticipo 50 %» inflow, only what is left of the sale.
             rest, rest_kind = max(total - int(w["advance_received_clp"]), 0), "saldo"
@@ -366,11 +367,7 @@ def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[st
             for r in rows if int(r["advance_received_clp"]) > 0]
 
 
-def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The open facturas less the advance of their own case that is already in the account (`en_cuenta` counts it as cash).
-
-    Only the part of the advance that no paid factura already accounts for is taken off, oldest factura first; a
-    factura left with nothing to collect is dropped. Without this, advance + factura of one sale count twice."""
+def _net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
     left = {r["case_id"]: max(int(r["advance_received_clp"]) - int(r.get("invoice_paid", 0)), 0) for r in en_cuenta}
     out = []
     for inv in invoices:
@@ -379,13 +376,24 @@ def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, An
             left[inv["case_id"]] -= take
         if int(inv["balance"]) - take > 0:
             out.append({**inv, "balance": int(inv["balance"]) - take})
-    return out
+    return out, left
+
+
+def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The open facturas less the advance of their own case that is already in the account (`en_cuenta` counts it as cash).
+
+    Only the part of the advance that no paid factura already accounts for is taken off, oldest factura first; a
+    factura left with nothing to collect is dropped. Without this, advance + factura of one sale count twice.
+    What the facturas did not use comes off the not-yet-invoiced remainder (`advance_unused` on the won row)."""
+    return _net_of_advances(invoices, en_cuenta)[0]
 
 
 def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple[list[dict[str, Any]], int]:
     """The three sources plus the estimated costs and the IVA, by date, and the cases skipped for no full cost."""
     en_cuenta = data.get("en_cuenta", [])
-    base = expected_movements(today, net_of_advances(data["invoices"], en_cuenta), data["won"], data["orders"], horizon_days)
+    invoices, unused = _net_of_advances(data["invoices"], en_cuenta)
+    won = [{**w, "advance_unused": unused.get(w["case_id"], 0)} for w in data["won"]]
+    base = expected_movements(today, invoices, won, data["orders"], horizon_days)
     base += en_cuenta_movements(today, en_cuenta)
     costs, skipped = estimated_costs(today, data["cost_cases"])
     iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days,
