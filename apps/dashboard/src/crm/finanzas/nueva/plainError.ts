@@ -2,6 +2,7 @@
 import { envelopeOfError, refusalOfError } from "../../../api/refusalEnvelope";
 
 const TEXT: Record<string, string> = {
+  amount_clp_required: "No hay dólar del día para calcular los pesos. Escribe lo que costó en pesos y vuelve a guardar.",
   stale_version: "Otra persona cambió esta fila mientras la editabas. Ya cargué lo último; lo que escribiste sigue aquí. Revísalo y vuelve a Guardar.",
   confirmation_by_registrant: "La confirma otra persona, no quien la registró.",
   partner_transfer_confirmed: "Ya está confirmada.",
