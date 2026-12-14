@@ -12,7 +12,7 @@ import { FinTable, type Col } from "./FinTable";
 import { MetaYCobro } from "./MetaYCobro";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
-import { cedidoByCase } from "./cedidoCalc";
+import { cedidoByCase, cedidoLine } from "./cedidoCalc";
 import { fetchVentaInvoices } from "./FacturasVenta";
 import { VentaFichaDrawer } from "./VentaFicha";
 import { RegistroPanel } from "./RegistroPanel";
@@ -85,7 +85,7 @@ export function VentasPage({ navigate, id = null }: { navigate: Navigate; id?: s
       <NuevaHeader active="ventas" navigate={navigate} onRegistro={() => setAll(true)} />
       {all ? <RegistroPanel onClose={() => setAll(false)} /> : null}
       <ResourceGate state={ocs} reload={reloadOcs} skeleton={<div className="mt-6"><Skeleton rows={8} /></div>} errorTitle="No se pudieron cargar las ventas">
-        {(d) => <Body rows={ventaRows(d.items, money_).map((r) => (cedidas.has(r.id) ? { ...r, falta: `Registrar la liquidación del factoring (factura ${cedidas.get(r.id)!.map((x: { folio: number }) => x.folio).join(", ")})` } : r))} cedido={[...cedidas.values()].flat().reduce((a: number, x: { total: number }) => a + x.total, 0)} cedidoN={[...cedidas.values()].flat().length} navigate={navigate} routeId={id} />}
+        {(d) => <Body rows={ventaRows(d.items, money_).map((r) => (cedidas.has(r.id) ? { ...r, falta: `Registrar la liquidación del factoring (factura ${cedidas.get(r.id)!.map((x: { folio: number }) => x.folio).join(", ")})` } : r))} cedido={cedidoLine([...cedidas.values()].flat(), d.totals?.cedido_sin_liquidar).total} cedidoN={cedidoLine([...cedidas.values()].flat(), d.totals?.cedido_sin_liquidar).n} navigate={navigate} routeId={id} />}
       </ResourceGate>
     </div>
   );

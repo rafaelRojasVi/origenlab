@@ -667,7 +667,7 @@ export interface OcCase {
   /** A won case with no amount at all (a historical-import quote with no «Monto según la OC» yet). */
   sin_monto?: boolean;
 }
-export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[] }>(operatorApiUrl("/v2/workspace/finance/ocs"));
+export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[]; totals?: { cedido_sin_liquidar?: { count: number; total: number } } }>(operatorApiUrl("/v2/workspace/finance/ocs"));
 
 /** `GET /v2/workspace/finance/importaciones`: envíos (a DIN and its freight), their allocations and the estimate gap. */
 export interface ImportAllocation { allocation_id: string; opportunity_id: string; title: string | null; share: number }
