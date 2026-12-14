@@ -31,8 +31,23 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
     // Enter opens the row, but not when it came from a button inside it.
     if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r);
   };
+  const [head, ...rest] = cols;
   return (
-    <div className="overflow-auto rounded-lg border border-line bg-canvas-raised" style={{ maxHeight }}>
+    <>
+    {/* Phone: one card per row (first column is its title), 44 px to tap, no sideways scroll. */}
+    <ul className="space-y-2 sm:hidden" aria-label={`${label} (tarjetas)`}>
+      {rows.map((r) => (
+        <li key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen?.(r); }}
+          className={`min-h-11 rounded-lg border border-line bg-canvas-raised p-3 ${onOpen ? "cursor-pointer" : ""} ${rowClass?.(r) ?? ""}`}>
+          <p className="mb-1.5 text-[14px] font-semibold text-ink">{head.cell(r)}</p>
+          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[13px]">
+            {rest.map((c) => (<div key={c.key} className="contents"><dt className="text-ink-muted">{c.label}</dt><dd className="min-w-0 text-right tabular-nums [&_*]:max-w-full">{c.cell(r)}</dd></div>))}
+          </dl>
+        </li>
+      ))}
+      {hasTotals ? <li className="rounded-lg bg-canvas-sunken p-3 text-[13px] font-bold text-ink"><dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{cols.filter((c) => c.total !== undefined).map((c) => (<div key={c.key} className="contents"><dt>{c.key === head.key ? "" : c.label}</dt><dd className="text-right tabular-nums">{c.total}</dd></div>))}</dl></li> : null}
+    </ul>
+    <div className="hidden overflow-auto rounded-lg border border-line bg-canvas-raised sm:block" style={{ maxHeight }}>
       <table className="w-full border-separate border-spacing-0 text-[13px]" aria-label={label}>
         <thead>
           <tr>
@@ -65,5 +80,6 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
         ) : null}
       </table>
     </div>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cannotUndo, show } from "./RegistroPanel";
+import { cannotUndo, filterRegistro, show } from "./RegistroPanel";
 
 describe("Registro wording", () => {
   it("reads raw values in Spanish, in one place", () => {
@@ -15,5 +15,13 @@ describe("Registro wording", () => {
     expect(cannotUndo("supplier_order_document.unlinked")).toBe(true);
     expect(cannotUndo("partner_transfer.removed")).toBe(false);
     expect(cannotUndo("expense.created")).toBe(false);
+  });
+  it("filters by who, what and date", () => {
+    const it = (who: string, what: string, at: string) => ({ at, who, what, event_type: "x", subject: { kind: "k", id: "i" }, changes: [], reason: null });
+    const items = [it("Ana", "Editó un gasto", "2026-12-10T10:00:00Z"), it("Beto", "Quitó un documento", "2026-12-12T10:00:00Z")];
+    expect(filterRegistro(items, { who: "Ana", what: "", from: "", to: "" })).toHaveLength(1);
+    expect(filterRegistro(items, { who: "", what: "Quitó un documento", from: "", to: "" })[0].who).toBe("Beto");
+    expect(filterRegistro(items, { who: "", what: "", from: "2026-12-11", to: "2026-12-12" })).toHaveLength(1);
+    expect(filterRegistro(items, { who: "", what: "", from: "", to: "" })).toHaveLength(2);
   });
 });
