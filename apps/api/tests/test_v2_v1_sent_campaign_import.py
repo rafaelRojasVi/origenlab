@@ -314,6 +314,10 @@ def test_alias_sender_imports_under_the_named_mailbox(disposable_database, mailb
         cur.execute("set role origenlab_owner")
         cur.execute("select mailbox_id::text from outbound.campaign where id = %s", (r.campaign_id,))
         assert cur.fetchone()[0] == mailbox
+        cur.execute("insert into comms.mailbox (address_norm) values (%s)", (f"otro-{cid}@alias.invalid",))
+    with psycopg.connect(disposable_database, autocommit=False) as conn, \
+            pytest.raises(SentCampaignRefused, match="another mailbox"):
+        apply_sent_campaign(conn, c, dry_run=False, mailbox_address=f"otro-{cid}@alias.invalid")
 
 
 @needs_db

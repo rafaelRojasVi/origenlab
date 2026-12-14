@@ -218,14 +218,17 @@ def _apply(cur: Any, campaign: SentCampaign, result: ImportResult, mailbox_addre
     else:
         source_id = found[0]
 
-    cur.execute("select id, name, status from outbound.campaign where origin_source_record_id = %s", (source_id,))
+    cur.execute("select id, name, status, mailbox_id from outbound.campaign where origin_source_record_id = %s",
+                (source_id,))
     rows = cur.fetchall()
     if len(rows) > 1:
         raise SentCampaignRefused("the target holds two campaigns for this manifest")
     if rows:
-        campaign_id, name, status = rows[0]
+        campaign_id, name, status, stored_mailbox = rows[0]
         if (name, status) != (campaign.name, "archived"):
             raise SentCampaignRefused("the stored campaign differs from the extraction (name or status)")
+        if stored_mailbox != mailbox_id:  # a later wave must go under the mailbox its first wave went under
+            raise SentCampaignRefused("the stored campaign was imported under another mailbox")
     else:
         # The September V1 campaigns came in through the Wave importer, whose manifest names no
         # single campaign: a same-named campaign is that import, and a second copy is refused.
