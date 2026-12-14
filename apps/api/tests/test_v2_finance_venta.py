@@ -205,9 +205,9 @@ def test_pesos_the_operator_typed_win_over_the_dolar() -> None:
     assert f["cost"]["lines"][0]["total"] == 1_020_000 and f["cost"]["lines"][0]["fx"] is None
 
 
-def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, supplier="DHL Ficticia"):
+def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, supplier="DHL Ficticia", **kw):
     return {"doc_type": doc_type, "classification": classification, "supplier_name": supplier, "folio": folio,
-            "net_amount": net, "vat_recoverable": iva, "share": Decimal(share)}
+            "net_amount": net, "vat_recoverable": iva, "share": Decimal(share), **kw}
 
 
 def test_the_din_neto_is_the_cost_and_the_foreign_order_goods_are_not_added_on_top() -> None:
@@ -306,17 +306,55 @@ def test_a_second_invoice_of_the_same_supplier_is_a_cost_and_asks_for_a_review()
     assert sum("¿esta factura es el mismo pedido?" in w for w in f["warnings"]) == 1
 
 
-def test_an_invoice_replaces_an_order_by_its_total_within_one_percent_and_each_order_only_once() -> None:
+def test_an_invoice_replaces_an_order_only_by_the_exact_total_and_each_order_only_once() -> None:
     order = _order("Proveedor Uno S.A.", 1_190_000)
-    close = _doc("mercaderia", 1_005_000, 190_950, folio=111, supplier="Proveedor Uno S.A.")  # 1.195.950, +0,5 %
-    twin = _doc("mercaderia", 1_005_000, 190_950, folio=112, supplier="Proveedor Uno S.A.")
-    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[close, twin]))
-    assert f["cost"]["lines"][1]["neto"] == 0 and f["cost"]["lines"][2]["neto"] == 1_005_000  # the twin does not match a used order
+    exact = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.")
+    twin = _doc("mercaderia", 1_000_000, 190_000, folio=112, supplier="Proveedor Uno S.A.")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[exact, twin]))
+    assert f["cost"]["lines"][1]["neto"] == 0 and f["cost"]["lines"][2]["neto"] == 1_000_000  # the twin does not match a used order
     assert any("folio 112" in w for w in f["warnings"])
 
 
+def test_an_invoice_within_one_percent_but_not_equal_is_another_purchase_and_only_warns() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    near = _doc("mercaderia", 1_004_000, 190_760, folio=7654321, supplier="Proveedor Uno S.A.", id="d1")  # 1.194.760, +0,4 %
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[near]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 1_004_000, 190_000 + 190_760)
+    assert any("¿esta factura es el mismo pedido?" in w and "folio 7654321" in w for w in f["warnings"])
+    assert f["reviews"] == [{"order": {"id": "o1", "supplier": "Proveedor Uno S.A.", "total": 1_190_000},
+                             "documents": [{"id": "d1", "folio": 7654321, "total": 1_194_760}]}]
+
+
 def test_an_invoice_whose_folio_is_written_in_the_order_note_is_that_order_whatever_the_amount() -> None:
-    order = _order("Proveedor Uno S.A.", 1_190_000, notes="Pedido para la OC 2783, factura 333")
-    inv = _doc("mercaderia", 900_000, 171_000, folio=333, supplier="Proveedor Uno S.A.")
+    order = _order("Proveedor Uno S.A.", 1_190_000, notes="Pedido para la OC 2783, factura 333333")
+    inv = _doc("mercaderia", 900_000, 171_000, folio=333333, supplier="Proveedor Uno S.A.")
     f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv]))
     assert f["cost"]["neto"] == 1_000_000 and not any("mismo pedido" in w for w in f["warnings"])
+
+
+def test_a_short_folio_or_one_inside_a_date_or_another_number_does_not_replace_the_order() -> None:
+    for folio, note in ((12, "Pedido del 03-12 OC 2783-2026"), (12345, "OC 912345"), (12345, "ref 12345-7"), (12345, "fecha 03-12345"),
+                        (333, "factura 333")):
+        order = _order("Proveedor Uno S.A.", 1_190_000, notes=note)
+        inv = _doc("mercaderia", 357_000, 67_830, folio=folio, supplier="Proveedor Uno S.A.")
+        f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv]))
+        assert f["cost"]["neto"] == 1_357_000, (folio, note)
+
+
+def test_partial_invoices_adding_exactly_to_the_order_replace_it_together() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    a = _doc("mercaderia", 500_000, 95_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")
+    b = _doc("mercaderia", 500_000, 95_000, folio=112, supplier="Proveedor Uno S.A.", id="d2")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000, 190_000) and f["reviews"] == []
+    assert [line["neto"] for line in f["cost"]["lines"]] == [1_000_000, 0, 0]
+
+
+def test_partial_invoices_not_adding_exactly_count_everything_and_name_order_and_invoices() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    a = _doc("mercaderia", 500_000, 95_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")
+    b = _doc("mercaderia", 400_000, 76_000, folio=112, supplier="Proveedor Uno S.A.", id="d2")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
+    assert f["cost"]["neto"] == 1_000_000 + 900_000
+    assert f["reviews"] == [{"order": {"id": "o1", "supplier": "Proveedor Uno S.A.", "total": 1_190_000},
+                             "documents": [{"id": "d1", "folio": 111, "total": 595_000}, {"id": "d2", "folio": 112, "total": 476_000}]}]
