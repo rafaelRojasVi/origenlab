@@ -440,9 +440,12 @@ def document_lines(extraction: Mapping[str, Any], currency: str, *,
                 strings[field] = None
                 held += 1
         total = _line_amount(f"{at}.line_total", line.get("line_total"), _FOUR, currency == "CLP")
+        unit = _line_amount(f"{at}.unit_price", line.get("unit_price"), _FOUR, currency == "CLP", True)
         written.append({"line_no": n + 1, **strings, "kind": kind, "model_key": model_key(strings["model"]),
                         "qty": _line_amount(f"{at}.qty", line.get("qty"), _SIX),
-                        "unit_price": _line_amount(f"{at}.unit_price", line.get("unit_price"), _FOUR, currency == "CLP", True),
+                        "unit_price": unit,
+                        # a CLP unit price dropped for its decimals is flagged, never a silent null
+                        "unit_price_dropped": unit is None and line.get("unit_price") not in (None, ""),
                         "line_total": total, "currency": currency, "optional": optional, "extractor": extractor})
         checked.append({"item": line.get("item"), "model": line.get("model"), "line_total": total})
     return written, checked, held
