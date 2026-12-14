@@ -95,9 +95,9 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
   };
 
   const cols: Col<GastoRow>[] = [
-    { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
-    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[15rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{r.estado === "estimado" ? <span className="ml-1.5"><Badge tone="warn">estimado</Badge></span> : r.estado === "aduana" ? <span className="ml-1.5"><Badge tone="warn">valor de aduana</Badge></span> : r.estado === "por_pagar" ? <span className="ml-1.5"><Badge tone="warn">por pagar</Badge></span> : null}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
-    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[10rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : r.kind === "caso" ? <Badge tone="bad">sin caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
+    { key: "fecha", label: "Fecha", width: "6.5rem", cell: (r) => (r.date ? fmtDate(r.date) : <span className="text-ink-faint">sin fecha</span>) },
+    { key: "que", label: "Qué", cell: (r) => <span className="inline-block max-w-[12rem] truncate align-middle" title={[r.supplier, r.description].filter(Boolean).join(" · ")}>{shortName(r)}{r.estado === "estimado" ? <span className="ml-1.5"><Badge tone="warn">estimado</Badge></span> : r.estado === "aduana" ? <span className="ml-1.5"><Badge tone="warn">valor de aduana</Badge></span> : r.estado === "por_pagar" ? <span className="ml-1.5"><Badge tone="warn">por pagar</Badge></span> : null}{reviewOf(r) ? <span className="ml-1.5"><Badge tone="warn">¿misma compra?</Badge></span> : null}</span>, total: `Total (${shown.length})` },
+    { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[8rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : r.kind === "caso" ? <Badge tone="bad">sin caso</Badge> : <span className="text-ink-muted">{r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</span>) },
     ...(wide ? [
       { key: "neto", label: "Neto", align: "right" as const, cell: (r: GastoRow) => (r.neto === null ? <span className="text-ink-faint">sin dato</span> : clp(r.neto)) },
       { key: "exento", label: "Exento", align: "right" as const, cell: (r: GastoRow) => (r.exento === null ? <span className="text-ink-faint">sin dato</span> : clp(r.exento)) },
@@ -112,7 +112,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: GastosData;
           {(Object.keys(PAID_LABEL) as PaidBy[]).map((p) => <option key={p} value={p}>{PAID_LABEL[p]}</option>)}
         </select>
       </span>) : r.paid && r.paid.sebastian > 0 && r.paid.sin_dato === 0 ? <span title="Lo separado de una entrega de Sebastián">Sebastián (entrega)</span> : <span className="text-ink-faint" title="Viene del SII sin pedido ni gasto que guarde quién pagó">falta dato</span> },
-    { key: "pagado", label: "Pagado el", width: "8.5rem", cell: (r) => <PaidOnCell value={r.paid_on} editable={canSetPaidBy(r)} max={todayISO()} label={shortName(r)} disabled={pending.has(r.id)} onChange={(day) => void changePaidOn(r, day)} /> },
+    { key: "pagado", label: "Pagado el", width: "7.5rem", cell: (r) => <PaidOnCell value={r.paid_on} editable={canSetPaidBy(r)} max={todayISO()} label={shortName(r)} disabled={pending.has(r.id)} onChange={(day) => void changePaidOn(r, day)} /> },
     { key: "doc", label: "Comprobante", cell: (r) => <DocCell docs={r.documents} onOpen={(d) => setViewer({ rowId: r.id, docId: d.id })} onAttach={docSubject(r) ? (f) => attach(r, f) : undefined} disabled={pending.has(r.id)} /> },
   ];
   const CHIPS: Array<[Chip, string]> = [["todos", "Todos"], ["caso", "Compras para un cliente"], ["sincaso", "Sin caso"], ["empresa", "Gastos de la empresa"], ["impuesto", "Impuestos"], ["retiro", "Retiros de Tati"], ["sinpago", "Sin fecha de pago"]];

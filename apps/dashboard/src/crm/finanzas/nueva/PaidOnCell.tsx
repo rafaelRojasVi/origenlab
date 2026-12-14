@@ -10,6 +10,6 @@ export function PaidOnCell({ value, editable, max, label, disabled, onChange }: 
     <input type="date" aria-label={`Pagado el, ${label}`} value={value ?? ""} max={max} disabled={disabled} autoFocus={editing}
       onClick={(e) => e.stopPropagation()} onBlur={() => setEditing(false)} onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }}
       onChange={(e) => { setEditing(false); onChange(e.target.value || null); }}
-      className="h-7 rounded-md border border-transparent bg-transparent px-1 text-[13px] hover:border-line-strong focus-visible:border-brand-600" />
+      className="h-7 w-[7.5rem] rounded-md border border-transparent bg-transparent px-1 text-[12px] hover:border-line-strong focus-visible:border-brand-600" />
   );
 }
