@@ -40,6 +40,10 @@ from origenlab_api.v2.finance.commands import (
     ATTACH_FINANCE_DOCUMENT,
     CONFIRM_PARTNER_TRANSFER,
     REMOVE_FINANCE_DOCUMENT,
+    RESTORE_EXPENSE,
+    RESTORE_FINANCE_DOCUMENT,
+    RESTORE_PURCHASE_ALLOCATION,
+    SET_PAID_ON,
     LINK_ORDER_DOCUMENT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
@@ -434,6 +438,9 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
             found = cur.fetchall()
             if len(found) != 1 or not found[0][1]:
                 continue
+            cur.execute("select 1 from crm.partner_transfer_allocation where expense_id = %s and removed_at is null limit 1", (found[0][0],))
+            if cur.fetchone() is not None:  # money of an entrega was split to it: a person decides, not an import
+                continue
             cur.execute("update crm.expense set removed_at = now(), removed_by_operator_id = %s, remove_reason = 'nota de crédito', "
                         "version = version + 1, updated_at = now() where id = %s", (operator.operator_id, found[0][0]))
             event_ids.append(self._append_event(
@@ -557,6 +564,49 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         return {"command": ALLOCATE_PURCHASE, "purchase_document_id": doc_id, "allocation_ids": added,
                 "unassigned_share": str(1 - sum(wanted.values(), Decimal(0))), "share_adjusted": fields["share_adjusted"],
                 "event_ids": event_ids}
+
+    def _restore_expense(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select version, removed_at, source, id::text from crm.expense where id = %s for update", (fields["expense_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "expense_not_found", "no such expense")
+        if row[1] is None:
+            raise CommandRefused(409, "expense_not_removed", "this expense is not removed")
+        if int(row[0]) != fields["expected_version"]:
+            raise _stale("expense", fields["expected_version"], int(row[0]))
+        # An SII expense of a document that is no longer a gasto stays out: restoring it would count the document twice.
+        cur.execute("select 1 from crm.purchase_document where expense_id = %s and classification <> 'gasto' limit 1", (fields["expense_id"],))
+        if cur.fetchone() is not None:
+            raise CommandRefused(409, "expense_document_reclassified", "its purchase document is no longer a gasto; reclassify it instead")
+        cur.execute("update crm.expense set removed_at = null, removed_by_operator_id = null, remove_reason = null, "
+                    "version = version + 1, updated_at = now() where id = %s returning version", (fields["expense_id"],))
+        version = cur.fetchone()[0]
+        self._append_event(cur, aggregate_kind="expense", aggregate_id=fields["expense_id"], event_type="expense.restored",
+                           payload={"note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": RESTORE_EXPENSE, "expense_id": fields["expense_id"], "version": int(version), "event_type": "expense.restored"}
+
+    def _restore_purchase_allocation(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select purchase_document_id::text, opportunity_id::text, share, removed_at from crm.purchase_allocation where id = %s for update",
+                    (fields["allocation_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "purchase_allocation_not_found", "no such allocation")
+        if row[3] is None:
+            raise CommandRefused(409, "purchase_allocation_not_removed", "this allocation is not removed")
+        cur.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("purchase_allocation:" + row[0],))
+        cur.execute("select coalesce(sum(share), 0), bool_or(opportunity_id::text = %s) from crm.purchase_allocation "
+                    "where purchase_document_id = %s and removed_at is null", (row[1], row[0]))
+        live, same_case = cur.fetchone()
+        if same_case:
+            raise CommandRefused(409, "purchase_allocation_case_taken", "that case already has an allocation of this purchase")
+        if live + row[2] > 1:
+            raise CommandRefused(409, "purchase_allocation_over_one", "the shares of this purchase would add up to more than 1")
+        cur.execute("update crm.purchase_allocation set removed_at = null, removed_by_operator_id = null, remove_reason = null where id = %s",
+                    (fields["allocation_id"],))
+        self._append_event(cur, aggregate_kind="purchase_allocation", aggregate_id=fields["allocation_id"], event_type="purchase_allocation.restored",
+                           payload={"purchase_document_id": row[0], "opportunity_id": row[1], "share": str(row[2]), "note": fields["note"]},
+                           operator=operator, receipt_id=receipt_id)
+        return {"command": RESTORE_PURCHASE_ALLOCATION, "allocation_id": fields["allocation_id"]}
 
     def _remove_purchase_allocation(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
@@ -732,6 +782,10 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         SET_PAID_BY: TransferCommands._set_paid_by,
         ATTACH_FINANCE_DOCUMENT: TransferCommands._attach_finance_document,
         REMOVE_FINANCE_DOCUMENT: TransferCommands._remove_finance_document,
+        RESTORE_FINANCE_DOCUMENT: TransferCommands._restore_finance_document,
+        SET_PAID_ON: TransferCommands._set_paid_on,
+        RESTORE_EXPENSE: _restore_expense,
+        RESTORE_PURCHASE_ALLOCATION: _restore_purchase_allocation,
         LINK_ORDER_DOCUMENT: TransferCommands._link_order_document,
         UNLINK_ORDER_DOCUMENT: TransferCommands._unlink_order_document,
         IMPORT_SII_GIROS: _import_sii_giros,

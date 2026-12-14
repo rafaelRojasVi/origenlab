@@ -2,7 +2,7 @@
 -- Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(23);
 
 grant origenlab_api to session_user with set true, inherit false;
 
@@ -84,6 +84,11 @@ select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, cat
 select is(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_order (supplier_name, ordered_on, amount_original, amount_clp)
   values ('Proveedor Ficticio', date '2026-11-02', 10, 10) $$), 'ok', 'supplier_order.paid_by: no default any more');
 select is((select paid_by from crm.supplier_order where supplier_name = 'Proveedor Ficticio' and amount_original = 10), null, 'supplier_order.paid_by: null until someone chooses');
+
+-- every removal has an undo event; an expense says the day it was paid
+select ok((select bool_and(pg_get_constraintdef(oid) like '%' || t || '%') from pg_constraint, unnest(array['expense.restored', 'finance_document.restored', 'purchase_allocation.restored']) t
+            where conname = 'domain_event_type_check'), 'domain_event accepts the three restore events');
+select has_column('crm', 'expense', 'paid_on', 'crm.expense.paid_on: the day someone said it was paid');
 
 select * from finish();
 rollback;

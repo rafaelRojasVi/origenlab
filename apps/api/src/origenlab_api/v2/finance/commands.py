@@ -67,6 +67,10 @@ ATTACH_FINANCE_DOCUMENT = "attach_finance_document"
 REMOVE_FINANCE_DOCUMENT = "remove_finance_document"
 LINK_ORDER_DOCUMENT = "link_order_document"
 UNLINK_ORDER_DOCUMENT = "unlink_order_document"
+RESTORE_EXPENSE = "restore_expense"
+RESTORE_FINANCE_DOCUMENT = "restore_finance_document"
+RESTORE_PURCHASE_ALLOCATION = "restore_purchase_allocation"
+SET_PAID_ON = "set_paid_on"
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -90,6 +94,10 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     REMOVE_FINANCE_DOCUMENT,
     LINK_ORDER_DOCUMENT,
     UNLINK_ORDER_DOCUMENT,
+    RESTORE_EXPENSE,
+    RESTORE_FINANCE_DOCUMENT,
+    RESTORE_PURCHASE_ALLOCATION,
+    SET_PAID_ON,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -368,6 +376,34 @@ class UnlinkOrderDocumentBody(DecisionBody):
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
+class RestoreExpenseBody(DecisionBody):
+    """Bring a removed expense back (the undo of `remove-expense`)."""
+
+    expense_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+
+
+class RestoreFinanceDocumentBody(DecisionBody):
+    """Bring a removed file back onto its row (the row must be there)."""
+
+    document_id: str
+
+
+class RestorePurchaseAllocationBody(DecisionBody):
+    """Bring a removed purchase allocation back (the shares of its document must still add up to at most 1)."""
+
+    allocation_id: str
+
+
+class SetPaidOnBody(DecisionBody):
+    """The day an order or an expense was paid; `null` clears it. Never in the future."""
+
+    subject_kind: Literal["supplier_order", "expense"]
+    subject_id: str
+    expected_version: Annotated[int, Field(ge=1)]
+    paid_on: date | None = None
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -575,7 +611,17 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
     elif isinstance(body, UnlinkOrderDocumentBody):
         fields.update({"link_id": str(as_uuid(body.link_id, "link_id")), "expected_version": body.expected_version, "reason": body.reason})
 
-    elif isinstance(body, RemoveFinanceDocumentBody):
+    elif isinstance(body, (RemoveFinanceDocumentBody, RestoreFinanceDocumentBody)):
         fields.update({"document_id": str(as_uuid(body.document_id, "document_id"))})
+
+    elif isinstance(body, RestoreExpenseBody):
+        fields.update({"expense_id": str(as_uuid(body.expense_id, "expense_id")), "expected_version": body.expected_version})
+
+    elif isinstance(body, RestorePurchaseAllocationBody):
+        fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id"))})
+
+    elif isinstance(body, SetPaidOnBody):
+        fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
+                       "expected_version": body.expected_version, "paid_on": body.paid_on})
 
     return fields

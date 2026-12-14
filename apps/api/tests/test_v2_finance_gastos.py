@@ -248,3 +248,61 @@ def test_a_case_carries_the_client_name() -> None:
     o = {**_order("o1"), "org_name": "Instituto Ficticio"}
     [row] = _build([o])["rows"]
     assert row["case"] == {"id": C1, "title": "Balanza", "org_name": "Instituto Ficticio"}
+
+
+# -- who paid in pesos, and what is money actually spent ---------------------------------------------------------------
+
+def test_a_split_makes_that_part_sebastians_on_the_row_and_the_rest_follows_paid_by() -> None:
+    out = _build([_order("o1", paid_by="partner_a"), _order("o2", supplier="Dos"), _order("o3", supplier="Tres", paid_by="partner_b")],
+                 allocs=[_alloc("supplier_order", "o1", 30_000), _alloc("supplier_order", "o2", 19_000)])
+    by = {r["refs"]["supplier_order_id"]: r["paid"] for r in out["rows"]}
+    assert by["o1"] == {"sebastian": 30_000, "tatiana": 89_000, "sin_dato": 0}
+    assert by["o2"] == {"sebastian": 19_000, "tatiana": 0, "sin_dato": 100_000}
+    assert by["o3"] == {"sebastian": 119_000, "tatiana": 0, "sin_dato": 0}
+    p = out["totals"]["paid_by"]
+    assert {k: v["total"] for k, v in p.items()} == {"sebastian": 168_000, "tatiana": 89_000, "sin_dato": 100_000}
+    assert sum(v["total"] for v in p.values()) == out["totals"]["total"] - 0  # a split never double counts
+
+
+def test_a_customs_declaration_is_not_spent_and_an_unconfirmed_foreign_order_is_an_estimate() -> None:
+    din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
+    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_129_405, day=4)
+    paid = _order("o1", paid_on=date(2026, 11, 6))
+    waiting = _order("o2", supplier="Dos")
+    out = _build([usd, paid, waiting], [din, _doc("d5", "mercaderia", "Tres", 7, case=C2)], expenses=[_expense("e1")], giros=[GIRO], retiros=[RETIRO])
+    by = {r["description"] + str(r["total"]): r for r in out["rows"]}
+    state = {r["id"]: (r["estado"], r["estimado"]) for r in out["rows"]}
+    assert state["supplier_order_id:o9"] == ("estimado", True) and state["supplier_order_id:o1"] == ("gastado", False)
+    assert state["supplier_order_id:o2"] == ("por_pagar", False) and state["purchase_document:d9"] == ("aduana", False)
+    assert state["purchase_document:d5"] == ("gastado", False) and state["expense_id:e1"] == ("gastado", False)
+    assert state["tax_giro_id:g1"] == ("por_pagar", False) and state["transfer_id:t9"] == ("gastado", False)
+    t = out["totals"]["estado"]
+    assert t["estimado"] == {"total": 3_129_405, "count": 1} and t["aduana"] == {"total": 1_190_000, "count": 1}
+    assert t["gastado"]["total"] == 119_000 + 119_000 + 45_000 + 25_000 and t["por_pagar"]["total"] == 119_000 + 300_000
+    assert t["gastado"]["total"] + t["por_pagar"]["total"] + t["estimado"]["total"] + t["aduana"]["total"] == out["totals"]["total"]
+    assert 3_129_405 not in (t["gastado"]["total"],) and by  # no estimate inside «gastado»
+
+
+def test_a_row_says_when_it_was_paid_and_where_that_comes_from() -> None:
+    out = _build([_order("o1", paid_on=date(2026, 11, 6)), _order("o2", supplier="Dos")], expenses=[{**_expense("e1"), "paid_on": date(2026, 11, 9)}])
+    by = {r["id"]: (r["paid_on"], r["paid_on_source"]) for r in out["rows"]}
+    assert by == {"supplier_order_id:o1": ("2026-11-06", "a mano"), "supplier_order_id:o2": (None, None), "expense_id:e1": ("2026-11-09", "a mano")}
+
+
+def test_a_purchase_document_row_also_says_who_paid_in_pesos() -> None:
+    out = compras([_order("o1", paid_by="partner_a")], [_doc("d1")], [], None, [], [], [_alloc("purchase_document", "d1", 30_000)])
+    [r] = out["rows"]
+    assert r["paid"] == {"sebastian": 30_000, "tatiana": 89_000, "sin_dato": 0} and out["totals"]["paid_by"]["sebastian"] == {"total": 30_000, "count": 1}
+
+
+def test_separar_offers_one_entry_per_purchase_with_its_case_and_pending_and_never_credit_notes_or_customs() -> None:
+    from origenlab_api.v2.finance.gastos import separar_candidatos
+
+    out = _build([_order("o1")], [_doc("d1"), _doc("n1", "mercaderia", folio=11, neto=5_000, iva=950, doc_type=61),
+                                   _doc("d9", "importacion", "Aduana", 5001), _doc("d2", "mercaderia", "Otro", 12, case=None)],
+                 expenses=[_expense("e1")], giros=[GIRO], retiros=[RETIRO], allocs=[_alloc("supplier_order", "o1", 19_000)])
+    got = separar_candidatos(out["rows"])
+    kinds = {(c["target_kind"], c["target_id"]): c for c in got}
+    assert set(kinds) == {("supplier_order", "o1"), ("purchase_document", "d2"), ("expense", "e1")}  # order+invoice once; no note, giro, retiro, customs
+    assert kinds[("supplier_order", "o1")]["pending_clp"] == 100_000 and kinds[("supplier_order", "o1")]["case"]["title"] == "Balanza"
+    assert kinds[("purchase_document", "d2")]["case"] is None

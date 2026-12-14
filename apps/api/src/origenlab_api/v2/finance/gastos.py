@@ -41,7 +41,7 @@ select d.id::text as id, d.doc_type, d.supplier_rut, d.supplier_name, d.folio, d
   left join crm.organization org on org.id = o.organization_id
 """
 _EXPENSES_SQL = """
-select e.id::text as id, e.version, e.month, e.spent_on, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
+select e.id::text as id, e.version, e.month, e.spent_on, e.paid_on, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
   from crm.expense e where e.removed_at is null
 """
 _GIROS_SQL = """
@@ -163,7 +163,7 @@ def _row(*, kind: str, date_: date | None, supplier: str | None, description: st
     ref = next((f"{k}:{v}" for k, v in refs.items() if k != "purchase_document_ids" and v), None) or f"purchase_document:{refs['purchase_document_ids'][0]}"
     return {"id": ref, "kind": kind, "date": _iso(date_), "supplier": supplier, "description": description, "currency": currency,
             "amount_original": amount_original, **amounts, "amount_kind": amount_kind, "case": case,
-            "paid_by": paid_by and paid_by_to_json(paid_by), "paid_on": _iso(paid_on), "version": version, "source": source, "refs": refs}
+            "paid_by": paid_by and paid_by_to_json(paid_by), "paid_on": _iso(paid_on), "paid_on_source": "a mano" if paid_on else None, "version": version, "source": source, "refs": refs}
 
 
 def _refs(**kw: Any) -> dict[str, Any]:
@@ -235,7 +235,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
             amounts, kind_, day, supplier = ({"neto": None, "exento": None, "iva": None, "total": int(e["amount_clp"])}, "manual", e.get("spent_on") or e["month"], None)
         row = _row(kind="empresa", date_=day, supplier=supplier, description=e["notes"] or e["category"], amounts=amounts,
                    refs=_refs(expense_id=e["id"], purchase_document_ids=list(dict.fromkeys(d["id"] for d in ds))), source="sii" if ds else "manual",
-                   amount_kind=kind_, paid_by=e["paid_by"], version=e["version"])
+                   amount_kind=kind_, paid_by=e["paid_by"], paid_on=e.get("paid_on"), version=e["version"])
         row["_docs"] = ds
         rows.append(row)
     for g in giros:
@@ -280,17 +280,40 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
                               + sum(shared_part(allocated.get(("purchase_document", d["id"]), 0), d["share_before"], d["share"]) for d in mine))
         r["pending_clp"] = r["total"] - r["allocated_clp"] if r["total"] is not None and r["kind"] in ("caso", "empresa") else None
         r["documents"] = [d for k in keys for d in docs_of.get(k, [])]
+        # Who paid, in pesos: what was split to the row is Sebastián's own money; the rest follows «Pagó con» (nobody = sin dato).
+        if r["kind"] == "impuesto":
+            r["paid"] = None
+        else:
+            total_ = r["total"] or 0
+            put = min(max(r["allocated_clp"], 0), max(total_, 0))
+            rest, who = total_ - put, r["paid_by"]
+            r["paid"] = {"sebastian": put + (rest if who == "sebastian" else 0), "tatiana": rest if who == "tatiana" else 0,
+                         "sin_dato": rest if who not in ("sebastian", "tatiana") else 0}
+        # What is money actually spent: a customs declaration is not an outflow; an order in a foreign currency nobody has paid or
+        # invoiced is an estimate; an order, or a giro, still to be paid is «por pagar». shortcut: «unconfirmed order» = foreign + unpaid.
+        has_paper = r["source"] in ("sii", "pedido+sii") or r["amount_kind"] == "documento"
+        if mine and all(d.get("classification") == "importacion" for d in mine) and r["source"] == "sii":
+            r["estado"] = "aduana"
+        elif r["source"] == "pedido" and not r["paid_on"]:
+            r["estado"] = "estimado" if r["currency"] != "CLP" else "por_pagar"
+        elif r["kind"] == "impuesto":
+            r["estado"] = "por_pagar"
+        else:
+            r["estado"] = "gastado" if (r["paid_on"] or has_paper or r["kind"] in ("retiro", "empresa")) else "por_pagar"
+        r["estimado"] = r["estado"] == "estimado"
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
 
     def total(keep: Any) -> dict[str, int]:
         sel = [r for r in rows if keep(r)]
         s = lambda k: sum(r[k] or 0 for r in sel)  # noqa: E731
-        payers = {k: [r for r in sel if r["paid_by"] == k and r["kind"] != "impuesto"] for k in ("sebastian", "tatiana")}
-        payers["sin_dato"] = [r for r in sel if r["paid_by"] not in ("sebastian", "tatiana") and r["kind"] != "impuesto"]
+        payers = {k: [r for r in sel if r["paid"] and r["paid"][k]] for k in ("sebastian", "tatiana", "sin_dato")}
         return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(sel),
                 "sin_dato": sum(1 for r in sel if r["neto"] is None),
                 # «falta dato» is `paid_by.sin_dato`: rows nobody said who paid (a tax giro has no payer to choose)
-                "paid_by": {k: {"total": sum(r["total"] or 0 for r in rs), "count": len(rs)} for k, rs in payers.items()}}
+                "paid_by": {k: {"total": sum(r["paid"][k] for r in rs), "count": len(rs)} for k, rs in payers.items()},
+                # «gastado» never holds an estimate or a customs declaration (see `estado` on each row)
+                "estado": {e: {"total": sum(r["total"] or 0 for r in sel if r["estado"] == e), "count": sum(1 for r in sel if r["estado"] == e)}
+                           for e in ("gastado", "por_pagar", "estimado", "aduana")}}
 
     every = total(lambda r: True)
     return {"rows": rows, "reviews": reviews,
@@ -298,8 +321,13 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
 
 
 def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: list[dict[str, Any]], bounds: tuple[date, date] | None,
-            links: list[dict[str, Any]] | None = None, shares: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+            links: list[dict[str, Any]] | None = None, shares: list[dict[str, Any]] | None = None,
+            allocs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     links = links or []
+    split: dict[str, int] = {}  # what entregas put on each document
+    for a in allocs or []:
+        if a["target_kind"] == "purchase_document":
+            split[a["target_id"]] = split.get(a["target_id"], 0) + int(a["amount_clp"])
     docs_of: dict[str, list[dict[str, Any]]] = {}
     for f in files:
         if f["subject_kind"] == "purchase_document":
@@ -316,7 +344,12 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
         cases = [{"id": v["opportunity_id"], "title": v["case_title"], "org_name": v.get("org_name"), "share": float(v["share"])} for v in vdocs if v["id"] == d["id"] and v["opportunity_id"]]
         case = _case(d["opportunity_id"], d["case_title"], d.get("org_name")) or (
             _case(cases[0]["id"], cases[0]["title"], cases[0]["org_name"]) if len(cases) == 1 else None)
-        rows.append({"id": d["id"], "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],
+        tot = _amounts(d)["total"]
+        put = min(split.get(d["id"], 0), max(tot, 0))
+        who = o["paid_by"] and paid_by_to_json(o["paid_by"]) if o else None
+        paid = {"sebastian": put + (tot - put if who == "sebastian" else 0), "tatiana": tot - put if who == "tatiana" else 0,
+                "sin_dato": tot - put if who not in ("sebastian", "tatiana") else 0}
+        rows.append({"id": d["id"], "paid": paid, "doc_type": d["doc_type"], "folio": d["folio"], "date": _iso(d["issued_on"]), "supplier": d["supplier_name"],
                      "supplier_rut": d["supplier_rut"], "classification": d["classification"], **_amounts(d),
                      "iva_no_recuperable": _sign(d) * int(d["vat_non_recoverable"]), "case": case, "cases": cases,
                      "supplier_order_id": o["id"] if o else None, "paid_by": o["paid_by"] and paid_by_to_json(o["paid_by"]) if o else None,
@@ -324,7 +357,33 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
                      "links": [{"id": l["id"], "kind": l["kind"], "supplier_order_id": l["supplier_order_id"]} for l in links
                                if l["purchase_document_id"] == d["id"]]})
     rows.sort(key=lambda r: (r["date"] or "", r["folio"]), reverse=True)
-    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total")} | {"count": len(rows)}}
+    return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total")} | {"count": len(rows)}
+            | {"paid_by": {k: {"total": sum(r["paid"][k] for r in rows), "count": sum(1 for r in rows if r["paid"][k])} for k in ("sebastian", "tatiana", "sin_dato")}}}
+
+
+def separar_candidatos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What an entrega may be split to: one entry per purchase (an order and its invoice are one row), never a credit note, a customs
+    declaration, a giro or a retiro, nothing already covered. A document shared by several cases is one entry (the target is the document)."""
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in rows:
+        x = r["refs"]
+        if r["kind"] not in ("caso", "empresa") or r["estado"] == "aduana" or (r["total"] or 0) <= 0:
+            continue
+        if x["supplier_order_id"]:
+            key = ("supplier_order", x["supplier_order_id"])
+        elif x["expense_id"]:
+            key = ("expense", x["expense_id"])
+        elif len(x["purchase_document_ids"]) == 1:
+            key = ("purchase_document", x["purchase_document_ids"][0])
+        else:
+            continue
+        e = out.setdefault(key, {"target_kind": key[0], "target_id": key[1], "label": " · ".join(p for p in (r["supplier"], r["description"]) if p),
+                                 "date": r["date"], "total": 0, "pending_clp": 0, "case": r["case"], "cases": [], "estado": r["estado"]})
+        e["total"] += r["total"]
+        e["pending_clp"] += r["pending_clp"] or 0
+        if r["case"] and r["case"] not in e["cases"]:
+            e["cases"].append(r["case"])
+    return sorted((e for e in out.values() if e["pending_clp"] > 0), key=lambda e: (e["date"] or "", e["target_id"]), reverse=True)
 
 
 def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
@@ -338,13 +397,19 @@ def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: s
     orders, docs, expenses, giros, retiros, allocs, files, links, shares = loaded
     bounds = period_bounds(period)
     return ({"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, bounds, links, shares)},
-            {"period": period, **compras(orders, docs, files, bounds, links, shares)})
+            {"period": period, **compras(orders, docs, files, bounds, links, shares, allocs)})
 
 
 def read_gastos(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/gastos?period=YYYY-MM|YYYY` (no period = everything)."""
     with repo.one_connection():
         return build_gastos_and_compras(_load(repo), period)[0]
+
+
+def read_separar_candidatos(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/separar-candidatos`."""
+    with repo.one_connection():
+        return {"rows": separar_candidatos(build_gastos_and_compras(_load(repo), None)[0]["rows"])}
 
 
 def read_compras(repo: Any, period: str | None) -> dict[str, Any]:

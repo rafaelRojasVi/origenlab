@@ -47,7 +47,7 @@ def test_half_payment_counts_half_of_the_sale_then_expenses_and_the_split() -> N
     # Before the company's expenses and the PPM reserve: capital + half of (ganancia + reserva) = 297.500 + 125.000.
     assert r["sebastian_antes"] == 422_500
     assert r["ventas"] == [{"case_id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio", "cost_kind": "real", "compra_clp": 595_000,
-                            "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 421_875}]
+                            "entro": 595_000, "ganancia": 248_750, "capital": 297_500, "sebastian": 422_500}]
 
 
 def test_a_sale_total_of_zero_splits_nothing_and_a_payment_above_the_sale_counts_the_sale_once() -> None:
@@ -165,3 +165,10 @@ def test_an_advance_is_never_added_to_the_payments_of_its_own_factura() -> None:
     assert advance_payments({"c1": f}, [_pay(500_000)]) == []  # the factura took it over: cobrado stays the larger, never the sum
     [extra] = advance_payments({"c1": f}, [_pay(200_000)])
     assert extra["amount"] == 300_000 and f["cobrado"] == 500_000
+
+
+def test_the_per_case_te_devuelve_adds_up_to_the_headline_to_the_peso() -> None:
+    # three odd sales: rounding each case and rounding the total differ by pesos unless the headline IS the sum of the cases
+    fs = {f"c{i}": _ficha(f"c{i}", net=1_000_003 + 7 * i, cost=333_337 + 11 * i, ppm=Decimal("0.0025")) for i in range(3)}
+    r = reparto("2026-11", [_pay(333_333 + i, f"c{i}", i) for i in range(3)], fs, [], RULE)
+    assert sum(v["sebastian"] for v in r["ventas"]) == r["sebastian_antes"]

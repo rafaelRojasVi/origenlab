@@ -68,14 +68,22 @@ from origenlab_api.v2.finance.commands import (
     DOCUMENT_SUBJECT_KINDS,
     REMOVE_FINANCE_DOCUMENT,
     REMOVE_PARTNER_TRANSFER,
+    RESTORE_EXPENSE,
+    RESTORE_FINANCE_DOCUMENT,
     RESTORE_PARTNER_TRANSFER,
+    RESTORE_PURCHASE_ALLOCATION,
+    SET_PAID_ON,
     SET_PAID_BY,
     UPSERT_PARTNER_TRANSFER,
     AllocatePartnerTransferBody,
     ConfirmPartnerTransferBody,
     RemoveFinanceDocumentBody,
     RemovePartnerTransferBody,
+    RestoreExpenseBody,
+    RestoreFinanceDocumentBody,
     RestorePartnerTransferBody,
+    RestorePurchaseAllocationBody,
+    SetPaidOnBody,
     SetPaidByBody,
     UpsertPartnerTransferBody,
     ALLOCATE_PURCHASE,
@@ -106,7 +114,8 @@ from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.ocs import read_ocs
 from origenlab_api.v2.finance.hoy import read_hoy
 from origenlab_api.v2.finance.export import read_export
-from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
+from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
 from origenlab_api.v2.finance.mi_plata import read_mi_plata
 from origenlab_api.v2.finance.registro import AGGREGATES, read_registro
 from origenlab_api.v2.finance.reparto import read_reparto
@@ -266,6 +275,18 @@ def finance_gastos(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -
 def finance_compras(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -> dict[str, Any]:
     """The SII purchase documents, each once, with the order and expense it matches."""
     return read_compras(repo, period)
+
+
+@finance_read_router.get("/facturas-venta")
+def finance_facturas_venta(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -> dict[str, Any]:
+    """The sales documents by folio: case, collected, payments and files (`attach_to` says where a file goes)."""
+    return read_facturas_venta(repo, period)
+
+
+@finance_read_router.get("/separar-candidatos")
+def finance_separar_candidatos(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """Where an entrega may be split to: one entry per purchase, with its case and what is still pending."""
+    return read_separar_candidatos(repo)
 
 
 @finance_read_router.get("/registro")
@@ -625,3 +646,27 @@ def finance_document_url(document_id: UUID, request: Request, response: Response
         raise HTTPException(503, detail=_STORAGE_UNAVAILABLE) from None
     response.headers["Cache-Control"] = "no-store"
     return {"url": url, "expires_in": SIGNED_URL_SECONDS, "filename": row["original_filename"]}
+
+
+@finance_command_router.post("/restore-expense")
+def restore_expense(body: RestoreExpenseBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The undo of `remove-expense`."""
+    return _run(command_name=RESTORE_EXPENSE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/restore-finance-document")
+def restore_finance_document(body: RestoreFinanceDocumentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The undo of `remove-finance-document` (409 `subject_removed` if its row is gone)."""
+    return _run(command_name=RESTORE_FINANCE_DOCUMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/restore-purchase-allocation")
+def restore_purchase_allocation(body: RestorePurchaseAllocationBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The undo of `remove-purchase-allocation`."""
+    return _run(command_name=RESTORE_PURCHASE_ALLOCATION, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-paid-on")
+def set_paid_on(body: SetPaidOnBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The day an order or an expense was paid (never in the future; null clears it)."""
+    return _run(command_name=SET_PAID_ON, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

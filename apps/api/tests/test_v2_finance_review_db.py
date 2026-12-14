@@ -17,7 +17,9 @@ from origenlab_api.v2.finance.commands import (
     ATTACH_FINANCE_DOCUMENT,
     CONFIRM_PARTNER_TRANSFER,
     LINK_ORDER_DOCUMENT,
+    ALLOCATE_PURCHASE,
     REMOVE_EXPENSE,
+    AllocatePurchaseBody,
     REMOVE_PARTNER_TRANSFER,
     UPSERT_EXPENSE,
     UPSERT_PARTNER_TRANSFER,
@@ -344,3 +346,91 @@ def test_the_registro_filters_by_operator_kind_and_date_and_pages(world) -> None
     page1 = read_registro(repo, None, None, 2)
     page2 = read_registro(repo, None, None, 2, offset=2)
     assert len(page1["items"]) == 2 and page1["has_more"] and not {i["at"] + i["event_type"] for i in page1["items"]} & {i["at"] + i["event_type"] for i in page2["items"]}
+
+
+# ------------------------------------------------------------------ undo for every removal, and the day it was paid
+
+@needs_db
+def test_every_removal_has_an_undo_with_the_removal_guards(world) -> None:
+    from origenlab_api.v2.finance.commands import (
+        REMOVE_FINANCE_DOCUMENT, REMOVE_PURCHASE_ALLOCATION, RESTORE_EXPENSE, RESTORE_FINANCE_DOCUMENT, RESTORE_PURCHASE_ALLOCATION,
+        RemoveFinanceDocumentBody, RemovePurchaseAllocationBody, RestoreExpenseBody, RestoreFinanceDocumentBody, RestorePurchaseAllocationBody)
+
+    # expense
+    e = _expense(world)
+    with pytest.raises(CommandRefused) as live:
+        _run(world, RESTORE_EXPENSE, RestoreExpenseBody(expense_id=e["expense_id"], expected_version=1, note="x"))
+    assert (live.value.status_code, live.value.code) == (409, "expense_not_removed")
+    gone = _run(world, REMOVE_EXPENSE, RemoveExpenseBody(expense_id=e["expense_id"], expected_version=1, reason="error", note="x"))
+    back = _run(world, RESTORE_EXPENSE, RestoreExpenseBody(expense_id=e["expense_id"], expected_version=gone["version"], note="me equivoqué"))
+    assert back["event_type"] == "expense.restored"
+    [(removed,)] = _owner(world["db"], "select removed_at from crm.expense where id = %s", e["expense_id"])
+    assert removed is None
+    # a document attached to an expense: removed, restored; not restored onto a removed row
+    sha = uuid.uuid4().hex.ljust(64, "0")
+    doc = _exec(world, ATTACH_FINANCE_DOCUMENT, _attach_fields("expense", e["expense_id"], sha), "1" * 64)["document"]
+    _run(world, REMOVE_FINANCE_DOCUMENT, RemoveFinanceDocumentBody(document_id=doc["document_id"], note="mal archivo"))
+    ok = _run(world, RESTORE_FINANCE_DOCUMENT, RestoreFinanceDocumentBody(document_id=doc["document_id"], note="era el bueno"))
+    assert ok["document"]["document_id"] == doc["document_id"]
+    _run(world, REMOVE_FINANCE_DOCUMENT, RemoveFinanceDocumentBody(document_id=doc["document_id"], note="otra vez"))
+    _run(world, REMOVE_EXPENSE, RemoveExpenseBody(expense_id=e["expense_id"], expected_version=3, reason="error", note="x"))
+    err = _refused(world, RESTORE_FINANCE_DOCUMENT, RestoreFinanceDocumentBody(document_id=doc["document_id"], note="x"))
+    assert (err.status_code, err.code) == (409, "subject_removed")
+    # an allocation of a purchase to a case
+    case = _owner(world["db"], "insert into crm.opportunity (title, stage, owner_operator_id) values ('Caso undo', 'lead', %s) returning id::text", world["one"])[0][0]
+    d = _doc(world, 8301)
+    _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=d, allocations=[{"opportunity_id": case, "share": "1"}], note="x"))
+    [(alloc,)] = _owner(world["db"], "select id::text from crm.purchase_allocation where purchase_document_id = %s", d)
+    _run(world, REMOVE_PURCHASE_ALLOCATION, RemovePurchaseAllocationBody(allocation_id=alloc, reason="no", note="x"))
+    assert _run(world, RESTORE_PURCHASE_ALLOCATION, RestorePurchaseAllocationBody(allocation_id=alloc, note="sí"))["allocation_id"] == alloc
+    _run(world, REMOVE_PURCHASE_ALLOCATION, RemovePurchaseAllocationBody(allocation_id=alloc, reason="no", note="x"))
+    _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=d, allocations=[{"opportunity_id": case, "share": "1"}], note="otra vez"))
+    over = _refused(world, RESTORE_PURCHASE_ALLOCATION, RestorePurchaseAllocationBody(allocation_id=alloc, note="x"))
+    assert over.status_code == 409  # the case is already allocated that purchase again
+
+
+@needs_db
+def test_the_day_an_order_or_an_expense_was_paid_is_set_by_a_command_and_never_in_the_future(world) -> None:
+    from origenlab_api.v2.finance.commands import SET_PAID_ON, SetPaidOnBody
+
+    e = _expense(world)
+    done = _run(world, SET_PAID_ON, SetPaidOnBody(subject_kind="expense", subject_id=e["expense_id"], expected_version=1, paid_on=date(2026, 11, 20), note="comprobante"))
+    assert done["version"] == 2
+    [(day,)] = _owner(world["db"], "select paid_on from crm.expense where id = %s", e["expense_id"])
+    assert day == date(2026, 11, 20)
+    late = _refused(world, SET_PAID_ON, SetPaidOnBody(subject_kind="expense", subject_id=e["expense_id"], expected_version=2, paid_on=date(2099, 1, 1), note="x"))
+    assert (late.status_code, late.code) == (422, "date_in_future")
+    order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(supplier_name="Proveedor Pago", ordered_on=date(2026, 11, 2), amount_original=1_000, currency="CLP", note="p"))
+    _run(world, SET_PAID_ON, SetPaidOnBody(subject_kind="supplier_order", subject_id=order["order_id"], expected_version=1, paid_on=date(2026, 11, 3), note="c"))
+    [(p,)] = _owner(world["db"], "select paid_on from crm.supplier_order where id = %s", order["order_id"])
+    assert p == date(2026, 11, 3)
+    cleared = _run(world, SET_PAID_ON, SetPaidOnBody(subject_kind="supplier_order", subject_id=order["order_id"], expected_version=2, paid_on=None, note="no era"))
+    assert cleared["version"] == 3
+
+
+@needs_db
+def test_sales_invoices_are_listed_by_folio_with_their_case_cobrado_and_files_and_a_giro_has_an_id_to_attach_to(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.iva import read_iva
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
+
+    case = _owner(world["db"], "insert into crm.opportunity (title, stage, owner_operator_id) values ('Caso facturado', 'lead', %s) returning id::text", world["one"])[0][0]
+    [(inv,)] = _owner(world["db"], "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, total_amount, opportunity_id, case_link) "
+                                   "values (33, 987301, date '2026-11-05', '76000000-1', 'CLIENTE FICTICIO SPA', 100000, 19000, 119000, %s, 'operator') returning id::text", case)
+    [(note,)] = _owner(world["db"], "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, total_amount, reference_doc_type, reference_folio) "
+                                    "values (61, 987302, date '2026-11-06', '76000000-1', 'CLIENTE FICTICIO SPA', 10000, 1900, 11900, 33, 987301) returning id::text")
+    _owner(world["db"], "insert into crm.invoice_payment (invoice_id, paid_on, amount, recorded_by_operator_id) values (%s, date '2026-11-12', 50000, %s)", inv, world["one"])
+    att = _exec(world, ATTACH_FINANCE_DOCUMENT, _attach_fields("invoice", inv, uuid.uuid4().hex.ljust(64, "0")), "7" * 64)["document"]
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    rows = {r["folio"]: r for r in read_facturas_venta(repo, None)["rows"]}
+    f = rows[987301]
+    assert (f["id"], f["doc_type"], f["neto"], f["iva"], f["total"], f["cobrado"]) == (inv, 33, 100_000, 19_000, 119_000, 50_000)
+    assert f["case"]["title"] == "Caso facturado" and [d["id"] for d in f["documents"]] == [att["document_id"]]
+    assert [(p["paid_on"], p["amount_clp"]) for p in f["payments"]] == [("2026-11-12", 50_000)] and f["attach_to"] == {"subject_kind": "invoice", "subject_id": inv}
+    assert (rows[987302]["id"], rows[987302]["total"], rows[987302]["neto"]) == (note, -11_900, -10_000)  # a credit note is negative
+    assert read_facturas_venta(repo, "2025-01")["rows"] == []
+    _owner(world["db"], "insert into crm.tax_giro (folio, period, form, issued_on, due_on, balance, status, first_seen_on, last_seen_on) "
+                        "values (4412, date '2026-10-01', 29, date '2026-11-12', date '2026-11-28', 1000, 'vigente', date '2026-11-12', date '2026-11-12')")
+    assert all(g["id"] for g in read_iva(repo)["giros"])

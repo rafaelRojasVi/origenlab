@@ -29,6 +29,8 @@ from origenlab_api.v2.finance.commands import (
     CONFIRM_PARTNER_TRANSFER,
     LINK_ORDER_DOCUMENT,
     REMOVE_FINANCE_DOCUMENT,
+    RESTORE_FINANCE_DOCUMENT,
+    SET_PAID_ON,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
     SET_PAID_BY,
@@ -277,6 +279,48 @@ class TransferCommands:
             operator=operator, receipt_id=receipt_id)
         return {"command": SET_PAID_BY, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
                 "paid_by": fields["paid_by"], "event_type": event_type}
+
+    def _set_paid_on(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        kind = fields["subject_kind"]
+        table = SUBJECT_TABLES[kind]
+        removed = ", removed_at" if kind == "expense" else ", null::timestamptz as removed_at"
+        cur.execute(f"select version, paid_on{removed} from {table} where id = %s for update", (fields["subject_id"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "subject_not_found", f"no such {kind.replace('_', ' ')}")
+        version, before, removed_at = row
+        if removed_at is not None:
+            raise CommandRefused(409, "expense_removed", "this expense was removed")
+        if int(version) != fields["expected_version"]:
+            raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
+        self._not_in_future(cur, fields["paid_on"])
+        cur.execute(f"update {table} set paid_on = %s, version = version + 1, updated_at = now() where id = %s returning version",
+                    (fields["paid_on"], fields["subject_id"]))
+        new_version = cur.fetchone()[0]
+        event_type = f"{kind}.updated"
+        self._append_event(
+            cur, aggregate_kind=kind, aggregate_id=fields["subject_id"], event_type=event_type,
+            payload={"field": "paid_on", "before": before and before.isoformat(), "after": fields["paid_on"] and fields["paid_on"].isoformat(),
+                     "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
+        return {"command": SET_PAID_ON, "subject_kind": kind, "subject_id": fields["subject_id"], "version": int(new_version),
+                "paid_on": fields["paid_on"] and fields["paid_on"].isoformat(), "event_type": event_type}
+
+    def _restore_finance_document(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute(f"select {_DOCUMENT_COLUMNS} from crm.finance_document d where d.id = %s for update", (fields["document_id"],))
+        document = self._row(cur)
+        if document is None:
+            raise CommandRefused(404, "document_not_found", "no such document")
+        if document["removed_at"] is None:
+            raise CommandRefused(409, "document_not_removed", "this document is not removed")
+        self.check_subject(cur, document["subject_kind"], document["subject_id"])  # not onto a row that is gone
+        cur.execute(f"update crm.finance_document d set removed_at = null, removed_by_operator_id = null, remove_reason = null "
+                    f"where d.id = %s returning {_DOCUMENT_COLUMNS}", (fields["document_id"],))
+        document = self._row(cur)
+        self._append_event(
+            cur, aggregate_kind="finance_document", aggregate_id=document["document_id"], event_type="finance_document.restored",
+            payload={"subject_kind": document["subject_kind"], "subject_id": document["subject_id"], "note": fields["note"]},
+            operator=operator, receipt_id=receipt_id)
+        return {"command": RESTORE_FINANCE_DOCUMENT, "document": _iso(document)}
 
     @staticmethod
     def check_subject(cur: Any, kind: str, subject_id: str) -> None:

@@ -115,10 +115,11 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
                 "reserva": f["renta"]["reserva"] * share, "ganancia": f["ganancia_real"] * share}
         iva += part["iva"]; capital += part["capital"]; reserva += part["reserva"]; ganancia += part["ganancia"]
         v = ventas.setdefault(p["case_id"], {"case_id": p["case_id"], "title": f["title"], "org_name": f["org_name"],
-                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"]), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0)})
+                                             "cost_kind": f["cost"]["kind"], "compra_clp": int(f["cost"]["total"]), "entro": 0, "ganancia": Decimal(0), "capital": Decimal(0), "reserva": Decimal(0)})
         v["entro"] += amount
         v["ganancia"] += part["ganancia"]
         v["capital"] += part["capital"]
+        v["reserva"] += part["reserva"]
         if f["cost"]["kind"] == "estimado":
             warnings.append(f"«{f['title']}»: costo estimado, no real")
         if f["renta"]["rate"] is None:
@@ -145,6 +146,9 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     a_repartir = _r(ganancia) - gastos
     if a_repartir < 0:
         warnings.append("el mes no alcanza a cubrir los gastos")
+    ventas_out = [{k: x for k, x in {**v, "ganancia": _r(v["ganancia"]), "capital": _r(v["capital"]),
+                                      "sebastian": _r(v["capital"]) + _r((v["ganancia"] + v["reserva"]) * pct)}.items() if k != "reserva"}
+                  for v in ventas.values()]
     mitad_seba = _r(Decimal(a_repartir) * pct)
     capital_r = _r(capital)
     return {
@@ -155,10 +159,11 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
                       "total": capital_r + mitad_seba + reembolso_b},
         "tatiana": {"mitad": a_repartir - mitad_seba, "reembolso": reembolso_a, "total": a_repartir - mitad_seba + reembolso_a},
         # What the sale returns to Sebastián before the month's expenses: his capital plus his share of its ganancia.
-        "ventas": [{**v, "ganancia": _r(v["ganancia"]), "capital": _r(v["capital"]), "sebastian": _r(v["capital"]) + _r(v["ganancia"] * pct)}
-                   for v in ventas.values()],
+        # Same basis as the headline (before the PPM reserve), so the cases add up to it.
+        "ventas": ventas_out,
         # Before the company's expenses and the PPM reserve (the reserva is a per-sale cost in the ficha): capital + his share of ganancia + reserva.
-        "sebastian_antes": capital_r + _r((ganancia + reserva) * pct),
+        # shortcut: the headline is the sum of the cases' rounded figures (differs from rounding the total by a few pesos), so both agree.
+        "sebastian_antes": sum(v["sebastian"] for v in ventas_out),
         "sin_ficha": sin_ficha, "warnings": warnings,
     }
 

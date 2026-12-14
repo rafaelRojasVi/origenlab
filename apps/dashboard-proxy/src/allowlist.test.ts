@@ -581,10 +581,14 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/allocate-partner-transfer",
       "/v2/commands/set-paid-by",
       "/v2/commands/remove-finance-document",
+      "/v2/commands/restore-expense",
+      "/v2/commands/restore-finance-document",
+      "/v2/commands/restore-purchase-allocation",
+      "/v2/commands/set-paid-on",
       "/v2/commands/link-order-document",
       "/v2/commands/unlink-order-document",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(52);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(56);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
@@ -814,6 +818,8 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/mi-plata",
       "/v2/workspace/finance/gastos?period=2026-11",
       "/v2/workspace/finance/compras",
+      "/v2/workspace/finance/facturas-venta?period=2026-11",
+      "/v2/workspace/finance/separar-candidatos",
       "/v2/workspace/finance/registro?subject_kind=expense&subject_id=6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
       "/v2/workspace/finance/export.xlsx?period=2026",
       "/v2/workspace/finance/finance-documents/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/url",
