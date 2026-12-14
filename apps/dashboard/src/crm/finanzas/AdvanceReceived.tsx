@@ -4,6 +4,7 @@
  */
 import { useRef, useState, type FormEvent } from "react";
 import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../caseCommands";
+import { clpTextToInt } from "../quotes/quoteFormat";
 import { Button, FormField, TextInput, fmtDate, toast } from "../ui";
 import { financeRefusal, setCaseAdvanceReceived, type VentaFicha } from "./financeApi";
 import { clp, santiagoToday } from "./hoyFormat";
@@ -22,8 +23,8 @@ export function AdvanceReceived({ f, onDone }: { f: VentaFicha; onDone: () => vo
   const [busy, setBusy] = useState(false);
   const key = useRef(newCaseCommandKey());
   const version = f.won_amount?.case_version ?? null;
-  const n = Number(amount.replace(/[.\s]/g, "").replace(",", "."));
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today && Number.isInteger(n) && n > 0;
+  const n = clpTextToInt(amount);
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today && n !== null;
 
   async function send(on: string | null, clpAmount: number | null) {
     if (version === null) return;

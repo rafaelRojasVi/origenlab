@@ -134,6 +134,18 @@ describe("«Contabilidad › IVA del mes»", () => {
   });
 });
 
+describe("«Registrar F29» rate", () => {
+  it("refuses a PPM rate that is not a number instead of saving it as empty", async () => {
+    const posts = stub();
+    render(<><FinanzasContabilidadPage navigate={() => undefined} /><Toaster /></>);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar F29 de noviembre" }));
+    fireEvent.change(await screen.findByLabelText(/PPM \(%\)/), { target: { value: "0,25 %" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar F29" }));
+    expect(await screen.findByText(/tasa PPM.*número/i)).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+  });
+});
+
 describe("«Ventas» below «IVA del mes»", () => {
   it("lists each won sale with its profit, the split and a «costo estimado» badge", async () => {
     stub();

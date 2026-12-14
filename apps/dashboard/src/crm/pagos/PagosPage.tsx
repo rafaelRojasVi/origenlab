@@ -20,6 +20,7 @@ import {
   type InvoiceList,
   type InvoiceStatus,
 } from "./invoiceApi";
+import { shortDate } from "../finanzas/hoyFormat";
 import { InvoiceSheet, purchaseOrders } from "./InvoiceSheet";
 import { PayForm } from "./PayForm";
 import { PorFacturar, casesToInvoice } from "./PorFacturar";
@@ -252,12 +253,12 @@ function AgingLine({ invoice: i }: { invoice: Invoice }) {
   // Compute days remaining: if expected_pay_date is set use it; else issued_on + term.
   const dueStr = i.expected_pay_date ?? addDays(i.issued_on, term);
   const remaining = daysBetween(i.issued_on, dueStr) - i.days_open;
-  if (remaining < -1) {
+  if (remaining < 0) {
     const pastDue = Math.abs(remaining);
     const tone = pastDue > 30 ? "text-bad" : "text-warn";
-    return <span className={`font-medium ${tone}`}>vencida hace {pastDue} días</span>;
+    return <span className={`font-medium ${tone}`}>vencida hace {pastDue} {pastDue === 1 ? "día" : "días"}</span>;
   }
-  if (remaining <= 0)
+  if (remaining === 0)
     return <span className="font-medium text-warn">vence hoy</span>;
   if (remaining === 1)
     return <span className="text-ink-muted">vence mañana</span>;
@@ -670,11 +671,11 @@ function InvoiceRow({
             <button type="button" className={`${LINK_ACTION} text-sm font-semibold text-accent`} onClick={onOpen} aria-label={`Ver la ${label}`}>
               {label}
             </button>
-            {" · "}{i.issued_on.slice(5).replace("-", " ")}
+            {" · "}{shortDate(i.issued_on)}
             {i.status === "unpaid" ? <> · <AgingLine invoice={i} /></> : null}
             {showStatus ? (
               <span className={`ml-1 text-[12px] font-medium ${i.status === "paid" ? "text-good" : "text-ink-muted"}`}>
-                · {status.label}{i.status === "paid" && i.paid_on ? ` el ${i.paid_on.slice(5).replace("-", "/")}` : ""}
+                · {status.label}{i.status === "paid" && i.paid_on ? ` el ${shortDate(i.paid_on)}` : ""}
               </span>
             ) : null}
           </p>
@@ -712,7 +713,7 @@ function InvoiceRow({
             <ul aria-label="Notas de esta factura" className="space-y-0.5">
               {i.notes.map((n) => (
                 <li key={n.invoice_id} className="text-[11.5px] tabular-nums text-ink-muted">
-                  {DOC_LABEL[n.doc_type]} {n.folio} ({n.issued_on.slice(5).replace("-", " ")}): {n.doc_type === 61 ? "−" : "+"}
+                  {DOC_LABEL[n.doc_type]} {n.folio} ({shortDate(n.issued_on)}): {n.doc_type === 61 ? "−" : "+"}
                   {clp(n.total_amount)}
                 </li>
               ))}

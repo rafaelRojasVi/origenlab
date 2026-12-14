@@ -72,6 +72,10 @@ function RegistrarF29({ months, initial, onDone }: { months: IvaMonth[]; initial
       return;
     }
     const rate = form.ppm_rate.trim() === "" ? undefined : Number(form.ppm_rate.replace(",", ".")) / 100;
+    if (rate !== undefined && !Number.isFinite(rate)) {
+      setError("La tasa PPM debe ser un número, por ejemplo 0,25.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {

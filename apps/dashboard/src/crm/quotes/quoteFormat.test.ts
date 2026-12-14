@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountTextToDecimal, decimalEditText, decimalToPercentText, formatPct, percentTextToDecimal, priceTextToDecimal, readQuantity } from "./quoteFormat";
+import { amountTextToDecimal, decimalEditText, decimalToPercentText, formatPct, percentTextToDecimal, priceTextToDecimal, readQuantity, clpTextToInt } from "./quoteFormat";
 
 describe("quote number formatting", () => {
   it("prints an API ratio as a percentage with one decimal, es-CL", () => {
@@ -67,5 +67,30 @@ describe("decimalEditText", () => {
     expect(decimalEditText("45000")).toBe("45000");
     expect(decimalEditText("")).toBe("");
     expect(decimalEditText("x")).toBe("x");
+  });
+});
+
+describe("clpTextToInt", () => {
+  it("reads whole pesos typed any usual way", () => {
+    expect(clpTextToInt("1.250.000")).toBe(1_250_000);
+    expect(clpTextToInt("$ 1.250.000")).toBe(1_250_000);
+    expect(clpTextToInt("1250000")).toBe(1_250_000);
+    expect(clpTextToInt("1250,00")).toBe(1250);
+    expect(clpTextToInt("1.250.000,00")).toBe(1_250_000);
+  });
+  it("refuses decimals, zero, empty and text instead of guessing", () => {
+    for (const t of ["1250000.50", "1.250.000,50", "1250000,5", "0", "", "abc", "-5"]) expect(clpTextToInt(t)).toBeNull();
+  });
+});
+
+describe("a leading zero is never a thousands group", () => {
+  it("keeps «0.125» a decimal, not 125", () => {
+    expect(amountTextToDecimal("0.125")).toBe("0.125");
+    expect(amountTextToDecimal("0.500")).toBe("0.500");
+    expect(amountTextToDecimal("0.125,5")).toBe("0.125,5"); // not a number: goes through for the editor's check
+    expect(amountTextToDecimal("1.125")).toBe("1125"); // the Chilean thousands still hold
+  });
+  it("whole pesos refuse «0.125» instead of reading 125", () => {
+    expect(clpTextToInt("0.125")).toBeNull();
   });
 });
