@@ -6,8 +6,8 @@ import { clp } from "./plataCalc";
 
 export interface BulkFailure { name: string; reason: string }
 
-export function BulkBar({ n, totalClp, today, busy, progress, failures, caseChoices, assignable, onPay, onAssign, onClear }: {
-  n: number; totalClp: number; today: string; busy: boolean;
+export function BulkBar({ hidden = 0, n, totalClp, today, busy, progress, failures, caseChoices, assignable, onPay, onAssign, onClear }: {
+  hidden?: number; n: number; totalClp: number; today: string; busy: boolean;
   progress: { done: number; total: number } | null;
   failures: BulkFailure[];
   /** Cases to pick from, when some picked rows are purchases without a case; null while it loads. */
@@ -39,6 +39,7 @@ export function BulkBar({ n, totalClp, today, busy, progress, failures, caseChoi
           </label>
         ) : null}
         <span className="flex-1" />
+        {hidden > 0 ? <span className="text-[12px] text-warn">{hidden} {hidden === 1 ? "elegida está oculta" : "elegidas están ocultas"} por el filtro y no se toca{hidden === 1 ? "" : "n"}.</span> : null}
         <Button variant="quiet" disabled={busy} onClick={onClear}>Quitar la selección</Button>
       </div>
       {future ? <p className="mt-1 text-[12px] text-bad">La fecha no puede ser futura.</p> : null}

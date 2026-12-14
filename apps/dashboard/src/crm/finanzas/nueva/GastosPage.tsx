@@ -89,7 +89,9 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
   const [failures, setFailures] = useState<BulkFailure[]>([]);
   const [caseChoices, setCaseChoices] = useState<Array<{ id: string; label: string }> | null>(null);
   const pickable = (r: GastoRow) => canSetPaidBy(r);
-  const picked = rows.filter((r) => sel.has(r.id));
+  // Only what is on screen is picked: a row hidden by the filter is never touched.
+  const picked = shown.filter((r) => sel.has(r.id));
+  const hiddenSel = sel.size - picked.length;
   const purchaseOf = (r: GastoRow) => (!r.case && r.refs.purchase_document_ids[0]) || null;
   const assignable = picked.filter((r) => purchaseOf(r)).length;
   useEffect(() => { if ((assignable > 0 || pedido) && !caseChoices) void fetchFinanceOcs().then((d) => setCaseChoices(d.items.map((c) => ({ id: c.opportunity_id, label: `${c.org_name ?? c.title}${quoteRef(c.title) ? ` · ${quoteRef(c.title)}` : ""}` })))).catch(() => setCaseChoices([])); }, [assignable, pedido, caseChoices]);
@@ -100,15 +102,15 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     const bulk = targets.map((r): BulkRow => ({ id: r.id, kind: subjectKind(r), subjectId: subjectId(r), version: r.version, paid_by: r.paid_by ?? null, paid_on: r.paid_on }));
     const steps = (by ? 1 : 0) + (on ? 1 : 0);
     setBulkBusy(true); setFailures([]); setProgress({ done: 0, total: targets.length });
-    patch((d) => ({ ...d, rows: d.rows.map((r) => (sel.has(r.id) && pickable(r) ? { ...r, ...(by ? { paid_by: by } : {}), ...(on ? { paid_on: on } : {}), version: r.version + steps } : r)) }));
+    patch((d) => ({ ...d, rows: d.rows.map((r) => (picked.some((x) => x.id === r.id) && pickable(r) ? { ...r, ...(by ? { paid_by: by } : {}), ...(on ? { paid_on: on } : {}), version: r.version + steps } : r)) }));
     const res = await applyBulk(bulk, { ...(by ? { paid_by: by } : {}), ...(on ? { paid_on: on } : {}) }, { setPaidBy, setPaidOn }, plainError, (done) => setProgress({ done, total: targets.length }));
     setBulkBusy(false); setProgress(null);
     const nameOf = (id: string) => { const r = rows.find((x) => x.id === id); return r ? shortName(r) : id; };
     setFailures(res.failed.map((f) => ({ name: nameOf(f.row.id), reason: f.reason })));
-    setSel(new Set(res.failed.map((f) => f.row.id)));
+    setSel(new Set([...sel].filter((id) => !picked.some((x) => x.id === id)).concat(res.failed.map((f) => f.row.id))));
     reload();
     if (res.done.length) toast(`${res.done.length} ${res.done.length === 1 ? "fila guardada" : "filas guardadas"}${res.failed.length ? `, ${res.failed.length} con problema` : ""}.`, res.failed.length ? "bad" : "good",
-      { action: { label: "Deshacer", onClick: () => void undoBulk(res.applied, { setPaidBy, setPaidOn }).then((bad) => { toast(bad ? `Se deshizo, pero ${bad} filas no volvieron: revísalas.` : "Se deshizo.", bad ? "bad" : "good"); reload(); }) } });
+      { action: { label: "Deshacer", onClick: () => void undoBulk(res.applied, { setPaidBy, setPaidOn }).then((bad) => { toast(bad ? `Se deshizo, pero ${bad} filas no volvieron: revísalas.` : "Se deshizo.", bad ? "bad" : "good"); reload(); }) }, sticky: true });
   };
   const bulkCase = async (caseId: string) => {
     const targets = picked.filter((r) => purchaseOf(r));
@@ -119,7 +121,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
       setProgress({ done: ++n, total: targets.length });
     }
     setBulkBusy(false); setProgress(null); setFailures(bad);
-    setSel(new Set(targets.filter((r) => !ok.includes(r)).map((r) => r.id)));
+    setSel(new Set([...sel].filter((id) => !picked.some((x) => x.id === id)).concat(targets.filter((r) => !ok.includes(r)).map((r) => r.id))));
     reload();
     if (ok.length) toast(`${ok.length} ${ok.length === 1 ? "compra asignada" : "compras asignadas"} al caso. Para cambiarlo, abre la compra.`, bad.length ? "bad" : "good");
   };
@@ -128,10 +130,10 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
     if ((k !== "s" && k !== "t") || e.ctrlKey || e.metaKey || e.altKey || !pickable(r)) return false;
     // Move on first: the row may leave the filtered list once it has a payer.
     const next = (e.currentTarget.nextElementSibling ?? e.currentTarget.previousElementSibling) as HTMLElement | null;
-    void changePaidBy(r, k === "s" ? "sebastian" : "tatiana"); next?.focus();
+    void changePaidBy(r, k === "s" ? "sebastian" : "tatiana", true); if (next !== e.currentTarget) next?.focus();
     return true;
   };
-  const changePaidBy = (r: GastoRow, p: PaidBy | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), p ? `Pagado con: ${PAID_LABEL[p]}.` : "Pagado con: falta dato.");
+  const changePaidBy = (r: GastoRow, p: PaidBy | null, undo = false) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: p, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version, p), p ? `Pagado con: ${PAID_LABEL[p]}.` : "Pagado con: falta dato.", undo ? { undo: { label: "Deshacer", run: () => void run(r.id, mapRow(r.id, (x) => ({ ...x, paid_by: r.paid_by ?? null, version: x.version + 1 })), () => setPaidBy(subjectKind(r), subjectId(r), r.version + 1, r.paid_by ?? null), "Se deshizo."), }, sticky: true } : {});
   const changePaidOn = (r: GastoRow, day: string | null) => run(r.id, mapRow(r.id, (x) => ({ ...x, paid_on: day, version: x.version + 1 })), () => setPaidOn(subjectKind(r), subjectId(r), r.version, day), day ? "Fecha de pago guardada." : "Fecha de pago quitada.");
   const attach = (r: GastoRow, file: File) => {
     const s = docSubject(r);
@@ -284,7 +286,7 @@ function Body({ routeId, data, navigate, patch, reload, refreshing, onQuitadas }
         ))}
       </section>
       <div className="mt-2"><Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "tabla", label: "Tabla" }, { value: "tipo", label: "Por tipo" }, { value: "caso", label: "Por caso" }]} /></div>
-      <BulkBar n={picked.length} totalClp={picked.reduce((a, r) => a + r.total, 0)} today={todayISO()} busy={bulkBusy} progress={progress} failures={failures} caseChoices={caseChoices} assignable={assignable}
+      <BulkBar hidden={hiddenSel} n={picked.length} totalClp={picked.reduce((a, r) => a + r.total, 0)} today={todayISO()} busy={bulkBusy} progress={progress} failures={failures} caseChoices={caseChoices} assignable={assignable}
         onPay={(by, on) => void bulkPay(by, on)} onAssign={(id) => void bulkCase(id)} onClear={() => { setSel(new Set()); setFailures([]); }} />
       <p className="mt-2 text-[12px] text-ink-muted">El «Total» de la tabla ({clp(t.total)}) suma todas las filas, también las que no salieron (estimado, aduana, por pagar, notas de crédito). «Plata que salió» ({clp(t.dinero_salido.total)}) es solo lo pagado.</p>
       <div className="mt-3 space-y-4">

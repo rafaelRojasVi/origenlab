@@ -307,10 +307,10 @@ export function dismissToast(id: number): void {
 }
 
 /** A short line saying what just happened. It disappears on its own after a few seconds (longer with an action). */
-export function toast(text: string, tone: ToastItem["tone"] = "good", options: { action?: ToastItem["action"] } = {}): void {
+export function toast(text: string, tone: ToastItem["tone"] = "good", options: { action?: ToastItem["action"]; sticky?: boolean } = {}): void {
   const id = ++toastSeq;
   emitToasts([...toastItems.slice(-3), { id, tone, text, action: options.action }]);
-  setTimeout(() => dismissToast(id), tone === "bad" || options.action ? 8000 : 4000);
+  if (!options.sticky) setTimeout(() => dismissToast(id), tone === "bad" || options.action ? 8000 : 4000);
 }
 
 function subscribeToasts(listener: () => void) {
@@ -521,7 +521,7 @@ export function ResourceGate<T>({
   return (
     <div role="alert" className="rounded-lg border border-bad/30 bg-bad-bg px-4 py-4">
       <p className="text-[13px] font-semibold text-bad">{errorTitle}</p>
-      <p className="mt-1 break-words text-xs text-ink-muted">{/failed to fetch|networkerror|load failed/i.test(state.message) ? "No hay conexión con el servidor. Revisa tu internet y toca Reintentar." : state.message}</p>
+      <p className="mt-1 break-words text-xs text-ink-muted">{/failed to fetch|networkerror|load failed/i.test(state.message) ? "No hay conexión con el servidor. Revisa tu internet y toca Reintentar." : /^\s*[{[]|traceback|psycopg|internal server error/i.test(state.message) ? "El servidor tuvo un problema al leer esto. Toca Reintentar; si sigue igual, avísale a Rafael." : state.message}</p>
       <button
         type="button"
         onClick={reload}

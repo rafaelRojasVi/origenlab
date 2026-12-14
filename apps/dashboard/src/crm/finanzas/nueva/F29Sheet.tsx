@@ -29,7 +29,8 @@ export function F29Sheet({ month, today, onClose, onSaved }: { month: IvaMonth; 
   const rateBad = rateNum !== undefined && !Number.isFinite(rateNum);
   const pairBad = (paidOn === "") !== (a.paid.value === undefined);
   const future = paidOn > today;
-  const canSubmit = !rateBad && !pairBad && !future && [a.ppm, a.total, a.paid].every((x) => !x.error);
+  const empty = rateNum === undefined && paidOn === "" && [a.ppm, a.total, a.paid].every((x) => x.value === undefined);
+  const canSubmit = !empty && !rateBad && !pairBad && !future && [a.ppm, a.total, a.paid].every((x) => !x.error);
   const save = async () => {
     setBusy(true); setError(null);
     try {
@@ -46,6 +47,7 @@ export function F29Sheet({ month, today, onClose, onSaved }: { month: IvaMonth; 
   return (
     <FormSheet title={`F29 de ${periodText(month.period)}`} subtitle={r ? "Ya hay un F29 anotado: lo que guardes lo reemplaza." : `Estimado: ${month.to_pay.toLocaleString("es-CL")} pesos de IVA a pagar.`} onClose={onClose} onSubmit={() => void save()} busy={busy} canSubmit={canSubmit} submitLabel="Guardar F29"
       error={error ?? (pairBad ? "Indica el día y el monto pagado, o ninguno de los dos." : null)}>
+      {empty ? <p role="note" className="text-[12px] text-ink-muted">Escribe al menos el total del F29 o el pago para poder guardar.</p> : null}
       <FormField label="Total del F29 (con lo que dice el formulario del SII)" htmlFor="f29-total" error={a.total.error} hint={a.total.echo || "Pasa a ser el valor oficial del mes."}><TextInput id="f29-total" value={total} onChange={setTotal} placeholder="1.230.701" /></FormField>
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField label="PPM, tasa (%)" htmlFor="f29-rate" error={rateBad ? "Escribe un número, por ejemplo 0,25." : null}><TextInput id="f29-rate" value={rate} onChange={setRate} placeholder="0,25" /></FormField>

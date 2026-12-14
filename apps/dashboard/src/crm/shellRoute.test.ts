@@ -151,6 +151,7 @@ describe("five-area redirects", () => {
     ["#/crm/drive", "#/ajustes/operaciones/drive"],
     ["#/crm/revision", "#/ajustes/historial"],
     ["#/finanzas/hoy", "#/finanzas/mi-plata"],
+    [`#/fin-venta/${id}`, `#/finanzas/casos/${id}`],
     ["#/finanzas/movimientos/cobrar", "#/finanzas/calendario"],
     [`#/finanzas/venta/${id}`, `#/finanzas/casos/${id}`],
     [`#/pipeline?opportunity=${id}`, `#/ventas/pipeline/${id}`],

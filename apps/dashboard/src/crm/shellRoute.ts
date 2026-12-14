@@ -92,6 +92,9 @@ export function redirectHash(hash: string): string | null {
     }
     return crmHash(AREA_HOME[parts[0] as AreaKey]);
   }
+  // The old flat «#/fin-venta/<id>» goes to that sale's drawer, not to the start page.
+  const flatSale = /^fin-venta\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+  if (flatSale) return crmHash("fin-casos", flatSale[1].toLowerCase());
   const legacy = legacyCrmTarget(hash);
   if (legacy) return legacy;
   const section = LEGACY_REDIRECTS[path.trim().toLowerCase()] ?? "resumen";

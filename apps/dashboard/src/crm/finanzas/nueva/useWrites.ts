@@ -21,7 +21,7 @@ export function useWrites<T>(data: T | undefined, patch: (change: (d: T) => T) =
     return () => window.removeEventListener("beforeunload", warn);
   }, [pending.size]);
 
-  const run = useCallback(async (id: string, optimistic: (d: T) => T, command: () => Promise<unknown>, done: string, opts: { undo?: { label: string; run: () => void }; inline?: boolean } = {}): Promise<string | null> => {
+  const run = useCallback(async (id: string, optimistic: (d: T) => T, command: () => Promise<unknown>, done: string, opts: { undo?: { label: string; run: () => void }; inline?: boolean; sticky?: boolean } = {}): Promise<string | null> => {
     if (inFlight.current.has(id)) return "Ya se está guardando.";
     const before = latest.current;
     inFlight.current.add(id);
@@ -29,7 +29,7 @@ export function useWrites<T>(data: T | undefined, patch: (change: (d: T) => T) =
     patch(optimistic);
     try {
       await command();
-      toast(done, "good", opts.undo ? { action: { label: opts.undo.label, onClick: opts.undo.run } } : {});
+      toast(done, "good", opts.undo ? { action: { label: opts.undo.label, onClick: opts.undo.run }, sticky: opts.sticky } : {});
       reload();
       return null;
     } catch (err) {

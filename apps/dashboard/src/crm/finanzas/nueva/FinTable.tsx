@@ -2,7 +2,7 @@
  * The ONE table of the new Finanzas: one-line rows (40 px), a sticky header, an optional sticky totals row,
  * a row that opens its detail with a click or Enter. Every tab (Entregas, Gastos, Facturas…) uses it.
  */
-import type { KeyboardEvent, ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 export interface Col<R> {
   key: string;
@@ -48,12 +48,14 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
     // Enter opens the row, but not when it came from a button inside it.
     if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } // preventDefault: else the same Enter «clicks» the drawer's focused close button
   };
+  // Phone: cards come 30 at a time, so a long list is not one endless column.
+  const [cardLimit, setCardLimit] = useState(30);
   const [head, ...rest] = cols;
   return (
     <>
     {/* Phone: one card per row (first column is its title), 44 px to tap, no sideways scroll. */}
     <ul className="space-y-2 sm:hidden" aria-label={`${label} (tarjetas)`}>
-      {rows.map((r) => (
+      {rows.slice(0, cardLimit).map((r) => (
         <li key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } }}
           className={`min-h-11 rounded-lg border border-line bg-canvas-raised p-3 ${onOpen ? "cursor-pointer" : ""} ${rowClass?.(r) ?? ""}`}>
           <p className="mb-1.5 flex items-center gap-2 text-[14px] font-semibold text-ink">{check(r)}<span className="min-w-0">{head.cell(r)}</span></p>
@@ -62,6 +64,7 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
           </dl>
         </li>
       ))}
+      {rows.length > cardLimit ? <li><button type="button" onClick={() => setCardLimit((n) => n + 30)} className="min-h-11 w-full rounded-lg border border-line text-[13px] font-semibold text-accent">Ver 30 más (quedan {rows.length - cardLimit})</button></li> : null}
       {hasTotals ? <li className="rounded-lg bg-canvas-sunken p-3 text-[13px] font-bold text-ink"><dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">{cols.filter((c) => c.total !== undefined).map((c) => (<div key={c.key} className="contents"><dt>{c.key === head.key ? "" : c.label}</dt><dd className="text-right tabular-nums">{c.total}</dd></div>))}</dl></li> : null}
     </ul>
     <div className="hidden overflow-auto rounded-lg border border-line bg-canvas-raised sm:block" style={{ maxHeight }}>
