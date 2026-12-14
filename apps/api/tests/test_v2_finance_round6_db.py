@@ -84,7 +84,7 @@ def test_partial_payments_derive_the_state_one_transfer_pays_several_rows_and_a_
     part = _pay(world, [{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 2_589}], paid_by="tatiana")
     row = lambda: next(r for r in build_gastos_and_compras(_load_repo(world), None)[0]["rows"] if r["id"] == f"purchase_document:{d}")  # noqa: E731
     assert (row()["pagado_clp"], row()["pagado_en_parte"], row()["estado"], row()["paid_on"]) == (2_589, True, "sin_fecha_de_pago", None)
-    assert row()["paid"]["tatiana"] == 2_589 and sum(row()["paid"].values()) == 62_498
+    assert row()["paid"]["tatiana"] == 2_589 and sum(row()["paid"].values()) == 2_589  # only what the payments say was paid
     over = _refused(world, ADD_ROW_PAYMENT, AddRowPaymentBody(paid_on=PAID, note="x", lines=[{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 60_000}]))
     assert (over.status_code, over.code) == (409, "payment_exceeds_row")
     _pay(world, [{"subject_kind": "purchase_document", "subject_id": d, "amount_clp": 59_909}])
@@ -151,3 +151,80 @@ def test_the_history_of_both_ends_of_a_link_shows_the_link_and_the_unlink_and_a_
         whats = [i["what"] for i in read_registro(_repo(world), kind, id_, 50)["items"] if i["subject"]["kind"] == "supplier_order_document"]
         assert whats == ["Quitó el enlace pedido-factura", "Enlazó un pedido con una factura"]
     assert not [i for i in read_registro(_repo(world), "supplier_order", stranger, 50)["items"] if i["subject"]["kind"] == "supplier_order_document"]
+
+
+@needs_db
+def test_a_part_payment_lowers_what_is_owed_everywhere_and_counts_as_money_out(world) -> None:
+    from origenlab_api.v2.finance.calendario import read_calendario
+    from origenlab_api.v2.finance.hoy import read_hoy
+
+    repo = _repo(world)
+    base = repo.resumen()["caja"][0]["sale_confirmado"]
+    o = _order(world, amount=100_000, supplier="Proveedor Parcial")
+    salido = lambda: build_gastos_and_compras(_load_repo(world), None, "gastos")[0]["totals"]  # noqa: E731
+    before = salido()
+    _pay(world, [{"subject_kind": "supplier_order", "subject_id": o, "amount_clp": 40_000}], paid_by="sebastian")
+    item = next(p for i in read_hoy(repo)["sebastian"]["transferir"] for p in i["parts"] if p["order_id"] == o)
+    assert (item["amount_clp"], item["total_clp"], item["paid_clp"]) == (60_000, 100_000, 40_000)
+    assert repo.resumen()["caja"][0]["sale_confirmado"] - base == 60_000
+    assert 60_000 in [m["amount_clp"] for m in read_calendario(repo)["movements"] if m.get("kind") == "pedido" or "Proveedor Parcial" in m["label"]]
+    after = salido()
+    assert after["dinero_salido"]["total"] - before["dinero_salido"]["total"] == 40_000
+    assert after["paid_by"]["sebastian"]["total"] - before["paid_by"]["sebastian"]["total"] == 40_000
+
+
+@needs_db
+def test_with_payments_who_paid_comes_from_them_and_the_row_shorthand_is_refused_or_derived(world) -> None:
+    o = _order(world, amount=100_000, supplier="Proveedor Dividido")
+    _pay(world, [{"subject_kind": "supplier_order", "subject_id": o, "amount_clp": 60_000}], paid_by="tatiana")
+    _pay(world, [{"subject_kind": "supplier_order", "subject_id": o, "amount_clp": 40_000}], paid_by="sebastian")
+    row = next(r for r in build_gastos_and_compras(_load_repo(world), None, "gastos")[0]["rows"] if r["refs"]["supplier_order_id"] == o)
+    assert (row["paid_by"], row["paid"]["tatiana"], row["paid"]["sebastian"]) == ("ambos", 60_000, 40_000)
+    for cmd, body in ((SET_PAID_BY, SetPaidByBody(subject_kind="supplier_order", subject_id=o, expected_version=1, paid_by="sebastian", note="x")),
+                      (SET_PAID_ON, SetPaidOnBody(subject_kind="supplier_order", subject_id=o, expected_version=1, paid_on=PAID, note="x"))):
+        assert _refused(world, cmd, body).code == "row_has_payments"
+    hand = _order(world, amount=100_000, supplier="Proveedor A Mano")
+    _run(world, SET_PAID_ON, SetPaidOnBody(subject_kind="supplier_order", subject_id=hand, expected_version=1, paid_on=PAID, note="pagado"))
+    assert _refused(world, ADD_ROW_PAYMENT, AddRowPaymentBody(paid_on=PAID, note="x", lines=[{"subject_kind": "supplier_order", "subject_id": hand, "amount_clp": 10_000}])).code == "row_paid_by_hand"
+
+
+@needs_db
+def test_a_dollar_order_without_pesos_is_converted_with_the_stored_rate_and_says_which(world) -> None:
+    from decimal import Decimal
+
+    from origenlab_api.v2.finance.commands import UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody
+
+    body = lambda d, **kw: UpsertSupplierOrderBody(supplier_name="Proveedor Dolares", ordered_on=d, amount_original=191.80, currency="EUR", note="dolares", **kw)  # noqa: E731
+    refused = _refused(world, UPSERT_SUPPLIER_ORDER, body(date(2026, 11, 15)))  # no euro rate stored yet
+    assert (refused.status_code, refused.code) == (422, "fx_rate_missing")
+    _owner(world["db"], "insert into catalog.fx_rate (rate_date, currency, clp_per_unit, source, provider) values (%s, 'EUR', %s, 'bcentral', 'mindicador')",
+           date(2026, 11, 14), Decimal("800.50"))
+    done = _run(world, UPSERT_SUPPLIER_ORDER, body(date(2026, 11, 15)))
+    assert done["amount_clp"] == 153_536 and done["fx"] == {"currency": "EUR", "rate": 800.5, "as_of": "2026-11-14", "estimado": True}  # 191,80 x 800,50
+
+
+@needs_db
+def test_a_removed_payment_is_listed_without_the_registro_window_and_comes_back_with_one_command(world) -> None:
+    from origenlab_api.v2.finance.commands import RESTORE_ROW_PAYMENT, RestoreRowPaymentBody
+    from origenlab_api.v2.finance.registro import read_quitadas
+
+    o = _order(world, amount=80_000, supplier="Proveedor Quitado")
+    paid = _pay(world, [{"subject_kind": "supplier_order", "subject_id": o, "amount_clp": 80_000}])
+    _run(world, REMOVE_ROW_PAYMENT, RemoveRowPaymentBody(payment_group=paid["payment_group"], note="mal"))
+    item = next(i for i in read_quitadas(_repo(world))["items"] if i["id"] == paid["payment_group"])
+    assert (item["kind"], item["amount_clp"], item["restore"]["command"], item["reason"]) == ("row_payment", 80_000, "restore-row-payment", "mal")
+    _run(world, RESTORE_ROW_PAYMENT, RestoreRowPaymentBody(payment_group=paid["payment_group"], note="era buena"))
+    assert paid["payment_group"] not in [i["id"] for i in read_quitadas(_repo(world))["items"]]
+    row = next(r for r in build_gastos_and_compras(_load_repo(world), None, "gastos")[0]["rows"] if r["refs"]["supplier_order_id"] == o)
+    assert (row["pagado_clp"], row["estado"]) == (80_000, "pagado")
+    assert _refused(world, RESTORE_ROW_PAYMENT, RestoreRowPaymentBody(payment_group=paid["payment_group"], note="otra vez")).code == "payment_not_removed"
+
+
+@needs_db
+def test_the_reparto_headline_comes_with_the_proven_basis_beside_it(world) -> None:
+    from origenlab_api.v2.finance.reparto import reparto_period
+
+    out = reparto_period(_repo(world), "2026-11")
+    p = out["probado"]
+    assert p["capital"] + p["capital_de_tatiana"] + p["capital_sin_respaldo"] + p["capital_estimado"] == out["capital"]
+    assert out["sebastian"]["total"] - p["sebastian_total"] == out["capital"] - p["capital"]

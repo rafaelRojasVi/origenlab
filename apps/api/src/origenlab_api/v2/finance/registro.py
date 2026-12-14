@@ -94,7 +94,8 @@ _COUNT_SQL = _SQL.split("order by e.stream_position")[0].replace(
 
 #: The restore command that undoes a removal of each aggregate.
 RESTORE = {"partner_transfer": "restore-partner-transfer", "finance_document": "restore-finance-document", "expense": "restore-expense",
-           "supplier_order": "restore-supplier-order", "purchase_allocation": "restore-purchase-allocation"}
+           "supplier_order": "restore-supplier-order", "purchase_allocation": "restore-purchase-allocation",
+           "row_payment": "restore-row-payment"}
 
 
 def _money(n: Any) -> str:
@@ -200,7 +201,7 @@ def registro(events: list[dict[str, Any]], names: dict[tuple[str, str], dict[str
         items.append({"name": row["name"], "link": row["link"],
                       # a removal is undone by its restore command; a field edit by writing the old value back
                       "restore": {"command": RESTORE[e["aggregate_kind"]], "id": e["aggregate_id"]} if removed_kind else None,
-                      "undo_fields": [{"field": c["field"], "value": c["before"]} for c in _changes(p) if c["before"] is not None] if field_edit else None,"at": e["recorded_at"].isoformat(), "who": e["operator"], "what": WHAT.get(e["event_type"], e["event_type"]),
+                      "undo_fields": [{"field": c["field"], "value": c["before"]} for c in _changes(p) if c["before"] is not None] if field_edit else None,"at": e["recorded_at"].isoformat(), "who": e["operator"], "what": "Devolvió un pago quitado" if p.get("restored") else WHAT.get(e["event_type"], e["event_type"]),
                       "event_type": e["event_type"],
                       "subject": {"kind": p["subject_kind"], "id": p["subject_id"]} if on_row else {"kind": e["aggregate_kind"], "id": e["aggregate_id"]},
                       "changes": _changes(p), "reason": p.get("reason") or p.get("note")})
@@ -229,3 +230,29 @@ def read_registro(repo: Any, subject_kind: str | None, subject_id: str | None, l
     # `total` = every event that matches the filters (the panel says «N de total»); `has_more` = another page starts at offset + limit
     out["total"], out["offset"], out["has_more"] = total, offset, offset + len(events) < total
     return out
+
+
+_QUITADAS_SQL = """
+select 'supplier_order' as kind, so.id::text as id, so.version, so.supplier_name as label, so.amount_clp::bigint as amount_clp, so.removed_at, so.remove_reason as reason,
+       op.display_name as removed_by, 'restore-supplier-order' as command, null::text as payment_group
+  from crm.supplier_order so left join platform.operator op on op.id = so.removed_by_operator_id where so.removed_at is not null
+union all
+select 'expense', e.id::text, e.version, coalesce(e.notes, e.category), e.amount_clp::bigint, e.removed_at, e.remove_reason, op.display_name, 'restore-expense', null
+  from crm.expense e left join platform.operator op on op.id = e.removed_by_operator_id where e.removed_at is not null
+union all
+select 'row_payment', p.payment_group::text, 1, 'Pago del ' || to_char(min(p.paid_on), 'DD-MM-YYYY'), sum(p.amount)::bigint, max(p.removed_at), max(p.remove_reason), max(op.display_name),
+       'restore-row-payment', p.payment_group::text
+  from crm.row_payment p left join platform.operator op on op.id = p.removed_by_operator_id
+ where p.removed_at is not null group by p.payment_group
+ order by removed_at desc
+"""
+
+
+def read_quitadas(repo: Any) -> dict[str, Any]:
+    """`GET /v2/workspace/finance/quitadas`: every removed supplier order, expense and payment, newest first, each with the version and the
+    command that brings it back. Independent of the Registro's event window: a row removed long ago is still here."""
+    [rows] = repo._batch([(_QUITADAS_SQL, None)])
+    return {"items": [{"kind": r["kind"], "id": r["id"], "label": r["label"], "amount_clp": int(r["amount_clp"] or 0), "removed_at": r["removed_at"].isoformat(),
+                       "removed_by": r["removed_by"], "reason": r["reason"],
+                       "restore": {"command": r["command"], "id": r["id"], **({"expected_version": int(r["version"])} if r["kind"] != "row_payment" else {})}}
+                      for r in rows]}

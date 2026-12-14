@@ -322,8 +322,12 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
                 take = min(int(p["amount"]), rest)
                 by[paid_by_to_json(p["paid_by"]) if p["paid_by"] else (who if who in ("sebastian", "tatiana") else "sin_dato")] += take
                 rest -= take
-            by[who if who in ("sebastian", "tatiana") else "sin_dato"] += rest
+            if not mine_payments:  # with payments they are the one source of who paid; «Pagó con» is only the shorthand for «paid in full by X»
+                by[who if who in ("sebastian", "tatiana") else "sin_dato"] += rest
             r["paid"] = by
+            if mine_payments:  # the row's «Pagó con» is derived: the one payer, or both when the payments are split
+                payers_ = {paid_by_to_json(p["paid_by"]) if p["paid_by"] else "sin_dato" for p in mine_payments}
+                r["paid_by"] = payers_.pop() if len(payers_) == 1 else "ambos"
         # Which bucket the money is in. pagado = a payment date or a payment comprobante; sin_fecha_de_pago = a real document or entry
         # exists but nothing proves or dates the payment; por_pagar = an order not paid nor invoiced, or a giro; estimado = the same in a
         # foreign currency; aduana = the declared value of a customs entry (not an outflow; paid cash under it is pagado).
@@ -366,11 +370,17 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         counted = lambda rs: [r for r in rs if r["total"] and not r["nota_credito"]]  # noqa: E731  a 0-peso row and a credit note are not counted
         out_ = [r for r in sel if r["estado"] in ("pagado", "sin_fecha_de_pago") and not r["descuento"]]  # the money-out rows: what paid_by is computed over
         # the counts of paid_by use the same rows as dinero_salido.count: a credit note and a 0-peso row move pesos (or nothing) but are not a payment
+        # N1: a part-paid row has paid only what its payments say: those pesos are money out (not 0, not the whole row)
+        in_out = {id(r) for r in out_}
+        partial = [r for r in sel if r["pagado_en_parte"] and id(r) not in in_out and not r["descuento"] and r["kind"] not in ("impuesto", "retiro")]
+        partial_ids = {id(r) for r in partial}
+        out_ = [*out_, *partial]
         payers = {k: counted([r for r in out_ if r["paid"] and r["paid"][k]]) for k in ("sebastian", "tatiana", "sin_dato")}
+        paid_pesos = lambda r: r["pagado_clp"] if id(r) in partial_ids else r["total"] or 0  # noqa: E731
         return {"neto": s("neto"), "exento": s("exento"), "iva": s("iva"), "total": s("total"), "count": len(counted(sel)),
                 "sin_dato": sum(1 for r in sel if r["neto"] is None),
                 # dinero_salido = pagado + sin_fecha_de_pago; `paid_by` covers exactly those rows (never estimado nor aduana, no giros)
-                "dinero_salido": {"total": sum(r["total"] or 0 for r in out_), "count": len(counted(out_))},
+                "dinero_salido": {"total": sum(paid_pesos(r) for r in out_), "count": len(counted(out_))},
                 "paid_by": {k: {"total": sum(r["paid"][k] for r in out_ if r["paid"]), "count": len(rs)} for k, rs in payers.items()},
                 # K6: `total` adds every row, the customs row of goods an order already holds included; this one leaves out what is not an outflow
                 # (a customs value and an estimate): the figure to compare with the money that left

@@ -14,6 +14,18 @@ def order_paid_on(alias: str = "so") -> str:
             f"from crm.row_payment rp where rp.subject_kind = 'supplier_order' and rp.subject_id = {alias}.id and rp.removed_at is null))")
 
 
+def order_paid_clp(alias: str = "so") -> str:
+    """SQL for the pesos of a supplier order already paid: all of it when paid_on says so, else its live row payments (never more than the
+    order). The owed part of an order is `amount_clp - order_paid_clp`: a part payment lowers what is owed everywhere, not only on Gastos."""
+    return (f"(case when {alias}.paid_on is not null then {alias}.amount_clp else coalesce((select least(coalesce(sum(rp.amount), 0), {alias}.amount_clp) "
+            f"from crm.row_payment rp where rp.subject_kind = 'supplier_order' and rp.subject_id = {alias}.id and rp.removed_at is null), 0) end)")
+
+
+def order_owed_original(alias: str = "so") -> str:
+    """SQL for the part of `amount_original` still owed (the same share as the pesos left), in the order's own currency."""
+    return f"({alias}.amount_original::float8 * ({alias}.amount_clp - {order_paid_clp(alias)}) / nullif({alias}.amount_clp, 0))"
+
+
 def _r(x: Decimal | int | float) -> int:
     """Whole pesos, half up."""
     return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))

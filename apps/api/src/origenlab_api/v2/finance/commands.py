@@ -82,6 +82,8 @@ UNDO_INVOICE_CESSION = "undo_invoice_cession"
 RECORD_CESSION_PAYOUT = "record_cession_payout"
 RECORD_CESSION_RELEASE = "record_cession_release"
 REMOVE_CESSION_PAYOUT = "remove_cession_payout"
+CONVERT_PAYMENT_TO_PAYOUT = "convert_payment_to_payout"
+RESTORE_ROW_PAYMENT = "restore_row_payment"
 
 
 def _since_2020(d: date) -> date:
@@ -135,6 +137,8 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     RECORD_CESSION_PAYOUT,
     RECORD_CESSION_RELEASE,
     REMOVE_CESSION_PAYOUT,
+    CONVERT_PAYMENT_TO_PAYOUT,
+    RESTORE_ROW_PAYMENT,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -529,6 +533,19 @@ class RemoveCessionPayoutBody(DecisionBody):
     payout_id: str
 
 
+class ConvertPaymentToPayoutBody(DecisionBody):
+    """A client payment on a ceded invoice was really the factor's settlement: remove that payment and record a payout of the same
+    amount on the same day, in one step. `payment_id` is the `crm.invoice_payment` (from `facturas-venta`); `note` says why."""
+
+    payment_id: str
+
+
+class RestoreRowPaymentBody(DecisionBody):
+    """Bring a removed payment (every row of its `payment_group`) back; the undo of `remove-row-payment`."""
+
+    payment_group: str
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -643,9 +660,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
         if body.currency.upper() == "CLP" and body.amount_clp is None and round(body.amount_original) < 1:
             raise CommandRefused(422, "amount_clp_required", "a CLP order is at least one peso")
-        if body.currency != "CLP" and body.amount_clp is None:
-            raise CommandRefused(422, "amount_clp_required",
-                                 "amount_clp (CLP equivalent) is required when currency is not CLP")
+        # a foreign order without its pesos is converted with the stored daily rate when it is written (`_upsert_supplier_order`)
         fields.update({
             "order_id": str(body.order_id) if body.order_id else None,
             "expected_version": body.expected_version,
@@ -656,7 +671,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "paid_on": body.paid_on,
             "amount_original": body.amount_original,
             "currency": body.currency.upper(),
-            "amount_clp": body.amount_clp if body.amount_clp else round(body.amount_original),
+            "amount_clp": body.amount_clp or (round(body.amount_original) if body.currency.upper() == "CLP" else None),  # a foreign order without pesos is converted on write
             "expected_arrival_on": body.expected_arrival_on,
             "received_on": body.received_on,
             "order_notes": (body.order_notes or "").strip() or None,
@@ -775,6 +790,12 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
                        "retained_amount": getattr(body, "retained_amount", 0),
                        "finance_document_id": str(as_uuid(body.finance_document_id, "finance_document_id")) if body.finance_document_id else None,
                        "kind": "payout" if isinstance(body, RecordCessionPayoutBody) else "release"})
+
+    elif isinstance(body, ConvertPaymentToPayoutBody):
+        fields.update({"payment_id": str(as_uuid(body.payment_id, "payment_id"))})
+
+    elif isinstance(body, RestoreRowPaymentBody):
+        fields.update({"payment_group": str(as_uuid(body.payment_group, "payment_group"))})
 
     elif isinstance(body, RemoveCessionPayoutBody):
         fields.update({"payout_id": str(as_uuid(body.payout_id, "payout_id"))})

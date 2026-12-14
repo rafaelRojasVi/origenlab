@@ -83,7 +83,9 @@ from origenlab_api.v2.finance.commands import (
     UNDO_INVOICE_CESSION,
     RECORD_CESSION_PAYOUT,
     RECORD_CESSION_RELEASE,
+    CONVERT_PAYMENT_TO_PAYOUT,
     REMOVE_CESSION_PAYOUT,
+    RESTORE_ROW_PAYMENT,
     SET_PAID_BY,
     UPSERT_PARTNER_TRANSFER,
     AllocatePartnerTransferBody,
@@ -103,7 +105,9 @@ from origenlab_api.v2.finance.commands import (
     UndoInvoiceCessionBody,
     RecordCessionPayoutBody,
     RecordCessionReleaseBody,
+    ConvertPaymentToPayoutBody,
     RemoveCessionPayoutBody,
+    RestoreRowPaymentBody,
     SetPaidByBody,
     UpsertPartnerTransferBody,
     ALLOCATE_PURCHASE,
@@ -137,7 +141,7 @@ from origenlab_api.v2.finance.export import read_export
 from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
 from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
 from origenlab_api.v2.finance.mi_plata import read_mi_plata
-from origenlab_api.v2.finance.registro import AGGREGATES, read_registro
+from origenlab_api.v2.finance.registro import AGGREGATES, read_quitadas, read_registro
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
 from origenlab_api.v2.finance.sii_compras import parse_purchase_register, register_period
@@ -326,6 +330,12 @@ def finance_registro(
         raise HTTPException(422, detail={"code": "subject_incomplete", "message": "give both subject_kind and subject_id, or neither"})
     return read_registro(repo, subject_kind, str(subject_id) if subject_id else None, limit, event_kind=event_kind, operator=operator,
                          date_from=date_from, date_to=date_to, offset=offset)
+
+
+@finance_read_router.get("/quitadas")
+def finance_quitadas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """Every removed supplier order, expense and payment with its version and restore command (not limited by the Registro's window)."""
+    return read_quitadas(repo)
 
 
 @finance_read_router.get("/export.xlsx")
@@ -770,3 +780,15 @@ def record_cession_release(body: RecordCessionReleaseBody, operator: Deciding, r
 def remove_cession_payout(body: RemoveCessionPayoutBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """Remove a payout or release recorded by mistake, with a reason."""
     return _run(command_name=REMOVE_CESSION_PAYOUT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/convert-payment-to-payout")
+def convert_payment_to_payout(body: ConvertPaymentToPayoutBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A client payment on a ceded invoice was the factor's settlement: remove it and record the payout, atomically."""
+    return _run(command_name=CONVERT_PAYMENT_TO_PAYOUT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/restore-row-payment")
+def restore_row_payment(body: RestoreRowPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Bring back a removed payment (all the rows of its group)."""
+    return _run(command_name=RESTORE_ROW_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

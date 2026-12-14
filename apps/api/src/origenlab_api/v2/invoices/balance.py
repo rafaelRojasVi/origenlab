@@ -23,11 +23,14 @@ from typing import Any
 INVOICE_BALANCE_SQL = """
 select i.id as invoice_id, a.billed, a.live_paid, p.paid,
        case when c.id is not null then greatest(c.retained - c.released, 0) else a.billed - p.paid end as balance,
-       c.id is not null as ceded
+       c.id is not null as ceded,
+       -- ceded and the factor has paid nothing yet: the invoice is neither collected nor owed by anyone we can chase (N4)
+       case when c.id is not null and c.payouts = 0 then a.billed else 0 end as cedido_sin_liquidar
   from crm.invoice i
   left join lateral (
     select ce.id,
            coalesce(sum(y.amount_received), 0) as received,
+           count(y.id) filter (where y.kind = 'payout') as payouts,
            coalesce(sum(y.retained_amount) filter (where y.kind = 'payout'), 0) as retained,
            coalesce(sum(y.amount_received) filter (where y.kind = 'release'), 0) as released
       from crm.invoice_cession ce
@@ -66,3 +69,10 @@ def cession_discount(amount_ceded: int, payouts: list[dict[str, Any]]) -> int:
     """The same rule in Python (CESSION_DISCOUNT_SQL): the amount ceded less what the factor paid and still retains; 0 before any payout."""
     out = [p for p in payouts if p["kind"] == "payout"]
     return int(amount_ceded) - sum(int(p["amount_received"]) + int(p["retained_amount"]) for p in out) if out else 0
+
+
+# How much of what was sold sits in ceded invoices the factor has not settled yet: one row (`count`, `total`).
+CEDIDO_SIN_LIQUIDAR_SQL = f"""
+with b as ({INVOICE_BALANCE_SQL})
+select count(*) filter (where cedido_sin_liquidar > 0) as count, coalesce(sum(cedido_sin_liquidar), 0)::bigint as total from b
+"""

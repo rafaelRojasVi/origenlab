@@ -149,7 +149,7 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
 
 
 #: the most round trips each read may cost
-BUDGET = {"hoy": 5, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 4, "venta": 4, "reparto": 5,
+BUDGET = {"hoy": 5, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 4, "venta": 4, "reparto": 6,
           "expenses": 1, "supplier-orders": 1, "ocs": 5, "importaciones": 1, "settings": 1, "invoices": 1}
 
 

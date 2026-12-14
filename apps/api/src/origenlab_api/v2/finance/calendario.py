@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_paid_on
+from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_owed_original, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
 from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
@@ -74,7 +74,7 @@ select o.id::text as case_id, o.title, org.name as org_name,
 """
 
 _ORDERS_SQL = f"""
-select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, so.amount_original, so.currency, so.opportunity_id::text as case_id
+select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp - {order_paid_clp()} as amount_clp, {order_owed_original()} as amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
  where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0 and {order_paid_on()} is null
 """

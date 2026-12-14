@@ -39,7 +39,9 @@ from origenlab_api.v2.finance.commands import (
     UNDO_INVOICE_CESSION,
     RECORD_CESSION_PAYOUT,
     RECORD_CESSION_RELEASE,
+    CONVERT_PAYMENT_TO_PAYOUT,
     REMOVE_CESSION_PAYOUT,
+    RESTORE_ROW_PAYMENT,
     REMOVE_PARTNER_TRANSFER,
     RESTORE_PARTNER_TRANSFER,
     SET_PAID_BY,
@@ -169,8 +171,14 @@ class TransferCommands:
         if t["confirmed_at"] is not None:
             raise CommandRefused(409, "partner_transfer_confirmed", "this transfer is already confirmed")
         if operator.operator_id in (t["registered_by"], t["updated_by"]):
+            cur.execute("select id::text, display_name from platform.operator where id = any(%s::uuid[])", ([t["registered_by"], t["updated_by"]],))
+            names = dict(cur.fetchall())
+            by = [names.get(str(x)) for x in dict.fromkeys([t["registered_by"], t["updated_by"]]) if x]
             raise CommandRefused(409, "confirmation_by_registrant",
-                                 "someone who neither registered the transfer nor last edited it confirms it")
+                                 f"esta entrega la registró o editó por última vez {' y '.join(n for n in by if n) or 'tu usuario'}: debe confirmarla otra persona, "
+                                 "con su propio acceso. Mientras no se confirme no cuenta como plata entregada",
+                                 {"registered_by": names.get(str(t["registered_by"])), "last_edited_by": names.get(str(t["updated_by"])),
+                                  "must_confirm": "otra persona, distinta de quien la registró o la editó por última vez"})
         self._at_version(t, fields["expected_version"])
         cur.execute("update crm.partner_transfer set confirmed_at = now(), confirmed_by_operator_id = %s, version = version + 1, "
                     "updated_at = now() where id = %s returning version", (operator.operator_id, t["id"]))
@@ -286,6 +294,10 @@ class TransferCommands:
             raise CommandRefused(409, f"{kind}_removed", f"this {kind.replace('_', ' ')} was removed")
         if int(version) != fields["expected_version"]:
             raise _stale(kind.replace("_", " "), fields["expected_version"], int(version))
+        if fields[field] is not None:  # N2: with payments, who paid and when come from them; the row's own field is only the shorthand
+            cur.execute("select 1 from crm.row_payment where subject_kind = %s and subject_id = %s and removed_at is null limit 1", (kind, fields["subject_id"]))
+            if cur.fetchone():
+                raise CommandRefused(409, "row_has_payments", "esta fila ya tiene pagos registrados: quién pagó y cuándo salen de esos pagos. Quita los pagos, o registra este como un pago más")
         if field == "paid_on":
             self._not_in_future(cur, fields["paid_on"])
         cur.execute(f"update {table} set {field} = %s, version = version + 1, updated_at = now() where id = %s returning version",
@@ -345,9 +357,9 @@ class TransferCommands:
         return {"command": RESTORE_SUPPLIER_ORDER, "order_id": fields["order_id"], "version": int(version), "event_type": "supplier_order.restored"}
 
     _ROW_TOTALS = {
-        "supplier_order": "select amount_clp::bigint, removed_at is not null from crm.supplier_order where id = %s for update",
-        "expense": "select amount_clp::bigint, removed_at is not null from crm.expense where id = %s for update",
-        "purchase_document": "select case when doc_type = 61 then 0 else total_amount end::bigint, false from crm.purchase_document where id = %s for update",
+        "supplier_order": "select amount_clp::bigint, removed_at is not null, paid_on from crm.supplier_order where id = %s for update",
+        "expense": "select amount_clp::bigint, removed_at is not null, paid_on from crm.expense where id = %s for update",
+        "purchase_document": "select case when doc_type = 61 then 0 else total_amount end::bigint, false, paid_on from crm.purchase_document where id = %s for update",
     }
 
     def _add_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
@@ -361,6 +373,8 @@ class TransferCommands:
                 raise CommandRefused(404, "subject_not_found", f"no such {kind}")
             if row[1]:
                 raise CommandRefused(409, f"{x['subject_kind']}_removed", f"this {kind} was removed")
+            if row[2] is not None:  # «paid in full on D» is already said by hand: a payment on top would count the same pesos twice
+                raise CommandRefused(409, "row_paid_by_hand", f"este {kind} ya está marcado como pagado el {row[2]:%d-%m-%Y}: quita esa fecha antes de registrar abonos")
             if not row[0]:
                 raise CommandRefused(409, "row_has_no_total", f"this {kind} has no amount in pesos to pay (a credit note, or an order without pesos)")
             cur.execute("select coalesce(sum(amount), 0) from crm.row_payment where subject_kind = %s and subject_id = %s and removed_at is null",
@@ -405,6 +419,62 @@ class TransferCommands:
                            payload={"paid_on": live[0][5].isoformat(), "lines": [{"subject_kind": r[1], "subject_id": r[2], "amount_clp": int(r[3])} for r in live],
                                     "reason": fields["note"]}, operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_ROW_PAYMENT, "payment_group": fields["payment_group"], "removed": len(live), "event_type": "row_payment.removed"}
+
+    def _restore_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select id::text, subject_kind, subject_id::text, amount, removed_at is not null, paid_on, paid_by from crm.row_payment where payment_group = %s "
+                    "order by subject_kind, subject_id for update", (fields["payment_group"],))
+        rows = cur.fetchall()
+        if not rows:
+            raise CommandRefused(404, "payment_not_found", "no such payment")
+        removed = [r for r in rows if r[4]]
+        if not removed:
+            raise CommandRefused(409, "payment_not_removed", "this payment is not removed")
+        for r in removed:  # it must still fit: the row may have been paid some other way since
+            cur.execute(self._ROW_TOTALS[r[1]], (r[2],))
+            row = cur.fetchone()
+            if row is None or row[1]:
+                raise CommandRefused(409, f"{r[1]}_removed", "the row of this payment was removed: restore it first")
+            if row[2] is not None:
+                raise CommandRefused(409, "row_paid_by_hand", "esta fila ya está marcada como pagada a mano: quita esa fecha antes de devolver el abono")
+            cur.execute("select coalesce(sum(amount), 0) from crm.row_payment where subject_kind = %s and subject_id = %s and removed_at is null", (r[1], r[2]))
+            if int(cur.fetchone()[0]) + int(r[3]) > int(row[0]):
+                raise CommandRefused(409, "payment_exceeds_row", "the row has been paid since: this payment no longer fits")
+        cur.execute("update crm.row_payment set removed_at = null, removed_by_operator_id = null, remove_reason = null where payment_group = %s and removed_at is not null",
+                    (fields["payment_group"],))
+        self._append_event(cur, aggregate_kind="row_payment", aggregate_id=fields["payment_group"], event_type="row_payment.added",
+                           payload={"restored": True, "paid_on": removed[0][5].isoformat(), "paid_by": removed[0][6], "lines": [
+                               {"subject_kind": r[1], "subject_id": r[2], "amount_clp": int(r[3])} for r in removed], "note": fields["note"]},
+                           operator=operator, receipt_id=receipt_id)
+        return {"command": RESTORE_ROW_PAYMENT, "payment_group": fields["payment_group"], "restored": len(removed), "event_type": "row_payment.added"}
+
+    def _convert_payment_to_payout(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        """N5: a client payment of the whole invoice, dated after the cession, is most likely the factor's settlement (the client pays the factor)."""
+        cur.execute("select p.id::text, p.invoice_id::text, p.amount, p.paid_on, p.removed_at, i.total_amount from crm.invoice_payment p "
+                    "join crm.invoice i on i.id = p.invoice_id where p.id = %s for update of p", (fields["payment_id"],))
+        p = cur.fetchone()
+        if p is None:
+            raise CommandRefused(404, "payment_not_found", "no such payment")
+        if p[4] is not None:
+            raise CommandRefused(409, "payment_removed", "this payment was already removed")
+        cur.execute("select id::text from crm.invoice_cession where invoice_id = %s and removed_at is null for update", (p[1],))
+        ces = cur.fetchone()
+        if ces is None:
+            raise CommandRefused(409, "invoice_not_ceded", "this invoice is not ceded: a payment on it is a normal client payment")
+        c = self._lock_cession(cur, ces[0])
+        if int(p[2]) != int(p[5]) or p[3] < c[2]:
+            raise CommandRefused(409, "payment_not_a_settlement", "only a payment of the whole invoice dated on or after the cession can be the factor's settlement")
+        cur.execute("select count(*) from crm.invoice_cession_payout where cession_id = %s and removed_at is null", (c[0],))
+        if cur.fetchone()[0]:
+            raise CommandRefused(409, "cession_has_payouts", "this cession already has a settlement recorded")
+        cur.execute("update crm.invoice_payment set removed_at = now(), removed_by_operator_id = %s where id = %s", (operator.operator_id, p[0]))
+        out = self._record_cession_payout(cur, operator, {"cession_id": c[0], "paid_on": p[3], "amount_received": int(p[2]), "retained_amount": 0,
+                                                          "finance_document_id": None, "kind": "payout",
+                                                          "note": fields["note"]}, receipt_id)
+        # the removed client payment keeps its trace: the invoice's own history says where its pesos went
+        self._append_event(cur, aggregate_kind="invoice", aggregate_id=p[1], event_type="invoice.unpaid",
+                           payload={"payment_id": p[0], "amount": int(p[2]), "converted_to_payout": out["payout_id"], "note": fields["note"]},
+                           operator=operator, receipt_id=receipt_id)
+        return {**out, "command": CONVERT_PAYMENT_TO_PAYOUT, "payment_id": p[0], "event_type": "invoice_cession.payout_recorded"}
 
     def _cede_invoice(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         self._not_in_future(cur, fields["ceded_on"])

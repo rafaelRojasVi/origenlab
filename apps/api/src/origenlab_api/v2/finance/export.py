@@ -21,7 +21,7 @@ from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
 
 SHEETS = ("Mi plata", "Ventas", "Entregas", "Gastos", "Facturas de compra", "Facturas de venta", "Impuestos", "IVA por mes", "Calendario", "Registro")
 _KIND = {"caso": "Compra de caso", "empresa": "Empresa", "impuesto": "Impuesto", "retiro": "Retiro"}
-_PAID = {"tatiana": "Tatiana", "sebastian": "Sebastián"}
+_PAID = {"tatiana": "Tatiana", "sebastian": "Sebastián", "ambos": "Tatiana y Sebastián"}
 _SANTIAGO = ZoneInfo("America/Santiago")
 # Every token the screens use, in the words of the people who read the workbook.
 _TIPO_TRANSFER = {"entrega": "Entrega de Sebastián", "te_volvio": "Pago a Sebastián", "retiro": "Retiro de Tatiana", "aporte": "Aporte de Tatiana"}
@@ -121,6 +121,8 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
     separado = sum(t["amount_clp"] if t.get("paid_to") == "proveedor" else t["allocated_clp"] for t in counted)
     figures = [["Entregado", entregado], ["Separado", separado], ["Por separar", entregado - separado],
                ["Te volvió", sum(t["amount_clp"] for t in live if t["kind"] == "te_volvio")]]
+    if (ced := mi.get("cedido_sin_liquidar")) and ced["count"]:  # sold, ceded to the factor, not settled yet: in no cobrado and in no por cobrar
+        figures += [["Cedido a factoring, esperando liquidación (CLP, con IVA)", ced["total"]], ["  facturas cedidas sin liquidar", ced["count"]]]
     f = mi.get("falta_entregar")
     if f:  # what is still owed to Sebastián, both readings, and every step of each (an estimate: the sheet says so)
         figures += [["", None], ["Lo que falta entregarle (ESTIMADO)", None], ["Cobrado de las ventas", f["cobrado_clp"]],
@@ -132,18 +134,18 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
         figures += [[x["label"], x["amount_clp"]] for x in f["si_todo_fuera_suyo"]["steps"]]
         figures += [["Cómo se calcula (solo lo probado)", None]] + [[x["label"], x["amount_clp"]] for x in f["probado"]["steps"]]
     _sheet(wb, "Mi plata", ["Cifra", "Monto (CLP)"], figures)
-    _sheet(wb, "Ventas", ["Caso", "Cliente", "Venta con IVA", "Costo con IVA", "Costo", "Ganancia", "Ganancia", "Cobrado", "Por cobrar"],
+    _sheet(wb, "Ventas", ["Caso", "Cliente", "Venta con IVA", "Costo con IVA", "Costo", "Ganancia", "Ganancia", "Cobrado", "Por cobrar", "Cedido sin liquidar"],
            [[x["title"], x["org_name"], (x["sale"] or {}).get("total"), x["cost"]["total"], _COSTO.get(x["cost"]["kind"], x["cost"]["kind"]), x["ganancia_real"],
-             "Final" if x.get("ganancia_final") else "Estimada", x["cobrado"], x["por_cobrar"]] for x in fichas or []])
+             "Final" if x.get("ganancia_final") else "Estimada", x["cobrado"], x["por_cobrar"], x.get("cedido_sin_liquidar") or None] for x in fichas or []])
     _sheet(wb, "Entregas", ["Fecha", "Tipo", "Socio", "Monto (CLP)", "Estado", "Separado (CLP)", "Registró", "Confirmó", "Notas"],
            [[_d(t["date"]), _TIPO_TRANSFER.get(t["kind"], t["kind"]), _PAID.get(t["partner"], t["partner"]), t["amount_clp"],
              _ESTADO_TRANSFER.get(t["status"], t["status"]), t["allocated_clp"], (t["registered_by"] or {}).get("name"),
              ((t["confirmed"] or {}).get("by") or {}).get("name"), t["notes"]] for t in transfers])
     # The payer columns are the screen's «quién pagó»: only the money-out rows (pagado / sin fecha de pago), so they add up to what it shows
     def money_out(r: dict[str, Any]) -> bool:
-        return r["estado"] in ("pagado", "sin_fecha_de_pago") and not r.get("descuento") and bool(r["paid"])
+        return (r["estado"] in ("pagado", "sin_fecha_de_pago") or r.get("pagado_en_parte")) and not r.get("descuento") and bool(r["paid"])
 
-    _sheet(wb, "Gastos", ["Fecha", "Tipo", "Proveedor", "Descripción", "Caso", "Moneda", "Neto", "Exento", "IVA", "Total", "Estado", "Pagó Sebastián",
+    _sheet(wb, "Gastos", ["Fecha", "Tipo", "Proveedor", "Descripción", "Caso", "Moneda del pedido", "Neto (CLP)", "Exento (CLP)", "IVA (CLP)", "Total (CLP)", "Estado", "Pagó Sebastián",
                           "Pagó Tatiana", "Sin dato de quién pagó", "Pagó con", "Fecha de pago", "Tiene PDF", "Origen", "Referencias"],
            [[_d(r["date"]), _KIND[r["kind"]], r["supplier"], r["description"], (r["case"] or {}).get("title"), r["currency"], r["neto"], r["exento"],
              r["iva"], r["total"], _ESTADO[r["estado"]], *((r["paid"][k] if money_out(r) else None) for k in ("sebastian", "tatiana", "sin_dato")),
@@ -151,9 +153,9 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
     _sheet(wb, "Facturas de compra", ["Fecha", "Tipo", "Folio", "Proveedor", "RUT", "Clasificación", "Neto", "Exento", "IVA", "Total", "Tiene PDF"],
            [[_d(r["date"]), _doc_type(r["doc_type"]), r["folio"], r["supplier"], r["supplier_rut"], _CLASE.get(r["classification"], r["classification"]), r["neto"], r["exento"], r["iva"], r["total"], _pdf(r.get("documents"))]
             for r in com["rows"]])
-    _sheet(wb, "Facturas de venta", ["Fecha", "Tipo", "Folio", "Cliente", "Caso", "Neto", "Exento", "IVA", "Total", "Cobrado", "Por cobrar", "Tiene PDF", "Nota"],
+    _sheet(wb, "Facturas de venta", ["Fecha", "Tipo", "Folio", "Cliente", "Caso", "Neto", "Exento", "IVA", "Total", "Cobrado", "Por cobrar", "Cedido sin liquidar", "Tiene PDF", "Nota"],
            [[_d(v["date"]), _doc_type(v["doc_type"]), v["folio"], v["client"], (v.get("case") or {}).get("title"), v["neto"], v["exento"], v["iva"], v["total"],
-             v["cobrado"], v["por_cobrar"], _pdf(v.get("documents")), _nota_venta(v)] for v in ventas])
+             v["cobrado"], v["por_cobrar"], v.get("cedido_sin_liquidar") or None, _pdf(v.get("documents")), _nota_venta(v)] for v in ventas])
     def giro_state(g: dict[str, Any]) -> str:  # a giro vigente past its due date is «Vencido», as on the screen
         return "Vencido" if g["status"] == "vigente" and today is not None and g["due_on"] < today else _GIRO.get(g["status"], g["status"])
 

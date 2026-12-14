@@ -129,6 +129,7 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/gastos$/,
   /^\/v2\/workspace\/finance\/compras$/,
   /^\/v2\/workspace\/finance\/registro$/,
+  /^\/v2\/workspace\/finance\/quitadas$/,
   // Sales invoices by folio and where an entrega may be split to (2026-12-15), GET-only.
   /^\/v2\/workspace\/finance\/facturas-venta$/,
   /^\/v2\/workspace\/finance\/separar-candidatos$/,
@@ -500,6 +501,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/record-cession-payout$/,
   /^\/v2\/commands\/record-cession-release$/,
   /^\/v2\/commands\/remove-cession-payout$/,
+  /^\/v2\/commands\/convert-payment-to-payout$/,
+  /^\/v2\/commands\/restore-row-payment$/,
   // «Es la misma compra» / «son compras distintas» (2026-12-15): the person's link between a supplier order and its document.
   /^\/v2\/commands\/link-order-document$/,
   /^\/v2\/commands\/unlink-order-document$/,
