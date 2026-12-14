@@ -432,13 +432,14 @@ class FinanceCommandRepository(CommandTransaction):
                 """
                 update crm.tax_period
                    set vat_debit = coalesce(%s, vat_debit), vat_credit = coalesce(%s, vat_credit),
-                       carried_credit = coalesce(%s, carried_credit), ppm_rate = %s, ppm_amount = %s,
-                       f29_total = %s, paid_on = %s, paid_amount = %s, source = %s, notes = %s,
+                       carried_credit = coalesce(%s, carried_credit), ppm_rate = coalesce(%s, ppm_rate),
+                       ppm_amount = coalesce(%s, ppm_amount), f29_total = coalesce(%s, f29_total), paid_on = %s, paid_amount = %s,
+                       source = case when f29_total is not null and %s = 'estimado' then source else %s end, notes = %s,
                        set_by_operator_id = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning id::text, version
                 """,
-                (*values, operator.operator_id, existing[0], fields["expected_version"]),
+                (*values[:8], values[8], values[8], values[9], operator.operator_id, existing[0], fields["expected_version"]),
             )
         row = cur.fetchone()
         if row is None:

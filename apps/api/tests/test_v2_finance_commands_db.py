@@ -1208,3 +1208,14 @@ def test_pedidos_estimados_skips_a_won_case_whose_cost_is_a_purchase_document(wo
     doc = _doc(world, 4001, "mercaderia", "2026-11-10", 400_000, 76_000)
     _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
     assert case not in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # its cost is real now
+
+
+@needs_db
+def test_saving_only_the_payment_of_an_f29_keeps_its_ppm_total_and_official_source(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-09", ppm_rate=0.0025, ppm_amount=2500, f29_total=52500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-09", expected_version=first["version"], paid_on=date(2026, 10, 12), paid_amount=52500, note="x"))
+    rows = _owner(world["db"], "select ppm_rate::float8, ppm_amount, f29_total, source, paid_amount from crm.tax_period "
+                               "where period = '2026-09-01'")
+    assert rows == [(0.0025, 2500, 52500, "f29", 52500)]

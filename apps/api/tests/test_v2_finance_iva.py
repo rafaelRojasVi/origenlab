@@ -38,7 +38,7 @@ def test_the_remanente_crosses_the_new_year() -> None:
 
 
 def test_status_is_pagado_when_the_payment_is_recorded_and_vencido_after_the_20th() -> None:
-    paid = {"paid_on": "2026-11-18", "paid_amount": 100, "source": "f29", "carried_credit": None}
+    paid = {"paid_on": "2026-11-18", "paid_amount": 90, "source": "f29", "f29_total": 90, "carried_credit": None}
     rows = _by(iva_months(TODAY, {date(2026, 9, 1): 100, date(2026, 10, 1): 100}, {},
                           {date(2026, 10, 1): paid}))
     assert rows["2026-09"]["status"] == "vencido"  # due 2026-10-20, nothing recorded
@@ -66,3 +66,25 @@ def test_a_payment_below_what_is_due_leaves_the_month_unpaid_for_the_rest() -> N
     part = {"paid_on": "2026-11-18", "paid_amount": 300, "source": "f29", "carried_credit": None}
     [row] = [r for r in iva_months(TODAY, {date(2026, 10, 1): 800}, {}, {date(2026, 10, 1): part}) if r["period"] == "2026-10"]
     assert row["status"] == "vencido" and row["to_pay"] == 800
+
+
+def _status(recorded, debit=800):
+    return iva_months(TODAY, {date(2026, 10, 1): debit}, {}, {date(2026, 10, 1): recorded})[-3]["status"]
+
+
+def test_an_f29_filed_with_nothing_to_pay_is_paid_whatever_the_estimate() -> None:
+    nothing = {"paid_on": "2026-11-05", "paid_amount": 0, "source": "f29", "f29_total": 0, "ppm_amount": 0, "carried_credit": None}
+    assert _status(nothing) == "pagado"
+    assert _status(nothing | {"paid_on": None}) == "pagado"  # filed, never paid: nothing was owed
+
+
+def test_an_f29_payment_that_includes_the_ppm_covers_the_month() -> None:
+    f29 = {"paid_on": "2026-11-18", "paid_amount": 1_100, "source": "f29", "f29_total": 1_100, "ppm_amount": 300, "carried_credit": None}
+    assert _status(f29) == "pagado"  # IVA 800 + PPM 300
+    assert _status(f29 | {"paid_amount": 1_000}) == "vencido"  # short of the official total
+
+
+def test_without_an_official_total_the_ppm_comes_off_the_payment() -> None:
+    est = {"paid_on": "2026-11-18", "paid_amount": 1_000, "source": "estimado", "ppm_amount": 300, "carried_credit": None}
+    assert _status(est) == "vencido"  # only 700 of the 800 IVA
+    assert _status(est | {"paid_amount": 1_100}) == "pagado"

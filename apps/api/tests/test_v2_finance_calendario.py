@@ -405,3 +405,10 @@ def test_a_partly_paid_month_still_owes_the_rest_in_the_calendar() -> None:
                                                        "recorded": {"paid_on": "2026-12-01", "paid_amount": 300}}
     [m] = iva_movements(TODAY, [row], [], [], set(), 120)
     assert m["amount_clp"] == 500
+
+
+def test_the_calendar_counts_a_f29_payment_net_of_its_ppm() -> None:
+    row = _iva_rows(debit=1_000, period="2026-11")[0] | {"status": "vencido", "due_on": "2026-12-21",
+        "recorded": {"paid_on": "2026-12-01", "paid_amount": 600, "ppm_amount": 300}}
+    [m] = iva_movements(TODAY, [row], [], [], set(), 120)
+    assert m["amount_clp"] == 700  # IVA 1.000 + PPM 300 owed, 600 paid

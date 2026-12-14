@@ -22,7 +22,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, read_giros
+from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
 from origenlab_api.v2.finance.reads import HAS_COST_SQL, run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -229,7 +229,7 @@ def iva_movements(
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
         if month < current:
-            amount, estimated = row["to_pay"] - int((row.get("recorded") or {}).get("paid_amount") or 0), False  # a part-payment came off
+            amount, estimated = row["to_pay"] - iva_paid_part(row.get("recorded")), False  # a part-payment came off, net of the PPM it carries
         elif month == current:
             net = row["vat_debit"] + debit.get(month, 0) - row["vat_credit"] - credit.get(month, 0) - row["carried_credit"]
             amount, estimated, carry = max(0, net), True, max(0, -net)

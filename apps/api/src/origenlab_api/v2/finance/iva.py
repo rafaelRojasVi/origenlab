@@ -89,6 +89,23 @@ def iva_due_on(month: date) -> date:
     return due + timedelta(days=(7 - due.weekday()) % 7 if due.weekday() >= 5 else 0)
 
 
+def iva_paid_part(recorded: dict[str, Any] | None) -> int:
+    """The part of the recorded payment that went to the IVA: an F29 payment also carries the PPM."""
+    return max(0, int((recorded or {}).get("paid_amount") or 0) - int((recorded or {}).get("ppm_amount") or 0))
+
+
+def _is_paid(recorded: dict[str, Any] | None, to_pay: int) -> bool:
+    """An F29 with an official total is paid when the payment covers that total (0: filed with nothing to
+    pay); otherwise the IVA part of the payment must cover the estimate. Never compare an F29 payment
+    with the app's own IVA-only estimate."""
+    if recorded is None:
+        return False
+    if recorded.get("source") == "f29" and recorded.get("f29_total") is not None:
+        total = int(recorded["f29_total"])
+        return total == 0 or (recorded.get("paid_on") is not None and int(recorded.get("paid_amount") or 0) >= total)
+    return recorded.get("paid_on") is not None and iva_paid_part(recorded) >= to_pay
+
+
 def iva_months(
     today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]],
     *, from_year: int | None = None,
@@ -110,8 +127,7 @@ def iva_months(
         d, c = int(debit.get(month, 0)), int(credit.get(month, 0))
         net = d - c - carried
         due_on = iva_due_on(month)
-        # A payment below what is due leaves the rest owed (`paid_amount` is the F29 payment: IVA plus PPM, so never below the IVA when settled).
-        paid = recorded is not None and recorded.get("paid_on") is not None and int(recorded.get("paid_amount") or 0) >= max(0, net)
+        paid = _is_paid(recorded, max(0, net))
         status = "pagado" if paid else "a_favor" if net <= 0 else "vencido" if today > due_on else "por_pagar"
         if month.year >= (from_year or today.year):
             rows.append({
