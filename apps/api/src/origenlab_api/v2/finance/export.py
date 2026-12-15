@@ -20,14 +20,14 @@ from origenlab_api.v2.finance.registro import registro_queries, registro_report
 from origenlab_api.v2.finance.ventas_facturas import FACTURAS_VENTA_QUERIES, facturas_venta_report
 
 SHEETS = ("Mi plata", "Ventas", "Entregas", "Gastos", "Facturas de compra", "Facturas de venta", "Impuestos", "IVA por mes", "Calendario", "Registro")
-_KIND = {"caso": "Compra de caso", "empresa": "Empresa", "impuesto": "Impuesto", "retiro": "Retiro"}
+_KIND = {"caso": "Compra de caso", "empresa": "Empresa", "impuesto": "Impuesto"}
 _PAID = {"tatiana": "Tatiana", "sebastian": "Sebastián", "ambos": "Tatiana y Sebastián"}
 _SANTIAGO = ZoneInfo("America/Santiago")
 # Every token the screens use, in the words of the people who read the workbook.
 _TIPO_TRANSFER = {"entrega": "Entrega de Sebastián", "te_volvio": "Pago a Sebastián", "retiro": "Retiro de Tatiana", "aporte": "Aporte de Tatiana"}
 _ESTADO_TRANSFER = {"por_confirmar": "Por confirmar", "confirmada": "Confirmada", "quitada": "Quitada"}
 _ESTADO = {"pagado": "Pagado", "sin_fecha_de_pago": "Sin fecha de pago", "por_pagar": "Por pagar", "estimado": "Estimado", "aduana": "Valor de aduana"}
-_ORIGEN = {"factoring": "Descuento de factoring", "pedido": "Pedido", "pedido+sii": "Pedido y factura SII", "sii": "Factura SII", "manual": "A mano", "tgr": "Giro de la TGR", "transferencia": "Transferencia"}
+_ORIGEN = {"factoring": "Descuento de factoring", "pedido": "Pedido", "pedido+sii": "Pedido y factura SII", "sii": "Factura SII", "manual": "A mano", "tgr": "Giro de la TGR"}
 _DOC_TYPE = {33: "Factura", 34: "Factura exenta", 46: "Factura de compra", 56: "Nota de débito", 61: "Nota de crédito", 110: "Factura de exportación",
              914: "Declaración de ingreso (importación)"}
 _IVA_ESTADO = {"pagado": "Pagado", "a_favor": "A favor", "vencido": "Vencido", "por_pagar": "Por pagar"}
@@ -40,7 +40,7 @@ def _doc_type(n: Any) -> str:
 
 def _pdf(docs: list[Any] | None) -> str:
     return "Sí" if docs else "No"
-_CLASE = {"mercaderia": "Mercadería", "flete": "Flete", "importacion": "Importación", "gasto": "Gasto", "nota_credito": "Nota de crédito"}
+_CLASE = {"mercaderia": "Mercadería", "flete": "Flete", "importacion": "Importación", "gasto": "Gasto", "nota_credito": "Nota de crédito", "personal": "Personal (no es de la empresa)"}
 _GIRO = {"vigente": "Vigente", "cerrado": "Cerrado"}
 _MONEY = '#,##0;[Red]-#,##0'
 

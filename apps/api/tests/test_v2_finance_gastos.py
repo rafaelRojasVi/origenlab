@@ -35,7 +35,6 @@ def _expense(eid, amount=45_000, source="manual", paid_by=None, month=date(2026,
 
 GIRO = {"id": "g1", "folio": 77, "period": date(2026, 10, 1), "form": 29, "issued_on": date(2026, 11, 12), "due_on": date(2026, 11, 28),
         "balance": 300_000, "status": "vigente", "convenio": None}
-RETIRO = {"id": "t9", "transferred_on": date(2026, 11, 14), "amount_clp": 25_000, "notes": "retiro", "version": 1}
 DOCFILE = {"id": "f1", "subject_kind": "supplier_order", "subject_id": "o1", "kind": "factura", "original_filename": "f.pdf",
            "content_type": "application/pdf", "byte_size": 9, "attached_at": datetime(2026, 11, 6, tzinfo=timezone.utc), "attached_by_name": "Operadora Uno"}
 
@@ -45,8 +44,8 @@ def _alloc(target_kind, target_id, amount, transfer="t1"):
             "target_kind": target_kind, "target_id": target_id}
 
 
-def _build(orders=(), docs=(), expenses=(), giros=(), retiros=(), allocs=(), files=(), period="2026-11", links=(), shares=()):
-    return gastos(list(orders), list(docs), list(expenses), list(giros), list(retiros), list(allocs), list(files), period_bounds(period), list(links),
+def _build(orders=(), docs=(), expenses=(), giros=(), allocs=(), files=(), period="2026-11", links=(), shares=()):
+    return gastos(list(orders), list(docs), list(expenses), list(giros), list(allocs), list(files), period_bounds(period), list(links),
                   list(shares))
 
 
@@ -100,23 +99,23 @@ def test_an_sii_expense_is_one_row_with_its_document_and_a_manual_one_has_no_iva
     assert all(r["kind"] == "empresa" for r in out["rows"])
 
 
-def test_giros_are_impuestos_and_a_retiro_is_a_retiro_and_the_period_filters_by_the_row_date() -> None:
-    out = _build(giros=[GIRO], retiros=[RETIRO], orders=[_order("o9", day=3)])
-    assert sorted(r["kind"] for r in out["rows"]) == ["caso", "impuesto", "retiro"]
+def test_giros_are_impuestos_and_the_period_filters_by_the_row_date() -> None:
+    out = _build(giros=[GIRO], orders=[_order("o9", day=3)])
+    assert sorted(r["kind"] for r in out["rows"]) == ["caso", "impuesto"]
     giro = next(r for r in out["rows"] if r["kind"] == "impuesto")
     assert (giro["total"], giro["date"], giro["source"], giro["refs"]["tax_giro_id"]) == (300_000, "2026-11-28", "tgr", "g1")
-    assert [r["kind"] for r in _build(giros=[GIRO], retiros=[RETIRO], period="2026-10")["rows"]] == []
-    assert len(_build(giros=[GIRO], retiros=[RETIRO], period="2026")["rows"]) == 2
-    assert len(_build(giros=[GIRO], retiros=[RETIRO], period=None)["rows"]) == 2
+    assert [r["kind"] for r in _build(giros=[GIRO], period="2026-10")["rows"]] == []
+    assert len(_build(giros=[GIRO], period="2026")["rows"]) == 1
+    assert len(_build(giros=[GIRO], period=None)["rows"]) == 1
 
 
 def test_totals_keep_neto_exento_iva_and_total_apart_and_count_what_has_no_data() -> None:
-    out = _build([_order("o1")], [_doc("d1")], [_expense("e2", 45_000)], [GIRO], [RETIRO])
+    out = _build([_order("o1")], [_doc("d1")], [_expense("e2", 45_000)], [GIRO])
     t = out["totals"]["caso"]
     assert (t["neto"], t["iva"], t["total"], t["count"]) == (100_000, 19_000, 119_000, 1)
     e = out["totals"]["empresa"]
     assert (e["neto"], e["total"], e["sin_dato"]) == (0, 45_000, 1)
-    assert out["totals"]["all"]["total"] == 119_000 + 45_000 + 300_000 + 25_000
+    assert out["totals"]["all"]["total"] == 119_000 + 45_000 + 300_000
 
 
 def test_compras_lists_each_sii_document_once_with_the_order_and_expense_it_matches() -> None:
@@ -274,18 +273,18 @@ def test_the_buckets_mean_what_they_say_and_credit_notes_and_empty_rows_are_not_
     waiting = _order("o2", supplier="Dos")
     proof = {**DOCFILE, "id": "f8", "subject_kind": "purchase_document", "subject_id": "d8", "kind": "comprobante"}
     out = _build([usd, paid, waiting], [din, din_paid, note, _doc("d5", "mercaderia", "Tres", 7, case=C2)], expenses=[_expense("e1")], giros=[GIRO],
-                 retiros=[RETIRO], files=[proof])
+                 files=[proof])
     state = {r["id"]: (r["estado"], r["estimado"]) for r in out["rows"]}
     assert state["supplier_order_id:o9"] == ("estimado", True) and state["supplier_order_id:o1"] == ("pagado", False)
     assert state["supplier_order_id:o2"] == ("por_pagar", False) and state["purchase_document:d9"] == ("aduana", False)
     assert state["purchase_document:d8"] == ("pagado", False)  # cash really paid under a customs entry is money out
     assert state["purchase_document:d5"] == ("sin_fecha_de_pago", False) and state["expense_id:e1"] == ("sin_fecha_de_pago", False)
-    assert state["tax_giro_id:g1"] == ("por_pagar", False) and state["transfer_id:t9"] == ("pagado", False)
+    assert state["tax_giro_id:g1"] == ("por_pagar", False)
     t = out["totals"]
     e = t["estado"]
     assert e["estimado"] == {"total": 3_100_000, "count": 1} and e["aduana"] == {"total": 1_190_000, "count": 1}
     assert t["notas_credito"] == {"total": -11_900, "count": 1}  # a negative adjustment inside its bucket, counted apart
-    assert e["sin_fecha_de_pago"] == {"total": 119_000 - 11_900 + 45_000, "count": 2} and e["pagado"]["total"] == 119_000 + 119_000 + 25_000
+    assert e["sin_fecha_de_pago"] == {"total": 119_000 - 11_900 + 45_000, "count": 2} and e["pagado"]["total"] == 119_000 + 119_000
     assert e["por_pagar"]["total"] == 119_000 + 300_000
     assert sum(v["total"] for v in e.values()) == t["total"]
     assert t["dinero_salido"]["total"] == e["pagado"]["total"] + e["sin_fecha_de_pago"]["total"]  # estimado and aduana are never in it
@@ -308,10 +307,10 @@ def test_separar_offers_one_entry_per_purchase_with_its_case_and_pending_and_nev
 
     out = _build([_order("o1")], [_doc("d1"), _doc("n1", "mercaderia", folio=11, neto=5_000, iva=950, doc_type=61),
                                    _doc("d9", "importacion", "Aduana", 5001), _doc("d2", "mercaderia", "Otro", 12, case=None)],
-                 expenses=[_expense("e1")], giros=[GIRO], retiros=[RETIRO], allocs=[_alloc("supplier_order", "o1", 19_000)])
+                 expenses=[_expense("e1")], giros=[GIRO], allocs=[_alloc("supplier_order", "o1", 19_000)])
     got = separar_candidatos(out["rows"])
     kinds = {(c["target_kind"], c["target_id"]): c for c in got}
-    assert set(kinds) == {("supplier_order", "o1"), ("purchase_document", "d2"), ("expense", "e1")}  # order+invoice once; no note, giro, retiro, customs
+    assert set(kinds) == {("supplier_order", "o1"), ("purchase_document", "d2"), ("expense", "e1")}  # order+invoice once; no note, giro, customs
     assert kinds[("supplier_order", "o1")]["pending_clp"] == 100_000 and kinds[("supplier_order", "o1")]["case"]["title"] == "Balanza"
     assert kinds[("purchase_document", "d2")]["case"] is None
 
@@ -328,10 +327,10 @@ def test_a_factura_shared_by_several_cases_shows_sebastians_part_as_the_split_ne
 def test_every_row_says_which_group_of_the_por_caso_view_it_belongs_to() -> None:
     din = _doc("d9", "importacion", "Aduana", 5001)
     usd = _order("o9", "OHAUS", amount=100, currency="USD", amount_clp=100_000, day=4)
-    out = _build([usd, _order("o1"), _order("o3", supplier="Sin", case=None)], [din], expenses=[_expense("e1")], giros=[GIRO], retiros=[RETIRO])
+    out = _build([usd, _order("o1"), _order("o3", supplier="Sin", case=None)], [din], expenses=[_expense("e1")], giros=[GIRO])
     g = {r["id"]: r["group"] for r in out["rows"]}
     assert g == {"supplier_order_id:o9": "estimado", "supplier_order_id:o1": "caso", "supplier_order_id:o3": "falta_el_caso", "purchase_document:d9": "aduana",
-                 "expense_id:e1": "empresa", "tax_giro_id:g1": "impuestos", "transfer_id:t9": "retiros"}
+                 "expense_id:e1": "empresa", "tax_giro_id:g1": "impuestos"}
 
 
 def test_every_command_refuses_a_boolean_or_a_string_for_an_amount_and_a_day_before_2020_or_in_the_future() -> None:

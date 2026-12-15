@@ -2,7 +2,7 @@
 -- Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select plan(14);
 
 grant origenlab_api    to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -35,6 +35,10 @@ select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.purchase_docum
   (doc_type, supplier_rut, supplier_name, folio, issued_on, total_amount, classification, source_file_sha256)
   values (33, '76543210-K', 'Proveedor Ficticio SpA', 502, date '2026-11-10', 1190, 'regalo', repeat('0', 64)) $$), 5),
   '23514', 'purchase document: an unknown classification is refused');
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.purchase_document
+  (doc_type, supplier_rut, supplier_name, folio, issued_on, total_amount, classification, source_file_sha256)
+  values (61, '76543210-K', 'Tienda Ficticia SpA', 503, date '2026-11-10', 1190, 'personal', repeat('0', 64)) $$),
+  'ok', 'purchase document: a personal one (a partner''s own purchase) is allowed');
 select is(left(pg_temp.run_as('origenlab_api', $$ delete from crm.purchase_document $$), 5),
   '42501', 'purchase document: the API holds no DELETE privilege');
 select is(left(pg_temp.run_as('origenlab_worker', $$ select 1 from crm.purchase_document $$), 5),

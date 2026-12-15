@@ -66,7 +66,7 @@ def test_the_workbook_has_one_sheet_per_section_numbers_as_numbers_and_dates_as_
            "exempt_amount": 0, "net_amount": 100_000, "vat_recoverable": 19_000, "vat_non_recoverable": 0, "total_amount": 119_000,
            "classification": "mercaderia", "opportunity_id": "c1", "expense_id": None, "case_title": "Balanza"}
     b = period_bounds("2026-11")
-    g, c = gastos([order], [doc], [], [], [], [], [], b), compras([order], [doc], [], b)
+    g, c = gastos([order], [doc], [], [], [], [], b), compras([order], [doc], [], b)
     mi = {"figures": {"entregado": 10, "separado": 4, "por_separar": 6, "te_volvio": 3}, "transfers": [
         {"date": "2026-11-10", "kind": "entrega", "partner": "sebastian", "amount_clp": 10, "status": "confirmada", "allocated_clp": 4, "notes": None,
          "registered_by": {"name": "Operadora Uno"}, "confirmed": {"by": {"name": "Operador Dos"}}}]}
@@ -146,7 +146,7 @@ def _venta(day, doc_type, folio, client, total):
 def _book(period=None, transfers=(), ventas=(), reg_items=(), mi_figures=None):
     b = period_bounds(period)
     mi = {"figures": mi_figures or {"entregado": 0, "separado": 0, "por_separar": 0, "te_volvio": 0}, "transfers": list(transfers)}
-    return load_workbook(io.BytesIO(workbook(period, mi, gastos([], [], [], [], [], [], [], b), compras([], [], [], b), list(ventas), [],
+    return load_workbook(io.BytesIO(workbook(period, mi, gastos([], [], [], [], [], [], b), compras([], [], [], b), list(ventas), [],
                                               {"items": list(reg_items)})))
 
 
@@ -187,7 +187,7 @@ def test_the_workbook_speaks_spanish_has_estado_and_who_paid_in_pesos_and_writes
     b = period_bounds(None)
     order = {"id": "o1", "version": 1, "supplier_name": "Proveedor Uno", "ordered_on": date(2026, 11, 3), "paid_on": date(2026, 11, 6), "amount_original": 119_000,
              "currency": "CLP", "amount_clp": 119_000, "paid_by": "partner_b", "opportunity_id": None, "case_title": None, "notes": None}
-    gas = build([order], [], [], [], [], [], [], b)
+    gas = build([order], [], [], [], [], [], b)
     mi = {"figures": {}, "transfers": [_tr("2026-11-10", kind="te_volvio", status="por_confirmar")]}
     late = {"at": "2026-11-11T00:23:00+00:00", "who": "a", "what": "w", "changes": [], "reason": None}  # 21:23 on the 10th in Chile (UTC-3)
     wb = load_workbook(io.BytesIO(workbook(None, mi, gas, compras([], [], [], b), [], [], {"items": [late]})))
@@ -210,7 +210,7 @@ def test_the_workbook_answers_the_owners_questions_the_debt_ventas_iva_calendari
     iva = [{"period": "2026-05", "vat_debit": 240_000, "vat_credit": 0, "carried_credit": 0, "to_pay": 240_000, "leftover_credit": 0, "due_on": "2026-06-22",
             "status": "vencido", "giro": {"folio": 9}, "ppm": {"amount": 1_575, "paid": True}}]
     cal = [{"date": "2026-12-20", "label": "IVA", "direction": "sale", "amount_clp": 5, "estimated": True, "overdue": False}]
-    gas = gastos([], [], [], [], [], [], [], b)
+    gas = gastos([], [], [], [], [], [], b)
     wb = load_workbook(io.BytesIO(workbook(None, mi, gas, compras([], [], [], b), [_venta(date(2026, 11, 3), 33, 1, "Cliente Uno", 119)], [giro],
                                            {"items": []}, fichas=[ficha], iva=iva, calendario=cal, today=date(2026, 12, 14))))
     assert wb.sheetnames == list(SHEETS)

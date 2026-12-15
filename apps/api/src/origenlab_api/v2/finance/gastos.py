@@ -9,7 +9,7 @@
   several cases is one row PER CASE with that case's share (the rows add up to the document to the peso); the part not
   allocated is a row with no case.
 * kind: `caso` (a supplier order or a purchase document of a case), `empresa` (an expense of the company),
-  `impuesto` (a tax giro), `retiro` (a partner_a withdrawal recorded as a transfer).
+  `impuesto` (a tax giro). A partner's withdrawal is money taken, not a company expense: it lives in the Caja and «Mi plata», never here.
 * An order without a document has no IVA stated: CLP orders are taken with IVA (neto = total / 1.19), foreign ones have none,
   and `amount_kind` says «calculado». A manual expense states no breakdown: neto/IVA are null («sin dato»), never invented.
 """
@@ -26,7 +26,7 @@ from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.invoices.balance import CESSION_DISCOUNT_SQL
 from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, pair_invoices, shared_part
 
-KINDS = ("caso", "empresa", "impuesto", "retiro")
+KINDS = ("caso", "empresa", "impuesto")
 
 _ORDERS_SQL = """
 select so.id::text as id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.amount_original, so.currency, so.amount_clp,
@@ -59,10 +59,6 @@ select p.id::text as id, p.payment_group::text as payment_group, p.subject_kind,
 """
 _GIROS_SQL = """
 select g.id::text as id, g.folio, g.period, g.form, g.issued_on, g.due_on, g.balance, g.status, g.convenio from crm.tax_giro g
-"""
-_RETIROS_SQL = """
-select t.id::text as id, t.transferred_on, t.amount_clp, t.notes, t.version from crm.partner_transfer t
- where t.removed_at is null and t.partner = 'partner_a' and t.direction = 'out'
 """
 _LINKS_SQL = """
 select l.id::text as id, l.supplier_order_id::text as supplier_order_id, l.purchase_document_id::text as purchase_document_id, l.kind
@@ -181,11 +177,12 @@ def _refs(**kw: Any) -> dict[str, Any]:
 
 
 def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: list[dict[str, Any]], giros: list[dict[str, Any]],
-           retiros: list[dict[str, Any]], allocs: list[dict[str, Any]], files: list[dict[str, Any]],
+           allocs: list[dict[str, Any]], files: list[dict[str, Any]],
            bounds: tuple[date, date] | None, links: list[dict[str, Any]] | None = None,
            shares: list[dict[str, Any]] | None = None, payments: list[dict[str, Any]] | None = None,
            factoring: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     links = links or []
+    docs = [d for d in docs if d.get("classification") != "personal"]  # a partner's own purchase (a return): in the SII register, not a company cost
     paid_rows: dict[tuple[str, str], list[dict[str, Any]]] = {}  # the live payments of each order, expense or purchase document
     for p in payments or []:
         paid_rows.setdefault((p["subject_kind"], p["subject_id"]), []).append(p)
@@ -262,10 +259,6 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         rows.append(_row(kind="impuesto", date_=g["due_on"], supplier="SII / TGR", description=f"Giro F{g['form']} folio {g['folio']}",
                          amounts={"neto": None, "exento": None, "iva": None, "total": int(g["balance"])}, refs=_refs(tax_giro_id=g["id"]),
                          source="tgr", amount_kind="giro"))
-    for t in retiros:
-        rows.append(_row(kind="retiro", date_=t["transferred_on"], supplier=None, description=t["notes"] or "Retiro",
-                         amounts={"neto": None, "exento": None, "iva": None, "total": int(t["amount_clp"])}, refs=_refs(transfer_id=t["id"]),
-                         source="transferencia", amount_kind="transferencia", paid_by="partner_a", version=t["version"]))
     for f in factoring or []:
         row = _row(kind="caso", date_=f["paid_on"], supplier=f["factor_name"], description=f"Descuento de factoring · factura {f['folio']}",
                    amounts={"neto": int(f["discount"]), "exento": 0, "iva": 0, "total": int(f["discount"])}, refs=_refs(invoice_cession_id=f["id"]),
@@ -350,8 +343,6 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
             r["estado"] = "pagado"
         elif r["kind"] == "impuesto":
             r["estado"] = "por_pagar"
-        elif r["kind"] == "retiro":
-            r["estado"] = "pagado"
         elif mine and r["source"] == "sii" and all(d.get("classification") == "importacion" for d in mine):
             r["estado"] = "pagado" if proof else "aduana"
         elif r["source"] == "pedido":
@@ -360,7 +351,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
             r["estado"] = "pagado" if proof else "sin_fecha_de_pago"
         r["estimado"] = r["estado"] == "estimado"
         r["group"] = ("aduana" if r["estado"] == "aduana" else "estimado" if r["estado"] == "estimado" else "impuestos" if r["kind"] == "impuesto"
-                      else "retiros" if r["kind"] == "retiro" else "empresa" if r["kind"] == "empresa" else "caso" if r["case"] else "falta_el_caso")
+                      else "empresa" if r["kind"] == "empresa" else "caso" if r["case"] else "falta_el_caso")
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
 
     def total(keep: Any) -> dict[str, Any]:
@@ -371,7 +362,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         # the counts of paid_by use the same rows as dinero_salido.count: a credit note and a 0-peso row move pesos (or nothing) but are not a payment
         # N1: a part-paid row has paid only what its payments say: those pesos are money out (not 0, not the whole row)
         in_out = {id(r) for r in out_}
-        partial = [r for r in sel if r["pagado_en_parte"] and id(r) not in in_out and not r["descuento"] and r["kind"] not in ("impuesto", "retiro")]
+        partial = [r for r in sel if r["pagado_en_parte"] and id(r) not in in_out and not r["descuento"] and r["kind"] != "impuesto"]
         partial_ids = {id(r) for r in partial}
         out_ = [*out_, *partial]
         payers = {k: counted([r for r in out_ if r["paid"] and r["paid"][k]]) for k in ("sebastian", "tatiana", "sin_dato")}
@@ -451,7 +442,7 @@ def compras(orders: list[dict[str, Any]], docs: list[dict[str, Any]], files: lis
 
 def separar_candidatos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What an entrega may be split to: one entry per purchase (an order and its invoice are one row), never a credit note, a customs
-    declaration, a giro or a retiro, nothing already covered. A document shared by several cases is one entry (the target is the document)."""
+    declaration, a giro, nothing already covered. A document shared by several cases is one entry (the target is the document)."""
     out: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
         x = r["refs"]
@@ -474,7 +465,7 @@ def separar_candidatos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted((e for e in out.values() if e["pending_clp"] > 0), key=lambda e: (e["date"] or "", e["target_id"]), reverse=True)
 
 
-LOAD_QUERIES = [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None), (_RETIROS_SQL, None),
+LOAD_QUERIES = [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None),
                 (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None), (_LINKS_SQL, None), (DOC_SHARES_SQL, None), (_PAYMENTS_SQL, None), (_FACTORING_SQL, None)]
 
 
@@ -485,9 +476,9 @@ def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
 
 def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: str | None, want: str = "both") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The sections asked for (`want` = gastos, compras or both) from ONE load of the tables; the other one is None, not built."""
-    orders, docs, expenses, giros, retiros, allocs, files, links, shares, payments, factoring = loaded
+    orders, docs, expenses, giros, allocs, files, links, shares, payments, factoring = loaded
     bounds = period_bounds(period)
-    return ({"period": period, **gastos(orders, docs, expenses, giros, retiros, allocs, files, bounds, links, shares, payments, factoring)} if want != "compras" else None,
+    return ({"period": period, **gastos(orders, docs, expenses, giros, allocs, files, bounds, links, shares, payments, factoring)} if want != "compras" else None,
             {"period": period, **compras(orders, docs, files, bounds, links, shares, allocs, payments)} if want != "gastos" else None)
 
 
