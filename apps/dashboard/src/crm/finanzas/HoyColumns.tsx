@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { intentKey, settleIntent } from "../caseCommands";
 import { crmHash, type CrmSection } from "../crmRoute";
 import { Button, toast } from "../ui";
-import type { HoyData, HoyDeben, HoyGiro } from "./financeApi";
+import type { HoyData, HoyDeben, HoyGiro, HoyTransfer } from "./financeApi";
 import { collectInvoice, undoCollect, withDeben, withoutDeben } from "./hoyCommands";
 import { clp, dueChip, plural, readLabel, shortDate } from "./hoyFormat";
 import { ActRow, PayForm, refusalText, type ActChip } from "./HoyPay";
@@ -50,12 +50,39 @@ function LinkButton({ onClick, href, children }: { onClick: () => void; href: st
 /** A part that already has payments says how much is left: «pagado $X de $Y» (the amount shown is what falta). */
 export const partNote = (p: { total_clp?: number; paid_clp?: number }): string => (p.paid_clp && p.total_clp ? ` · pagado ${clp(p.paid_clp)} de ${clp(p.total_clp)}, falta lo que ves` : "");
 
+const money2 = (n: number) => n.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The message for whoever pays the suppliers: each unpaid order in the currency it is paid in, then the totals. */
+export function payText(orders: HoyTransfer[], total: number): string {
+  const all = new Map<string, number>();
+  let pesos = 0;
+  const lines = orders.map((o) => {
+    const own = new Map<string, number>();
+    for (const p of o.parts) {
+      if (p.currency === "CLP") { pesos += p.amount_clp; continue; }
+      // a partly paid foreign order: what is left, in the same proportion as the pesos
+      const left = p.total_clp ? (p.amount_original * p.amount_clp) / p.total_clp : p.amount_original;
+      own.set(p.currency, (own.get(p.currency) ?? 0) + left);
+      all.set(p.currency, (all.get(p.currency) ?? 0) + left);
+    }
+    const foreign = [...own].map(([c, a]) => `${c} ${money2(a)}`).join(" + ");
+    return `• ${o.supplier}: ${foreign ? `${foreign} (≈ ${clp(o.amount_clp)})` : clp(o.amount_clp)}`;
+  });
+  const split = [...[...all].map(([c, a]) => `${c} ${money2(a)}`), ...(pesos ? [`${clp(pesos)} en pesos`] : [])].join(" + ");
+  return ["Pedidos a proveedores por pagar:", ...lines, `Total: ${split} (≈ ${clp(total)} con IVA; los pesos de moneda extranjera son estimados)`].join("\n");
+}
+
 export function SebastianColumn({ data, today, navigate }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload?: () => void; patch?: Patch }) {
   const t = data.transferir;
   return (
     <Column initial="P" name="Proveedores" role="Pedidos al proveedor sin pagar" kicker="Por pagar"
       big={t.length ? clp(data.transferir_total) : "Nada pendiente"} dim={t.length === 0}
-      note={t.length ? `${plural(t.length, "pedido", "pedidos")} sin pagar, con IVA. Quién puso la plata se elige al registrar el pago.` : "Ningún pedido al proveedor está sin pagar."}>
+      note={t.length ? `${plural(t.length, "pedido", "pedidos")} sin pagar, con IVA. Quién puso la plata se elige al registrar el pago.` : "Ningún pedido al proveedor está sin pagar."}
+      extra={t.length ? (
+        <Button className="mt-3" onClick={() => { void navigator.clipboard?.writeText(payText(t, data.transferir_total)).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>
+          Copiar para Sebastián
+        </Button>
+      ) : undefined}>
       <ol className="pb-1">
         {t.map((item, i) => {
           const chips: ActChip[] = [
