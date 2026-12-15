@@ -19,7 +19,7 @@ from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
 
 TODAY = date(2026, 12, 7)
 GOLDEN = pathlib.Path(__file__).with_name("golden_finance_reads.json")
-_STAMP = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\+00")  # created_at / updated_at: the seeding moment
+_STAMP = re.compile(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d\.\d+\+00(?::00)?")  # created_at / updated_at: the seeding moment
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -113,20 +113,39 @@ def _seed(db: str) -> dict[str, str]:
     c = won("c", 500_000, "2026-05-01 15:00+00", None)
     invoice(c, 987803, "2026-05-02", 500_000)
     cur.execute("update crm.opportunity set advance_received_on = '2026-12-04', advance_received_clp = 300000 where id = %s", (a,))
-    cur.execute("insert into crm.supplier_order (supplier_name, ordered_on, amount_original, currency, amount_clp, opportunity_id) values "
-                "('Proveedor Ruta Uno', '2026-12-02', 400000, 'CLP', 400000, %s), "
-                "('Proveedor Ruta Dos', '2026-11-15', 300, 'USD', 270000, %s), "
-                "('Proveedor Ruta Tres', '2026-12-03', 90000, 'CLP', 90000, null)", (a, b))
+    cur.execute("insert into crm.supplier_order (id, supplier_name, ordered_on, amount_original, currency, amount_clp, opportunity_id) values "
+                "('00000000-0000-4000-8000-000000000001', 'Proveedor Ruta Uno', '2026-12-02', 400000, 'CLP', 400000, %s), "
+                "(gen_random_uuid(), 'Proveedor Ruta Dos', '2026-11-15', 300, 'USD', 270000, %s), "
+                "(gen_random_uuid(), 'Proveedor Ruta Tres', '2026-12-03', 90000, 'CLP', 90000, null)", (a, b))
     cur.execute("update crm.supplier_order set paid_on = '2026-11-20' where supplier_name = 'Proveedor Ruta Dos'")
-    cur.execute("insert into crm.expense (month, category, amount_clp, paid_by) values ('2026-12-01', 'otros', 25000, 'partner_b'), "
-                "('2026-12-01', 'arriendo', 875000, 'partner_a')")
+    cur.execute("insert into crm.expense (month, spent_on, category, amount_clp, paid_by) values ('2026-12-01', '2026-12-01', 'otros', 25000, 'partner_b'), "
+                "('2026-12-01', '2026-12-04', 'arriendo', 875000, 'partner_a')")  # distinct days: a tie has no fixed order
+    cur.execute("insert into crm.expense (month, category, amount_clp, paid_by, removed_at, remove_reason, removed_by_operator_id) values "
+                "('2026-12-01', 'otros', 12000, 'partner_a', '2026-12-05 12:00+00', 'duplicado', %s)", (op,))
+    exp = one("select id from crm.expense where category = 'otros' and amount_clp = 25000")
+    cur.execute("insert into crm.domain_event (aggregate_kind, aggregate_id, seq, event_type, payload_version, payload, actor_kind, actor_operator_id) values "
+                "('expense', %s, 1, 'expense.created', 1, '{\"category\": \"otros\", \"amount_clp\": 25000}'::jsonb, 'operator', %s), "
+                "('row_payment', gen_random_uuid(), 1, 'row_payment.added', 1, jsonb_build_object('lines', jsonb_build_array(jsonb_build_object("
+                "'subject_kind', 'expense', 'subject_id', %s::text))), 'operator', %s)", (exp, op, exp, op))
     cur.execute("insert into crm.tax_period (period, ppm_rate) values ('2026-11-01', 0.0025)")
     cur.execute("insert into crm.partner_rule (valid_from, rule_name, arriendo_clp, split_pct, set_by_operator_id) values ('2026-01-01', 'actual_50_50', 875000, 0.5, %s)", (op,))
-    cur.execute("insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, vat_recoverable, classification, total_amount, source_file_sha256) "
-                "values (33, '77000000-7', 'Proveedor Ruta Uno', 4001, '2026-12-02', 100000, 19000, 'mercaderia', 119000, repeat('0', 64))")
+    cur.execute("insert into crm.purchase_document (id, doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, vat_recoverable, classification, total_amount, source_file_sha256) "
+                "values ('ffffffff-ffff-4fff-8fff-ffffffffffff', 33, '77000000-7', 'Proveedor Ruta Uno', 4001, '2026-12-02', 100000, 19000, 'mercaderia', 119000, repeat('0', 64))")
     cur.execute("insert into platform.command_receipt (operator_id, idempotency_key, command_name, request_digest, status, response_status, completed_at) "
                 "values (%s, 'rt-key', 'import_sii_giros', repeat('a', 64), 'completed', 200, '2026-12-06 12:00+00')", (op,))
     return cases
+
+
+def _sheets(xlsx: bytes) -> dict[str, Any]:
+    """The workbook's cells (its bytes carry the save time)."""
+    import io
+
+    from openpyxl import load_workbook
+
+    sheets = {ws.title: [list(row) for row in ws.iter_rows(values_only=True)] for ws in load_workbook(io.BytesIO(xlsx)).worksheets}
+    sheets["Registro"] = [[row[0] and "<now>", *row[1:]] for row in sheets["Registro"]]  # «Cuándo»: the seeding moment
+    sheets = {k: sorted(v, key=repr) for k, v in sheets.items()}  # a tie in the sort (two expenses of one day) has no fixed order
+    return sheets
 
 
 def _reads(cases: dict[str, str]) -> dict[str, Any]:
@@ -136,6 +155,11 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
     from origenlab_api.v2.finance.ocs import read_ocs
     from origenlab_api.v2.finance.reparto import read_reparto
     from origenlab_api.v2.finance.venta import read_venta, read_ventas
+    from origenlab_api.v2.finance.export import read_export
+    from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.registro import read_quitadas, read_registro
+    from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
     from origenlab_api.v2.invoices.reads import InvoiceReadRepository
 
     return {
@@ -145,16 +169,22 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
         "expenses": lambda r: r.expenses(month="2026-12-01"), "supplier-orders": lambda r: r.supplier_orders(),
         "ocs": read_ocs, "importaciones": read_importaciones, "settings": lambda r: r.settings(),
         "invoices": lambda r: InvoiceReadRepository(r._connect, r._dsn, clock=r._clock).list(),
+        "mi-plata": lambda r: read_mi_plata(r, None), "mi-plata-mes": lambda r: read_mi_plata(r, "2026-12"),
+        "gastos": lambda r: read_gastos(r, None), "compras": lambda r: read_compras(r, None),
+        "facturas-venta": lambda r: read_facturas_venta(r, None), "registro": lambda r: read_registro(r, None, None, 200),
+        "quitadas": read_quitadas, "separar-candidatos": read_separar_candidatos,
+        "export": lambda r: _sheets(read_export(r, None)),
     }
 
 
 #: the most round trips each read may cost
 BUDGET = {"hoy": 5, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 4, "venta": 4, "reparto": 6,
-          "expenses": 1, "supplier-orders": 1, "ocs": 5, "importaciones": 1, "settings": 1, "invoices": 1}
+          "expenses": 1, "supplier-orders": 1, "ocs": 5, "importaciones": 1, "settings": 1, "invoices": 1,
+          "mi-plata": 7, "mi-plata-mes": 8, "gastos": 3, "compras": 3, "facturas-venta": 3, "registro": 5, "quitadas": 1, "separar-candidatos": 3, "export": 17}
 
 
 def _normal(out: Any, ids: dict[str, str]) -> str:
-    text = json.dumps(TypeAdapter(Any).dump_python(out, mode="json"), sort_keys=True, ensure_ascii=False, indent=1)
+    text = json.dumps(TypeAdapter(Any).dump_python(out, mode="json"), sort_keys=True, ensure_ascii=False, indent=1, default=str)
     text = _STAMP.sub("<now>", text)
     return _UUID.sub(lambda m: ids.setdefault(m.group(0), f"id{len(ids) + 1}"), text)
 
