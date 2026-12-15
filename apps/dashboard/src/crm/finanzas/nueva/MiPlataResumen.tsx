@@ -4,8 +4,7 @@ import { crmHash, type CrmSection } from "../../crmRoute";
 import { formatMoney } from "../../money";
 import { Badge, ResourceGate } from "../../ui";
 import { useResource } from "../../useResource";
-import { fetchFinanceHoy, fetchFinanceReparto } from "../financeApi";
-import { plural } from "../hoyFormat";
+import { fetchFinanceReparto } from "../financeApi";
 import { repartoHeadline } from "../repartoHeadline";
 import { costKindLabel } from "../ventaFicha";
 
@@ -95,28 +94,9 @@ function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate 
 
 
 
-/** One line: how many things wait today, with the link to the place that lists them. */
-function Pendientes({ navigate }: { navigate: Navigate }) {
-  const [state] = useResource(fetchFinanceHoy);
-  if (state.kind !== "ready") return null;
-  const d = state.data;
-  const parts = [
-    d.sebastian.transferir.length ? plural(d.sebastian.transferir.length, "pedido por pagar", "pedidos por pagar") : null,
-    d.tatiana.giros.length ? plural(d.tatiana.giros.length, "giro de IVA", "giros de IVA") : null,
-    d.tatiana.le_deben.length ? plural(d.tatiana.le_deben.length, "factura por cobrar", "facturas por cobrar") : null,
-  ].filter(Boolean);
-  return (
-    <p className="rounded-lg border border-line bg-canvas-raised px-4 py-2.5 text-[13px] text-ink-muted">
-      Pendientes de hoy: {parts.length ? parts.join(" · ") : "nada"}.{" "}
-      <a className="font-medium text-accent underline underline-offset-2" href={crmHash("fin-calendario")} onClick={(e) => { e.preventDefault(); navigate("fin-calendario"); }}>Verlos en el Calendario</a>
-    </p>
-  );
-}
-
 export function MiPlataResumen({ navigate, today }: { navigate: Navigate; today: string }) {
   return (
     <section aria-label="Pendientes y reparto del mes" className="mt-6 grid gap-4 [&>*]:min-w-0">
-      <Pendientes navigate={navigate} />
       <RepartoDelMes today={today} navigate={navigate} />
     </section>
   );
