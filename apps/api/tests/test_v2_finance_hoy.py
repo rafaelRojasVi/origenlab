@@ -317,3 +317,16 @@ def test_the_cash_line_says_when_the_balance_comes_back_to_zero() -> None:
     never = series_and_cells(TODAY, [_mv("2026-12-09", 700_000, "sale", "pedido_proveedor")])["low"]
     assert never["recovers_on"] is None and never["amount_clp"] == -700_000
     assert series_and_cells(TODAY, [_mv("2026-12-09", 5)])["low"]["recovers_on"] is None  # never below zero
+
+
+def test_each_order_to_pay_carries_its_suppliers_bank_data_and_its_papers_and_ours_comes_apart() -> None:
+    orders = [_order("o1", "Proveedor Ficticio — pedido 9", date(2026, 12, 2), 3_100_000), _order("o2", "Otro Proveedor", date(2026, 12, 3), 900_000)]
+    payees = {"proveedor ficticio": {"id": "p1", "details": "Banco Ficticio · cuenta 0000", "version": 2},
+              "nosotros": {"id": "p0", "details": "Cuenta de la empresa ···0000", "version": 1}}
+    doc = {"id": "d1", "kind": "oc", "filename": "pedido.pdf", "content_type": "application/pdf", "byte_size": 10, "attached_at": "2026-12-02T10:00:00", "attached_by": "Uno"}
+    seb = _compose(orders, MOVES, payees=payees, order_documents={"o1": [doc]})["sebastian"]
+    first, other = seb["transferir"]
+    assert (first["supplier_key"], first["payee"]) == ("proveedor ficticio", payees["proveedor ficticio"])
+    assert (other["supplier_key"], other["payee"]) == ("otro proveedor", None)
+    assert first["parts"][0]["documents"] == [doc] and other["parts"][0]["documents"] == []
+    assert seb["nosotros"] == payees["nosotros"]
