@@ -13,12 +13,12 @@ the day changes the ficha, not what was shared out.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from typing import Any
 
 from origenlab_api.v2.case_commands import SET_CASE_DISTRIBUTED
 from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
+from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.venta import _load as _load_fichas
 from origenlab_api.v2.finance.won_amount import won_total_sql
 from origenlab_api.v2.identity import OperatorIdentity
@@ -46,11 +46,10 @@ class _OnCursor:
     def __init__(self, cur: Any, today: Any) -> None:
         self._cur, self._day = cur, today
 
-    @contextmanager
-    def _read(self) -> Any:
-        yield self._cur
+    def _batch(self, queries: list[tuple[str, Any]], last: bool = True) -> list[list[dict[str, Any]]]:
+        return run_batch(self._cur, queries)
 
-    def _today(self, cur: Any) -> Any:
+    def _today(self, cur: Any = None) -> Any:
         return self._day
 
 

@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
-from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, sale_totals
+from origenlab_api.v2.finance.venta import _by_case, _es, load_from, load_queries, sale_totals
 
 ALL_DAYS = 36500  # every won case, not just the last 90 days: a sale stays here until it is collected
 STEPS = [("oc", "OC recibida"), ("pedido", "Pedido al proveedor"), ("pagado", "Pagado por Sebastián"), ("llego", "Llegó"),
@@ -155,16 +155,17 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
 
 def read_ocs(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/ocs`: every won case, newest first, each with its pipeline, amount and documents."""
-    with repo.one_connection():
-        return _read_ocs(repo)
+    return _read_ocs(repo)
 
 
 def _read_ocs(repo: Any) -> dict[str, Any]:
-    _, fichas = _load(repo, None, False, ALL_DAYS)
-    ids = [f["case_id"] for f in fichas]  # every won case (`opportunity_closed_shape`): the ficha load took them all
-    cases, docs, orders, invoices = repo._batch([
-        (_CASES_SQL, None), (_DOCS_SQL, None), (_ORDERS_BY_CASE_SQL, {"ids": ids}), (_INVOICES_BY_CASE_SQL, {"ids": ids})])
-    orders, invoices = _by_case(orders), _by_case(invoices)
+    today = repo._today()
+    # One batch: the ficha load takes every won case (`opportunity_closed_shape`), and its orders and invoices (results 1 and 4) are the ones the pipeline needs.
+    loaded = load_queries(today, None, False, ALL_DAYS)
+    results = repo._batch([*loaded, (_CASES_SQL, None), (_DOCS_SQL, None)])
+    fichas = load_from(today, False, results[:len(loaded)])
+    cases, docs = results[len(loaded):]
+    orders, invoices = _by_case(results[1]), _by_case(results[4])
     by_ficha = {f["case_id"]: f for f in fichas}
     items = group_ocs(cases, docs)
     for c in items:
