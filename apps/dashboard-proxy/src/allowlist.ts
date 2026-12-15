@@ -130,6 +130,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/compras$/,
   /^\/v2\/workspace\/finance\/registro$/,
   /^\/v2\/workspace\/finance\/quitadas$/,
+  // «Caja»: the cash ledger since a day (`?desde=&saldo_inicial=`), GET-only.
+  /^\/v2\/workspace\/finance\/caja$/,
   // Sales invoices by folio and where an entrega may be split to (2026-12-15), GET-only.
   /^\/v2\/workspace\/finance\/facturas-venta$/,
   /^\/v2\/workspace\/finance\/separar-candidatos$/,
