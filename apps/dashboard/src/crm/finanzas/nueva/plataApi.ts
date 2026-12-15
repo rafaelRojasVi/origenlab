@@ -73,3 +73,9 @@ export interface AllocationLine {
 export const allocateTransfer = (id: string, version: number, allocations: AllocationLine[], note: string, key = newCaseCommandKey()) =>
   run<{ transfer_id: string; version: number; allocated_clp: number; unallocated_clp: number }>(
     "/v2/commands/allocate-partner-transfer", { transfer_id: id, expected_version: version, allocations, note }, key);
+
+export interface CajaItem { date: string; kind: string; label: string; entra: number; sale: number; saldo: number; link: { kind: string; id: string } | null; fecha_estimada: boolean }
+export interface Caja { desde: string; saldo_inicial: number; items: CajaItem[]; saldo: number; por_pagar: number; falta: number }
+/** «Caja»: the cash ledger since `desde`, listed by the API from what is registered. */
+export const fetchCaja = (desde: string, saldoInicial: number) =>
+  fetchJsonGet<Caja>(operatorApiUrl("/v2/workspace/finance/caja", { desde, saldo_inicial: String(saldoInicial) }));

@@ -141,6 +141,7 @@ from origenlab_api.v2.finance.export import read_export
 from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
 from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
 from origenlab_api.v2.finance.mi_plata import read_mi_plata
+from origenlab_api.v2.finance.caja import read_caja
 from origenlab_api.v2.finance.registro import AGGREGATES, read_quitadas, read_registro
 from origenlab_api.v2.finance.reparto import read_reparto
 from origenlab_api.v2.finance.venta import read_venta, read_ventas
@@ -336,6 +337,13 @@ def finance_registro(
 def finance_quitadas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """Every removed supplier order, expense and payment with its version and restore command (not limited by the Registro's window)."""
     return read_quitadas(repo)
+
+
+@finance_read_router.get("/caja")
+def finance_caja(_: Operator, repo: FinanceReadRepo, desde: Annotated[date | None, Query()] = None,
+                 saldo_inicial: Annotated[int, Query(ge=-10**12, le=10**12)] = 0) -> dict[str, Any]:
+    """«Caja»: every realized movement since `desde` (default: the first of this month) with its running balance and what is still owed."""
+    return read_caja(repo, desde, saldo_inicial)
 
 
 @finance_read_router.get("/export.xlsx")

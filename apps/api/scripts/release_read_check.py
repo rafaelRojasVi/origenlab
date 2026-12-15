@@ -39,6 +39,7 @@ from origenlab_api.v2.finance.export import read_export
 from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
 from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
 from origenlab_api.v2.finance.mi_plata import read_mi_plata
+from origenlab_api.v2.finance.caja import read_caja
 from origenlab_api.v2.finance.registro import read_quitadas, read_registro
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.ocs import read_ocs
@@ -101,6 +102,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/separar-candidatos$",
         r"^\/v2\/workspace\/finance\/registro$",
         r"^\/v2\/workspace\/finance\/quitadas$",
+        r"^\/v2\/workspace\/finance\/caja$",
         r"^\/v2\/workspace\/finance\/export\.xlsx$",
         # «Borrador en Gmail»: the drafts query, with an invented thread id (Gmail is not called)
         r"^\/v2\/workspace\/pipeline\/drafts$",
@@ -358,6 +360,7 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     ("GET /v2/workspace/finance/separar-candidatos", lambda c, d: read_separar_candidatos(FinanceReadRepository(c, d))),
     ("GET /v2/workspace/finance/registro", lambda c, d: read_registro(FinanceReadRepository(c, d), None, None)),
     ("GET /v2/workspace/finance/quitadas", lambda c, d: read_quitadas(FinanceReadRepository(c, d))),
+    ("GET /v2/workspace/finance/caja", lambda c, d: read_caja(FinanceReadRepository(c, d), None)),
     ("GET /v2/workspace/finance/export.xlsx", lambda c, d: {"bytes": len(read_export(FinanceReadRepository(c, d), None))}),
     (
         "GET /v2/workspace/finance/mes",

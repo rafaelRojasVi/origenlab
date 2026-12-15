@@ -824,6 +824,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/importaciones",
       "/v2/workspace/finance/ocs",
       "/v2/workspace/finance/quitadas",
+      "/v2/workspace/finance/caja?desde=2026-12-01&saldo_inicial=0",
       "/v2/workspace/finance/hoy",
       "/v2/workspace/finance/ventas",
       "/v2/workspace/finance/reparto",

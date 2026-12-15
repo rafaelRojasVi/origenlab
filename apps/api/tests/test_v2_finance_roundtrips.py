@@ -158,6 +158,7 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
     from origenlab_api.v2.finance.export import read_export
     from origenlab_api.v2.finance.gastos import read_compras, read_gastos, read_separar_candidatos
     from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.caja import read_caja
     from origenlab_api.v2.finance.registro import read_quitadas, read_registro
     from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
     from origenlab_api.v2.invoices.reads import InvoiceReadRepository
@@ -172,7 +173,7 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
         "mi-plata": lambda r: read_mi_plata(r, None), "mi-plata-mes": lambda r: read_mi_plata(r, "2026-12"),
         "gastos": lambda r: read_gastos(r, None), "compras": lambda r: read_compras(r, None),
         "facturas-venta": lambda r: read_facturas_venta(r, None), "registro": lambda r: read_registro(r, None, None, 200),
-        "quitadas": read_quitadas, "separar-candidatos": read_separar_candidatos,
+        "quitadas": read_quitadas, "caja": lambda r: read_caja(r, None), "separar-candidatos": read_separar_candidatos,
         "export": lambda r: _sheets(read_export(r, None)),
     }
 
@@ -180,7 +181,7 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
 #: the most round trips each read may cost
 BUDGET = {"hoy": 2, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 1, "venta": 1, "reparto": 2,
           "expenses": 1, "supplier-orders": 1, "ocs": 1, "importaciones": 1, "settings": 1, "invoices": 1,
-          "mi-plata": 2, "mi-plata-mes": 2, "gastos": 1, "compras": 1, "facturas-venta": 1, "registro": 1, "quitadas": 1, "separar-candidatos": 1, "export": 2}
+          "mi-plata": 2, "mi-plata-mes": 2, "gastos": 1, "compras": 1, "facturas-venta": 1, "registro": 1, "quitadas": 1, "caja": 1, "separar-candidatos": 1, "export": 2}
 
 
 def _normal(out: Any, ids: dict[str, str]) -> str:
