@@ -54,9 +54,10 @@ def test_a_won_case_stays_in_ventas_while_it_is_owed_or_won_since_the_accounts_s
     from origenlab_api.v2.finance.venta import read_ventas
 
     today = date(2027, 1, 4)  # the cases below were won on 2026-10-04: more than 90 days before
-    owed, settled = _won_case(world, world["tag"][:6] + "a"), _won_case(world, world["tag"][:6] + "b")
-    for case, folio, paid in ((owed, 7103, 0), (settled, 7104, 2_380_000)):
-        inv = _invoice(world, folio=folio, total=2_380_000, case=case)
+    owed, settled, unbilled = (_won_case(world, world["tag"][:6] + x) for x in "abc")
+    for case, folio, paid in ((owed, 7103, 0), (settled, 7104, 2_380_000), (unbilled, None, 0)):
+        if folio:
+            inv = _invoice(world, folio=folio, total=2_380_000, case=case)
         if paid:
             _owner(world["db"], "insert into crm.invoice_payment (invoice_id, paid_on, amount, recorded_by_operator_id) values (%s, date '2026-10-20', %s, %s)", inv, paid, world["op"])
         with psycopg.connect(world["db"], autocommit=True) as conn, conn.cursor() as cur:
@@ -65,5 +66,6 @@ def test_a_won_case_stays_in_ventas_while_it_is_owed_or_won_since_the_accounts_s
             cur.execute("update crm.opportunity set closed_at = timestamptz '2026-10-04 12:00-03' where id = %s", (case,))
     listed = lambda: {f["case_id"] for f in read_ventas(_repo(world, today))["items"]}  # noqa: E731
     assert owed in listed() and settled not in listed()  # an unpaid invoice keeps its case; a collected one past 90 days leaves
+    assert unbilled in listed()  # nothing invoiced yet: the whole sale is still to collect
     _run(world, "set_partner_rule", SetPartnerRuleBody(valid_from=date(2026, 10, 1), rule_name="actual_50_50", arriendo_clp=500_000, split_pct=0.5, arriendo_pct_empresa=0, note="inicio"))
-    assert {owed, settled} <= listed()  # won on/after the accounts' start day
+    assert {owed, settled, unbilled} <= listed()  # won on/after the accounts' start day

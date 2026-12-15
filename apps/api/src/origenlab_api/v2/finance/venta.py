@@ -34,7 +34,7 @@ from typing import Any
 
 from origenlab_api.v2.finance._util import _r, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
-from origenlab_api.v2.finance.won_amount import estimate_factor
+from origenlab_api.v2.finance.won_amount import estimate_factor, won_total_sql
 from origenlab_api.v2.invoices.balance import CESSION_DISCOUNT_SQL, INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
 from origenlab_api.v2.quotes.inputs import PARAMETERS_SQL, parameters_from
@@ -430,16 +430,20 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
 
 # -- loaders -------------------------------------------------------------------
 
-# The list keeps a case past the 90 days while it has an open invoice (money still to collect) or was won on/after the accounts' start day
-# (the first `crm.partner_rule`; no rule: only the open invoices), so the cards keep matching Facturas.
-# shortcut: a won case with no invoice at all drops out after 90 days; upgrade if such cases must stay listed.
+# The list keeps a case past the 90 days while money is still owed on it — an open invoice, or less invoiced than it sold for
+# (nothing invoiced yet, or only an advance) — or when it was won on/after the accounts' start day (the first `crm.partner_rule`),
+# so a sale is never dropped while it has something to collect and the cards keep matching Facturas.
 _WON_WHERE = f"""o.stage = 'won' and (%(id)s::uuid is null or o.id = %(id)s::uuid)
    and (%(only)s::text[] is null or o.id::text = any(%(only)s))
    and (%(id)s::uuid is not null or %(only)s::text[] is not null
         or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date
         or (o.closed_at at time zone 'America/Santiago')::date >= (select min(valid_from) from crm.partner_rule)
         or exists (select 1 from ({INVOICE_BALANCE_SQL}) b join crm.invoice bi on bi.id = b.invoice_id
-                    where bi.opportunity_id = o.id and b.balance > 0))"""
+                    where bi.opportunity_id = o.id and b.balance > 0)
+        or coalesce((select sum(case when bi.doc_type = 61 then -bi.total_amount else bi.total_amount end) from crm.invoice bi
+                      where bi.opportunity_id = o.id and bi.doc_type in (33, 34, 61)), 0)
+           < (select {won_total_sql("o", "qr")} from crm.quote_revision qr
+               where qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no) - {INVOICE_TOLERANCE})"""
 _CASES_SQL = f"""
 select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as quote_id,
        (o.closed_at at time zone 'America/Santiago')::date as closed_on,
