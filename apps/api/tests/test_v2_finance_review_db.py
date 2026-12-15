@@ -7,7 +7,8 @@ folio and amount is fictitious.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -39,7 +40,7 @@ from origenlab_api.v2.identity import OperatorIdentity
 from v2_command_harness import build_disposable_database, needs_db, runtime_dsn  # noqa: E402
 
 _KEYS = iter(range(1, 1_000_000))
-TODAY = date.today()
+TODAY = datetime.now(ZoneInfo("America/Santiago")).date()  # the commands judge «future» by Chile's day, not the machine's
 
 
 @pytest.fixture(scope="module")

@@ -500,11 +500,11 @@ EXPECTED_SUMMARIES = {
         "security_definer_count": len(EXPECTED_SECURITY_DEFINERS),
     },
     "a08": {
-        "table_count": 80,
+        "table_count": 83,
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 273,
+        "policy_count": 282,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,
@@ -619,8 +619,8 @@ def main() -> int:
     if unreviewed_tables:
         refuse(f"a08 names unreviewed tables: {unreviewed_tables!r}")
 
-    if "47 entr(y|ies) are present here and not in the baseline" not in a08_text:
-        refuse("a08 does not report exactly forty-seven extra tables")
+    if "50 entr(y|ies) are present here and not in the baseline" not in a08_text:
+        refuse("a08 does not report exactly fifty extra tables")
 
     # The 93 policy additions must belong to those same twenty-nine reviewed tables, plus one each on
     # two existing tables (crm.quote_line and procurement.notice, below):
@@ -675,8 +675,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "148 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and forty-eight extra policies")
+    if "157 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and fifty-seven extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must

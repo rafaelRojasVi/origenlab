@@ -122,16 +122,16 @@ def current_head_report():
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             "3 entr(y|ies) are present here and not in the baseline: " + gap.EXPECTED_SECURITY_DEFINER,
             "functions in scope: observed 42, expected 3"]),
-        _check("a08", "FAIL", {"table_count": 80, "schema_count": 7}, [
-            "tables: 47 entr(y|ies) are present here and not in the baseline: "
+        _check("a08", "FAIL", {"table_count": 83, "schema_count": 7}, [
+            "tables: 50 entr(y|ies) are present here and not in the baseline: "
             + "; ".join(_table(t) for t in TABLES + SIGN_IN_TABLES + (SESSION_TABLE,)
                         + SLICE6_SELECT_ONLY_TABLES + SLICE6_FULL_TABLES + SLICE7_TABLES + SLICE4_TABLES
                         + TENDER_TABLES),
-            "table count: observed 80, expected 33"]),
-        _check("a09", "FAIL", {"policy_count": 273}, [
-            "RLS policy count: observed 273, expected 127",
+            "table count: observed 83, expected 33"]),
+        _check("a09", "FAIL", {"policy_count": 282}, [
+            "RLS policy count: observed 282, expected 127",
             "RLS policies: 2 entr(y|ies) in the baseline are absent here: " + REMOVED,
-            "RLS policies: 148 entr(y|ies) are present here and not in the baseline: " + policies]),
+            "RLS policies: 157 entr(y|ies) are present here and not in the baseline: " + policies]),
         _check("a10", "FAIL",
                {"foreign_key_count": 245, "covered_count": 245, "covered_unconditionally": 193},
                ["foreign keys: observed 245, expected 102"]),
@@ -328,11 +328,11 @@ class DeclaredGapTest(unittest.TestCase):
         a08["findings"][0] = head + sep + "; ".join(kept[1:]) + " ..."
         self.assert_refused(report, "a08 is truncated but names 11 tables, expected twelve")
 
-    def test_a_forty_eighth_extra_table_is_refused(self):
+    def test_a_fifty_first_extra_table_is_refused(self):
         report = current_head_report()
         a08 = check_of(report, "a08")
-        a08["findings"][0] = a08["findings"][0].replace("47 entr(y|ies)", "48 entr(y|ies)", 1)
-        self.assert_refused(report, "a08 does not report exactly forty-seven extra tables")
+        a08["findings"][0] = a08["findings"][0].replace("50 entr(y|ies)", "51 entr(y|ies)", 1)
+        self.assert_refused(report, "a08 does not report exactly fifty extra tables")
 
     def test_a_head_without_a_catalog_table_is_refused(self):
         report = current_head_report()
@@ -435,9 +435,9 @@ class DeclaredGapTest(unittest.TestCase):
     def test_the_throttle_update_policies_must_really_be_gone(self):
         report = current_head_report()
         a09 = check_of(report, "a09")
-        a09["findings"][2] = a09["findings"][2].replace("148 entr(y|ies)", "150 entr(y|ies)")
+        a09["findings"][2] = a09["findings"][2].replace("157 entr(y|ies)", "159 entr(y|ies)")
         a09["summary"]["policy_count"] = 240
-        self.assert_refused(report, "a09.policy_count: observed 240, expected 273")
+        self.assert_refused(report, "a09.policy_count: observed 240, expected 282")
 
     def test_the_historical_origin_foreign_key_is_declared(self):
         self.assertEqual(127, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))

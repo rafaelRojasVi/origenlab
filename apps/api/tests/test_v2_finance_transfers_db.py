@@ -8,7 +8,8 @@ the person who typed it. Every name and amount is fictitious.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -375,7 +376,7 @@ def test_the_reads_show_a_transfer_its_split_its_document_and_its_history_and_th
     from origenlab_api.v2.finance.reads import FinanceReadRepository
     from origenlab_api.v2.finance.registro import read_registro
 
-    today = date.today()
+    today = datetime.now(ZoneInfo("America/Santiago")).date()  # the commands judge «future» by Chile's day, not the machine's
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: today)
     order = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(
         supplier_name="Proveedor Lectura", ordered_on=today, amount_original=119_000, currency="CLP", note="pedido de lectura"))
