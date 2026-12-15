@@ -12,6 +12,7 @@ import { DocViewer } from "./DocViewer";
 import { RegistroPanel } from "./RegistroPanel";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
+import { MiPlataArriba } from "./MiPlataArriba";
 import { MiPlataDeuda } from "./MiPlataDeuda";
 import { MiPlataResumen } from "./MiPlataResumen";
 import { Equation, TatianaStrip } from "./MiPlataTiles";
@@ -162,21 +163,20 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <Button onClick={() => { setSheetError(null); setSheet({ mode: "pago", partner: "tatiana" }); }}>+ Registrar retiro de Tatiana</Button>
         <Button variant="primary" onClick={() => { setSheetError(null); setSheet({ mode: "entrega" }); }}>+ Registrar entrega</Button>
       </div>
-      <div className="mt-3 grid gap-3">
-        <MiPlataDeuda data={data} navigate={navigate} />
-        <Equation data={data} />
-        {data.alerts.length ? (
-          <div role="status" className="rounded-lg border border-warn/30 bg-warn-bg px-4 py-2 text-[13px] text-warn">
-            Plata de Sebastián en un gasto de la empresa (debería pagar un caso): {data.alerts.map((a) => `${a.label} ${clp(a.amount_clp)}`).join(" · ")}
-          </div>
-        ) : null}
-      </div>
+      <MiPlataArriba data={data} />
+      {data.alerts.length ? (
+        <div role="status" className="mt-3 rounded-lg border border-warn/30 bg-warn-bg px-4 py-2 text-[13px] text-warn">
+          Plata de Sebastián en un gasto de la empresa (debería pagar un caso): {data.alerts.map((a) => `${a.label} ${clp(a.amount_clp)}`).join(" · ")}
+        </div>
+      ) : null}
+      {nConfirmar ? (
       <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Lo más urgente">
         <h3 className="mr-1 text-[13px] font-bold text-ink">Lo más urgente</h3>
         {nConfirmar ? <button type="button" onClick={() => setFilter("confirmar")} className="min-h-9 rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Por confirmar ({nConfirmar})</button> : null}
-        {!nConfirmar ? <span className="text-[13px] text-ink-muted">Nada urgente.</span> : null}
       </div>
-      <section className="mt-3">
+      ) : null}
+      <section className="mt-5">
+        {entregas.length ? <div className="mb-3"><Equation data={data} /></div> : null}
         <h3 className="mb-2 text-[15px] font-bold text-ink">Entregas <span className="text-[13px] font-normal text-ink-muted">lo que Sebastián puso</span></h3>
         <FinTable label="Entregas" cols={entregaCols} rows={entregas} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="44vh"
           empty="Todavía no hay entregas. Cuando Sebastián ponga plata, regístrala aquí con su comprobante." />
@@ -201,13 +201,21 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
           ) : null}
         </div>
         <aside className="space-y-3">
+          <details className="rounded-lg border border-line bg-canvas-raised px-4 py-2.5">
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink">Ver el cálculo completo</summary>
+            <div className="mt-3 space-y-3"><MiPlataDeuda data={data} navigate={navigate} />
+          <TatianaStrip data={data} onFalta={() => { window.location.hash = "#/finanzas/gastos?ver=paga_falta"; }} /></div>
+          </details>
+          <details id="por-caso" className="rounded-lg border border-line bg-canvas-raised px-4 py-2.5">
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink">En qué se fue, por caso <span className="text-[13px] font-normal text-ink-muted">con IVA</span></summary>
+            <div className="mt-3">
           <section>
-            <h3 id="por-caso" className="mb-2 text-[15px] font-bold text-ink">En qué se fue <span className="text-[13px] font-normal text-ink-muted">por caso, con IVA</span></h3>
-            <p className="mb-2 text-[12px] text-ink-muted">Solo las ventas con plata cobrada o compras pagadas con tus entregas. «De tus entregas» queda en «—» hasta que separes una entrega en esa compra.</p>
+                        <p className="mb-2 text-[12px] text-ink-muted">Solo las ventas con plata cobrada o compras pagadas con tus entregas. «De tus entregas» queda en «—» hasta que separes una entrega en esa compra.</p>
             <FinTable label="En qué se fue, por caso" cols={casoCols} rows={data.por_caso} rowKey={(c) => c.case_id} onOpen={(c) => navigate("fin-casos", c.case_id)} maxHeight="50vh"
               empty="Todavía no hay entregas repartidas en compras de un cliente." />
           </section>
-          <TatianaStrip data={data} onFalta={() => { window.location.hash = "#/finanzas/gastos?ver=paga_falta"; }} />
+            </div>
+          </details>
         </aside>
       </div>
 
