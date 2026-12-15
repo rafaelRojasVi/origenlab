@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { Button, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { fetchFinanceHoy } from "../financeApi";
+import { fetchFinanceHoy, fetchFinanceVentas } from "../financeApi";
 import { payText } from "../HoyColumns";
 import { deudaOf } from "./deudaCalc";
 import type { MiPlata } from "./plataApi";
@@ -24,6 +24,8 @@ function Block({ title, big, tone, children }: { title: string; big: string; ton
 export function MiPlataArriba({ data }: { data: MiPlata }) {
   const [hoy] = useResource(fetchFinanceHoy);
   const h = hoy.kind === "ready" ? hoy.data : null;
+  const [ventas] = useResource(fetchFinanceVentas);
+  const porCobrar = ventas.kind === "ready" ? ventas.data.items.reduce((a, v) => a + (v.por_cobrar ?? 0), 0) : null;
   const orders = h?.sebastian.transferir ?? [];
   const lines = h && orders.length ? payText(orders, h.sebastian.transferir_total).split("\n").slice(1, -1) : [];
   const d = deudaOf(data.falta_entregar);
@@ -40,8 +42,8 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
           </>
         ) : <p>{h ? "Ningún pedido al proveedor está sin pagar." : "Cargando…"}</p>}
       </Block>
-      <Block title="Va a entrar" big={h ? clp(h.tatiana.le_deben_total) : "…"}>
-        <p>{h ? `${h.tatiana.le_deben.length} ${h.tatiana.le_deben.length === 1 ? "factura" : "facturas"} por cobrar, con IVA.` : "Cargando…"} <button type="button" className={link} onClick={() => go("#/finanzas/casos")}>Ver las ventas</button></p>
+      <Block title="Va a entrar" big={porCobrar !== null ? clp(porCobrar) : "…"}>
+        <p>Lo que falta cobrar de las ventas ganadas, con IVA.{h ? ` Ya facturado: ${clp(h.tatiana.le_deben_total)} (${h.tatiana.le_deben.length} ${h.tatiana.le_deben.length === 1 ? "factura" : "facturas"}).` : ""} <button type="button" className={link} onClick={() => go("#/finanzas/casos")}>Ver las ventas</button></p>
       </Block>
       {sinDato > 0 ? (
         <Block title="Lo que se le debe a Sebastián" big="No se puede calcular todavía" tone="muted">
