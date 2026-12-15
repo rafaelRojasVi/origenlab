@@ -47,7 +47,10 @@ from origenlab_api.v2.finance.commands import (
     SET_PAID_BY,
     UNLINK_ORDER_DOCUMENT,
     UPSERT_PARTNER_TRANSFER,
+    PAY_ORDERS_BY_PARTNER,
+    UPSERT_SUPPLIER_PAYEE,
 )
+from origenlab_api.v2.finance._util import order_paid_on
 from origenlab_api.v2.finance.venta import _supplier_key, _tol
 from origenlab_api.v2.identity import OperatorIdentity
 
@@ -736,3 +739,88 @@ class TransferCommands:
                      "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
         return {"command": UNLINK_ORDER_DOCUMENT, "link_id": fields["link_id"], "version": int(new_version),
                 "event_type": "supplier_order_document.unlinked"}
+
+    def _upsert_supplier_payee(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        cur.execute("select id::text, version, details from crm.supplier_payee where supplier_key = %s for update", (fields["supplier_key"],))
+        found = cur.fetchone()
+        if found is None:
+            cur.execute("insert into crm.supplier_payee (supplier_key, details, created_by_operator_id) values (%s, %s, %s) returning id::text, version",
+                        (fields["supplier_key"], fields["details"], operator.operator_id))
+            payee_id, version = cur.fetchone()
+            before = None
+        else:
+            payee_id, before = found[0], found[2]
+            if fields["expected_version"] != int(found[1]):
+                raise _stale("supplier payee", fields["expected_version"] or 0, int(found[1]))
+            cur.execute("update crm.supplier_payee set details = %s, version = version + 1, updated_at = now(), updated_by_operator_id = %s "
+                        "where id = %s returning version", (fields["details"], operator.operator_id, payee_id))
+            version = cur.fetchone()[0]
+        self._append_event(cur, aggregate_kind="supplier_payee", aggregate_id=payee_id, event_type="supplier_payee.saved",
+                           payload={"supplier_key": fields["supplier_key"], "before": before, "after": fields["details"], "note": fields["note"]},
+                           operator=operator, receipt_id=receipt_id)
+        return {"command": UPSERT_SUPPLIER_PAYEE, "payee_id": payee_id, "version": int(version), "event_type": "supplier_payee.saved"}
+
+    def _pay_orders_by_partner(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        ids = fields["order_ids"]
+        cur.execute("select id from crm.supplier_order where id = any(%s::uuid[]) order by id for update", (ids,))  # one lock order for every caller
+        cur.execute("select so.id::text as id, so.version, so.opportunity_id::text as opportunity_id, so.quote_id::text as quote_id, so.supplier_name, "
+                    "so.ordered_on, so.amount_original, so.currency, so.amount_clp, so.expected_arrival_on, so.received_on, so.notes, so.removed_at, "
+                    f"{order_paid_on('so')} as paid_on, exists (select 1 from crm.row_payment rp where rp.subject_kind = 'supplier_order' "
+                    "and rp.subject_id = so.id and rp.removed_at is null) as has_payments from crm.supplier_order so where so.id = any(%s::uuid[])", (ids,))
+        names = [d.name for d in cur.description]
+        found = {r[0]: dict(zip(names, r, strict=True)) for r in cur.fetchall()}
+        if len(found) != len(ids):
+            raise CommandRefused(404, "supplier_order_not_found", "no such supplier order")
+        orders = [found[i] for i in ids]
+        for o in orders:
+            if o["removed_at"] is not None:
+                raise CommandRefused(409, "supplier_order_removed", f"el pedido {o['supplier_name']} fue quitado")
+            if o["paid_on"] is not None:
+                raise CommandRefused(409, "supplier_order_paid", f"el pedido {o['supplier_name']} ya está pagado el {o['paid_on']:%d-%m-%Y}")
+            if o["has_payments"]:
+                raise CommandRefused(409, "supplier_order_has_payments", f"el pedido {o['supplier_name']} tiene abonos: regístralo en Gastos")
+            if not o["amount_clp"]:
+                raise CommandRefused(409, "row_has_no_total", f"el pedido {o['supplier_name']} no tiene monto en pesos")
+        shares = split_payment(fields["amount_clp"], [(o["currency"].upper(), int(o["amount_clp"])) for o in orders], fields["paid_to"])
+        transfer = self._upsert_partner_transfer(cur, operator, {
+            "transfer_id": None, "expected_version": None, "partner": "partner_b", "direction": "in", "transferred_on": fields["transferred_on"],
+            "amount_clp": fields["amount_clp"], "paid_to": fields["paid_to"], "transfer_notes": fields["transfer_notes"],
+            "confirm_duplicate": False, "before_start": None, "note": fields["note"]}, receipt_id)
+        self._allocate_partner_transfer(cur, operator, {
+            "transfer_id": transfer["transfer_id"], "expected_version": transfer["version"], "note": fields["note"],
+            "allocations": [{"amount_clp": s, "supplier_order_id": o["id"], "purchase_document_id": None, "expense_id": None,
+                             "opportunity_id": None, "is_retiro": False, "note": None} for o, s in zip(orders, shares, strict=True) if s]}, receipt_id)
+        if fields["paid_to"] == "proveedor":
+            for o, s in zip(orders, shares, strict=True):  # what he paid IS the order's cost in pesos: the estimate is replaced
+                self._upsert_supplier_order(cur, operator, {
+                    "order_id": o["id"], "expected_version": int(o["version"]), "opportunity_id": o["opportunity_id"], "quote_id": o["quote_id"],
+                    "supplier_name": o["supplier_name"], "ordered_on": o["ordered_on"], "paid_on": fields["transferred_on"],
+                    "amount_original": o["amount_original"], "currency": o["currency"], "amount_clp": s, "expected_arrival_on": o["expected_arrival_on"],
+                    "received_on": o["received_on"], "order_notes": o["notes"], "paid_by_said": True, "paid_by": "partner_b", "note": fields["note"]}, receipt_id)
+        return {"command": PAY_ORDERS_BY_PARTNER, "transfer_id": transfer["transfer_id"], "version": transfer["version"],
+                "event_type": "partner_transfer.registered", "orders": [{"order_id": o["id"], "amount_clp": s} for o, s in zip(orders, shares, strict=True)]}
+
+
+def split_payment(amount: int, orders: list[tuple[str, int]], paid_to: str) -> list[int]:
+    """The pesos of one payment for each (currency, owed pesos) order, in order. Paid to us (`empresa`): each order what it owes (more money
+    stays unassigned), or less money split by what each owes. Paid to the supplier (`proveedor`): a peso order exactly what it owes, the
+    foreign ones the rest, split by what each owes; the last one closes the sum to the peso."""
+    owed = sum(o for _, o in orders)
+    if paid_to == "empresa" and amount >= owed:
+        return [o for _, o in orders]
+    if paid_to == "empresa":
+        return _by_weight(amount, [o for _, o in orders])
+    pesos = sum(o for c, o in orders if c == "CLP")
+    foreign = [o for c, o in orders if c != "CLP"]
+    rest = amount - pesos
+    if rest < 0 or (not foreign and rest) or (foreign and rest < len(foreign)):
+        raise CommandRefused(422, "amount_not_owed", f"los pedidos en pesos se pagan exactos (${pesos:,}); el monto no calza".replace(",", "."))
+    split = iter(_by_weight(rest, foreign))
+    return [o if c == "CLP" else next(split) for c, o in orders]
+
+
+def _by_weight(amount: int, weights: list[int]) -> list[int]:
+    total = sum(weights)
+    parts = [amount * w // total for w in weights[:-1]]
+    return [*parts, amount - sum(parts)]
+
