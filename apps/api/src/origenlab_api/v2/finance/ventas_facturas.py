@@ -135,7 +135,7 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
         rows.append(row)
     ced = [r for r in rows if r.get("cedido_sin_liquidar")]
     return {"rows": rows, "totals": {k: sum(r[k] for r in rows) for k in ("neto", "exento", "iva", "total", "cobrado", "por_cobrar")} | {"count": len(rows)}
-            # sold, ceded, and the factor has paid nothing yet: total = cobrado + por_cobrar + cedido_sin_liquidar (notes aside)
+            # sold, ceded, and the factor has paid nothing yet; total = cobrado + por_cobrar + cedido_sin_liquidar only up to notes and the factoring discount
             | {"cedido_sin_liquidar": {"count": len(ced), "total": sum(r["cedido_sin_liquidar"] for r in ced)}}}
 
 
