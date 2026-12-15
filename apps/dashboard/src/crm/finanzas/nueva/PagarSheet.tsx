@@ -227,9 +227,10 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
         <DayInput id="pg-date" value={date} onChange={setDate} invalid={future} />
       </FormField>
       <FormField label={direct ? "Pesos que salieron de su cuenta (lo que cobró Wise)" : "Monto que transfirió (pesos)"} htmlFor="pg-amount" required error={a.error}
-        hint={[a.echo || (item.parts.length > 1 ? `Se reparte entre los ${item.parts.length} pedidos según lo que debe cada uno.` : "Sin decimales."),
-          direct ? `Estimado ≈ ${clp(item.amount_clp)}${far ? ": este monto es muy distinto del estimado, revísalo." : "."}` : ""].filter(Boolean).join(" ")}>
+        hint={[a.echo ? `${a.echo}.` : item.parts.length > 1 ? `Se reparte entre los ${item.parts.length} pedidos según lo que debe cada uno.` : "Sin decimales.",
+          direct ? `Estimado ≈ ${clp(item.amount_clp)}.` : ""].filter(Boolean).join(" ")}>
         <TextInput id="pg-amount" value={amount} onChange={setAmount} placeholder="250.000" invalid={!!a.error} describedBy="pg-amount-error" />
+        {far ? <p className="mt-1 text-[12px] font-medium text-warn" aria-live="polite">Es muy distinto del estimado: revisa el monto antes de registrar.</p> : null}
       </FormField>
       <FormField label={direct ? "Comprobante de Wise (opcional)" : "Comprobante (opcional)"} htmlFor="pg-file">
         <div className="flex items-center gap-2 text-[13px]">
