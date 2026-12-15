@@ -10,6 +10,7 @@
 import { OperatorApiError, fetchJsonGet, notifyIfSessionRefused, operatorApiUrl } from "../../api/operatorClient";
 import { refusalOfError } from "../../api/refusalEnvelope";
 import { newCaseCommandKey } from "../caseCommands";
+import type { FinDocument } from "./nueva/plataApi";
 
 export const FINANCE_NOTE = "Desde «Finanzas».";
 
@@ -262,10 +263,17 @@ export interface HoyPart {
   expected_arrival_on: string | null;
   received_on: string | null;
   notes: string | null;
+  /** The order's papers (proforma, OC, factura); absent from an older API. */
+  documents?: FinDocument[];
 }
+/** Where to pay one supplier (or «nosotros»: the company's own account), as typed once in «Hay que pagar». */
+export interface Payee { id: string; details: string; version: number }
 export interface HoyTransfer {
   id: string;
   supplier: string;
+  /** The supplier without the order note, folded: the key its bank data is saved under. */
+  supplier_key: string;
+  payee: Payee | null;
   ordered_on: string;
   amount_clp: number;
   overdue_days: number;
@@ -349,6 +357,8 @@ export interface HoyData {
     transferir: HoyTransfer[];
     transferir_total: number;
     capital: PronosticoData["capital"] & { estimated: true };
+    /** The company's own account, for «Sebastián nos transfiere». */
+    nosotros?: Payee | null;
   };
   tatiana: {
     giros: HoyGiro[];

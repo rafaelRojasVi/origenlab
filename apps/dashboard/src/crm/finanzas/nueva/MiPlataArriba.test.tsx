@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MiPlataArriba } from "./MiPlataArriba";
 import type { MiPlata } from "./plataApi";
@@ -29,6 +30,19 @@ describe("MiPlataArriba", () => {
     expect(screen.getByText("Cuentas desde el 2 dic 2026")).toBeTruthy();
     rerender(<MiPlataArriba data={{ ...page({}), desde: null }} />);
     expect(screen.queryByText(/Cuentas desde/)).toBeNull();
+  });
+  it("lists every order to pay as a button that opens its sheet", async () => {
+    hoy.data = { today: "2026-12-15", sebastian: { transferir_total: 300000, nosotros: null, transferir: [{ id: "o1", supplier: "Proveedor Ficticio — pedido 9", supplier_key: "proveedor ficticio",
+      ordered_on: "2026-12-10", amount_clp: 300000, overdue_days: 0, source: "anotado_a_mano", sin_venta: false, payee: null,
+      parts: [{ order_id: "o1", version: 1, label: "Instituto Ficticio · Balanza", case_id: "c1", amount_clp: 300000, total_clp: 300000, paid_clp: 0, currency: "USD", amount_original: 300, documents: [] }] }] },
+      tatiana: { le_deben_total: 0, le_deben: [] } };
+    render(<MiPlataArriba data={page({})} />);
+    const line = await screen.findByRole("button", { name: /Proveedor Ficticio/ });
+    expect(line).toHaveTextContent("Estimado");
+    expect(line).toHaveTextContent("USD 300,00");
+    fireEvent.click(line);
+    expect(await screen.findByRole("heading", { name: "Proveedor Ficticio — pedido 9" })).toBeTruthy();
+    hoy.data = null;
   });
   it("counts as «ya facturado» only the facturas, not the advances still waiting for theirs", async () => {
     hoy.data = { sebastian: { transferir: [], transferir_total: 0 }, tatiana: { le_deben_total: 1500000, le_deben: [

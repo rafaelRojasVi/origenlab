@@ -65,6 +65,14 @@ export interface TransferReceipt { transfer_id: string; version: number; replaye
 const run = async <T>(path: string, body: Record<string, unknown>, key: string): Promise<T> => (await post(path, body, key)) as T;
 
 export const upsertTransfer = (a: UpsertTransferArgs, key = newCaseCommandKey()) => run<TransferReceipt>("/v2/commands/upsert-partner-transfer", { ...a }, key);
+export interface UpsertSupplierPayeeArgs { supplier_key: string; details: string; expected_version?: number; note: string }
+/** Save where to pay a supplier (or «nosotros»), or edit it at the version read. */
+export const upsertSupplierPayee = (a: UpsertSupplierPayeeArgs, key = newCaseCommandKey()) =>
+  run<{ payee_id: string; version: number }>("/v2/commands/upsert-supplier-payee", { ...a }, key);
+export interface PayOrdersArgs { order_ids: string[]; paid_to: "empresa" | "proveedor"; transferred_on: string; amount_clp: number; transfer_notes?: string; note: string }
+/** Sebastián paid a group of orders: his entrega, split over them, and (paid to the supplier) the orders marked paid by him. */
+export const payOrdersByPartner = (a: PayOrdersArgs, key = newCaseCommandKey()) =>
+  run<TransferReceipt & { orders: unknown[] }>("/v2/commands/pay-orders-by-partner", { ...a }, key);
 export const confirmTransfer = (id: string, version: number, note: string, key = newCaseCommandKey()) =>
   run<TransferReceipt>("/v2/commands/confirm-partner-transfer", { transfer_id: id, expected_version: version, note }, key);
 export const removeTransfer = (id: string, version: number, reason: string, key = newCaseCommandKey()) =>
