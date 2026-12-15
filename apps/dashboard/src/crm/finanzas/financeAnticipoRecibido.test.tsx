@@ -33,7 +33,7 @@ function stubPost() {
   return posts;
 }
 const show = (f: VentaFicha, onDone = vi.fn()) =>
-  render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><AdvanceReceived f={f} onDone={onDone} /></AuthSessionContext.Provider>);
+  render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}><AdvanceReceived f={f} onDone={onDone} patch={vi.fn()} /></AuthSessionContext.Provider>);
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -50,6 +50,18 @@ describe("«Anticipo recibido»", () => {
     expect(posts[0]).toMatchObject({ path: "/v2/commands/set-case-advance-received",
       body: { opportunity_id: ID, opportunity_version: 7, advance_received_on: "2026-12-02", advance_received_clp: 595_000 } });
     await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
+  it.each([["$ 595.000", true], ["595000.50", false], ["595.000,50", false]])("amount %j is %s", async (typed, ok) => {
+    const posts = stubPost();
+    show(FICHA(null));
+    fireEvent.click(screen.getByRole("button", { name: "Anticipo recibido" }));
+    fireEvent.change(screen.getByLabelText(/Monto con IVA/), { target: { value: typed } });
+    const save = screen.getByRole("button", { name: "Guardar" });
+    if (!ok) return expect(save).toBeDisabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toMatchObject({ advance_received_clp: 595_000 });
   });
 
   it("shows the advance received and «Quitar» sends both as null", async () => {

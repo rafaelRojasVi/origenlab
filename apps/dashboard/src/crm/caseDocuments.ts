@@ -195,8 +195,11 @@ export async function fetchCaseDocumentUrl(opportunityId: string, documentId: st
     throw new OperatorApiError(await res.text().catch(() => res.statusText), res.status);
   }
   const body = (await res.json()) as { url?: unknown };
-  if (typeof body.url !== "string" || !/^https:\/\//.test(body.url)) throw new OperatorApiError("no url", 502);
-  return body.url;
+  let u: URL | null = null;
+  try { u = typeof body.url === "string" ? new URL(body.url) : null; } catch { u = null; }
+  // https, or http only for a local stub: parsed, so «http://localhost.evil.test» does not pass.
+  if (!u || !(u.protocol === "https:" || (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")))) throw new OperatorApiError("no url", 502);
+  return u.href;
 }
 
 /* ── refusals, in Spanish ─────────────────────────────────────────────────── */

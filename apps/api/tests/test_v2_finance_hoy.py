@@ -19,7 +19,7 @@ def _mv(when, amount, direction="entra", kind="factura", estimated=False, **extr
 
 def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None):
     return {"order_id": oid, "version": 1, "supplier_name": supplier, "ordered_on": ordered_on, "paid_on": paid,
-            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "expected_arrival_on": None,
+            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "owed_clp": amount, "owed_original": float(amount), "paid_clp": 0, "expected_arrival_on": None,
             "received_on": None, "notes": None, "case_id": case, "quote_id": None, "title": f"Caso {oid}",
             "org_name": "Instituto Ficticio", "has_pdf": pdf}
 
@@ -67,13 +67,14 @@ def test_sebastian_groups_the_same_order_and_the_headline_is_the_sum_of_the_item
     assert seb["capital"]["estimated"] is True
 
 
-def test_a_giro_in_a_convenio_is_listed_but_not_owed_today() -> None:
+def test_a_giro_with_a_convenio_typed_by_hand_is_listed_labelled_and_still_owed() -> None:
     giros = [*DATA["giros"], {"folio": 900303, "period": date(2026, 9, 1), "due_on": date(2026, 10, 20), "balance": 300_000,
                               "convenio": "300001, 300002"}]
     tat = tatiana(TODAY, giros, DATA["giro_cutoff"], MOVES, [])
     assert [g["folio"] for g in tat["giros"]] == [900301, 900303, 900302]
     assert [g["convenio"] for g in tat["giros"]] == [None, "300001, 300002", None]
-    assert (tat["giros_total"], tat["giros_convenio_total"]) == (750_000, 300_000)
+    assert [g["convenio_a_mano"] for g in tat["giros"]] == [False, True, False]
+    assert (tat["giros_total"], tat["giros_convenio_total"]) == (1_050_000, 300_000)
 
 
 def test_one_order_without_its_pdf_makes_the_group_hand_written() -> None:

@@ -1,13 +1,15 @@
-/** «Qué hacer hoy»: Sebastián (transfers) and Tatiana (giros, and who owes her). Each headline is the exact sum of the list under it. */
-import { useState, type ReactNode } from "react";
+/** «Qué hacer hoy»: the unpaid supplier orders («Registrar pago» opens them in Gastos) and Tatiana (giros, and who owes her). Each headline is the exact sum of the list under it. */
+import { useRef, useState, type ReactNode } from "react";
+import { intentKey, settleIntent } from "../caseCommands";
 import { crmHash, type CrmSection } from "../crmRoute";
 import { Button, toast } from "../ui";
 import type { HoyData, HoyDeben, HoyGiro, HoyTransfer } from "./financeApi";
-import { collectInvoice, payTransfer, undoCollect, undoTransfer } from "./hoyCommands";
+import { collectInvoice, undoCollect, withDeben, withoutDeben } from "./hoyCommands";
 import { clp, dueChip, plural, readLabel, shortDate } from "./hoyFormat";
 import { ActRow, PayForm, refusalText, type ActChip } from "./HoyPay";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
+type Patch = (change: (d: HoyData) => HoyData) => void;
 const SII_URL = "https://www.sii.cl/";
 const BIG = "text-[30px] font-bold leading-[1.1] tracking-tight text-ink sm:text-[32px]";
 
@@ -44,42 +46,47 @@ function LinkButton({ onClick, href, children }: { onClick: () => void; href: st
   );
 }
 
-export function SebastianColumn({ data, today, navigate, reload }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload: () => void }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function pay(item: HoyTransfer, day: string) {
-    setBusy(true);
-    try {
-      const versions = await payTransfer(item, day);
-      setOpen(null);
-      toast(`${item.supplier}: ${clp(item.amount_clp)} marcado como pagado a mano`, "good", {
-        action: { label: "Deshacer", onClick: () => { void undoTransfer(item, versions).then(reload, (e) => toast(refusalText(e), "bad")); } },
-      });
-    } catch (e) {
-      toast(refusalText(e), "bad");
-    } finally {
-      setBusy(false);
-      reload();
+/** Supplier orders still unpaid. No assumption about who pays: «Registrar pago» opens the order in Gastos, where the payer is chosen by hand. */
+/** A part that already has payments says how much is left: «pagado $X de $Y» (the amount shown is what falta). */
+export const partNote = (p: { total_clp?: number; paid_clp?: number }): string => (p.paid_clp && p.total_clp ? ` · pagado ${clp(p.paid_clp)} de ${clp(p.total_clp)}, falta lo que ves` : "");
+
+const money2 = (n: number) => n.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The message for whoever pays the suppliers: each unpaid order in the currency it is paid in, then the totals. */
+export function payText(orders: HoyTransfer[], total: number): string {
+  const all = new Map<string, number>();
+  let pesos = 0;
+  const lines = orders.map((o) => {
+    const own = new Map<string, number>();
+    for (const p of o.parts) {
+      if (p.currency === "CLP") { pesos += p.amount_clp; continue; }
+      // a partly paid foreign order: what is left, in the same proportion as the pesos
+      const left = p.total_clp ? (p.amount_original * p.amount_clp) / p.total_clp : p.amount_original;
+      own.set(p.currency, (own.get(p.currency) ?? 0) + left);
+      all.set(p.currency, (all.get(p.currency) ?? 0) + left);
     }
-  }
+    const foreign = [...own].map(([c, a]) => `${c} ${money2(a)}`).join(" + ");
+    return `• ${o.supplier}: ${foreign ? `${foreign} (≈ ${clp(o.amount_clp)})` : clp(o.amount_clp)}`;
+  });
+  const split = [...[...all].map(([c, a]) => `${c} ${money2(a)}`), ...(pesos ? [`${clp(pesos)} en pesos`] : [])].join(" + ");
+  return ["Pedidos a proveedores por pagar:", ...lines, `Total: ${split} (≈ ${clp(total)} con IVA; los pesos de moneda extranjera son estimados)`].join("\n");
+}
+
+export function SebastianColumn({ data, today, navigate }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload?: () => void; patch?: Patch }) {
   const t = data.transferir;
-  const cap = data.capital;
   return (
-    <Column initial="S" name="Sebastián" role="Pone la plata de las compras" kicker="Transferir hoy"
+    <Column initial="P" name="Proveedores" role="Pedidos al proveedor sin pagar" kicker="Por pagar"
       big={t.length ? clp(data.transferir_total) : "Nada pendiente"} dim={t.length === 0}
-      note={t.length ? `${plural(t.length, "transferencia", "transferencias")} por pedidos del proveedor sin pagar. Suma de la lista de abajo.` : "Ningún pedido al proveedor está sin pagar."}
-      extra={cap.amount > 0 ? (
-        <p className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-ink-muted">
-          <span>Capital que sigue fuera:</span><b className="tabular-nums text-ink">≈ {clp(cap.amount)}</b>
-          <span className="rounded-full border border-dashed border-warn/60 bg-warn-bg px-2 text-[11.5px] leading-[18px] text-warn">≈ Estimado</span>
-        </p>
-      ) : null}
-      foot={<Later>Después de transferir, vuelve a Sebastián su capital más el 50 % de la ganancia de cada venta, cuando el cliente paga.
-        <LinkButton href={crmHash("fin-impuestos")} onClick={() => navigate("fin-impuestos")}>Ver el reparto</LinkButton></Later>}>
+      note={t.length ? `${plural(t.length, "pedido", "pedidos")} sin pagar, con IVA. Quién puso la plata se elige al registrar el pago.` : "Ningún pedido al proveedor está sin pagar."}
+      extra={t.length ? (
+        <Button className="mt-3" onClick={() => { void navigator.clipboard?.writeText(payText(t, data.transferir_total)).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>
+          Copiar para Sebastián
+        </Button>
+      ) : undefined}>
       <ol className="pb-1">
         {t.map((item, i) => {
           const chips: ActChip[] = [
-            item.overdue_days > 0 ? { tone: "bad", text: `Sin pagar hace ${plural(item.overdue_days, "día", "días")}` } : item.ordered_on === today ? { tone: "warn", text: "Pedido de hoy" } : { tone: "info", text: `Para el ${shortDate(item.ordered_on)}` },
+            item.overdue_days > 0 ? { tone: "bad", text: `Sin pagar hace ${plural(item.overdue_days, "día", "días")}` } : item.ordered_on === today ? { tone: "warn", text: "Pedido de hoy" } : { tone: "plain", text: `Pedido del ${shortDate(item.ordered_on, Number(today.slice(0, 4)))}` },
             { tone: "plain", text: item.source === "pedido_pdf" ? "Pedido al proveedor (PDF)" : "Anotado a mano" },
             ...(item.sin_venta ? [{ tone: "miss", text: "Venta sin identificar" } as ActChip] : []),
           ];
@@ -87,11 +94,10 @@ export function SebastianColumn({ data, today, navigate, reload }: { data: HoyDa
           const caseId = item.parts.find((p) => p.case_id)?.case_id;
           return (
             <ActRow key={item.id} rank={i + 1} title={`${item.supplier} · pedido del ${shortDate(item.ordered_on, Number(today.slice(0, 4)))}`}
-              why={single ? single.label : `${plural(item.parts.length, "pedido", "pedidos")} el mismo día al mismo proveedor.`}
-              parts={item.parts.map((p) => ({ label: p.label, amount: p.amount_clp }))} chips={chips} amount={item.amount_clp}
-              link={caseId ? <LinkButton href={crmHash("fin-venta", caseId)} onClick={() => navigate("fin-venta", caseId)}>Ver la venta</LinkButton> : null}
-              action={<Button variant="primary" className="!h-10 !px-4 !text-[13px] max-sm:flex-1" onClick={() => setOpen(open === item.id ? null : item.id)} aria-expanded={open === item.id}>Transferir</Button>}
-              form={open === item.id ? <PayForm verb="Marcar pagado" busy={busy} onConfirm={(d) => void pay(item, d)} onCancel={() => setOpen(null)} /> : null} />
+              why={single ? `${single.label}${partNote(single)}` : `${plural(item.parts.length, "pedido", "pedidos")} el mismo día al mismo proveedor.`}
+              parts={item.parts.map((p) => ({ label: `${p.label}${partNote(p)}`, amount: p.amount_clp }))} chips={chips} amount={item.amount_clp}
+              link={caseId ? <LinkButton href={crmHash("fin-casos", caseId)} onClick={() => navigate("fin-casos", caseId)}>Ver la venta</LinkButton> : null}
+              action={<Button variant="primary" className="!h-10 !px-4 !text-[13px] max-sm:flex-1" onClick={() => navigate("fin-gastos", item.parts[0]?.order_id ?? null)}>Registrar pago</Button>} />
           );
         })}
       </ol>
@@ -118,23 +124,30 @@ function giroRow(g: HoyGiro, i: number, read: string): ReactNode {
   );
 }
 
-export function TatianaColumn({ data, today, sii, navigate, reload }: { data: HoyData["tatiana"]; today: string; sii: HoyData["sources"][number]; navigate: Navigate; reload: () => void }) {
+export function TatianaColumn({ data, today, sii, navigate, reload, patch }: { data: HoyData["tatiana"]; today: string; sii: HoyData["sources"][number]; navigate: Navigate; reload: () => void; patch: Patch }) {
   const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const sending = useRef(new Set<string>());
   const read = readLabel(sii.read_at, today);
   const key = (d: HoyDeben) => d.invoice_id ?? `anticipo-${d.case_id}`;
   async function collect(d: HoyDeben, day: string) {
-    setBusy(true);
+    const id = key(d);
+    if (sending.current.has(id)) return;
+    sending.current.add(id);
+    const intent = `collect|${id}|${day}`;
+    setOpen(null);
+    patch((x) => withoutDeben(x, d.invoice_id));
     try {
-      const receipt = await collectInvoice(d, day);
-      setOpen(null);
+      const receipt = await collectInvoice(d, day, intentKey(intent));
+      settleIntent([intent]);
       toast(`${d.label}: ${clp(d.amount_clp)} marcada como cobrada a mano`, "good", {
         action: { label: "Deshacer", onClick: () => { void undoCollect(d, receipt).then(reload, (e) => toast(refusalText(e), "bad")); } },
       });
     } catch (e) {
+      settleIntent([intent], e);
+      patch((x) => withDeben(x, d));
       toast(refusalText(e), "bad");
     } finally {
-      setBusy(false);
+      sending.current.delete(id);
       reload();
     }
   }
@@ -145,13 +158,13 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
   return (
     <Column initial="T" name="Tatiana" role="Factura con su RUT y paga el IVA" kicker="Pagar hoy al SII"
       big={due.length ? clp(data.giros_total) : "Al día con el SII"} dim={due.length === 0}
-      extra={data.giros_convenio_total > 0 ? <p className="mt-1 text-[12.5px] text-ink-muted">Además {clp(data.giros_convenio_total)} en convenio de pago</p> : null}
+      extra={data.giros_convenio_total > 0 ? <p className="mt-1 text-[12.5px] text-ink-muted">Incluye {clp(data.giros_convenio_total)} en convenio de pago</p> : null}
       note={due.length
         ? `${estimated ? "Estimado: no se ha leído ningún giro del SII." : `${plural(due.length, "giro", "giros")}${overdue ? `, ${overdue} vencido${overdue === 1 ? "" : "s"}` : ""}, leídos del SII ${read}.`} Pueden sumar reajuste e intereses: confirma el monto en el SII.`
         : `Sin giros pendientes en la última lectura del SII (${read}).`}
       foot={<Later>Más adelante: {plural(data.por_emitir_count, "factura por emitir", "facturas por emitir")}
         {data.next_f29 ? ` y el próximo F29 (${shortDate(data.next_f29.date)}${data.next_f29.estimated ? ", estimado" : ""}).` : "."}
-        <LinkButton href={crmHash("fin-impuestos")} onClick={() => navigate("fin-impuestos")}>Ver impuestos</LinkButton></Later>}>
+        <LinkButton href={crmHash("fin-iva")} onClick={() => navigate("fin-iva")}>Ver impuestos</LinkButton></Later>}>
       <ol className="pb-1">{g.map((x, i) => giroRow(x, i, read))}</ol>
       <div className="flex items-baseline justify-between gap-2 border-t border-line px-[18px] pb-1.5 pt-3.5 text-xs font-bold uppercase tracking-wider text-ink-muted">
         <span>Y además le deben</span><span className="text-[13px] normal-case tracking-normal text-ink tabular-nums">{clp(data.le_deben_total)}</span>
@@ -169,11 +182,11 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
                 why={(d.falta_factura ? "Anticipo del 50 %: todavía no existe la factura." : `${d.overdue_days > 0 ? "Venció" : "Pago esperado"} el ${shortDate(d.due_on)}. Se debe completa.`)
                   + (d.apartar_iva ? ` Cuando pague, aparta ≈ ${clp(d.apartar_iva)} para el IVA.` : "")}
                 chips={chips} amount={d.amount_clp}
-                link={d.case_id ? <LinkButton href={crmHash("fin-venta", d.case_id)} onClick={() => navigate("fin-venta", d.case_id)}>Ver la venta</LinkButton> : null}
+                link={d.case_id ? <LinkButton href={crmHash("fin-casos", d.case_id)} onClick={() => navigate("fin-casos", d.case_id)}>Ver la venta</LinkButton> : null}
                 action={d.falta_factura
                   ? <span className="inline-flex h-10 items-center rounded-md border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-muted">Emitir factura</span>
                   : <Button variant="primary" className="!h-10 !px-4 !text-[13px] max-sm:flex-1" onClick={() => setOpen(open === key(d) ? null : key(d))} aria-expanded={open === key(d)}>Cobrar</Button>}
-                form={open === key(d) ? <PayForm verb="Marcar cobrada" busy={busy} onConfirm={(day) => void collect(d, day)} onCancel={() => setOpen(null)} /> : null} />
+                form={open === key(d) ? <PayForm verb="Marcar cobrada" busy={false} onConfirm={(day) => void collect(d, day)} onCancel={() => setOpen(null)} /> : null} />
             );
           })}
         </ol>
@@ -186,7 +199,7 @@ export function TatianaColumn({ data, today, sii, navigate, reload }: { data: Ho
               <ActRow key={a.case_id} rank={i + 1} title={a.label}
                 why={`El cliente pagó el anticipo el ${shortDate(a.received_on)}. Falta la factura; no se suma a lo que le deben.`}
                 chips={[{ tone: "good", text: "Anticipo recibido" }, { tone: "miss", text: "Falta emitir factura" }]} amount={a.amount_clp}
-                link={<LinkButton href={crmHash("fin-venta", a.case_id)} onClick={() => navigate("fin-venta", a.case_id)}>Ver la venta</LinkButton>}
+                link={<LinkButton href={crmHash("fin-casos", a.case_id)} onClick={() => navigate("fin-casos", a.case_id)}>Ver la venta</LinkButton>}
                 action={<span className="inline-flex h-10 items-center rounded-md border border-dashed border-line-strong px-3 text-[13px] font-medium text-ink-muted">Emitir factura</span>} />
             ))}
           </ol>

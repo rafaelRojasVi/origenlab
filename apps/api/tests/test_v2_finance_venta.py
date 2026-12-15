@@ -205,20 +205,51 @@ def test_pesos_the_operator_typed_win_over_the_dolar() -> None:
     assert f["cost"]["lines"][0]["total"] == 1_020_000 and f["cost"]["lines"][0]["fx"] is None
 
 
-def _doc(classification, net, iva, share="1", doc_type=33, folio=4976082, supplier="DHL Ficticia"):
+def _doc(classification, net, iva, share="1", doc_type=33, folio=9900001, supplier="DHL Ficticia", **kw):
     return {"doc_type": doc_type, "classification": classification, "supplier_name": supplier, "folio": folio,
-            "net_amount": net, "vat_recoverable": iva, "share": Decimal(share)}
+            "net_amount": net, "vat_recoverable": iva, "share": Decimal(share), **kw}
 
 
-def test_the_din_neto_is_not_added_when_the_case_has_a_supplier_order_but_its_iva_is() -> None:
-    din = _doc("importacion", 4_000_000, 760_000, "0.5", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+def test_the_din_neto_is_the_cost_and_the_foreign_order_goods_are_not_added_on_top() -> None:
+    # Customs neto = CIF (goods + freight + insurance) + duty, so with a DIN the foreign order's goods are inside it:
+    # neither double counted nor zeroed (the DIN used to be set to 0, dropping freight, insurance and duty).
+    din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
     flete = _doc("flete", 100_000, 19_000, "0.5")
-    f = ficha(_inp(sale_net=3_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din, flete]))
-    # order 960.200 net + DIN neto 0 + flete 50.000; IVA = 380.000 (DIN) + 9.500 (flete)
-    assert (f["cost"]["neto"], f["cost"]["iva"]) == (960_200 + 50_000, 389_500)
-    din_line = f["cost"]["lines"][1]
-    assert din_line["neto"] == 0 and din_line["iva"] == 380_000 and "ya cuenta en el pedido" in din_line["source"]
-    assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 4976082 · 50 %"
+    f = ficha(_inp(sale_net=5_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din, flete]))
+    # DIN neto 4.000.000 (all of it) + flete 50.000; the order's 960.200 is inside the DIN; IVA = 760.000 (DIN) + 9.500 (flete)
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (4_000_000 + 50_000, 769_500)
+    order_line, din_line = f["cost"]["lines"][0], f["cost"]["lines"][1]
+    assert order_line["neto"] == 0 and "ya cuenta en el valor aduanero" in order_line["source"]
+    assert din_line["neto"] == 4_000_000 and din_line["iva"] == 760_000
+    assert f["cost"]["lines"][2]["source"] == "DHL Ficticia flete folio 9900001 · 50 %"
+
+
+def test_two_orders_and_a_din_that_covers_one_keep_both_as_cost_and_warn() -> None:
+    din = _doc("importacion", 1_200_000, 228_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    orders = [_usd(1_000, date(2026, 11, 3)), _usd(1_000, date(2026, 11, 4))]
+    f = ficha(_inp(sale_net=5_000_000, orders=orders, fx=FX, allocations=[din]))
+    assert f["cost"]["neto"] == 960_200 * 2 + 1_200_000  # never silently drop cost
+    assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
+
+
+def test_a_din_shared_with_other_cases_does_not_replace_the_order() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "0.276", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    f = ficha(_inp(sale_net=5_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX, allocations=[din]))
+    assert f["cost"]["neto"] == 960_200 + 1_104_000
+    assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
+
+
+def test_the_capital_already_paid_to_the_foreign_supplier_stays_put_when_the_din_replaces_the_order() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    paid = _usd(1_000, date(2026, 11, 3)) | {"paid_on": date(2026, 11, 5)}
+    f = ficha(_inp(sale_net=5_000_000, orders=[paid], fx=FX, allocations=[din]))
+    assert f["sebastian"]["capital_puesto"] == 960_200
+    assert not any("pueden estar contando lo mismo" in w for w in f["warnings"])
+
+
+def test_an_order_with_no_din_yet_stays_the_cost() -> None:
+    f = ficha(_inp(sale_net=3_000_000, orders=[_usd(1_000, date(2026, 11, 3))], fx=FX))
+    assert f["cost"]["neto"] == 960_200
 
 
 def test_a_local_invoice_for_an_order_already_counted_adds_no_cost_but_another_supplier_does() -> None:
@@ -235,7 +266,7 @@ def test_a_din_without_an_order_is_the_goods_cost_and_says_so() -> None:
     din = _doc("importacion", 4_000_000, 760_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
     f = ficha(_inp(sale_net=5_000_000, allocations=[din]))
     assert (f["cost"]["kind"], f["cost"]["neto"], f["cost"]["iva"]) == ("real", 4_000_000, 760_000)
-    assert "sin pedido al extranjero" in f["cost"]["lines"][0]["source"]
+    assert "valor aduanero" in f["cost"]["lines"][0]["source"]
 
 
 def test_the_cost_estimate_scales_with_an_oc_that_sold_more_than_the_quote_and_says_so() -> None:
@@ -254,3 +285,207 @@ def test_a_shared_out_sale_carries_its_day_and_what_each_partner_took() -> None:
             "distributed_sebastian": 845_000, "distributed_tatiana": 250_000}
     f = ficha(_inp(case=case))
     assert (f["distributed_on"], f["distributed"]) == ("2026-12-02", {"sebastian": 845_000, "tatiana": 250_000})
+
+
+def test_a_document_shared_between_cases_adds_up_to_the_whole_to_the_peso() -> None:
+    # 100 pesos split in thirds: each case takes the difference of the running rounded totals, so the parts sum to 100.
+    parts = []
+    for before, share in (("0", "0.33333"), ("0.33333", "0.33333"), ("0.66666", "0.33334")):
+        d = _doc("mercaderia", 100, 19, share) | {"share_before": Decimal(before)}
+        parts.append(ficha(_inp(allocations=[d]))["cost"]["lines"][0])
+    assert sum(p["neto"] for p in parts) == 100 and sum(p["iva"] for p in parts) == 19
+
+
+def test_a_second_invoice_of_the_same_supplier_is_a_cost_and_asks_for_a_review() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000)
+    same = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.")  # the order's invoice: same total
+    other = _doc("mercaderia", 160_000, 30_400, folio=222, supplier="PROVEEDOR UNO s.a.")  # another purchase of the supplier
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[same, other]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 160_000, 190_000 + 30_400)
+    assert "revisar: ¿esta factura es el mismo pedido? (PROVEEDOR UNO s.a. folio 222)" in f["warnings"]
+    assert sum("¿esta factura es el mismo pedido?" in w for w in f["warnings"]) == 1
+
+
+def test_an_invoice_replaces_an_order_only_by_the_exact_total_and_each_order_only_once() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000)
+    exact = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.")
+    twin = _doc("mercaderia", 1_000_000, 190_000, folio=112, supplier="Proveedor Uno S.A.")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[exact, twin]))
+    assert f["cost"]["lines"][1]["neto"] == 0 and f["cost"]["lines"][2]["neto"] == 1_000_000  # the twin does not match a used order
+    assert any("folio 112" in w for w in f["warnings"])
+
+
+def test_an_invoice_within_one_percent_but_not_equal_is_another_purchase_and_only_warns() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    near = _doc("mercaderia", 1_004_000, 190_760, folio=7654321, supplier="Proveedor Uno S.A.", id="d1")  # 1.194.760, +0,4 %
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[near]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 1_004_000, 190_000 + 190_760)
+    assert any("¿esta factura es el mismo pedido?" in w and "folio 7654321" in w for w in f["warnings"])
+    assert f["reviews"] == [{"order": {"id": "o1", "supplier": "Proveedor Uno S.A.", "total": 1_190_000},
+                             "documents": [{"id": "d1", "folio": 7654321, "total": 1_194_760}]}]
+
+
+def test_an_invoice_whose_folio_is_written_in_the_order_note_is_that_order_whatever_the_amount() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, notes="Pedido para la OC 2783, factura 333333")
+    inv = _doc("mercaderia", 900_000, 171_000, folio=333333, supplier="Proveedor Uno S.A.")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv]))
+    assert f["cost"]["neto"] == 1_000_000 and not any("mismo pedido" in w for w in f["warnings"])
+
+
+def test_a_short_folio_or_one_inside_a_date_or_another_number_does_not_replace_the_order() -> None:
+    for folio, note in ((12, "Pedido del 03-12 OC 2783-2026"), (12345, "OC 912345"), (12345, "ref 12345-7"), (12345, "fecha 03-12345"),
+                        (333, "factura 333")):
+        order = _order("Proveedor Uno S.A.", 1_190_000, notes=note)
+        inv = _doc("mercaderia", 357_000, 67_830, folio=folio, supplier="Proveedor Uno S.A.")
+        f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv]))
+        assert f["cost"]["neto"] == 1_357_000, (folio, note)
+
+
+def test_partial_invoices_adding_exactly_to_the_order_replace_it_together() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    a = _doc("mercaderia", 500_000, 95_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")
+    b = _doc("mercaderia", 500_000, 95_000, folio=112, supplier="Proveedor Uno S.A.", id="d2")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000, 190_000) and f["reviews"] == []
+    assert [line["neto"] for line in f["cost"]["lines"]] == [1_000_000, 0, 0]
+
+
+def test_partial_invoices_not_adding_exactly_count_everything_and_name_order_and_invoices() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    a = _doc("mercaderia", 500_000, 95_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")
+    b = _doc("mercaderia", 400_000, 76_000, folio=112, supplier="Proveedor Uno S.A.", id="d2")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
+    assert f["cost"]["neto"] == 1_000_000 + 900_000
+    assert f["reviews"] == [{"order": {"id": "o1", "supplier": "Proveedor Uno S.A.", "total": 1_190_000},
+                             "documents": [{"id": "d1", "folio": 111, "total": 595_000}, {"id": "d2", "folio": 112, "total": 476_000}]}]
+
+
+# -- the explicit order <-> document link decides; unlinked rows keep the guesses --------------------------------------
+
+def _link(order_id, doc_id, kind, link_id=None):
+    return {"id": link_id or f"l-{order_id}-{doc_id}", "supplier_order_id": order_id, "purchase_document_id": doc_id, "kind": kind}
+
+
+def test_a_linked_invoice_replaces_its_orders_goods_with_its_own_amounts_and_the_capital_paid_stays() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1", paid_on=date(2026, 11, 5))
+    inv = _doc("mercaderia", 1_050_000, 199_500, folio=555, supplier="Otra Razón Social Ltda.", id="d1")  # no name or total match: a guess would miss
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[inv], links=[_link("o1", "d1", "factura")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_050_000, 199_500)
+    assert f["cost"]["lines"][0]["neto"] == 0 and "enlazada" in f["cost"]["lines"][0]["source"]
+    assert f["sebastian"]["capital_puesto"] == 1_190_000  # what was paid to the supplier stays put
+    assert f["reviews"] == [] and not any("revisar" in w for w in f["warnings"])
+
+
+def test_one_invoice_linked_to_two_orders_replaces_both_and_counts_once() -> None:
+    o1, o2 = _order("Proveedor Uno S.A.", 595_000, id="o1"), _order("Proveedor Uno S.A.", 595_000, id="o2")
+    inv = _doc("mercaderia", 1_000_000, 190_000, folio=556, supplier="Proveedor Uno S.A.", id="d1")
+    f = ficha(_inp(sale_net=3_000_000, orders=[o1, o2], allocations=[inv], links=[_link("o1", "d1", "factura"), _link("o2", "d1", "factura")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000, 190_000)
+
+
+def test_a_linked_customs_document_replaces_exactly_the_orders_linked_to_it_and_a_shared_din_counts_by_share() -> None:
+    din = _doc("importacion", 4_000_000, 760_000, "0.5", doc_type=914, folio=1234567, supplier="Aduana Ficticia", id="din")
+    a = _usd(1_000, date(2026, 11, 3)) | {"id": "oa", "paid_on": date(2026, 11, 5)}
+    b = _usd(500, date(2026, 11, 4)) | {"id": "ob", "paid_on": None}
+    f = ficha(_inp(sale_net=5_000_000, orders=[a, b], fx=FX, allocations=[din], links=[_link("oa", "din", "aduana")]))
+    lines = f["cost"]["lines"]
+    assert lines[0]["neto"] == 0 and "enlazado" in lines[0]["source"]      # A: replaced by its customs document
+    assert lines[1]["neto"] > 0                                            # B: not linked, still its own cost
+    assert lines[2]["neto"] == 2_000_000                                   # the DIN, by this case's 50 % share
+    assert f["sebastian"]["capital_puesto"] == 960_200                     # A was paid to the supplier
+    assert not any("pueden estar contando lo mismo" in w for w in f["warnings"])  # the DIN is settled: no guess on B
+
+
+def test_a_link_to_a_document_this_case_does_not_hold_changes_nothing_and_says_so() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], links=[_link("o1", "elsewhere", "factura")]))
+    assert f["cost"]["neto"] == 1_000_000
+    assert any("enlazado a un documento que no es de este caso" in w for w in f["warnings"])
+
+
+def test_a_decision_that_they_are_not_the_same_purchase_stops_the_guess_and_the_warning() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    same = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")  # an exact total would have matched
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[same], links=[_link("o1", "d1", "distinta")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (2_000_000, 380_000)  # two purchases, both count
+    assert f["reviews"] == [] and not any("revisar" in w for w in f["warnings"])
+
+
+def test_an_order_and_a_din_left_unlinked_still_carry_the_review_with_their_ids() -> None:
+    din = _doc("importacion", 1_200_000, 228_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia", id="din")
+    orders = [_usd(1_000, date(2026, 11, 3)) | {"id": "oa"}, _usd(1_000, date(2026, 11, 4)) | {"id": "ob"}]
+    f = ficha(_inp(sale_net=5_000_000, orders=orders, fx=FX, allocations=[din]))
+    assert any("pedido y aduana pueden estar contando lo mismo" in w for w in f["warnings"])
+    [review] = [r for r in f["reviews"] if r.get("kind") == "aduana"]
+    assert [o["id"] for o in review["orders"]] == ["oa", "ob"] and [d["id"] for d in review["documents"]] == ["din"]
+
+
+def _shared(net, iva, share, before, **kw):
+    return _doc("mercaderia", net, iva, share, supplier="Proveedor Uno S.A.", share_before=Decimal(before), **kw)
+
+
+def test_an_order_equal_to_an_invoice_allocated_share_within_rounding_is_replaced() -> None:
+    # An invoice of 1.000.001 neto shared 24 % / 76 %: this case's part is 240.000 neto + 45.600 iva (rounded per column), the
+    # order was typed as 285.602 (a peso or two off the rounded share).
+    order = _order("Proveedor Uno S.A.", 285_602, id="o1")
+    share = _shared(1_000_001, 190_000, "0.24", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[share]))
+    assert f["cost"]["neto"] == 240_002 and f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
+    # still only the 1 % band, not within rounding: counted and warned
+    far = _shared(1_000_001, 190_000, "0.24", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[_order("Proveedor Uno S.A.", 290_000, id="o1")], allocations=[far]))
+    assert len(f["reviews"]) == 1
+
+
+def test_an_order_typed_from_the_true_proportion_matches_a_share_stored_to_four_decimals() -> None:
+    # 595.000 shared 53/60 (0,88333…) but stored as 0,8833: the stored share gives 525.564, the person typed 525.580.
+    order = _order("Proveedor Uno S.A.", 525_580, id="o1")
+    share = _shared(500_000, 95_000, "0.8833", "0", id="d1", folio=7654321)
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[share]))
+    assert f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
+
+
+def test_partial_shared_invoices_summing_within_rounding_replace_the_order_too() -> None:
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    a = _shared(1_000_001, 190_000, "0.5", "0", id="d1", folio=1111111)  # 500.001 + 95.000 = 595.001
+    b = _shared(999_999, 190_000, "0.5", "0", id="d2", folio=2222222)  # 499.999 + 95.000 = 594.999 -> sums to 1.190.000
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[a, b]))
+    assert f["reviews"] == [] and f["cost"]["neto"] == 1_000_000
+
+
+def test_a_real_order_replaces_only_the_estimated_goods_and_the_estimated_import_costs_stay_until_a_real_customs_or_freight_document() -> None:
+    est = {"coverage": "full", "product_cost": 2_400_000, "import_costs": 700_000}
+    order = _order("Proveedor Uno", 2_000_000, "USD")  # goods at the real price, no Chilean IVA
+    f = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[order]))
+    assert f["cost"]["kind"] == "mixto" and f["cost"]["neto"] == 2_000_000 + 700_000  # the goods are real, the 700.000 stays estimated
+    kinds = {x.get("kind"): x for x in f["cost"]["lines"]}
+    assert kinds["est_import"]["total"] == 700_000 and "est_producto" not in kinds
+    assert any("falta el costo real de importación" in w for w in f["warnings"])
+    # a real customs or freight document ends the estimate: the cost is real again and the warning goes
+    din = _doc("importacion", 900_000, 171_000, "1", doc_type=914, folio=1234567, supplier="Aduana Ficticia")
+    g = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[order], allocations=[din]))
+    assert g["cost"]["kind"] == "real" and not any(x.get("kind") == "est_import" for x in g["cost"]["lines"])
+    assert not any("falta el costo real" in w for w in g["warnings"])
+    # no estimated import costs: nothing to keep
+    h = ficha(_inp(sale_net=5_000_000, estimate={**est, "import_costs": 0}, orders=[order]))
+    assert h["cost"]["kind"] == "real"
+
+
+def test_the_ficha_says_what_the_screen_needs_to_word_a_paid_order_inside_customs_a_final_profit_and_an_advance() -> None:
+    import copy
+
+    from origenlab_api.v2.finance.venta import ficha
+
+    base = {"case": {"id": "c1", "title": "Estufa", "org_name": "Instituto Ficticio", "advance_received_on": date(2026, 11, 3), "advance_received_clp": 500_000},
+            "closed_on": date(2026, 11, 2), "quote_currency": "CLP", "tax_rate": Decimal("0.19"), "sale_net": 1_000_000, "estimate": None, "payments": [],
+            "orders": [{"id": "o1", "supplier_name": "Proveedor Uno", "currency": "USD", "amount_original": 1000, "amount_clp": 900_000, "paid_on": date(2026, 11, 1),
+                        "received_on": None, "expected_arrival_on": None, "ordered_on": date(2026, 11, 1)}],
+            "docs": [{"id": "d1", "doc_type": 33, "supplier_name": "Aduana", "folio": 5, "classification": "importacion", "net_amount": 950_000, "vat_recoverable": 180_500,
+                      "issued_on": date(2026, 11, 5), "share": 1}], "invoices": [], "ppm_rate": None, "split_pct": Decimal("0.5"), "oc_on": None, "movements": None}
+    f = ficha(copy.deepcopy(base))
+    order = next(x for x in f["cost"]["lines"] if x["kind"] == "pedido")
+    assert (order["total"], order["incluido_en"], order["pagado"]) == (0, "aduana", 900_000)  # not «cost 0»: it is inside the customs value
+    assert (f["estado_cobro"], f["estado_factura"], f["ganancia_final"]) == ("parcial", "sin_factura", False)
+    assert any(t["kind"] == "anticipo" and t["amount"] == 500_000 for t in ficha({**copy.deepcopy(base), "movements": []})["timeline"])
+    paid = ficha({**copy.deepcopy(base), "case": {**base["case"], "advance_received_clp": 1_190_000}, "sale_net": 1_000_000})
+    assert paid["estado_cobro"] == "completo" and paid["ganancia_final"] is True

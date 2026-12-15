@@ -4,6 +4,7 @@
  */
 import { useRef, useState, type FormEvent } from "react";
 import { keyAfterFailure, newCaseCommandKey, useMayRunCaseCommands } from "../caseCommands";
+import { clpTextToInt } from "../quotes/quoteFormat";
 import { Button, FormField, TextInput, fmtDate, toast } from "../ui";
 import { financeRefusal, setCaseAdvanceReceived, type VentaFicha } from "./financeApi";
 import { clp, santiagoToday } from "./hoyFormat";
@@ -13,7 +14,7 @@ const REFUSED: Record<string, string> = {
   case_version_conflict: "Alguien cambió esta venta recién; se recargó. Vuelve a intentarlo.",
 };
 
-export function AdvanceReceived({ f, onDone }: { f: VentaFicha; onDone: () => void }) {
+export function AdvanceReceived({ f, onDone, patch }: { f: VentaFicha; onDone: () => void; patch: (change: (f: VentaFicha) => VentaFicha) => void }) {
   const may = useMayRunCaseCommands();
   const today = santiagoToday();
   const [open, setOpen] = useState(false);
@@ -22,18 +23,22 @@ export function AdvanceReceived({ f, onDone }: { f: VentaFicha; onDone: () => vo
   const [busy, setBusy] = useState(false);
   const key = useRef(newCaseCommandKey());
   const version = f.won_amount?.case_version ?? null;
-  const n = Number(amount.replace(/[.\s]/g, "").replace(",", "."));
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today && Number.isInteger(n) && n > 0;
+  const n = clpTextToInt(amount);
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today && n !== null;
 
   async function send(on: string | null, clpAmount: number | null) {
-    if (version === null) return;
+    if (version === null || busy) return;
     setBusy(true);
+    setOpen(false);
+    // Shown at once; the command moves the case to the next version. A refusal puts the ficha back.
+    patch((x) => ({ ...x, advance_received: on && clpAmount !== null ? { on, clp: clpAmount } : null, won_amount: { ...x.won_amount, case_version: version + 1 } }));
     try {
       await setCaseAdvanceReceived({ opportunity_id: f.case_id, opportunity_version: version, advance_received_on: on, advance_received_clp: clpAmount }, key.current);
       key.current = newCaseCommandKey();
       toast(on ? "Anticipo recibido guardado." : "Se quitó el anticipo recibido.", "good");
-      setOpen(false);
     } catch (err) {
+      patch(() => f);
+      setOpen(on !== null);
       key.current = keyAfterFailure(err, key.current);
       toast(REFUSED[financeRefusal(err)?.code ?? ""] ?? "No se pudo guardar. Revisa la conexión y vuelve a intentar.", "bad");
     } finally {

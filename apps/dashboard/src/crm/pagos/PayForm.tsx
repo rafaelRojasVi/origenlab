@@ -1,7 +1,8 @@
 import { useId, useRef, useState } from "react";
+import { intentKey, settleIntent } from "../caseCommands";
 import { formatMoney } from "../money";
 import { Button, toast } from "../ui";
-import { invoiceRefusal, markInvoicePaid, type Invoice } from "./invoiceApi";
+import { invoiceRefusal, markInvoicePaid, withPayment, type Invoice } from "./invoiceApi";
 
 /**
  * «Registrar pago…»: the day and how much — all that is left by default, «50 %» one click away (the
@@ -34,12 +35,15 @@ export function PayForm({
   invoice: i,
   today,
   onDone,
+  patch,
   large = false,
   triggerLabel = "Registrar pago…",
 }: {
   invoice: Invoice;
   today: string;
   onDone: () => void;
+  /** Shows the payment on the list at once; a refusal puts the factura back. Without it, the list waits for `onDone`. */
+  patch?: (change: (i: Invoice) => Invoice) => void;
   large?: boolean;
   /** Override the closed-state trigger button label (default "Registrar pago…"). */
   triggerLabel?: string;
@@ -64,11 +68,17 @@ export function PayForm({
   };
 
   async function payAll() {
+    if (busy) return;
     setBusy(true);
+    patch?.((x) => withPayment(x, today));
+    const intent = `pay|${i.invoice_id}|${i.version}|${today}`; // one key per intent: a retry after a dropped answer replays it
     try {
-      await markInvoicePaid({ invoice_id: i.invoice_id, invoice_version: i.version, paid_on: today });
+      await markInvoicePaid({ invoice_id: i.invoice_id, invoice_version: i.version, paid_on: today }, intentKey(intent));
+      settleIntent([intent]);
       toast(`${label} pagada hoy`);
     } catch (err) {
+      patch?.(() => i);
+      settleIntent([intent], err);
       toast(refusal(err), "bad");
     } finally {
       setBusy(false);
@@ -105,12 +115,19 @@ export function PayForm({
   }
 
   async function save() {
+    if (busy) return;
     setBusy(true);
+    setOpen(false);
+    patch?.((x) => withPayment(x, day, amount));
+    const intent = `pay|${i.invoice_id}|${i.version}|${day}|${amount < left ? amount : "all"}`;
     try {
-      await markInvoicePaid({ invoice_id: i.invoice_id, invoice_version: i.version, paid_on: day, ...(amount < left ? { amount } : {}) });
+      await markInvoicePaid({ invoice_id: i.invoice_id, invoice_version: i.version, paid_on: day, ...(amount < left ? { amount } : {}) }, intentKey(intent));
+      settleIntent([intent]);
       toast(amount < left ? `Abono de ${clp(amount)} registrado: faltan ${clp(left - amount)}` : `${label} pagada`);
-      setOpen(false);
     } catch (err) {
+      patch?.(() => i);
+      setOpen(true);
+      settleIntent([intent], err);
       toast(refusal(err), "bad");
     } finally {
       setBusy(false);

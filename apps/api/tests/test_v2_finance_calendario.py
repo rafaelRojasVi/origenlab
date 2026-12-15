@@ -5,14 +5,17 @@ Every name and amount is fictitious."""
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
 from origenlab_api.v2.finance.calendario import (
+    all_movements,
     en_cuenta_movements,
     estimated_costs,
     expected_movements,
     iva_movements,
+    net_of_advances,
     pronostico,
     totals,
 )
@@ -203,11 +206,11 @@ def test_a_case_with_a_purchase_allocated_to_it_has_a_real_cost_so_no_estimate(d
         assert cur.fetchone()[0] is False  # a removed allocation is no cost
 
 
-def test_a_giro_in_a_convenio_makes_no_pay_today_movement() -> None:
+def test_a_giro_with_a_convenio_typed_by_hand_is_still_owed() -> None:
     plain = _giro(900301, 210_000, date(2026, 10, 1), date(2026, 11, 20))
     plan = {**_giro(900302, 540_000, date(2026, 9, 1), date(2026, 10, 20)), "convenio": "300001"}
     moves = iva_movements(TODAY, [], [], [], set(), 120, giros=[plain, plan], giro_cutoff=date(2026, 10, 1))
-    assert [m["folio"] for m in moves] == [900301]
+    assert sorted(m["folio"] for m in moves) == [900301, 900302]
 
 
 def test_the_month_rows_of_the_calendar_are_the_forecast_rows_overdue_counted_on_today() -> None:
@@ -255,11 +258,11 @@ def test_iva_leaves_on_the_20th_of_next_month_and_a_paid_month_is_not_repeated()
 
 
 def test_iva_projects_future_months_from_expected_sales_less_estimated_import_iva() -> None:
-    # Won case, 1 190 000 with IVA, delivered 2027-01-10: débito 190 000 in January, due 2027-02-20.
+    # Won case, 1 190 000 with IVA, delivered 2027-01-10: débito 190 000 in January, due 2027-02-20 (a Saturday: Monday 22nd).
     won = [_won(delivery=date(2027, 1, 10))]
     costs, _ = estimated_costs(TODAY, [_case(product=0, imports=100_000, won_on=date(2027, 1, 5))])
     moves = iva_movements(TODAY, _iva_rows(), won, costs, set(), 120)
-    assert [(m["date"], m["amount_clp"]) for m in moves] == [("2027-02-20", 171_000)]  # 190 000 - 19 000
+    assert [(m["date"], m["amount_clp"]) for m in moves] == [("2027-02-22", 171_000)]  # 190 000 - 19 000
     # The same month marked paid in crm.tax_period is not repeated.
     assert iva_movements(TODAY, _iva_rows(), won, costs, {date(2027, 1, 1)}, 120) == []
 
@@ -355,3 +358,76 @@ def test_an_empty_giros_read_silences_the_estimates_of_the_periods_already_due_b
     rows[1]["status"] = "por_pagar"
     out = iva_movements(TODAY, rows, [], [], set(), 120, [], covered_through(TODAY))
     assert [(m["date"], m["amount_clp"]) for m in out] == [("2026-12-20", 70_000)]  # October is gone, November stays
+
+
+def test_a_received_advance_is_not_also_expected_from_the_factura_of_the_same_sale() -> None:
+    # Sale 1.190.000, advance 595.000 in the bank, a factura for the other 595.000 still open. The advance is in
+    # the account (en_cuenta), the factura is the rest, and the won remainder (what is not invoiced) is the advance:
+    # the three sources must add up to the sale, not to 1.785.000.
+    cash = [{"case_id": "c2", "title": "Balanza", "org_name": None, "advance_received_on": date(2026, 12, 2),
+             "advance_received_clp": 595_000, "invoice_paid": 0}]
+    factura = _inv(date(2026, 12, 1), 595_000, terms="anticipo_50_factura_30") | {"case_id": "c2"}
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=595_000) | {
+        "invoiced": 595_000, "advance_received_clp": 595_000}
+    moves = [*expected_movements(TODAY, net_of_advances([factura], cash), [won], []), *en_cuenta_movements(TODAY, cash)]
+    assert sum(m["amount_clp"] for m in moves) == 1_190_000
+    # A factura for the FULL amount, issued after the advance, expects only what the advance did not cover.
+    full = _inv(date(2026, 12, 3), 1_190_000) | {"case_id": "c2"}
+    assert [i["balance"] for i in net_of_advances([full], cash)] == [595_000]
+    # An advance already matched by a paid factura (the advance was invoiced and paid) reduces nothing.
+    assert [i["balance"] for i in net_of_advances([full], [{**cash[0], "invoice_paid": 595_000}])] == [1_190_000]
+    # Another case's factura is untouched, and so is a factura with no case.
+    other = _inv(date(2026, 12, 3), 50_000) | {"case_id": "c9"}
+    assert [i["balance"] for i in net_of_advances([other], cash)] == [50_000]
+
+
+def test_an_advance_larger_than_the_open_factura_is_not_counted_again_on_the_remainder() -> None:
+    # Sale 1.000 (IVA incl.), advance 500 in the bank, one open factura of 300: the factura is covered by the
+    # advance, the 200 left over also comes off the 700 not yet invoiced. The sources add up to the sale.
+    cash = [{"case_id": "c2", "title": "Balanza", "org_name": None, "advance_received_on": date(2026, 12, 2),
+             "advance_received_clp": 500, "invoice_paid": 0}]
+    factura = _inv(date(2026, 12, 1), 300) | {"case_id": "c2"}
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=700) | {
+        "invoiced": 300, "advance_received_clp": 500}
+    data = {"invoices": [factura], "won": [won], "orders": [], "en_cuenta": cash, "cost_cases": [],
+            "iva_rows": [], "paid_months": set(), "giros": [], "giro_cutoff": None}
+    moves, _ = all_movements(TODAY, data, 120)
+    assert sum(m["amount_clp"] for m in moves) == 1_000
+
+
+def test_an_exempt_won_case_projects_no_iva_debit() -> None:
+    won = [_won(delivery=date(2027, 1, 10), amount=1_000) | {"tax_rate": Decimal("0")}]
+    assert iva_movements(TODAY, _iva_rows(), won, [], set(), 120) == []
+
+
+def test_a_partly_paid_month_still_owes_the_rest_in_the_calendar() -> None:
+    row = _iva_rows(debit=800, period="2026-11")[0] | {"status": "por_pagar", "due_on": "2026-12-21",
+                                                       "recorded": {"paid_on": "2026-12-01", "paid_amount": 300}}
+    [m] = iva_movements(TODAY, [row], [], [], set(), 120)
+    assert m["amount_clp"] == 500
+
+
+def test_the_calendar_counts_a_f29_payment_net_of_its_ppm() -> None:
+    row = _iva_rows(debit=1_000, period="2026-11")[0] | {"status": "vencido", "due_on": "2026-12-21",
+        "recorded": {"paid_on": "2026-12-01", "paid_amount": 600, "ppm_amount": 300}}
+    [m] = iva_movements(TODAY, [row], [], [], set(), 120)
+    assert m["amount_clp"] == 700  # IVA 1.000 + PPM 300 owed, 600 paid
+
+
+def test_a_foreign_currency_order_is_marked_estimado_and_carries_its_original_amount() -> None:
+    orders = [{"order_id": "o1", "supplier_name": "Proveedor Uno", "ordered_on": date(2026, 12, 10), "amount_clp": 3_000_000, "amount_original": 3_054,
+               "currency": "USD", "case_id": None},
+              {"order_id": "o2", "supplier_name": "Proveedor Dos", "ordered_on": date(2026, 12, 10), "amount_clp": 100_000, "amount_original": 100_000,
+               "currency": "CLP", "case_id": None}]
+    moves = {m["label"]: m for m in expected_movements(TODAY, [], [], orders, 60)}
+    assert moves["Proveedor Uno · pedido a proveedor"]["estimado"] is True
+    assert moves["Proveedor Uno · pedido a proveedor"]["original"] == {"amount": 3_054.0, "currency": "USD"}
+    assert "estimado" not in moves["Proveedor Dos · pedido a proveedor"]
+
+
+def test_every_past_due_giro_is_a_calendar_movement_so_it_adds_up_to_what_impuestos_and_hoy_say() -> None:
+    giros = [{**_giro(900401, 240_000, date(2026, 5, 1), date(2026, 8, 20)), "convenio": "300001, 300002"},
+             {**_giro(900402, 550_000, date(2026, 7, 1), date(2026, 10, 20)), "convenio": "300003"},
+             _giro(900403, 1_210_000, date(2026, 8, 1), date(2026, 11, 20))]
+    moves = iva_movements(TODAY, [], [], [], set(), 120, giros=giros, giro_cutoff=date(2026, 8, 1))
+    assert sum(m["amount_clp"] for m in moves if m["overdue"]) == 2_000_000

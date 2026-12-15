@@ -12,8 +12,7 @@ from datetime import date
 from typing import Any
 
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE
-from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, _rows
+from origenlab_api.v2.finance.venta import _INVOICES_BY_CASE_SQL, _ORDERS_BY_CASE_SQL, _by_case, _es, _load, sale_totals
 
 ALL_DAYS = 36500  # every won case, not just the last 90 days: a sale stays here until it is collected
 STEPS = [("oc", "OC recibida"), ("pedido", "Pedido al proveedor"), ("pagado", "Pagado por Sebastián"), ("llego", "Llegó"),
@@ -52,8 +51,10 @@ def _day(x: Any) -> str | None:
 
 
 def _amount(o: dict[str, Any]) -> str:
+    """What is still owed on the order, in its currency (a part payment lowers it)."""
     cur = o["currency"]
-    return f"${_es(o['amount_original'])}" if cur == "CLP" else f"{_SYMBOL.get(cur, cur)} {_es(o['amount_original'], 2)}"
+    left = float(o["amount_original"]) * (1 - min(int(o.get("paid_clp") or 0) / int(o["amount_clp"]), 1)) if o.get("amount_clp") else float(o["amount_original"])
+    return f"${_es(round(left))}" if cur == "CLP" else f"{_SYMBOL.get(cur, cur)} {_es(round(left, 2), 2)}"
 
 
 _MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
@@ -140,7 +141,9 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
             ("Transferir " + " + ".join(f"{_amount(o)} a {o['supplier_name']}" for o in unpaid) if unpaid else "", "go_hoy"),
             (f"Esperar que llegue el pedido de {waiting[0]['supplier_name']}" if waiting else "", None),
             ((f"Facturar ${_es((sale_total or 0) - invoiced)}" if sale_total else "Emitir la factura") if sale_total is None or invoiced < sale_total else "", None),
-            (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None),
+            (("Registrar la liquidación del factoring de la factura " + str(next(i["folio"] for i in invoices if int(i.get("cedido_sin_liquidar") or 0) > 0)), "go_facturas")
+             if any(int(i.get("cedido_sin_liquidar") or 0) > 0 for i in invoices) else
+             (f"Cobrar ${_es(nxt_inv['balance'])} de la factura {nxt_inv['folio']}" if nxt_inv else "Cobrar la venta", "go_hoy" if nxt_inv else None)),
         ][todo]
         falta = {"step": steps[todo]["key"], "text": text, "action": action}
     if falta is None and steps[5]["state"] == "hecho" and not distributed_on:
@@ -158,10 +161,10 @@ def read_ocs(repo: Any) -> dict[str, Any]:
 
 def _read_ocs(repo: Any) -> dict[str, Any]:
     _, fichas = _load(repo, None, False, ALL_DAYS)
-    with repo._read() as cur:
-        cases, docs = run_batch(cur, [(_CASES_SQL, None), (_DOCS_SQL, None)])
-        ids = [c["opportunity_id"] for c in cases]
-        orders, invoices = (_by_case(r) for r in run_batch(cur, [(_ORDERS_BY_CASE_SQL, {"ids": ids}), (_INVOICES_BY_CASE_SQL, {"ids": ids})]))
+    ids = [f["case_id"] for f in fichas]  # every won case (`opportunity_closed_shape`): the ficha load took them all
+    cases, docs, orders, invoices = repo._batch([
+        (_CASES_SQL, None), (_DOCS_SQL, None), (_ORDERS_BY_CASE_SQL, {"ids": ids}), (_INVOICES_BY_CASE_SQL, {"ids": ids})])
+    orders, invoices = _by_case(orders), _by_case(invoices)
     by_ficha = {f["case_id"]: f for f in fichas}
     items = group_ocs(cases, docs)
     for c in items:
@@ -169,11 +172,15 @@ def _read_ocs(repo: Any) -> dict[str, Any]:
         f = by_ficha.get(cid)
         total = f["sale"]["total"] if f and f["sale"] else None
         c["closed_on"] = c["closed_on"].isoformat() if c["closed_on"] else None
-        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, sum(int(i["paid"]) for i in invoices.get(cid, [])),
+        paid = sum(int(i["paid"]) for i in invoices.get(cid, []))
+        cobrado = f["cobrado"] if f else paid  # the ficha's: an advance counts as collected, exactly as the sale drawer says
+        c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, cobrado,
                          [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")],
                          c["distributed_on"], bool(f) and f["cost"]["kind"] == "real"))
         c["distributed_on"] = _day(c["distributed_on"])
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None,
                   "won_amount": f["won_amount"] if f else None,
-                  "sin_monto": bool(f) and f["sale"] is None})
-    return {"items": items}
+                  "sin_monto": bool(f) and f["sale"] is None,
+                  "cobrado": cobrado, "por_cobrar": f["por_cobrar"] if f else None,
+                  "cedido_sin_liquidar": f["cedido_sin_liquidar"] if f else 0})
+    return {"items": items, "totals": sale_totals(fichas)}

@@ -12,8 +12,9 @@ Partner A is the one paid a salary before the split (opciones B/C) and who cover
 
 from __future__ import annotations
 
-#: What `crm.expense.paid_by` holds.
-PAID_BY_VALUES: frozenset[str] = frozenset({"empresa", "partner_a", "partner_b"})
+#: What `crm.expense.paid_by` / `crm.supplier_order.paid_by` hold (or NULL = nobody chose). There is no «empresa» payer:
+#: the company has no account of its own (decision 24).
+PAID_BY_VALUES: frozenset[str] = frozenset({"partner_a", "partner_b"})
 
 #: The dashboard's JSON value for each partner (legacy, kept stable), and back.
 _JSON_PAID_BY: dict[str, str] = {"partner_a": "tatiana", "partner_b": "sebastian"}
@@ -28,6 +29,9 @@ def paid_by_from_json(value: str) -> str | None:
     """The column value for a `paid_by` the API was sent (generic or the dashboard's); None if unknown."""
     value = _COLUMN_PAID_BY.get(value, value)
     return value if value in PAID_BY_VALUES else None
+
+
+PAID_BY_REFUSAL = "«Pagó con» es Sebastián o Tatiana (la empresa no tiene cuenta propia); si no se sabe, déjalo vacío"
 
 
 def paid_by_to_json(value: str) -> str:

@@ -76,14 +76,19 @@ class CommandTransaction:
         about.
         """
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                except BaseException:
-                    conn.rollback()
-                    raise
-                conn.commit()
+            conn.autocommit = True  # BEGIN by hand, together with the timeout: one round trip instead of two
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(f"begin; set local statement_timeout = {int(self._statement_timeout_ms)}")
+                    try:
+                        yield cur
+                    except BaseException:
+                        conn.rollback()
+                        raise
+                    conn.commit()  # a no-op when the handler already committed (`execute`)
+            finally:
+                if not conn.closed:
+                    conn.autocommit = False
 
     def _row(self, cur: Any) -> dict[str, Any] | None:
         row = cur.fetchone()
@@ -289,5 +294,7 @@ class CommandTransaction:
             response["idempotency_key"] = idempotency_key
             response["command_receipt_id"] = receipt_id
             response["replayed"] = False
-            self._complete_receipt(cur, receipt_id, response)
+            with cur.connection.pipeline():  # the receipt and the commit leave together: one round trip
+                self._complete_receipt(cur, receipt_id, response)
+                cur.connection.execute("commit")
             return response

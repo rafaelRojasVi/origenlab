@@ -77,6 +77,8 @@ export interface SupplierOrder {
   amount_original: number;
   currency: string;
   amount_clp: number | null;
+  /** What is still owed: the total minus the live part payments. */
+  owed_clp?: number | null;
   expected_arrival_on: string | null;
   received_on: string | null;
   notes: string | null;
@@ -202,6 +204,9 @@ export interface CalendarMovement {
   case_id: string | null;
   estimated: boolean;
   overdue: boolean;
+  /** A foreign-currency order with no document: the CLP amount is an estimate of this original amount. */
+  estimado?: boolean;
+  original?: { amount: number; currency: string };
 }
 
 export interface CalendarioData {
@@ -246,7 +251,10 @@ export interface HoyPart {
   label: string;
   case_id: string | null;
   quote_id: string | null;
+  /** What is still owed on this order (the total minus the live part payments). */
   amount_clp: number;
+  total_clp?: number;
+  paid_clp?: number;
   currency: string;
   amount_original: number;
   ordered_on: string;
@@ -389,6 +397,7 @@ export interface IvaMonth {
 
 /** A giro vigente: what the SII itself says is owed (read daily by the local robot; CLP). */
 export interface IvaGiro {
+  id: string;
   folio: number;
   period: string; // "2026-10"
   form: number;
@@ -412,7 +421,7 @@ export interface VentaTimelineStep { date: string; kind: string; label: string; 
 export interface VentaCostLine {
   supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null;
   /** What the line is: pedido, compra, flete, din (customs), est_producto / est_import (the quote's estimate); absent from an older API. */
-  kind?: "pedido" | "compra" | "flete" | "din" | "est_producto" | "est_import";
+  kind?: "pedido" | "compra" | "flete" | "din" | "est_producto" | "est_import" | "factoring";
   /** What the line is, in words («pedido OHAUS 002-26 · US$ 4.022,99 × $1.024,61»); absent from an older API. */
   source?: string;
   /** The dólar used for a foreign order the operator typed no pesos for. */
@@ -428,7 +437,7 @@ export interface VentaFicha {
   /** What each partner took that day, stored by the command; a later cost changes the ficha, not this. */
   distributed?: { sebastian: number | null; tatiana: number | null } | null;
   sale: { neto: number; iva: number; total: number } | null;
-  cost: { kind: "real" | "estimado" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
+  cost: { kind: "real" | "estimado" | "mixto" | "sin_costo"; neto: number | null; iva: number | null; total: number | null; lines: VentaCostLine[] };
   iva_a_pagar_venta: number | null;
   renta: { rate: number | null; reserva: number };
   ganancia_real: number | null;
@@ -463,8 +472,10 @@ export interface RepartoData {
   a_repartir: number;
   split_pct: number;
   sebastian: { capital: number; mitad: number; reembolso: number; total: number };
+  /** The proven reading: only capital with proof counts as Sebastián's. `sebastian` above counts all the cost («si todo lo sin dato fuera suyo»). */
+  probado?: { capital: number; capital_de_tatiana?: number; capital_sin_respaldo?: number; capital_estimado?: number; sebastian_antes?: number; sebastian_total: number; nota?: string };
   tatiana: { mitad: number; reembolso: number; total: number };
-  ventas: Array<{ case_id: string; title: string; org_name: string | null; cost_kind: "real" | "estimado"; entro: number; ganancia: number }>;
+  ventas: Array<{ case_id: string; title: string; org_name: string | null; cost_kind: "real" | "estimado" | "mixto"; entro: number; ganancia: number }>;
   sin_ficha: Array<{ folio: number; case_id: string | null; paid_on: string; amount: number; reason: string }>;
   warnings: string[];
 }
@@ -494,7 +505,7 @@ export const fetchFinanceSettings = () =>
 
 // ── commands ──────────────────────────────────────────────────────────────────
 
-async function post(path: string, body: Record<string, unknown> | FormData, idempotencyKey: string): Promise<Record<string, unknown>> {
+export async function post(path: string, body: Record<string, unknown> | FormData, idempotencyKey: string): Promise<Record<string, unknown>> {
   const isForm = body instanceof FormData;
   const res = await fetch(operatorApiUrl(path), {
     method: "POST",
@@ -519,9 +530,11 @@ export interface UpsertExpenseArgs {
   expense_id?: string;
   expected_version?: number;
   month: string;    // "2026-11-01"
+  /** The real day (the API takes `month` from it); not in the future. */
+  spent_on?: string;
   category: string;
   amount_clp: number;
-  paid_by?: string;
+  paid_by?: string | null;
   expense_notes?: string;
 }
 
@@ -529,6 +542,9 @@ export interface ExpenseReceipt {
   expense_id: string;
   /** The row's version after the save. */
   version: number;
+  /** Foreign-currency order saved without pesos: what the API converted to, and the dollar it used. */
+  amount_clp?: number;
+  fx?: { currency: string; rate: number; as_of: string; estimado: boolean } | null;
   [key: string]: unknown;
 }
 
@@ -573,6 +589,9 @@ export interface SupplierOrderReceipt {
   order_id: string;
   /** The row's version after the save. */
   version: number;
+  /** Foreign-currency order saved without pesos: what the API converted to, and the dollar it used. */
+  amount_clp?: number;
+  fx?: { currency: string; rate: number; as_of: string; estimado: boolean } | null;
   [key: string]: unknown;
 }
 
@@ -642,13 +661,13 @@ export interface OcCase {
   steps: VentaStep[]; falta: VentaFalta | null; terminada: boolean;
   /** «Marcar repartida»: the day the profit was shared out, else null. */
   distributed_on?: string | null;
-  total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "sin_costo" | null;
+  total_con_iva: number | null; ganancia_real: number | null; cost_kind: "real" | "estimado" | "mixto" | "sin_costo" | null;
   /** The ficha's «Monto según la OC»: quote net vs the OC's. */
   won_amount?: VentaFicha["won_amount"] | null;
   /** A won case with no amount at all (a historical-import quote with no «Monto según la OC» yet). */
   sin_monto?: boolean;
 }
-export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[] }>(operatorApiUrl("/v2/workspace/finance/ocs"));
+export const fetchFinanceOcs = () => fetchJsonGet<{ items: OcCase[]; totals?: { cedido_sin_liquidar?: { count: number; total: number } } }>(operatorApiUrl("/v2/workspace/finance/ocs"));
 
 /** `GET /v2/workspace/finance/importaciones`: envíos (a DIN and its freight), their allocations and the estimate gap. */
 export interface ImportAllocation { allocation_id: string; opportunity_id: string; title: string | null; share: number }

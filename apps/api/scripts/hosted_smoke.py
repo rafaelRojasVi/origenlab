@@ -83,14 +83,14 @@ def allowlist_entries(ts_text: str) -> list[tuple[str, list[str]]]:
 
 
 def _expand(pattern: str) -> list[str]:
-    body = pattern[1:-1].replace(UUID_PATTERN, NIL_UUID).replace(FILE_KEY_PATTERN, "paquete").replace(MODEL_ID_PATTERN, MODEL_ID_PLACEHOLDER).replace("\\/", "/")
+    body = pattern[1:-1].replace(UUID_PATTERN, NIL_UUID).replace(FILE_KEY_PATTERN, "paquete").replace(MODEL_ID_PATTERN, MODEL_ID_PLACEHOLDER).replace("\\/", "/").replace("\\.", "\x00")  # an escaped dot is a literal dot; a bare one stays a refusal
     pieces = re.split(r"\(([a-z0-9_|-]+)\)", body)
     choices = [[p] if i % 2 == 0 else p.split("|") for i, p in enumerate(pieces)]
     paths = ["".join(c) for c in itertools.product(*choices)]
     for path in paths:
         if re.search(r"[\\\[\](){}*+?|.^$]", path):
             raise UnsupportedPattern(f"cannot expand allowlist entry /{pattern}/")
-    return paths
+    return [path.replace("\x00", ".") for path in paths]
 
 
 def expected_status(path: str) -> str:

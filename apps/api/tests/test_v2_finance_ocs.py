@@ -161,3 +161,14 @@ def test_with_no_known_sale_total_a_sale_is_terminada_only_when_every_factura_is
     unpaid = {**_inv(paid=0), "total_amount": 119000}
     assert pipeline(OC, [], [], [paid, unpaid], None, 119000)["terminada"] is False  # one factura is still owed
     assert pipeline(OC, [], [], [paid], None, 119000)["terminada"] is True
+
+
+def test_a_ceded_sale_waiting_for_the_factor_says_register_the_settlement_never_collect_the_sale() -> None:
+    from datetime import date
+
+    from origenlab_api.v2.finance.ocs import pipeline
+
+    inv = {"folio": 9201, "issued_on": date(2026, 11, 5), "total_amount": 1_190, "paid_on": None, "paid": 0, "balance": 0, "cedido_sin_liquidar": 1_190}
+    out = pipeline([{"attached_at": date(2026, 11, 2)}], [], [], [inv], 1_190, 0, [{"issued_on": date(2026, 11, 3)}])
+    assert out["falta"]["step"] == "cobrado" and "liquidación" in out["falta"]["text"] and "9201" in out["falta"]["text"]
+    assert out["falta"]["text"] != "Cobrar la venta"

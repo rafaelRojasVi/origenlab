@@ -5,7 +5,7 @@ import type { AuthSessionState } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import { clearResourceCache } from "../useResource";
 import type { VentaFicha } from "./financeApi";
-import { FinanzasVentaPage } from "./FinanzasVentaPage";
+import { VentaFichaDrawer } from "./nueva/VentaFicha";
 
 // Every value below is invented; the repository is public.
 const ID = "0b6c1e2a-0000-4000-8000-00000000000a";
@@ -46,7 +46,7 @@ const session = {
 } as AuthSessionState;
 
 const page = () => render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}>
-  <FinanzasVentaPage id={ID} navigate={() => undefined} /></AuthSessionContext.Provider>);
+  <VentaFichaDrawer id={ID} navigate={() => undefined} onClose={() => undefined} /></AuthSessionContext.Provider>);
 
 afterEach(() => { vi.unstubAllGlobals(); clearResourceCache(); });
 
@@ -84,5 +84,28 @@ describe("«Marcar repartida»", () => {
     fireEvent.click(screen.getByRole("button", { name: "Deshacer" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]?.body).toMatchObject({ opportunity_id: ID, opportunity_version: 7, distributed_on: null });
+  });
+
+  it("shows the sale as shared out before the server answers, reloads only once behind it, and puts it back if refused", async () => {
+    const reads = { ficha: 0 };
+    const held: Array<(ok: boolean) => void> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const path = new URL(url, "http://localhost").pathname;
+      const reply = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+      if (init?.method === "POST") return new Promise<Response>((resolve) => held.push((ok) => resolve(ok ? reply({ ok: true }) : reply({ detail: "x" }, 502))));
+      if (path.includes("/finance/venta/")) { reads.ficha += 1; return Promise.resolve(reply(FICHA("real", null))); }
+      return Promise.resolve(reply({ items: [{ opportunity_id: ID, title: "Balanza", org_name: "Instituto Ficticio", closed_on: "2026-12-01", purchase_orders: [], supplier_orders: [],
+        steps: [], falta: null, terminada: true, total_con_iva: 1_190_000, ganancia_real: 500_000, cost_kind: "real" }] }));
+    }));
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Marcar repartida" }));
+    fireEvent.click(screen.getByRole("button", { name: "Marcar repartida" }));
+    expect(await screen.findByTestId("repartida")).toHaveTextContent(/Repartida/); // at once, the command still running
+    expect(reads.ficha).toBe(1); // nothing re-read while it runs
+    expect(screen.queryByRole("button", { name: "Marcar repartida" })).toBeNull(); // cannot be sent twice
+    held[0]?.(false);
+    expect(await screen.findByRole("button", { name: "Marcar repartida" })).toBeInTheDocument(); // refused: back as it was
+    expect(screen.queryByTestId("repartida")).toBeNull();
   });
 });

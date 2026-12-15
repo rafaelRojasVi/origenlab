@@ -14,6 +14,10 @@ export type CrmSection =
   | "licitaciones"
   | "prospectos"
   // ── Finanzas: Hoy · Ventas · Impuestos · Movimientos (+ the ficha of one sale) ─
+  | "fin-plata"
+  | "fin-casos"
+  | "fin-facturas"
+  | "fin-iva"
   | "fin-hoy"
   | "fin-ventas"
   | "fin-impuestos"
@@ -60,6 +64,10 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "prospectos", label: "Prospectos" },
   { id: "marketing", label: "Campañas" },
   { id: "licitaciones", label: "Licitaciones" },
+  { id: "fin-plata", label: "Mi plata" },
+  { id: "fin-casos", label: "Ventas" },
+  { id: "fin-facturas", label: "Facturas" },
+  { id: "fin-iva", label: "Impuestos" },
   { id: "fin-hoy", label: "Hoy" },
   { id: "fin-ventas", label: "Ventas" },
   { id: "fin-impuestos", label: "Impuestos" },
@@ -106,6 +114,10 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   prospectos: "ventas/listas",
   marketing: "ventas/listas/campanas",
   licitaciones: "ventas/licitaciones",
+  "fin-plata": "finanzas/mi-plata",
+  "fin-casos": "finanzas/casos",
+  "fin-facturas": "finanzas/facturas",
+  "fin-iva": "finanzas/iva",
   "fin-hoy": "finanzas/hoy",
   "fin-ventas": "finanzas/ventas",
   "fin-impuestos": "finanzas/impuestos",
@@ -136,34 +148,20 @@ export const SECTION_PATH: Record<CrmSection, string> = {
 export const AREA_HOME: Record<AreaKey, CrmSection> = {
   hoy: "resumen",
   ventas: "oportunidades",
-  finanzas: "fin-hoy",
+  finanzas: "fin-plata",
   catalogo: "catalogo",
   ajustes: "datos",
 };
 
-/** The sub-views of «Movimientos»: `#/finanzas/movimientos[/cobrar|/pagar]`; the calendar is the default. */
-export type MovimientosPane = "calendario" | "cobrar" | "pagar";
-const MOVIMIENTOS_PANES: ReadonlySet<string> = new Set<MovimientosPane>(["calendario", "cobrar", "pagar"]);
 
-/** Old Finanzas pages and the tab each one lives in now (spec 2026-12-07: resumen→hoy, ocs→ventas, contabilidad→impuestos, calendario/cobrar/pagar→movimientos). */
+/** Old Finanzas pages and the tab each one lives in now (the «Vista anterior» screens were retired): every old hash lands on its new tab. `fin-venta/<id>` keeps its id in `redirectHash`. */
 export const FINANZAS_LEGACY_REDIRECT: Partial<Record<CrmSection, CrmSection>> = {
-  "fin-resumen": "fin-hoy",
-  "fin-mes": "fin-hoy",
-  "fin-socios": "fin-hoy",
-  "fin-ocs": "fin-ventas",
-  "fin-contabilidad": "fin-impuestos",
-  "fin-calendario": "fin-movimientos",
-  "fin-cobrar": "fin-movimientos",
-  pagos: "fin-movimientos",
-  "fin-financiamiento": "fin-movimientos",
-  "fin-pagar": "fin-movimientos",
-  "fin-por-pagar": "fin-movimientos",
-  "fin-gastos": "fin-movimientos",
-};
-/** The «Movimientos» sub-view an old page redirects to (the others have none). */
-export const FINANZAS_LEGACY_PANE: Partial<Record<CrmSection, MovimientosPane>> = {
-  "fin-cobrar": "cobrar", pagos: "cobrar", "fin-financiamiento": "cobrar",
-  "fin-pagar": "pagar", "fin-por-pagar": "pagar", "fin-gastos": "pagar",
+  "fin-hoy": "fin-plata", "fin-resumen": "fin-plata", "fin-mes": "fin-plata", "fin-socios": "fin-plata",
+  "fin-ventas": "fin-casos", "fin-ocs": "fin-casos", "fin-venta": "fin-casos",
+  "fin-impuestos": "fin-iva", "fin-contabilidad": "fin-iva",
+  "fin-movimientos": "fin-calendario",
+  "fin-cobrar": "fin-facturas", pagos: "fin-facturas", "fin-financiamiento": "fin-facturas",
+  "fin-pagar": "fin-gastos", "fin-por-pagar": "fin-gastos",
 };
 
 export function areaOf(section: CrmSection): AreaKey {
@@ -235,14 +233,13 @@ export interface CrmRoute {
   /** Only for «Datos» reached through an old Proveedores / Archivo Drive link. */
   tab?: DatosTab;
   /** Only for the Cotizador: a fixed pane instead of the list or a quote. */
-  pane?: CotizadorPane | MovimientosPane;
+  pane?: CotizadorPane;
 }
 
 /** The page a section opens with what follows its path: a «Datos» tab, a Cotizador pane, or an id. */
 function routeOf(section: CrmSection, rest: string[]): CrmRoute {
   const next = rest[0] ?? "";
   if (section === "datos" && DATOS_TABS.has(next)) return { section, id: null, tab: next as DatosTab };
-  if (section === "fin-movimientos" && MOVIMIENTOS_PANES.has(next)) return { section, id: null, pane: next as MovimientosPane };
   if (section === "cotizador" && COTIZADOR_PANES.has(next)) return { section, id: null, pane: next as CotizadorPane };
   // «Catálogo web» names a model of the public site by its slug: `#/catalogo/web/up400st`.
   if (section === "catalogo-web") return { section, id: next && WEB_MODEL_ID.test(next) ? next : null };

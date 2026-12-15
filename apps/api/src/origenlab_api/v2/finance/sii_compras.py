@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
 from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.invoices.sii_csv import whole_pesos
 from origenlab_api.v2.quote_document_identity import normalize_rut
 
 MAX_ROWS = 5000
@@ -62,6 +64,7 @@ _AMOUNT_COLUMNS = {
     "vat_recoverable": "monto iva recuperable",
     "vat_non_recoverable": "monto iva no recuperable",
 }
+_OPTIONAL_COLUMNS = {"vat_fixed_asset": "iva activo fijo"}
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,13 @@ class PurchaseFile:
     documents: list[PurchaseDocument]
 
 
+def register_period(filename: str | None) -> str | None:
+    """The register month of an SII file named `RCV_COMPRA_REGISTRO_<rut>_YYYYMM.csv` as `YYYY-MM-01`; None for any other name.
+    The SII files a document in the register of that month, whatever its own date (the F29 counts it there)."""
+    m = re.search(r"_(\d{4})(0[1-9]|1[0-2])\.csv$", filename or "", re.IGNORECASE)
+    return f"{m.group(1)}-{m.group(2)}-01" if m else None
+
+
 def _refuse(message: str) -> CommandRefused:
     return CommandRefused(422, "sii_file_invalid", message)
 
@@ -119,7 +129,7 @@ def _decode(data: bytes) -> str:
 def _int(value: str, *, line: int, column: str) -> int:
     value = value.strip()
     try:
-        return int(value.replace(".", ""))
+        return whole_pesos(value)
     except ValueError:
         raise _refuse(f"línea {line}: «{column}» no es un número ({value!r})") from None
 
@@ -163,7 +173,7 @@ def _parse(data: bytes) -> PurchaseFile:
     if missing:
         raise _refuse("Este archivo no es el detalle del Registro de Compras del SII (RCV_COMPRA_…). "
                       "Faltan columnas: " + ", ".join(missing))
-    at = {key: header.index(name) for key, name in {**_COLUMNS, **_AMOUNT_COLUMNS}.items() if name in header}
+    at = {key: header.index(name) for key, name in {**_COLUMNS, **_AMOUNT_COLUMNS, **_OPTIONAL_COLUMNS}.items() if name in header}
     has_amounts = all(name in header for name in _AMOUNT_COLUMNS.values())
 
     expenses: list[PurchaseExpense] = []
@@ -196,6 +206,8 @@ def _parse(data: bytes) -> PurchaseFile:
         name = cell["supplier_name"] or rut
         amounts = {k: abs(_int(cell[k], line=line, column=col)) if cell.get(k) else 0
                    for k, col in _AMOUNT_COLUMNS.items()}
+        # The IVA of an activo fijo is credited like the recoverable one («IVA uso Comun» is only partly credited: not read).
+        amounts["vat_recoverable"] += abs(_int(cell["vat_fixed_asset"], line=line, column="IVA Activo Fijo")) if cell.get("vat_fixed_asset") else 0
         kind = classification_of(doc_type, name)
         if has_amounts:
             documents.append(PurchaseDocument(
@@ -212,8 +224,10 @@ def _parse(data: bytes) -> PurchaseFile:
         if kind != "gasto":
             skipped.append({**who, "reason": "mercaderia_o_flete"})
             continue
+        # Owner 2026-12-14: a gasto costs its neto plus the IVA it cannot recover (the recoverable IVA is not a cost).
+        cost = total - amounts["vat_recoverable"] if has_amounts else total
         expenses.append(PurchaseExpense(
-            external_ref=ref, month=issued_on.replace(day=1), amount_clp=total, category=classify(name) or "otros",
+            external_ref=ref, month=issued_on.replace(day=1), amount_clp=cost, category=classify(name) or "otros",
             supplier_rut=rut, notes=f"{name} · folio {folio} · tipo {doc_type}"))
     if not expenses and not skipped:
         raise _refuse("el archivo no trae ningún documento")

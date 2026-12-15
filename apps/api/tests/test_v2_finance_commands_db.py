@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -119,10 +120,48 @@ def _events(world, kind, aggregate_id):
 
 # ------------------------------------------------------------------ the four commands
 
+
+def test_the_register_month_comes_from_the_file_name_and_only_from_a_real_rcv_name() -> None:
+    from origenlab_api.v2.finance.sii_compras import register_period
+
+    assert register_period("RCV_COMPRA_REGISTRO_76000000-0_202610.csv") == "2026-10-01"
+    assert register_period("compras.csv") is None and register_period("RCV_COMPRA_202613.csv") is None and register_period(None) is None
+
+
+@needs_db
+def test_an_upload_stores_the_register_month_and_a_second_upload_fills_in_the_one_that_was_missing(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    csv = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n"
+           "1;33;Del Giro;76.543.211-8;Equipos Cientificos Periodo SpA;55001;28/09/2026;0;100000;19000;0;119000\n").encode()
+    parsed = parse_purchase_register(csv)
+    base = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+            "documents": [d.as_fields() for d in parsed.documents], "sha256": "1" * 64, "note": "prueba"}
+    repo = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+
+    def upload(period, digest):
+        return repo.execute(command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields={**base, "register_period": period},
+                            idempotency_key=f"pytest-finance-{next(_KEYS)}", digest=digest * 64)
+
+    def stored():
+        return _owner(world["db"], "select sii_period::text from crm.purchase_document where folio = 55001")
+
+    upload(None, "a")
+    assert stored() == [(None,)]  # dated September, register month unknown: the IVA read falls back to September
+    upload("2026-10-01", "b")
+    assert stored() == [("2026-10-01",)]  # filed in October's register
+    upload("2026-11-01", "c")
+    assert stored() == [("2026-10-01",)]  # a known register month is never rewritten
+
+
 @needs_db
 def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> None:
     created = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
-        month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by="empresa", note="hosting"))
+        month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by=None, note="hosting"))
     assert (created["event_type"], created["version"]) == ("expense.created", 1)
     [(event, payload)] = _events(world, "expense", created["expense_id"])
     assert (event, payload["amount_clp"]) == ("expense.created", 45000)
@@ -226,13 +265,132 @@ def test_a_sii_purchase_register_adds_each_document_once(world) -> None:
     assert [s["reason"] for s in first["skipped"]] == ["mercaderia_o_flete", "nota_de_credito"]
     rows = _owner(world["db"], "select external_ref, category, amount_clp, month, source, supplier_rut "
                                "from crm.expense order by external_ref")
-    assert rows == [("33:76543210-K:98765", "arriendo", 450000, date(2026, 10, 1), "sii_purchase", "76543210-K")]
+    assert rows == [("33:76543210-K:98765", "arriendo", 378151, date(2026, 10, 1), "sii_purchase", "76543210-K")]  # the neto: the recoverable IVA is no cost
     # Every document is kept, with its IVA; the nota de crédito stays positive; re-uploading adds nothing.
     assert (first["documents_stored"], second["documents_stored"], second["documents_already_on_record"]) == (3, 0, 3)
     docs = _owner(world["db"], "select doc_type, folio, classification, vat_recoverable, expense_id is not null "
                                "from crm.purchase_document order by folio")
     assert docs == [(33, 12, "mercaderia", 12773, False), (61, 13, "nota_credito", 798, False),
                     (33, 98765, "gasto", 71849, True)]
+
+
+_SII_HEAD = ("Nro;Tipo Doc;Tipo Compra;RUT Proveedor;Razon Social;Folio;Fecha Docto;Monto Exento;Monto Neto;"
+             "Monto IVA Recuperable;Monto Iva No Recuperable;Monto Total\n")
+_SII_GASTO = "1;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98765;09/10/2026;0;378151;71849;0;450000\n"
+_SII_KEYS = iter(range(10_000))
+
+
+def _sii_upload(world, rows: str):
+    import psycopg
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+
+    sha = f"{next(_SII_KEYS):x}".rjust(64, "0")
+    parsed = parse_purchase_register((_SII_HEAD + rows).encode())
+    fields = {"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+              "documents": [d.as_fields() for d in parsed.documents], "sha256": sha, "note": "prueba"}
+    return FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"])).execute(
+        command_name=IMPORT_SII_PURCHASES, operator=_operator(world), fields=fields,
+        idempotency_key=f"pytest-finance-{next(_KEYS)}", digest=sha)
+
+
+def _gasto_state(world, folio=98765):
+    return _owner(world["db"], "select amount_clp, removed_at is not null, remove_reason from crm.expense "
+                               "where external_ref = %s", f"33:76543210-K:{folio}")
+
+
+@needs_db
+def test_a_credit_note_for_exactly_the_gasto_of_its_month_removes_it_softly_once(world) -> None:
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;55;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, _SII_GASTO)
+    _sii_upload(world, _SII_GASTO + exact)
+    assert _gasto_state(world) == [(378151, True, "nota de crédito")]  # soft: the row, its amount and the reason stay
+    [(expense_id,)] = _owner(world["db"], "select id::text from crm.expense where external_ref = '33:76543210-K:98765'")
+    assert [e for e, p in _events(world, "expense", expense_id)][-1] == "expense.removed"
+    _sii_upload(world, _SII_GASTO + exact)  # re-upload: nothing is applied twice
+    assert len(_events(world, "expense", expense_id)) == 2
+    assert _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"] == []
+
+
+@needs_db
+def test_a_credit_note_that_matches_no_gasto_exactly_changes_nothing_and_is_flagged(world) -> None:
+    partial = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;56;11/10/2026;0;100000;19000;0;119000\n"
+    _sii_upload(world, _SII_GASTO + partial)
+    assert _gasto_state(world) == [(378151, False, None)]
+    flagged = _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]
+    assert [(n["folio"], n["amount_clp"]) for n in flagged] == [(56, 100000)]
+
+
+@needs_db
+def test_credit_notes_without_a_gasto_are_listed_only_for_the_requested_month(world) -> None:
+    partial = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;61;11/10/2026;0;100000;19000;0;119000\n"
+    _sii_upload(world, _SII_GASTO + partial)
+    assert [n["folio"] for n in _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]] == [61]
+    assert _reads(world).expenses(month="2026-11-01")["credit_notes_sin_gasto"] == []
+
+
+@needs_db
+def test_a_credit_note_whose_amount_repeats_in_the_previous_month_touches_nothing(world) -> None:
+    september = "7;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98764;09/09/2026;0;378151;71849;0;450000\n"
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;62;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, september + _SII_GASTO + exact)
+    assert _gasto_state(world) == [(378151, False, None)] and _gasto_state(world, 98764) == [(378151, False, None)]
+
+
+@needs_db
+def test_a_credit_note_that_arrives_before_its_factura_nets_it_when_the_factura_comes(world) -> None:
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;57;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, exact)
+    assert [n["folio"] for n in _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]] == [57]
+    _sii_upload(world, _SII_GASTO)
+    assert _gasto_state(world) == [(378151, True, "nota de crédito")]
+    assert _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"] == []
+
+
+@needs_db
+def test_a_credit_note_with_two_possible_gastos_touches_neither(world) -> None:
+    twin = "5;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98766;10/10/2026;0;378151;71849;0;450000\n"
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;58;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, _SII_GASTO + twin + exact)
+    assert _gasto_state(world) == [(378151, False, None)] and _gasto_state(world, 98766) == [(378151, False, None)]
+
+
+@needs_db
+def test_a_credit_note_never_touches_a_gasto_of_a_month_already_shared_out(world) -> None:
+    import psycopg
+
+    case = _case(world, "Reparto cerrado de octubre")
+
+    def share_out(day):
+        ids = str(uuid.uuid4()) if day else None  # replica role: foreign keys are not checked, the shape checks are
+        with psycopg.connect(world["db"], autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("set session_replication_role = replica")
+            cur.execute("set role origenlab_owner")
+            cur.execute("update crm.opportunity set organization_id = %s, won_quote_id = %s, won_revision_no = %s, stage = %s, closed_at = case when %s::date is null then null else now() end, distributed_on = %s, distributed_sebastian = %s, distributed_tatiana = %s "
+                        "where id = %s", (ids, ids, 1 if day else None, "won" if day else "lead", day, day, 1 if day else None, 1 if day else None, case))
+
+    share_out(date(2026, 10, 30))
+    try:
+        exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;59;21/10/2026;0;378151;71849;0;450000\n"
+        _sii_upload(world, _SII_GASTO + exact)
+        assert _gasto_state(world) == [(378151, False, None)]
+        assert [n["folio"] for n in _reads(world).expenses(month="2026-10-01")["credit_notes_sin_gasto"]] == [59]
+    finally:
+        share_out(None)  # other tests of the file work in October too
+
+
+@needs_db
+def test_reclassifying_to_gasto_does_not_bring_back_a_gasto_a_credit_note_removed(world) -> None:
+    exact = "2;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;60;21/10/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, _SII_GASTO + exact)
+    [(doc,)] = _owner(world["db"], "select id::text from crm.purchase_document where folio = 98765")
+    _reclassify(world, doc, "mercaderia")
+    with pytest.raises(CommandRefused) as refused:
+        _reclassify(world, doc, "gasto")
+    assert refused.value.code == "purchase_document_credited"
+    assert _gasto_state(world)[0][1] is True
 
 
 @needs_db
@@ -290,7 +448,7 @@ def test_a_monthly_target_is_set_under_its_uuid_aggregate(world) -> None:
 @needs_db
 def test_a_partner_rule_takes_the_dashboards_names_and_reads_back_both(world) -> None:
     body = SetPartnerRuleBody.model_validate({
-        "valid_from": "2027-01-01", "rule_name": "opcion_d", "arriendo_clp": 300000, "sueldo_tatiana": 100000,
+        "valid_from": "2026-11-15", "rule_name": "opcion_d", "arriendo_clp": 300000, "sueldo_tatiana": 100000,
         "tasa_sebastian": 0.015, "split_pct": 0.5, "anticipo_min_net": 2_500_000, "note": "nueva regla"})
     out = _run(world, SET_PARTNER_RULE, body)
     [(aggregate_id, salary, rate)] = _owner(world["db"], "select aggregate_id::text, partner_a_salary, partner_b_rate "
@@ -506,13 +664,13 @@ def test_a_tax_period_is_recorded_once_per_month_and_updated_only_at_its_version
     assert (unversioned.value.status_code, unversioned.value.code) == (409, "tax_period_exists")
 
     paid = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
-        **body, expected_version=1, paid_on=date(2026, 12, 18), paid_amount=52500))
+        **body, expected_version=1, paid_on=date(2026, 12, 12), paid_amount=52500))
     assert paid["version"] == 2
     with pytest.raises(CommandRefused) as stale:
         _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(**body, expected_version=1))
     assert (stale.value.status_code, stale.value.code) == (409, "stale_version")
     with pytest.raises(CommandRefused) as half:
-        validated_finance(RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-11", paid_on=date(2026, 12, 18), note="x"))
+        validated_finance(RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-11", paid_on=date(2026, 12, 10), note="x"))
     assert half.value.code == "tax_period_payment_incomplete"
 
 
@@ -536,7 +694,7 @@ def test_the_iva_read_chains_the_remanente_and_shows_the_recorded_f29(world) -> 
     out = read_iva(_reads(world))
     by = {m["period"]: m for m in out["months"]}
     assert (by["2026-10"]["difference"], by["2026-10"]["to_pay"], by["2026-10"]["leftover_credit"]) == (-81, 0, 81)
-    assert (by["2026-11"]["carried_credit"], by["2026-11"]["to_pay"], by["2026-11"]["due_on"]) == (81, 90, "2026-12-20")
+    assert (by["2026-11"]["carried_credit"], by["2026-11"]["to_pay"], by["2026-11"]["due_on"]) == (81, 90, "2026-12-21")
     assert by["2026-11"]["status"] == "por_pagar" and by["2026-10"]["status"] == "a_favor"
     assert by["2026-10"]["recorded"]["ppm_amount"] == 500 and by["2026-10"]["official"] is None
 
@@ -561,6 +719,20 @@ def _case(world, title, stage="lead"):
         if stage == "lost":
             cur.execute("update crm.opportunity set stage = 'lost', closed_at = now(), close_reason = 'sin respuesta' where id = %s", (case,))
         return case
+
+
+def test_shares_that_only_miss_the_whole_by_rounding_are_closed_by_the_last_one() -> None:
+    ids = ["00000000-0000-4000-8000-00000000000%d" % i for i in (1, 2, 3)]
+    fields = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": i, "share": 0.3333} for i in ids]))
+    assert sum(fields["allocations"].values()) == 1
+    assert fields["share_adjusted"] == {ids[2]: "0.00010"}  # what the last one was moved by is reported
+    typo = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}, {"opportunity_id": ids[2], "share": 0.4999}]))
+    assert typo["allocations"][ids[2]] == Decimal("0.4999") and typo["share_adjusted"] == {}  # unequal shares are never touched
+    half = validated_finance(ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=ids[0], note="x", allocations=[{"opportunity_id": ids[1], "share": 0.5}]))
+    assert sum(half["allocations"].values()) == Decimal("0.5")  # a real partial allocation stays partial
 
 
 @needs_db
@@ -710,10 +882,11 @@ def test_the_ficha_counts_an_allocated_share_of_the_documents_and_a_usd_order_at
     for doc in (din, flete):
         _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(purchase_document_id=doc, allocations=[{"opportunity_id": case, "share": 0.5}], note="x"))
     f = read_venta(_reads(world), case)
-    # order 4000 × 960,25 = 3.841.000 net; DIN neto not added (order exists), its IVA 285.000; flete 100.000 + IVA 19.000.
-    assert (f["cost"]["neto"], f["cost"]["iva"]) == (3_841_000 + 100_000, 285_000 + 19_000)
+    # The DIN is allocated half to this case: it does not prove it covers the order (4000 × 960,25 = 3.841.000), so both
+    # stay as cost and the ficha says so; the DIN's half is 1.500.000 (IVA 285.000); flete 100.000 + IVA 19.000.
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (3_841_000 + 1_500_000 + 100_000, 285_000 + 19_000)
     assert f["cost"]["lines"][0]["fx"]["kind"] == "dolar_del_dia" and f["cost"]["kind"] == "real"
-    assert any("ya cuenta en el pedido" in l["source"] for l in f["cost"]["lines"])
+    assert "revisar: pedido y aduana pueden estar contando lo mismo" in f["warnings"]
 
 
 # ------------------------------------------------------------------ «Monto según la OC»
@@ -782,6 +955,16 @@ def test_one_won_amount_goal_calendario_ficha_hoy_and_margin_agree_after_an_over
     before = everything()
     assert (before["calendario"], before["meta"], before["hoy"]) == ([1_190_000], [1_000_000], [1_000_000])
     assert before["sale"]["neto"] == 1_000_000 and before["cost"]["neto"] == 500_000
+    # The Ventas list carries what is collected and what is left from the same balance as the ficha (an advance counts as collected),
+    # for a sale of any age: the screen no longer joins the 90-day /ventas read.
+    def ocs_row():
+        item = next(i for i in read_ocs(repo)["items"] if i["opportunity_id"] == case)
+        return item["cobrado"], item["por_cobrar"]
+
+    assert ocs_row() == (0, 1_190_000)
+    _owner(db, "update crm.opportunity set advance_received_on = %s, advance_received_clp = 500000 where id = %s", date(2027, 3, 12), case)
+    assert ocs_row() == (500_000, 690_000) == (read_venta(repo, case)["cobrado"], read_venta(repo, case)["por_cobrar"])
+    _owner(db, "update crm.opportunity set advance_received_on = null, advance_received_clp = null where id = %s", case)
 
     version = _owner(db, "select version from crm.opportunity where id = %s", case)[0][0]
     cases = V2CaseCommandRepository(psycopg.connect, runtime_dsn(db))
@@ -902,7 +1085,7 @@ def test_goods_that_become_a_gasto_get_an_expense_and_customs_and_credit_notes_a
     done = _reclassify(world, doc, "gasto")
     assert done["classification"] == "gasto" and done["expense_id"]
     assert _owner(world["db"], "select amount_clp, category, source from crm.expense where id = %s", done["expense_id"]) == [
-        (595_000, "otros", "sii_purchase")]
+        (500_000, "otros", "sii_purchase")]  # the neto, not the total
 
     din = _doc(world, next(_FOLIOS), "importacion", "2026-10-20", 4_000_000, 760_000)
     credit = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, "
@@ -999,3 +1182,207 @@ def test_a_historical_import_sale_is_a_clp_sale_once_it_has_an_amount_and_is_fla
     assert "Venta histórica con monto" not in labels(flagged("ventas_sin_monto"))
     assert "Venta histórica con monto" not in labels(flagged("ventas_sin_costo"))
     assert "Venta histórica con monto" not in labels(flagged("facturas_sobre_lo_ganado"))
+
+
+@needs_db
+def test_updating_an_f29_without_the_figures_it_does_not_show_keeps_the_stored_ones(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-10", vat_debit=190_000, vat_credit=90_000, carried_credit=40_000, ppm_amount=2500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-10", expected_version=first["version"], ppm_amount=3000, note="x"))
+    rows = _owner(world["db"], "select vat_debit, vat_credit, carried_credit, ppm_amount from crm.tax_period "
+                               "where period = '2026-10-01'")
+    assert rows == [(190_000, 90_000, 40_000, 3000)]
+
+
+@needs_db
+def test_a_partner_rule_dated_in_the_future_does_not_apply_before_its_day(world) -> None:
+    from origenlab_api.v2.finance.hoy import _ANTICIPO_SQL
+    from origenlab_api.v2.finance.reparto import _RULE_SQL, read_reparto
+    from origenlab_api.v2.finance.venta import _PPM_SQL, _SPLIT_SQL
+
+    for valid_from, name, split in (("2026-12-01", "opcion_a", 0.45), ("2099-01-01", "opcion_b", 0.4)):
+        _run(world, SET_PARTNER_RULE, SetPartnerRuleBody.model_validate({
+            "valid_from": valid_from, "rule_name": name, "arriendo_clp": 1, "sueldo_tatiana": 1, "tasa_sebastian": 0.01,
+            "split_pct": split, "anticipo_min_net": 2_000_000 if split == 0.45 else 9_000_000, "note": "x"}))
+    _owner(world["db"], "delete from crm.tax_period")
+    for period, rate in (("2026-10-01", 0.0025), ("2099-03-01", 0.9)):
+        _owner(world["db"], "insert into crm.tax_period (period, ppm_rate, source) values (%s, %s, 'estimado')", period, rate)
+    reads = _reads(world)
+    assert reads.settings()["partner_rule"]["rule_name"] == "opcion_a"
+    assert read_reparto(reads, "2026-12")["split_pct"] == 0.45
+    day = {"end": date(2027, 1, 1)}
+    for sql, expected in ((_SPLIT_SQL, 0.45), (_RULE_SQL, 0.45), (_ANTICIPO_SQL, 2_000_000), (_PPM_SQL, 0.0025)):
+        [row] = _run_sql(world, sql, day)
+        assert float(row[-1] if sql is _RULE_SQL else row[0]) == expected, sql
+
+
+def _run_sql(world, sql, params):
+    import psycopg
+
+    with psycopg.connect(world["db"]) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
+@needs_db
+def test_a_document_linked_directly_to_a_case_is_not_allocated_away_from_it_and_a_partial_split_is_flagged(world) -> None:
+    flete = _doc(world, 1003, "flete", "2026-10-25", 100_000, 19_000)
+    a, b = _case(world, "Balanza A"), _case(world, "Balanza B")
+    _owner(world["db"], "update crm.purchase_document set opportunity_id = %s where id = %s", a, flete)
+    with pytest.raises(CommandRefused) as refused:
+        _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+            purchase_document_id=flete, allocations=[{"opportunity_id": b, "share": 1}], note="x"))
+    assert (refused.value.status_code, refused.value.code) == (409, "purchase_document_linked_to_case")
+    out = _run(world, ALLOCATE_PURCHASE, AllocatePurchaseBody(
+        purchase_document_id=flete, allocations=[{"opportunity_id": a, "share": 0.4}], note="x"))
+    assert out["unassigned_share"] == "0.60000"
+
+
+@needs_db
+def test_a_won_usd_quote_with_an_oc_amount_gets_its_estimated_cost_unscaled_by_the_dollar_net(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.calendario import _COST_CASES_SQL, _load
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.won_amount import estimate_factor_sql
+
+    db = world["db"]
+    day = date(2027, 4, 15)
+    [(org,)] = _owner(db, "insert into crm.organization (kind, name, confirmation) values ('company', "
+                          "'Instituto USD Ficticio', 'confirmed') returning id::text")
+    with psycopg.connect(db) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                    "('Caso USD ficticio', 'lead', %s, %s) returning id::text", (world["operator_id"], org))
+        case = cur.fetchone()[0]
+        cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                    "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                    "current_date, 'confirmed', %s)", (case, org, world["operator_id"]))
+    [(quote,)] = _owner(db, "insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                        case, f"Q-U{uuid.uuid4().hex[:8]}")
+    [(rev,)] = _owner(db, "insert into crm.quote_revision (quote_id, revision_no, status, quote_currency, price_decimals, "
+                          "tax_rate, expense_allocation_mode, quote_fx_rate, quote_fx_as_of, quote_fx_source) "
+                          "values (%s, 1, 'draft', 'USD', 2, 0, 'principal', 950, '2027-03-01', 'manual') "
+                          "returning id::text", quote)
+    _owner(db, "insert into crm.quote_line (quote_revision_id, line_no, line_kind, description, quantity, cost_currency, "
+               "unit_cost, fx_rate, fx_as_of, fx_source, margin_mode, unit_price_qc, line_total_qc, item_type, is_principal) "
+               "values (%s, 1, 'item', 'Balanza ficticia', 1, 'CLP', 2000000, 1, '2027-03-01', 'manual', 'none', 4000, 4000, "
+               "'equipment', true)", rev)
+    _owner(db, "update crm.quote_revision set status = 'approved', approved_at = now(), approved_by_operator_id = %s, "
+               "party_snapshot = '{\"sold_to\": {}}', party_snapshot_version = 1, subtotal = 4000, discount_total = 0, "
+               "tax_base = 4000, tax_total = 0, grand_total = 4000, totals_computed_at = now() where id = %s",
+           world["operator_id"], rev)
+    for step in ("qualifying", "qualified", "quoting", "negotiating"):
+        _owner(db, "update crm.opportunity set stage = %s where id = %s", step, case)
+    _owner(db, "update crm.opportunity set stage = 'won', closed_at = %s, won_quote_id = %s, won_revision_no = 1, "
+               "won_net_override = 5000000 where id = %s", datetime(2027, 4, 10, 12, 0, tzinfo=SANTIAGO_NOON), quote, case)
+    # D1: the factor is override CLP / USD net (1250 times) unless the quote is in CLP.
+    [(factor,)] = _owner(db, f"select {estimate_factor_sql()} from crm.opportunity o join crm.quote_revision qr "
+                             "on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no where o.id = %s", case)
+    assert factor == 1
+    # A5: its revenue is forecast (the override), so its cost is too, once, at the quote's own estimate.
+    _, data = _load(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: day))
+    [c] = [c for c in data["cost_cases"] if c["case_id"] == case]
+    assert (c["product_cost"], c["coverage"]) == (2_000_000, "full")
+
+
+@needs_db
+def test_the_expenses_of_a_mid_month_date_are_the_whole_months(world) -> None:
+    _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
+        month=date(2025, 5, 1), category="servidores", amount_clp=12000, paid_by=None, note="hosting"))
+    out = _reads(world).expenses(month="2025-05-15")
+    assert (out["month"], out["total_clp"]) == ("2025-05-01", 12000)
+
+
+@needs_db
+def test_a_giros_read_or_a_tax_payment_dated_in_the_future_is_refused_and_so_is_a_ppm_rate_above_ten_percent(world) -> None:
+    with pytest.raises(CommandRefused) as future_read:
+        _run(world, IMPORT_SII_GIROS, ImportSiiGirosBody(read_on=date(2099, 1, 1), giros=[], note="x"))
+    assert (future_read.value.status_code, future_read.value.code) == (422, "date_in_future")
+    with pytest.raises(CommandRefused) as future_payment:
+        _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody.model_construct(period="2027-06", paid_on=date(2099, 1, 1), paid_amount=100, note="x"))
+    assert future_payment.value.code == "date_in_future"
+    with pytest.raises(ValueError):  # pydantic's ValidationError: typing 25 in the PPM % form became 0,25
+        RecordTaxPeriodBody(period="2027-06", ppm_rate=0.25, note="x")
+
+
+@needs_db
+def test_pedidos_estimados_skips_a_won_case_whose_cost_is_a_purchase_document(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    db = world["db"]
+    [(org,)] = _owner(db, "insert into crm.organization (kind, name, confirmation) values ('company', "
+                          "'Instituto PE Ficticio', 'confirmed') returning id::text")
+    with psycopg.connect(db) as conn, conn.cursor() as cur:
+        cur.execute("set role origenlab_owner")
+        cur.execute("insert into crm.opportunity (title, stage, owner_operator_id, organization_id) values "
+                    "('Caso PE ficticio', 'lead', %s, %s) returning id::text", (world["operator_id"], org))
+        case = cur.fetchone()[0]
+        cur.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                    "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                    "current_date, 'confirmed', %s)", (case, org, world["operator_id"]))
+    [(quote,)] = _owner(db, "insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                        case, f"Q-P{uuid.uuid4().hex[:8]}")
+    [(rev,)] = _owner(db, "insert into crm.quote_revision (quote_id, revision_no, status, quote_currency, price_decimals, "
+                          "tax_rate, expense_allocation_mode) values (%s, 1, 'draft', 'CLP', 0, 0.19, 'principal') "
+                          "returning id::text", quote)
+    _owner(db, "insert into crm.quote_line (quote_revision_id, line_no, line_kind, description, quantity, cost_currency, "
+               "unit_cost, fx_rate, fx_as_of, fx_source, margin_mode, unit_price_qc, line_total_qc, item_type, is_principal) "
+               "values (%s, 1, 'item', 'Balanza ficticia', 1, 'CLP', 400000, 1, '2027-03-01', 'manual', 'none', 1000000, 1000000, "
+               "'equipment', true)", rev)
+    _owner(db, "update crm.quote_revision set status = 'approved', approved_at = now(), approved_by_operator_id = %s, "
+               "party_snapshot = '{\"sold_to\": {}}', party_snapshot_version = 1, subtotal = 1000000, discount_total = 0, "
+               "tax_base = 1000000, tax_total = 190000, grand_total = 1190000, totals_computed_at = now() where id = %s",
+           world["operator_id"], rev)
+    for step in ("qualifying", "qualified", "quoting", "negotiating"):
+        _owner(db, "update crm.opportunity set stage = %s where id = %s", step, case)
+    _owner(db, "update crm.opportunity set stage = 'won', closed_at = now(), won_quote_id = %s, won_revision_no = 1 "
+               "where id = %s", quote, case)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY)
+    assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # no cost on record yet
+    freight = _doc(world, 4002, "flete", "2026-11-10", 50_000, 9_500)
+    _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, freight)
+    assert case in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # freight alone is not the goods' cost
+    doc = _doc(world, 4001, "mercaderia", "2026-11-10", 400_000, 76_000)
+    _owner(db, "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
+    assert case not in [p["opportunity_id"] for p in repo.resumen()["pedidos_estimados"]]  # its cost is real now
+
+
+@needs_db
+def test_saving_only_the_payment_of_an_f29_keeps_its_ppm_total_and_official_source(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-09", ppm_rate=0.0025, ppm_amount=2500, f29_total=52500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-09", expected_version=first["version"], paid_on=date(2026, 10, 12), paid_amount=52500, note="x"))
+    rows = _owner(world["db"], "select ppm_rate::float8, ppm_amount, f29_total, source, paid_amount from crm.tax_period "
+                               "where period = '2026-09-01'")
+    assert rows == [(0.0025, 2500, 52500, "f29", 52500)]
+
+
+@needs_db
+def test_re_saving_an_f29_without_payment_fields_keeps_the_stored_payment(world) -> None:
+    first = _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(
+        period="2026-10", f29_total=52500, paid_on=date(2026, 11, 18), paid_amount=52500, note="x"))
+    _run(world, RECORD_TAX_PERIOD, RecordTaxPeriodBody(period="2026-10", expected_version=first["version"], note="solo la nota"))
+    rows = _owner(world["db"], "select paid_on, paid_amount from crm.tax_period where period = '2026-10-01'")
+    assert rows == [(date(2026, 11, 18), 52500)]
+
+
+@needs_db
+def test_a_credit_note_does_not_remove_a_gasto_that_holds_a_split_of_an_entrega(world) -> None:
+    held = "7;33;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;98770;09/08/2026;0;378151;71849;0;450000\n"
+    note = "8;61;Del Giro;76.543.210-K;Inmobiliaria Ficticia SpA;71;21/08/2026;0;378151;71849;0;450000\n"
+    _sii_upload(world, held)
+    [(expense_id,)] = _owner(world["db"], "select id::text from crm.expense where external_ref = '33:76543210-K:98770'")
+    [(op,)] = _owner(world["db"], "select id::text from platform.operator limit 1")
+    [(t,)] = _owner(world["db"], "insert into crm.partner_transfer (partner, direction, transferred_on, amount_clp, registered_by_operator_id) "
+                                 "values ('partner_b', 'in', date '2026-08-10', 100000, %s) returning id::text", op)
+    _owner(world["db"], "insert into crm.partner_transfer_allocation (transfer_id, amount_clp, expense_id, created_by_operator_id) values (%s, 50000, %s, %s)",
+           t, expense_id, op)
+    _sii_upload(world, held + note)
+    assert _gasto_state(world, 98770) == [(378151, False, None)]  # its split keeps it; the note stays «sin gasto asociado»
+

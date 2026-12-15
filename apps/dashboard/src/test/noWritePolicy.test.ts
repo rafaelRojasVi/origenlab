@@ -154,6 +154,8 @@ describe("dashboard read-only policy", () => {
     "/v2/commands/mark-invoice-unpaid", "/v2/commands/set-invoice-case"];
   // «Finanzas» (Slice 9): expenses, supplier orders, monthly target, partner rule.
   const FINANCE_API_FILE = "../crm/finanzas/financeApi.ts";
+  // «Finanzas desde cero» clients: Mi plata's partner-transfer commands and the finance-document attach/remove.
+  const FINANZAS_NUEVA_FILES = ["../crm/finanzas/nueva/plataApi.ts", "../crm/finanzas/nueva/docsApi.ts", "../crm/finanzas/nueva/gastosApi.ts"];
   const FINANCE_API_PATHS = ["/v2/commands/upsert-expense", "/v2/commands/remove-expense", "/v2/commands/upsert-supplier-order",
     "/v2/commands/set-monthly-target", "/v2/commands/set-partner-rule", "/v2/commands/import-sii-purchases",
     "/v2/commands/record-tax-period", "/v2/commands/allocate-purchase", "/v2/commands/remove-purchase-allocation",
@@ -388,7 +390,7 @@ describe("dashboard read-only policy", () => {
   });
 
   it("names no V2 command outside the campaign, CRM authoring, email-rules, case-command and quote clients", () => {
-    const owners = new Set([CAMPAIGN_DRAFT_FILE, CRM_AUTHORING_FILE, MAIL_RULES_FILE, CASE_COMMANDS_FILE, CASE_DOCUMENTS_FILE, QUOTE_API_FILE, TENDER_API_FILE, PROSPECT_API_FILE, TODO_API_FILE, PAGOS_API_FILE, FINANCE_API_FILE]);
+    const owners = new Set([CAMPAIGN_DRAFT_FILE, CRM_AUTHORING_FILE, MAIL_RULES_FILE, CASE_COMMANDS_FILE, CASE_DOCUMENTS_FILE, QUOTE_API_FILE, TENDER_API_FILE, PROSPECT_API_FILE, TODO_API_FILE, PAGOS_API_FILE, FINANCE_API_FILE, ...FINANZAS_NUEVA_FILES]);
     const hits = entries
       .filter(([path, text]) => !owners.has(path) && /\/v2\/commands\//.test(text))
       .map(([path]) => path);

@@ -33,3 +33,10 @@ describe("pesos", () => {
     expect(fmtRate(41089.96)).toBe("$41.089,96");
   });
 });
+
+describe("parseAmount leading zero", () => {
+  it("reads 0.950 as a decimal, never 950", () => {
+    expect(parseAmount("0.950")).toBe(0.95);
+    expect(parseAmount("1.950")).toBe(1950);
+  });
+});

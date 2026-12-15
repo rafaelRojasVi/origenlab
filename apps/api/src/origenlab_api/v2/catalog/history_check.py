@@ -328,6 +328,8 @@ def quote_document_payload(extraction: dict[str, Any], sha256: str) -> dict[str,
         raise ValueError("subtotal_net: not a number") from None
     if net is not None and (not net.is_finite() or net < 0):
         raise ValueError("subtotal_net: not a non-negative number")
+    if net is not None and currency == "CLP" and net != net.to_integral_value():
+        raise ValueError("subtotal_net: CLP is whole pesos (is a thousands dot read as a decimal point?)")
     return {
         "printed_quote_number": _optional_text("quote_number", extraction.get("quote_number")),
         "quote_date": normalise_quote_date(extraction.get("date")),
@@ -353,7 +355,7 @@ _MIN_IDENTITY = 4
 _LIMIT = {_SIX: Decimal("1e12"), _FOUR: Decimal("1e14")}
 
 
-def _line_amount(field: str, value: Any, step: Decimal) -> Decimal | None:
+def _line_amount(field: str, value: Any, step: Decimal, whole: bool = False, drop_fraction: bool = False) -> Decimal | None:
     if value is None or value == "":
         return None
     try:
@@ -366,6 +368,10 @@ def _line_amount(field: str, value: Any, step: Decimal) -> Decimal | None:
         raise ValueError(f"{field}: negative")
     if number >= _LIMIT[step]:
         raise ValueError(f"{field}: too large for the column")
+    if whole and number != number.to_integral_value():
+        if drop_fraction:  # a unit price of a divided quote (10.000 / 6) is legitimate but never stored as fractional pesos
+            return None
+        raise ValueError(f"{field}: CLP is whole pesos (is a thousands dot read as a decimal point?)")
     if number != number.quantize(step):
         raise ValueError(f"{field}: more decimals than the column holds")
     return number
@@ -433,10 +439,13 @@ def document_lines(extraction: Mapping[str, Any], currency: str, *,
             if withheld(value, identities):
                 strings[field] = None
                 held += 1
-        total = _line_amount(f"{at}.line_total", line.get("line_total"), _FOUR)
+        total = _line_amount(f"{at}.line_total", line.get("line_total"), _FOUR, currency == "CLP")
+        unit = _line_amount(f"{at}.unit_price", line.get("unit_price"), _FOUR, currency == "CLP", True)
         written.append({"line_no": n + 1, **strings, "kind": kind, "model_key": model_key(strings["model"]),
                         "qty": _line_amount(f"{at}.qty", line.get("qty"), _SIX),
-                        "unit_price": _line_amount(f"{at}.unit_price", line.get("unit_price"), _FOUR),
+                        "unit_price": unit,
+                        # a CLP unit price dropped for its decimals is flagged, never a silent null
+                        "unit_price_dropped": unit is None and line.get("unit_price") not in (None, ""),
                         "line_total": total, "currency": currency, "optional": optional, "extractor": extractor})
         checked.append({"item": line.get("item"), "model": line.get("model"), "line_total": total})
     return written, checked, held
