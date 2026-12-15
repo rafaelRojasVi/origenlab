@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { SHARED_ACCOUNT, asShared } from "./sharedAccount";
 import { MailSyncBanner } from "./MailSyncBanner";
+import { KeepStaleReads } from "./staleReads";
 import { Skeleton, Toaster } from "./ui";
 import { googleLoginUrl } from "../api/authClient";
 import { useAuthSession } from "../context/AuthSessionContext";
@@ -149,17 +150,17 @@ function Section({
     case "prospectos":
       return <ProspectosPage key={id ?? "all"} id={id} navigate={navigate} />;
     case "fin-plata":
-      return <MiPlataPage navigate={navigate} />;
+      return <KeepStaleReads><MiPlataPage navigate={navigate} /></KeepStaleReads>;
     case "fin-gastos":
-      return <GastosPage navigate={navigate} id={id} />;
+      return <KeepStaleReads><GastosPage navigate={navigate} id={id} /></KeepStaleReads>;
     case "fin-casos":
-      return <VentasPage navigate={navigate} id={id} />;
+      return <KeepStaleReads><VentasPage navigate={navigate} id={id} /></KeepStaleReads>;
     case "fin-facturas":
-      return <FacturasPage navigate={navigate} id={id} />;
+      return <KeepStaleReads><FacturasPage navigate={navigate} id={id} /></KeepStaleReads>;
     case "fin-iva":
-      return <ImpuestosPage navigate={navigate} />;
+      return <KeepStaleReads><ImpuestosPage navigate={navigate} /></KeepStaleReads>;
     case "fin-calendario":
-      return <CalendarioPage navigate={navigate} />;
+      return <KeepStaleReads><CalendarioPage navigate={navigate} /></KeepStaleReads>;
     case "marketing":
       return <MarketingPage />;
     case "historial":

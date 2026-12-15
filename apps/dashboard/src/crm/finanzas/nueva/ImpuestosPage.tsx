@@ -8,8 +8,8 @@ import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, fmtDate, ResourceGate, Skeleton, toast } from "../../ui";
-import { useResource } from "../../useResource";
-import { fetchFinanceIva, type IvaData, type IvaGiro, type IvaMonth } from "../financeApi";
+import { usePrefetch, useResource } from "../../useResource";
+import { fetchFinanceHoy, fetchFinanceIva, type IvaData, type IvaGiro, type IvaMonth } from "../financeApi";
 import { F29Sheet } from "./F29Sheet";
 import { FinTable, type Col } from "./FinTable";
 import { RevisionContador } from "./RevisionContador";
@@ -89,6 +89,7 @@ function Body({ data, navigate, reload }: { data: IvaData; navigate: Navigate; r
 
 export function ImpuestosPage({ navigate }: { navigate: Navigate }) {
   const [state, reload] = useResource(fetchFinanceIva);
+  usePrefetch([fetchFinanceHoy, fetchGastos]); // «Revisión del contador» and the giro files ask once this page has loaded: ask now
   const [all, setAll] = useState(false);
   return (
     <div className={FIN_ROOT}>

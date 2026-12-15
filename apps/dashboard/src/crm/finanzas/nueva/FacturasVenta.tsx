@@ -3,7 +3,6 @@ import { useRef, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, fmtDate, ResourceGate, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { fetchJsonGet, operatorApiUrl } from "../../../api/operatorClient";
 import { DocCell } from "./DocCell";
 import { DocViewer } from "./DocViewer";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
@@ -15,27 +14,15 @@ import { convertPaymentToPayout, cedeInvoice, recordCessionPayout, recordCession
 import { clp } from "./plataCalc";
 import type { FinDocument } from "./plataApi";
 import { useWrites } from "./useWrites";
-import { CESION_STATE, type Cesion } from "./factoringCalc";
+import { CESION_STATE } from "./factoringCalc";
 import { InvoiceDrawer } from "./InvoiceDrawer";
 import { cedidoLine } from "./cedidoCalc";
 import { correctPayment } from "./invoiceCorrect";
 import { markInvoicePaid, markInvoiceUnpaid } from "../../pagos/invoiceApi";
 import { plainError } from "./plainError";
 
-export interface VentaInvoice {
-  id: string; doc_type: number; folio: number; date: string | null; client: string;
-  case: { id: string; title: string; org_name: string | null } | null;
-  version: number;
-  neto: number | null; exento: number | null; iva: number | null; total: number; cobrado: number; por_cobrar: number;
-  pagada_sin_comprobante?: boolean; anulada_por?: { id: string; folio: number } | null; anula?: { id: string; folio: number } | null; alertas?: string[];
-  payments: Array<{ id: string; paid_on: string; amount_clp: number; posible_liquidacion?: boolean }>;
-  cedido_sin_liquidar?: number;
-  cesion?: Cesion | null;
-  documents: FinDocument[];
-  attach_to: { subject_kind: "invoice"; subject_id: string };
-}
-export interface VentaInvoices { period: string | null; rows: VentaInvoice[]; totals: Record<string, number> & { cedido_sin_liquidar?: { count: number; total: number } } }
-export const fetchVentaInvoices = () => fetchJsonGet<VentaInvoices>(operatorApiUrl("/v2/workspace/finance/facturas-venta"));
+export { fetchVentaInvoices, type VentaInvoice, type VentaInvoices } from "./facturasApi";
+import { fetchVentaInvoices, type VentaInvoice, type VentaInvoices } from "./facturasApi";
 
 /** «por cobrar» / «pagada el …» / «devuelve plata» for a sales invoice, from its own total and collected amount. */
 export function invoiceState(r: Pick<VentaInvoice, "total" | "cobrado" | "payments" | "doc_type"> & Partial<Pick<VentaInvoice, "pagada_sin_comprobante" | "anulada_por" | "anula" | "cesion">>): { text: string; tone: "good" | "warn" | "none" } {

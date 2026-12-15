@@ -6,7 +6,8 @@ import { useMemo, useState } from "react";
 import { useAuthSession } from "../../../context/AuthSessionContext";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, Button, ConfirmDialog, fmtDate, ResourceGate, Segmented, Skeleton, toast } from "../../ui";
-import { useResource } from "../../useResource";
+import { usePrefetch, useResource } from "../../useResource";
+import { fetchFinanceHoy } from "../financeApi";
 import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { DocViewer } from "./DocViewer";
 import { RegistroPanel } from "./RegistroPanel";
@@ -231,6 +232,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
 
 export function MiPlataPage({ navigate }: { navigate: Navigate }) {
   const [state, reload, refreshing, patch] = useResource(fetchMiPlata);
+  usePrefetch([fetchFinanceHoy]); // the «Pendientes de hoy» strip asks for it once the page has loaded: ask now
   const [all, setAll] = useState(false);
   return (
     <div className={FIN_ROOT}>

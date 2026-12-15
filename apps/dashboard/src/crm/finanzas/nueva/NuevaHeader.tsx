@@ -6,11 +6,13 @@ import type { ReactNode } from "react";
 import { operatorApiUrl } from "../../../api/operatorClient";
 import type { CrmSection } from "../../crmRoute";
 import { buttonClass } from "../../ui";
+import { useWarmOtherTabs } from "./warm";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 export type NuevaTab = "plata" | "gastos" | "ventas" | "facturas" | "impuestos" | "calendario";
 
-export function NuevaHeader({ actions, onRegistro }: { active: NuevaTab; navigate: Navigate; actions?: ReactNode; onRegistro?: () => void }) {
+export function NuevaHeader({ active, actions, onRegistro }: { active: NuevaTab; navigate: Navigate; actions?: ReactNode; onRegistro?: () => void }) {
+  useWarmOtherTabs(active);
   return (
     <header className="sticky top-0 z-20 -mx-4 border-b border-line bg-canvas px-4 pt-1 sm:-mx-6 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">

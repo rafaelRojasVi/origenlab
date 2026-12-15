@@ -10,7 +10,7 @@ import { Badge, Button, Drawer, EmptyState, ResourceGate, fmtDate, toast } from 
 import { faltasOf } from "./ventaFalta";
 import { DocViewer } from "./DocViewer";
 import { fetchCaseDocumentUrl } from "../../caseDocuments";
-import { fetchVentaInvoices } from "./FacturasVenta";
+import { fetchVentaInvoices } from "./facturasApi";
 import { fetchGastos } from "./gastosApi";
 import { documentUrl } from "./docsApi";
 import type { FinDocument } from "./plataApi";
@@ -186,7 +186,7 @@ function Reparto({ f, c, reload, patch }: { f: VentaFicha; c: OcCase; reload: ()
 /** «Papeles»: every paper of the sale in one list, each opening in the viewer; what is missing is named. */
 export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) {
   const [inv] = useResource(fetchVentaInvoices);
-  const [gas] = useResource(() => fetchGastos());
+  const [gas] = useResource(fetchGastos);
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const caseDoc = (d: { document_id: string; original_filename: string; attached_at: string }, kind: string): FinDocument => ({ id: d.document_id, kind, filename: d.original_filename, content_type: /\.pdf$/i.test(d.original_filename) ? "application/pdf" : "image/jpeg", byte_size: 0, attached_at: d.attached_at, attached_by: "" });
