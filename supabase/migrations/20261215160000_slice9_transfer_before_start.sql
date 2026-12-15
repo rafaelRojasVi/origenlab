@@ -10,3 +10,4 @@ comment on column crm.partner_transfer.before_start is
   'true: this transfer settles accounts from before the accounts start (the first crm.partner_rule valid_from). It counts as cash in Caja but not in Mi plata (Entregado, Te volvió, retiros, what is owed). Default false.';
 -- The API's update on this table is column by column (20261215100000): the new column gets what the others get.
 grant update (before_start) on crm.partner_transfer to origenlab_api;
+reset role;
