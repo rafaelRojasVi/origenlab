@@ -7,8 +7,8 @@ import { clp } from "./plataCalc";
 // shortcut: per-browser, move to the database when two people need the same opening balance
 const KEY = "origenlab.caja";
 const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`; };
-function stored(): { desde: string; saldo: number } {
-  try { const s = JSON.parse(localStorage.getItem(KEY) ?? "{}") as { desde?: string; saldo?: number }; return { desde: s.desde || firstOfMonth(), saldo: Number(s.saldo) || 0 }; } catch { return { desde: firstOfMonth(), saldo: 0 }; }
+function stored(fallback: string): { desde: string; saldo: number } {
+  try { const s = JSON.parse(localStorage.getItem(KEY) ?? "{}") as { desde?: string; saldo?: number }; return { desde: s.desde || fallback, saldo: Number(s.saldo) || 0 }; } catch { return { desde: fallback, saldo: 0 }; }
 }
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const day = (iso: string) => `${iso.slice(8, 10)}-${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
@@ -19,8 +19,9 @@ const input = "rounded-md border border-line bg-canvas px-2 py-1 text-[13px] tex
 const hrefOf = (l: NonNullable<CajaItem["link"]>): string | null =>
   ["supplier_order", "expense", "purchase_document"].includes(l.kind) ? `#/finanzas/gastos/${l.id}` : l.kind === "invoice" ? "#/finanzas/facturas" : l.kind === "case" ? `#/finanzas/casos/${l.id}` : null;
 
-export function CajaBlock() {
-  const [{ desde, saldo }, setPrefs] = useState(stored);
+/** `inicio`: the day the accounts start (from «Mi plata»), where «Desde» begins when this browser has not stored one. */
+export function CajaBlock({ inicio }: { inicio?: string | null }) {
+  const [{ desde, saldo }, setPrefs] = useState(() => stored(inicio || firstOfMonth()));
   const save = (next: { desde: string; saldo: number }) => { setPrefs(next); try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* private mode: it just is not remembered */ } };
   const [state] = useResource(() => fetchCaja(desde, saldo), [desde, saldo]);
   const data = state.kind === "ready" ? state.data : null;

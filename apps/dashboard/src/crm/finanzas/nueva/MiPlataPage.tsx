@@ -165,7 +165,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <Button onClick={() => { setSheetError(null); setSheet({ mode: "pago", partner: "tatiana" }); }}>+ Registrar retiro de Tatiana</Button>
         <Button variant="primary" onClick={() => { setSheetError(null); setSheet({ mode: "entrega" }); }}>+ Registrar entrega</Button>
       </div>
-      <CajaBlock />
+      <CajaBlock inicio={data.desde} />
       <MiPlataArriba data={data} />
       {data.alerts.length ? (
         <div role="status" className="mt-3 rounded-lg border border-warn/30 bg-warn-bg px-4 py-2 text-[13px] text-warn">

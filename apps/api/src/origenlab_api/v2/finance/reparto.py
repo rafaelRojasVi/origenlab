@@ -61,7 +61,10 @@ select e.category, coalesce(d.cost, e.amount_clp)::bigint as amount_clp, e.paid_
  where e.removed_at is null"""
 _ADVANCE_CASES_SQL = "select id::text as case_id from crm.opportunity where stage = 'won' and advance_received_clp > 0"
 _EXPENSES_SQL = _COST_SQL + " and e.month = %(start)s::date"
-_ALL_EXPENSES_SQL = _COST_SQL
+# «todo» counts from the day the partners' agreement starts (the first `crm.partner_rule`); with no rule, from the beginning.
+_TODO_START = "coalesce((select min(valid_from) from crm.partner_rule), date '2000-01-01')"
+_START_SQL = "select min(valid_from) as start from crm.partner_rule"
+_ALL_EXPENSES_SQL = _COST_SQL + f" and e.month >= date_trunc('month', {_TODO_START})"
 _RANGE_EXPENSES_SQL = _COST_SQL + " and e.month >= %(start)s::date and e.month < %(end)s::date"
 # How the month's cash (payments received in it) relates to «Facturas de venta» (cobrado of the invoices ISSUED in it): the same payments cut two ways.
 _FACTURAS_SQL = """
@@ -218,16 +221,23 @@ def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tupl
 
     Two round trips, in `one_connection`: the batch (with the `begin` and `extra`), then the fichas of the cases it found (with the `rollback`)."""
     extra = extra or []
+    todo = month == "todo"
+    # In the same batch: the start day is read inside each query and, for the advances (dated in Python), once more as a row.
+    at = (lambda sql: sql.replace("%(start)s::date", _TODO_START)) if todo else (lambda sql: sql)
     payments, expenses, rule_rows, earlier, advance_rows, facturas, *extra_rows = repo._batch([
-        (_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query, (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start}),
-        (_ADVANCE_CASES_SQL, None), (_FACTURAS_SQL, {"start": start, "end": end}), *extra], last=False)
+        (at(_PAYMENTS_SQL), {"start": start, "end": end}), expenses_query, (_RULE_SQL, {"end": end}), (at(_EARLIER_SQL), {"start": start}),
+        (_ADVANCE_CASES_SQL, None), (at(_FACTURAS_SQL), {"start": start, "end": end}), *([(_START_SQL, None)] if todo else []), *extra], last=False)
+    desde = extra_rows.pop(0)[0]["start"] if todo else None
     rule = rule_rows[0] if rule_rows else None
     ids = sorted({p["case_id"] for p in payments if p["case_id"]} | ({r["case_id"] for r in advance_rows} if with_advances else set()))
     # One load for every case paid in the period (not one per case): `_load` is one batch.
     fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
     if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
-        payments = [*payments, *advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, payments)]
+        payments = [*payments, *(a for a in advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, [*payments, *earlier])
+                                 if desde is None or a["paid_on"] >= desde)]  # `earlier`: an advance is compared with ALL the case's payments
     out = reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
+    if todo:  # the first rule's day, or None while there is no rule: «Mi plata» counts its transfers from it too
+        out["desde"] = desde.isoformat() if desde else None
     if with_facturas:
         f = facturas[0]
         # entro (cash of the month) = same_month + earlier_invoices; Facturas' cobrado of the month's invoices = same_month + paid_in_other_months

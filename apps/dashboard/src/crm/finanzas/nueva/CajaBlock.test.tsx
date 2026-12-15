@@ -23,6 +23,15 @@ describe("CajaBlock", () => {
     expect(screen.getByText("fecha de la factura")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pago a Proveedor Ficticio" }).getAttribute("href")).toBe("#/finanzas/gastos/o1");
   });
+  it("starts from the day the accounts start unless the browser stored another", async () => {
+    answer = base;
+    const { unmount } = render(<CajaBlock inicio="2026-12-02" />);
+    expect((screen.getByLabelText(/Desde/) as HTMLInputElement).value).toBe("2026-12-02");
+    unmount();
+    localStorage.setItem("origenlab.caja", JSON.stringify({ desde: "2026-12-07", saldo: 0 }));
+    render(<CajaBlock inicio="2026-12-02" />);
+    expect((screen.getByLabelText(/Desde/) as HTMLInputElement).value).toBe("2026-12-07");
+  });
   it("says so when nothing moved", async () => {
     answer = { ...base, items: [], saldo: 0, falta: 900000 };
     render(<CajaBlock />);

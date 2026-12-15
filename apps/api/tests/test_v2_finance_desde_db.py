@@ -1,0 +1,61 @@
+"""«Mi plata» counts from the day the partners' agreement starts (the first `crm.partner_rule`), against PostgreSQL (opt-in: `ORIGENLAB_V2_TEST_DSN`).
+Own module so its rule row (append-only) does not reach other tests. Fictitious names and amounts only."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from origenlab_api.v2.finance.commands import (
+    SET_PARTNER_RULE,
+    UPSERT_EXPENSE,
+    UPSERT_PARTNER_TRANSFER,
+    SetPartnerRuleBody,
+    UpsertExpenseBody,
+    UpsertPartnerTransferBody,
+)
+
+from test_v2_finance_links_db import _owner, _run, _won_case, db, needs_db, runtime_dsn, world  # noqa: F401
+
+TODAY = date(2026, 12, 20)
+
+
+def _figures(world):
+    import psycopg
+
+    from origenlab_api.v2.finance.mi_plata import read_mi_plata
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+    from origenlab_api.v2.finance.reparto import reparto_period, reparto_total
+
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    mi, total, nov = read_mi_plata(repo), reparto_total(repo), reparto_period(repo, "2026-11")
+    return mi, total, nov
+
+
+@needs_db
+def test_the_totals_start_at_the_first_rule_day_and_month_reads_do_not_move(world) -> None:
+    case = _won_case(world, world["tag"][:6])
+    [(inv,)] = _owner(world["db"], "insert into crm.invoice (doc_type, folio, issued_on, client_rut, client_name, net_amount, vat_amount, total_amount, opportunity_id, case_link) "
+                                   "values (33, 7001, date '2026-11-05', '76000000-1', 'CLIENTE FICTICIO SPA', 2000000, 380000, 2380000, %s, 'operator') returning id::text", case)
+    for day, amount in (("2026-11-20", 1_000_000), ("2026-12-10", 500_000)):
+        _owner(world["db"], "insert into crm.invoice_payment (invoice_id, paid_on, amount, recorded_by_operator_id) values (%s, %s::date, %s, %s)", inv, day, amount, world["op"])
+    for month, amount in ((date(2026, 11, 1), 100_000), (date(2026, 12, 1), 40_000)):
+        _run(world, UPSERT_EXPENSE, UpsertExpenseBody(month=month, category="servidores", amount_clp=amount, note="gasto"))
+    for partner, on, amount in (("sebastian", date(2026, 11, 10), 30_000), ("sebastian", date(2026, 12, 10), 20_000),
+                                ("tatiana", date(2026, 11, 12), 7_000), ("tatiana", date(2026, 12, 11), 3_000)):
+        _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(partner=partner, direction="out", transferred_on=on, amount_clp=amount, note="pago"))
+
+    mi, total, nov = _figures(world)  # no rule: everything counts, as before
+    assert mi["desde"] is None and total["desde"] is None
+    assert (total["entro"], total["gastos_registrados"], mi["figures"]["te_volvio"], mi["tatiana"]["retiros"]) == (1_500_000, 140_000, 50_000, 10_000)
+    assert all(t["cuenta"] for t in mi["transfers"])
+
+    # split 0.5 and rent 0 (= not set, read as 100 %) are what no rule means: the numbers do not move; the rent amount etc. only feed the display
+    _run(world, SET_PARTNER_RULE, SetPartnerRuleBody(valid_from=date(2026, 12, 2), rule_name="actual_50_50", arriendo_clp=500_000, split_pct=0.5, arriendo_pct_empresa=0, note="inicio"))
+    mi2, total2, nov2 = _figures(world)
+    assert mi2["desde"] == "2026-12-02" and total2["desde"] == "2026-12-02"
+    assert (total2["entro"], total2["gastos_registrados"], mi2["figures"]["te_volvio"], mi2["tatiana"]["retiros"]) == (500_000, 40_000, 20_000, 3_000)
+    assert {t["date"]: t["cuenta"] for t in mi2["transfers"]} == {"2026-11-10": False, "2026-11-12": False, "2026-12-10": True, "2026-12-11": True}
+    assert len(mi2["transfers"]) == 4  # the older ones stay listed
+    assert (total2["split_pct"], total2["gastos"]) == (0.5, 40_000)
+    assert {k: v for k, v in nov2.items() if k != "month"} == {k: v for k, v in nov.items() if k != "month"}  # a month read is byte-for-byte what it was
+    assert nov2["entro"] == 1_000_000

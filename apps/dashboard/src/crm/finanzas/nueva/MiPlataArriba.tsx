@@ -4,6 +4,7 @@ import { Button, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { fetchFinanceHoy, fetchFinanceVentas } from "../financeApi";
 import { payText } from "../HoyColumns";
+import { shortDate } from "../hoyFormat";
 import { deudaOf } from "./deudaCalc";
 import type { MiPlata } from "./plataApi";
 import { clp } from "./plataCalc";
@@ -29,9 +30,13 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
   const orders = h?.sebastian.transferir ?? [];
   const lines = h && orders.length ? payText(orders, h.sebastian.transferir_total).split("\n").slice(1, -1) : [];
   const d = deudaOf(data.falta_entregar);
-  const sinDato = d.parts.find((p) => p.key === "sin_respaldo")?.amount ?? 0;
+  // A few pesos between an order and its invoice are not «falta decir quién pagó»: under $1.000 the figure is shown.
+  const sinDatoRaw = d.parts.find((p) => p.key === "sin_respaldo")?.amount ?? 0;
+  const sinDato = sinDatoRaw < 1000 ? 0 : sinDatoRaw;
   const debt = d.probado ?? d.fallback;
   return (
+    <>
+    {data.desde ? <p className="mt-3 text-[13px] text-ink-muted">Cuentas desde el {shortDate(data.desde, 0)}</p> : null}
     <div className="mt-3 grid items-start gap-3 lg:grid-cols-3">
       <Block title="Hay que pagar ahora" big={h ? (orders.length ? `≈ ${clp(h.sebastian.transferir_total)}` : "Nada") : "…"}>
         {orders.length ? (
@@ -57,5 +62,6 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
         </Block>
       )}
     </div>
+    </>
   );
 }

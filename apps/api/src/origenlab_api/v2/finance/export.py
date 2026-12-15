@@ -115,7 +115,7 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
     wb.remove(wb.active)
     bounds = period_bounds(period)
     transfers = [t for t in mi["transfers"] if _in(bounds, _d(t["date"]))]
-    live = [t for t in transfers if t["status"] != "quitada"]
+    live = [t for t in transfers if t["status"] != "quitada" and t.get("cuenta", True)]
     counted = [t for t in live if t["kind"] == "entrega" and t["status"] == "confirmada"]  # the one rule: see mi_plata.counts_as_money
     entregado = sum(t["amount_clp"] for t in counted)
     separado = sum(t["amount_clp"] if t.get("paid_to") == "proveedor" else t["allocated_clp"] for t in counted)
