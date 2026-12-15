@@ -19,7 +19,7 @@ import { MiPlataDeuda } from "./MiPlataDeuda";
 import { MiPlataResumen } from "./MiPlataResumen";
 import { Equation, TatianaStrip } from "./MiPlataTiles";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
-import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
+import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, noCuentaText, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
 import { allocateTransfer, confirmTransfer, fetchMiPlata, fetchSepararCandidatos, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
 import { SepararSheet } from "./SepararSheet";
 import { TransferDetail } from "./TransferDetail";
@@ -30,7 +30,12 @@ import { useWrites } from "./useWrites";
 type Navigate = (section: CrmSection, id?: string | null) => void;
 type Filter = "todas" | "confirmar" | "separar";
 
-const stateBadge = (t: Transfer) => <Badge tone={t.status === "quitada" ? "bad" : t.status === "confirmada" ? "good" : "warn"}>{STATUS_TEXT[t.status]}</Badge>;
+const stateBadge = (t: Transfer, desde?: string | null) => (
+  <span className="inline-flex flex-col items-start gap-0.5">
+    <Badge tone={t.status === "quitada" ? "bad" : t.status === "confirmada" ? "good" : "warn"}>{STATUS_TEXT[t.status]}</Badge>
+    {noCuentaText(t, desde) ? <span className="text-[12px] text-ink-muted">{noCuentaText(t, desde)}</span> : null}
+  </span>
+);
 const sum = (ts: Transfer[], f: (t: Transfer) => number) => ts.reduce((s, t) => s + f(t), 0);
 
 function SepararLoader({ transfer, busy, error, onClose, onSave }: { transfer: Transfer; busy: boolean; error: string | null; onClose: () => void; onSave: Parameters<typeof SepararSheet>[0]["onSave"] }) {
@@ -117,17 +122,17 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
 
   const entregaCols: Col<Transfer>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: <span title="No cuenta las por confirmar ni las quitadas">Total confirmado</span> },
-    { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada"), (t) => t.amount_clp)) },
-    { key: "estado", label: "Estado", cell: stateBadge },
-    { key: "gastos", label: "Ya en gastos", align: "right", cell: (t) => clp(t.amount_clp - t.por_separar_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada"), (t) => t.amount_clp - t.por_separar_clp)) },
-    { key: "sin", label: "Sin asignar", align: "right", cell: (t) => (t.por_separar_clp ? <b>{clp(t.por_separar_clp)}</b> : clp(0)), total: clp(sum(entregas.filter((t) => t.status === "confirmada"), (t) => t.por_separar_clp)) },
+    { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.amount_clp)) },
+    { key: "estado", label: "Estado", cell: (t) => stateBadge(t, data.desde) },
+    { key: "gastos", label: "Ya en gastos", align: "right", cell: (t) => clp(t.amount_clp - t.por_separar_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.amount_clp - t.por_separar_clp)) },
+    { key: "sin", label: "Sin asignar", align: "right", cell: (t) => (t.por_separar_clp ? <b>{clp(t.por_separar_clp)}</b> : clp(0)), total: clp(sum(entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.por_separar_clp)) },
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
   const pagoCols: Col<Transfer>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: "Total confirmado" },
-    { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(pagos.filter((t) => t.status === "confirmada"), (t) => t.amount_clp)) },
-    { key: "estado", label: "Estado", cell: stateBadge },
+    { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(pagos.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.amount_clp)) },
+    { key: "estado", label: "Estado", cell: (t) => stateBadge(t, data.desde) },
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
@@ -135,7 +140,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date) },
     { key: "que", label: "Qué", cell: (t) => transferTitle(t) },
     { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp) },
-    { key: "estado", label: "Estado", cell: stateBadge },
+    { key: "estado", label: "Estado", cell: (t) => stateBadge(t, data.desde) },
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
@@ -226,7 +231,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
       {sheet ? <TransferSheet key={sheet.edit ?? `${sheet.mode}${sheet.partner ?? ""}`} mode={sheet.mode} initialPartner={sheet.partner} today={data.today} existing={sheetTransfer ?? undefined} busy={saving} error={sheetError} onClose={() => setSheet(null)} onSave={save} /> : null}
       {sepTransfer ? <SepararLoader transfer={sepTransfer} busy={saving} error={sheetError} onClose={() => setSepararId(null)} onSave={(lines) => void saveSplit(sepTransfer, lines)} /> : null}
       {detail && !sheet && !sepTransfer ? (
-        <TransferDetail t={detail} pending={pending.has(detail.id)} canConfirm={canConfirm(detail)} onClose={() => setDetailId(null)}
+        <TransferDetail t={detail} desde={data.desde} pending={pending.has(detail.id)} canConfirm={canConfirm(detail)} onClose={() => setDetailId(null)}
           onConfirm={() => void confirm(detail)} onSeparar={() => { setSheetError(null); setSepararId(detail.id); }}
           onEdit={() => { setSheetError(null); setSheet({ mode: detail.direction === "in" ? "entrega" : "pago", edit: detail.id }); }}
           onRemove={() => setRemoving(detail)} onRestore={() => void restore(detail)}

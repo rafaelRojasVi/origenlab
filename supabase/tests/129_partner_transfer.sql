@@ -2,7 +2,7 @@
 -- crm.finance_document (#83), crm.supplier_order.paid_by. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(36);
 
 grant origenlab_api    to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -120,6 +120,11 @@ select throws_ok($$ insert into crm.domain_event (aggregate_kind, aggregate_id, 
   values ('partner_transfer', '99000000-0000-4000-8000-0000000000e8', 1, 'finance_document.attached', 1, '{}'::jsonb, 'migrator') $$,
   null, null, 'events: another family on the new aggregate kind is refused');
 reset role;
+
+-- before_start (20261215160000)
+select has_column('crm', 'partner_transfer', 'before_start', 'partner_transfer.before_start exists');
+select is(pg_temp.run_as('origenlab_api', $$ update crm.partner_transfer set version = version + 1, before_start = true
+  where id = '99000000-0000-4000-8000-0000000000e5' $$), 'ok', 'transfer: the API can mark one as from before the start');
 
 select * from finish();
 rollback;

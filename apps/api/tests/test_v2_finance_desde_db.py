@@ -5,6 +5,9 @@ from __future__ import annotations
 
 from datetime import date
 
+import psycopg
+
+from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.finance.commands import (
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
@@ -20,10 +23,7 @@ TODAY = date(2026, 12, 20)
 
 
 def _figures(world):
-    import psycopg
-
     from origenlab_api.v2.finance.mi_plata import read_mi_plata
-    from origenlab_api.v2.finance.reads import FinanceReadRepository
     from origenlab_api.v2.finance.reparto import reparto_period, reparto_total
 
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
@@ -59,3 +59,27 @@ def test_the_totals_start_at_the_first_rule_day_and_month_reads_do_not_move(worl
     assert (total2["split_pct"], total2["gastos"]) == (0.5, 40_000)
     assert {k: v for k, v in nov2.items() if k != "month"} == {k: v for k, v in nov.items() if k != "month"}  # a month read is byte-for-byte what it was
     assert nov2["entro"] == 1_000_000
+
+
+@needs_db
+def test_a_transfer_from_before_the_start_is_cash_in_caja_but_in_no_mi_plata_figure(world) -> None:
+    import pytest
+
+    from origenlab_api.v2.finance.caja import read_caja
+
+    with pytest.raises(Exception):  # noqa: B017 - pydantic's 422: not a boolean
+        UpsertPartnerTransferBody(partner="sebastian", direction="out", transferred_on=date(2026, 12, 3), amount_clp=10, before_start="maybe", note="x")
+    _run(world, SET_PARTNER_RULE, SetPartnerRuleBody(valid_from=date(2026, 12, 1), rule_name="actual_50_50", arriendo_clp=500_000, split_pct=0.5, arriendo_pct_empresa=0, note="inicio"))
+    new = _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(partner="sebastian", direction="out", transferred_on=date(2026, 12, 3), amount_clp=77_000, note="pago"))
+    base = _figures(world)[0]["figures"]["te_volvio"] - 77_000  # other tests' transfers share this module's database
+    assert _figures(world)[0]["figures"]["te_volvio"] == base + 77_000  # a new transfer counts unless marked
+    edit = dict(transfer_id=new["transfer_id"], partner="sebastian", direction="out", transferred_on=date(2026, 12, 3), amount_clp=77_000, note="de antes")
+    marked = _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(expected_version=new["version"], before_start=True, **edit))
+    assert marked["version"] == new["version"] + 1  # an edit that changes only the flag is a real change
+    mi = _figures(world)[0]
+    assert mi["figures"]["te_volvio"] == base
+    assert [(t["cuenta"], t["antes_del_inicio"]) for t in mi["transfers"] if t["id"] == new["transfer_id"]] == [(False, True)]
+    caja = read_caja(FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY), date(2026, 12, 1))["items"]
+    assert any(i["sale"] == 77_000 for i in caja)  # the money left the bank: still cash
+    kept = _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(expected_version=marked["version"], **edit | {"note": "otra"}))
+    assert {t["id"]: t for t in _figures(world)[0]["transfers"]}[new["transfer_id"]]["antes_del_inicio"] is True and kept["version"] == marked["version"] + 1  # None keeps what is stored
