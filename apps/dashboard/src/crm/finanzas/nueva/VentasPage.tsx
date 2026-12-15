@@ -13,7 +13,7 @@ import { MetaYCobro } from "./MetaYCobro";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { clp } from "./plataCalc";
 import { cedidoByCase, cedidoLine } from "./cedidoCalc";
-import { fetchVentaInvoices } from "./FacturasVenta";
+import { fetchVentaInvoices } from "./facturasApi";
 import { VentaFichaDrawer } from "./VentaFicha";
 import { RegistroPanel } from "./RegistroPanel";
 import { filterVentas, ventaRows, type VentaChip, type VentaMoney, type VentaRow } from "./ventasCalc";
