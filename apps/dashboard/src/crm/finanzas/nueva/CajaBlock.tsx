@@ -31,7 +31,7 @@ export function CajaBlock() {
         <label className="text-[12px] text-ink-muted">Desde <input type="date" className={input} value={desde} onChange={(e) => e.target.value && save({ desde: e.target.value, saldo })} /></label>
         <label className="text-[12px] text-ink-muted">Saldo al empezar <input type="number" inputMode="numeric" className={`${input} w-28`} value={saldo || ""} placeholder="0" onChange={(e) => save({ desde, saldo: Math.round(Number(e.target.value)) || 0 })} /></label>
         <span className="flex-1" />
-        <p className="text-right"><span className="text-[13px] font-semibold text-ink-muted">Hoy hay </span><b className={`text-[28px] leading-tight tabular-nums ${data && data.saldo < 0 ? "text-bad" : "text-ink"}`}>{data ? clp(data.saldo) : "…"}</b></p>
+        <p className="text-right"><span className="text-[13px] font-semibold text-ink-muted">Saldo según lo registrado </span><b className={`text-[28px] leading-tight tabular-nums ${data && data.saldo < 0 ? "text-bad" : "text-ink"}`}>{data ? clp(data.saldo) : "…"}</b></p>
       </div>
       {state.kind === "error" || state.kind === "unavailable" || state.kind === "permission" ? <p role="alert" className="mt-3 text-[13px] text-bad">No se pudo cargar la caja.</p> : null}
       {data ? (data.items.length === 0 ? <p className="mt-3 text-[13px] text-ink-muted">Sin movimientos desde esa fecha.</p> : (
