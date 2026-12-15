@@ -95,3 +95,32 @@ def test_a_partner_a_withdrawal_is_in_caja_but_not_a_gasto(world) -> None:
     assert any(i["label"] == "Retiro de Tatiana" and i["sale"] == 88_000 for i in read_caja(repo, date(2026, 12, 1))["items"])  # the bank lost it
     rows = read_gastos(repo, "2026-12")["rows"]
     assert not any(r["total"] == 88_000 or r["kind"] == "retiro" for r in rows)  # but the company did not spend it
+
+
+@needs_db
+def test_a_credit_note_marked_personal_leaves_gastos_but_not_the_register_or_iva(world) -> None:
+    import uuid
+
+    from origenlab_api.v2.finance.commands import RECLASSIFY_PURCHASE, ReclassifyPurchaseBody
+    from origenlab_api.v2.finance.gastos import read_compras, read_gastos
+    from origenlab_api.v2.finance.iva import read_iva
+    from test_v2_finance_links_db import _refused
+
+    folio = 700_000 + uuid.uuid4().int % 99_999
+    [(doc,)] = _owner(world["db"], "insert into crm.purchase_document (doc_type, supplier_rut, supplier_name, folio, issued_on, net_amount, vat_recoverable, "
+                                   "total_amount, classification, source_file_sha256) values (61, '76543210-K', 'Tienda Ficticia SpA', %s, date '2026-11-10', "
+                                   "10000, 1900, 11900, 'nota_credito', repeat('0', 64)) returning id::text", folio)
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    in_gastos = lambda: any(doc in r["refs"]["purchase_document_ids"] for r in read_gastos(repo, None)["rows"])  # noqa: E731
+    in_compras = lambda: any(r["folio"] == folio for r in read_compras(repo, None)["rows"])  # noqa: E731
+    mark = lambda to: _run(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(purchase_document_id=doc, classification=to, note="compra personal"))  # noqa: E731
+    iva_before = read_iva(repo)["months"]
+    assert in_gastos() and in_compras()
+    assert mark("personal")["previous_classification"] == "nota_credito"
+    assert not in_gastos() and in_compras()  # out of Gastos, still in the SII register
+    assert read_iva(repo)["months"] == iva_before  # the SII still counts it
+    assert mark("nota_credito")["classification"] == "nota_credito" and in_gastos()
+    assert _refused(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(purchase_document_id=doc, classification="gasto", note="no")) == (409, "purchase_document_not_reclassifiable")
+    case = _won_case(world, world["tag"][:6])  # a document assigned to a sale cannot become personal
+    _owner(world["db"], "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
+    assert _refused(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(purchase_document_id=doc, classification="personal", note="no")) == (409, "purchase_document_has_allocations")

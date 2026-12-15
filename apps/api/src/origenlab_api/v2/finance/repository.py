@@ -551,7 +551,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         doc = cur.fetchone()
         if doc is None:
             raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
-        if doc[0] == "nota_credito" or doc[0] == "gasto":
+        if doc[0] in ("nota_credito", "gasto", "personal"):
             raise CommandRefused(409, "purchase_document_not_allocatable",
                                  "only goods, freight and customs declarations are assigned to sales")
         if wanted and doc[1] is not None and doc[1] not in wanted:
@@ -677,13 +677,19 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         if doc is None:
             raise CommandRefused(404, "purchase_document_not_found", "no such purchase document")
         old, expense_id, doc_type, rut, name, folio, issued_on, total, has_case = doc
-        if old in ("importacion", "nota_credito"):
-            raise CommandRefused(409, "purchase_document_not_reclassifiable",
-                                 "a customs declaration and a nota de crédito keep their class")
         if old == new:
             raise CommandRefused(409, "purchase_classification_unchanged", f"this document is already «{new}»")
+        if {old, new} != {"nota_credito", "personal"} and (old in ("importacion", "nota_credito", "personal") or new in ("personal", "nota_credito")):
+            raise CommandRefused(409, "purchase_document_not_reclassifiable",
+                                 "a customs declaration keeps its class; a nota de crédito only becomes personal and back")
         event_ids: list[str] = []
-        if new == "gasto":
+        if new == "personal":
+            cur.execute("select 1 from crm.purchase_allocation where purchase_document_id = %s and removed_at is null "
+                        "union all select 1 from crm.supplier_order_document where purchase_document_id = %s and removed_at is null", (doc_id, doc_id))
+            if cur.fetchone() is not None or has_case:
+                raise CommandRefused(409, "purchase_document_has_allocations",
+                                     "this document is assigned to a sale or linked to an order: take that away before it becomes personal")
+        elif new == "gasto":
             cur.execute("select 1 from crm.purchase_allocation where purchase_document_id = %s and removed_at is null",
                         (doc_id,))
             if cur.fetchone() is not None or has_case:

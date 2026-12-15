@@ -53,7 +53,7 @@ function Body({ data, patch, reload, navigate }: { navigate: Navigate; data: Com
   const cols: Col<Compra>[] = [
     { key: "folio", label: "Folio", width: "6rem", cell: (r) => <span className="tabular-nums">{r.folio}</span>, total: `Total (${shown.length})` },
     { key: "fecha", label: "Fecha", width: "7rem", cell: (r) => (r.date ? fmtDate(r.date) : "—") },
-    { key: "tipo", label: "Documento", cell: (r) => (r.doc_type === 61 ? <Badge tone="warn">{typeText(r.doc_type)}</Badge> : <span>{typeText(r.doc_type)} <span className="text-ink-faint">· {classText(r.classification)}</span></span>) },
+    { key: "tipo", label: "Documento", cell: (r) => (r.doc_type === 61 ? <span><Badge tone="warn">{typeText(r.doc_type)}</Badge>{r.classification === "personal" ? <span className="ml-1 text-ink-faint">· {classText(r.classification)}</span> : null}</span> : <span>{typeText(r.doc_type)} <span className="text-ink-faint">· {classText(r.classification)}</span></span>) },
     { key: "prov", label: "Proveedor", cell: (r) => <span className="inline-block max-w-[16rem] truncate align-middle" title={r.supplier ?? ""}>{supplierText(r)}</span> },
     { key: "para", label: "Para", cell: (r) => (r.case ? <span className="inline-block max-w-[14rem] truncate align-middle" title={r.case.title}>{clientName(r.case)}</span> : <span className="text-ink-faint">—</span>) },
     ...(wide ? [

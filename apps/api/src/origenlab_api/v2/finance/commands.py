@@ -216,12 +216,13 @@ class ReclassifyPurchaseBody(DecisionBody):
 
     A `gasto` becomes `mercaderia` or `flete` (its expense is removed, with the note, so it is not counted
     twice) and back (the expense is restored or created). A customs declaration (`importacion`) and a nota de
-    crédito are not reclassifiable (409). Becoming `gasto` is refused while the document is assigned to a sale
+    crédito are not reclassifiable (409), except that a nota de crédito may become `personal` (a partner's own purchase, out of
+    Gastos; refused while the document is assigned to a sale or linked to an order) and back. Becoming `gasto` is refused while the document is assigned to a sale
     (409 `purchase_document_has_allocations`).
     """
 
     purchase_document_id: str
-    classification: Literal["gasto", "mercaderia", "flete"]
+    classification: Literal["gasto", "mercaderia", "flete", "personal", "nota_credito"]
 
 
 class SiiGiro(BaseModel):

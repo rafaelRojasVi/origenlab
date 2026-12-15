@@ -20,7 +20,7 @@ export interface ComprasData { period: string | null; rows: Compra[]; totals: { 
 
 const TYPE: Record<number, string> = { 33: "Factura", 34: "Factura exenta", 46: "Factura de compra", 56: "Nota de débito", 61: "Nota de crédito" };
 export const typeText = (t: number) => TYPE[t] ?? `Documento ${t}`;
-const CLASS: Record<string, string> = { mercaderia: "Mercadería", flete: "Flete", gasto: "Gasto", importacion: "Importación" };
+const CLASS: Record<string, string> = { mercaderia: "Mercadería", flete: "Flete", gasto: "Gasto", importacion: "Importación", personal: "Personal (no es de la empresa)" };
 export const classText = (c: string | null) => (c ? CLASS[c] ?? c : "—");
 
 export type FacturaChip = "todas" | "mercaderia" | "flete" | "gasto" | "nc" | "sinarchivo";

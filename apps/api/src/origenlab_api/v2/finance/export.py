@@ -40,7 +40,7 @@ def _doc_type(n: Any) -> str:
 
 def _pdf(docs: list[Any] | None) -> str:
     return "Sí" if docs else "No"
-_CLASE = {"mercaderia": "Mercadería", "flete": "Flete", "importacion": "Importación", "gasto": "Gasto", "nota_credito": "Nota de crédito"}
+_CLASE = {"mercaderia": "Mercadería", "flete": "Flete", "importacion": "Importación", "gasto": "Gasto", "nota_credito": "Nota de crédito", "personal": "Personal (no es de la empresa)"}
 _GIRO = {"vigente": "Vigente", "cerrado": "Cerrado"}
 _MONEY = '#,##0;[Red]-#,##0'
 

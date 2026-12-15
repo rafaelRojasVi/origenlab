@@ -737,7 +737,7 @@ export async function setCaseAdvanceReceived(
 
 /** «No es gasto: es mercadería» and the reverse: a purchase document's class. */
 export async function reclassifyPurchase(
-  args: { purchase_document_id: string; classification: "gasto" | "mercaderia" | "flete"; note?: string },
+  args: { purchase_document_id: string; classification: "gasto" | "mercaderia" | "flete" | "personal" | "nota_credito"; note?: string },
   idempotencyKey = newCaseCommandKey(),
 ): Promise<Record<string, unknown>> {
   return post("/v2/commands/reclassify-purchase", args as unknown as Record<string, unknown>, idempotencyKey);

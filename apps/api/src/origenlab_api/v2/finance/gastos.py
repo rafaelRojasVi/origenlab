@@ -182,6 +182,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
            shares: list[dict[str, Any]] | None = None, payments: list[dict[str, Any]] | None = None,
            factoring: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     links = links or []
+    docs = [d for d in docs if d.get("classification") != "personal"]  # a partner's own purchase (a return): in the SII register, not a company cost
     paid_rows: dict[tuple[str, str], list[dict[str, Any]]] = {}  # the live payments of each order, expense or purchase document
     for p in payments or []:
         paid_rows.setdefault((p["subject_kind"], p["subject_id"]), []).append(p)
