@@ -86,7 +86,7 @@ def _person(id_: str | None, name: str | None) -> dict[str, Any] | None:
     return {"id": id_, "name": name} if id_ else None
 
 
-def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[str, Any]]) -> dict[str, Any]:
+def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[str, Any]], cuenta: bool = True) -> dict[str, Any]:
     kind = _KIND[(t["partner"], t["direction"])]
     allocated = sum(int(a["amount_clp"]) for a in allocs)
     removed = t["removed_at"] is not None
@@ -103,6 +103,7 @@ def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[s
         "allocations": [{"id": a["id"], "amount_clp": int(a["amount_clp"]), "note": a["note"],
                          "target": {"kind": a["target_kind"], "id": a["target_id"], "label": a["label"]}} for a in allocs],
         "documents": [document_item(d) for d in docs],
+        "cuenta": cuenta,  # false: dated before the accounts' start day, listed but in no figure
     }
 
 
@@ -174,8 +175,10 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
     for d in documents:
         if d["subject_kind"] == "partner_transfer":
             docs.setdefault(d["subject_id"], []).append(d)
-    items = [_transfer(t, by_transfer.get(t["id"], []), docs.get(t["id"], [])) for t in transfers]
-    live = [t for t in transfers if t["removed_at"] is None]
+    desde = repart.get("desde")  # ISO day (the reparto's «todo» only) before which nothing counts
+    cuenta = lambda t: desde is None or t["transferred_on"].isoformat() >= desde  # noqa: E731
+    items = [_transfer(t, by_transfer.get(t["id"], []), docs.get(t["id"], []), cuenta(t)) for t in transfers]
+    live = [t for t in transfers if t["removed_at"] is None and cuenta(t)]
 
     def bit(kind: str) -> list[dict[str, Any]]:
         return [t for t in live if _KIND[(t["partner"], t["direction"])] == kind]
@@ -230,7 +233,7 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
     probado = calc(cap["probado"], "Capital que se prueba que puso (pagado con su plata)")
     todo = calc(int(repart["capital"]), "Costo de las compras, como si todo fuera suyo")
     return {
-        "today": today.isoformat(),
+        "today": today.isoformat(), "desde": desde,
         "figures": {"entregado": entregado, "separado": separado, "por_separar": entregado - separado, "te_volvio": te_volvio},
         "por_confirmar": {"entregas": pending(entregas), "pagos": pending(pagos)},
         # An estimate: it rests on what was collected and on the costs known today (`warnings` say which are estimated).

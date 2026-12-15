@@ -19,4 +19,10 @@ describe("MiPlataArriba", () => {
     expect(screen.getByText("$ 450.000")).toBeTruthy();
     expect(screen.queryByText("No se puede calcular todavía")).toBeNull();
   });
+  it("says from which day the accounts count, and says nothing without one", () => {
+    const { rerender } = render(<MiPlataArriba data={{ ...page({}), desde: "2026-12-02" }} />);
+    expect(screen.getByText("Cuentas desde el 2 dic 2026")).toBeTruthy();
+    rerender(<MiPlataArriba data={{ ...page({}), desde: null }} />);
+    expect(screen.queryByText(/Cuentas desde/)).toBeNull();
+  });
 });

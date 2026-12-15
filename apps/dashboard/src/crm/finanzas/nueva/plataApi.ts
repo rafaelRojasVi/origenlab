@@ -27,6 +27,8 @@ export interface Transfer {
 
 export interface MiPlata {
   today: string;
+  /** The day the partners' accounts start (the first rule's day): earlier transfers are listed but not counted. Null with no rule, or on a month read. */
+  desde?: string | null;
   figures: { entregado: number; separado: number; por_separar: number; te_volvio: number };
   por_confirmar: { entregas: { count: number; clp: number }; pagos: { count: number; clp: number } };
   falta_entregar: {
