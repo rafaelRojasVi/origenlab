@@ -83,3 +83,15 @@ def test_a_transfer_from_before_the_start_is_cash_in_caja_but_in_no_mi_plata_fig
     assert any(i["sale"] == 77_000 for i in caja)  # the money left the bank: still cash
     kept = _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(expected_version=marked["version"], **edit | {"note": "otra"}))
     assert {t["id"]: t for t in _figures(world)[0]["transfers"]}[new["transfer_id"]]["antes_del_inicio"] is True and kept["version"] == marked["version"] + 1  # None keeps what is stored
+
+
+@needs_db
+def test_a_partner_a_withdrawal_is_in_caja_but_not_a_gasto(world) -> None:
+    from origenlab_api.v2.finance.caja import read_caja
+    from origenlab_api.v2.finance.gastos import read_gastos
+
+    _run(world, UPSERT_PARTNER_TRANSFER, UpsertPartnerTransferBody(partner="tatiana", direction="out", transferred_on=date(2026, 12, 4), amount_clp=88_000, note="retiro"))
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    assert any(i["label"] == "Retiro de Tatiana" and i["sale"] == 88_000 for i in read_caja(repo, date(2026, 12, 1))["items"])  # the bank lost it
+    rows = read_gastos(repo, "2026-12")["rows"]
+    assert not any(r["total"] == 88_000 or r["kind"] == "retiro" for r in rows)  # but the company did not spend it

@@ -54,7 +54,7 @@ export function GastoDetail({ r, review, pending, onClose, onPaidBy, onEdit, onR
         {r.description ? <><dt className="text-ink-muted">Nota</dt><dd>{r.description}</dd></> : null}
         <dt className="text-ink-muted">Proveedor</dt><dd>{r.supplier ?? <span className="text-ink-faint">sin dato</span>}</dd>
         <dt className="text-ink-muted">Para</dt>
-        <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{clientName(r.case)} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : r.kind === "impuesto" ? "Impuesto" : "Retiro"}</dd>
+        <dd>{r.case ? <button type="button" onClick={() => onCase(r.case!.id)} className="font-medium text-accent hover:underline">{clientName(r.case)} · ver el caso</button> : r.kind === "caso" ? <Badge tone="bad">falta el caso</Badge> : r.kind === "empresa" ? "Gasto de la empresa" : "Impuesto"}</dd>
         <dt className="text-ink-muted">Pagado con</dt>
         <dd>
           {hasPayments(r) ? <span title="Sale de los pagos: se cambia en la lista de Pagos">{paidByDerived(r)} <span className="text-[12px] text-ink-muted">(según los pagos; para cambiarlo, edita un pago)</span></span> : canSetPaidBy(r) ? (

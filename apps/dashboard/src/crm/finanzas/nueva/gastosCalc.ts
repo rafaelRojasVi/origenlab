@@ -40,7 +40,7 @@ export function shortName(r: GastoRow): string {
 /** The client of a case: its organization name (a domain stays as it is). */
 export const clientName = (c: { org_name: string | null } | null): string => c?.org_name || "Cliente sin identificar";
 
-export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "retiro" | "sinpago" | "sinarchivo" | "notas" | "paga_sebastian" | "paga_tatiana" | "paga_falta" | Estado;
+export type Chip = "todos" | "caso" | "sincaso" | "empresa" | "impuesto" | "sinpago" | "sinarchivo" | "notas" | "paga_sebastian" | "paga_tatiana" | "paga_falta" | Estado;
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** A purchase for a client has its case; one without it (a shop's credit note) goes to «Sin caso», never inside the client's purchases. */
 export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[] {
@@ -63,8 +63,8 @@ export function filterGastos(rows: GastoRow[], chip: Chip, q: string): GastoRow[
 }
 
 export type View = "tabla" | "tipo" | "caso";
-const GROUP_TITLE: Record<GastoRow["group"], string> = { caso: "", falta_el_caso: "Falta el caso", empresa: "Gastos de la empresa", impuestos: "Impuestos", retiros: "Retiros de Tatiana", estimado: "Estimados (no son un pago)", aduana: "Valor declarado en aduana (no es un pago)" };
-const KIND_TITLE: Record<GastoRow["kind"], string> = { caso: "Compras para un cliente", empresa: "Gastos de la empresa", impuesto: "Impuestos", retiro: "Retiros de Tatiana" };
+const GROUP_TITLE: Record<GastoRow["group"], string> = { caso: "", falta_el_caso: "Falta el caso", empresa: "Gastos de la empresa", impuestos: "Impuestos", estimado: "Estimados (no son un pago)", aduana: "Valor declarado en aduana (no es un pago)" };
+const KIND_TITLE: Record<GastoRow["kind"], string> = { caso: "Compras para un cliente", empresa: "Gastos de la empresa", impuesto: "Impuestos" };
 /** The same rows in groups for «Por tipo» / «Por caso» (the API's `group`: a purchase for a client goes under its client); the table view is one group without a title. */
 export function groupGastos(rows: GastoRow[], view: View): Array<{ key: string; title: string; rows: GastoRow[] }> {
   if (view === "tabla") return [{ key: "all", title: "", rows }];
@@ -92,5 +92,5 @@ export function docSubject(r: GastoRow): { kind: DocSubject; id: string } | null
   return null;
 }
 
-const SOURCE: Record<string, string> = { pedido: "Pedido al proveedor", "pedido+sii": "Pedido y su factura del SII", sii: "Factura del SII", manual: "Anotado a mano", tgr: "Giro de la Tesorería", transferencia: "Transferencia", factoring: "Descuento de factoring" };
+const SOURCE: Record<string, string> = { pedido: "Pedido al proveedor", "pedido+sii": "Pedido y su factura del SII", sii: "Factura del SII", manual: "Anotado a mano", tgr: "Giro de la Tesorería", factoring: "Descuento de factoring" };
 export const sourceText = (s: string): string => SOURCE[s] ?? s;
