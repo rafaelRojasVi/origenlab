@@ -1,5 +1,5 @@
 /** «Ventas» · Finanzas desde cero: one row per won case, with its OC, what was sold, collected and still to collect, and what is missing. */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { fetchCaseDocumentUrl } from "../../caseDocuments";
 import { Badge, ResourceGate, SearchInput, Skeleton } from "../../ui";
@@ -75,9 +75,12 @@ function Body({ rows, cedido, cedidoN, navigate, routeId }: { rows: VentaRow[]; 
 
 export function VentasPage({ navigate, id = null }: { navigate: Navigate; id?: string | null }) {
   const [ocs, reloadOcs] = useResource(fetchFinanceOcs);
-  const [ventas] = useResource(fetchFinanceVentas);
+  const [ventas, reloadVentas] = useResource(fetchFinanceVentas);
   const [all, setAll] = useState(false);
-  const [fac] = useResource(fetchVentaInvoices);
+  const [fac, reloadFac] = useResource(fetchVentaInvoices);
+  // the sale's sheet writes (OC, amounts, payments) over this list: read it again when the sheet closes
+  const wasOpen = useRef(id);
+  useEffect(() => { if (wasOpen.current && !id) { reloadOcs(); reloadVentas(); reloadFac(); } wasOpen.current = id; }, [id, reloadOcs, reloadVentas, reloadFac]);
   const cedidas = fac.kind === "ready" ? cedidoByCase(fac.data.rows) : new Map();
   const money_: VentaMoney[] = ventas.kind === "ready" ? ventas.data.items.map((v) => ({ case_id: v.case_id, cobrado: v.cobrado, por_cobrar: v.por_cobrar })) : [];
   return (
