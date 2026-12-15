@@ -233,8 +233,8 @@ def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tupl
     # One load for every case paid in the period (not one per case): `_load` is one batch.
     fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
     if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
-        payments = [*payments, *(a for a in advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, payments)
-                                 if desde is None or a["paid_on"] >= desde)]
+        payments = [*payments, *(a for a in advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, [*payments, *earlier])
+                                 if desde is None or a["paid_on"] >= desde)]  # `earlier`: an advance is compared with ALL the case's payments
     out = reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
     if todo:  # the first rule's day, or None while there is no rule: «Mi plata» counts its transfers from it too
         out["desde"] = desde.isoformat() if desde else None
