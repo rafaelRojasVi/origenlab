@@ -51,7 +51,9 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, {or
        so.amount_clp - {order_paid_clp()} as owed_clp, {order_paid_clp()} as paid_clp, so.expected_arrival_on, so.received_on, so.notes,
        so.opportunity_id::text as case_id, so.quote_id::text as quote_id, o.title, org.name as org_name,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = so.opportunity_id
-                and d.kind = 'supplier_order' and d.removed_at is null) as has_pdf
+                and d.kind = 'supplier_order' and d.removed_at is null) as has_pdf,
+       (select coalesce(sum(a.amount_clp), 0) from crm.partner_transfer_allocation a
+         where a.supplier_order_id = so.id and a.removed_at is null)::bigint as held_clp
   from crm.supplier_order so
   left join crm.opportunity o on o.id = so.opportunity_id
   left join crm.organization org on org.id = o.organization_id
@@ -185,6 +187,7 @@ def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]
             "amount_clp": sum(int(p["owed_clp"]) for p in parts), "overdue_days": _days_over(today, ordered_on),
             "source": "pedido_pdf" if all(p["has_pdf"] for p in parts) else "anotado_a_mano",
             "sin_venta": any(not p["case_id"] for p in parts),
+            "held_clp": sum(int(p["held_clp"]) for p in parts),  # Sebastián's money already split to these orders: not asked again
             "parts": [{"order_id": p["order_id"], "version": p["version"], "label": _label(p["org_name"], p["title"]),
                        "case_id": p["case_id"], "quote_id": p["quote_id"], "amount_clp": int(p["owed_clp"]), "total_clp": int(p["amount_clp"]), "paid_clp": int(p["paid_clp"]),
                        "currency": p["currency"], "amount_original": p["owed_original"], "ordered_on": ordered_on.isoformat(),
@@ -192,7 +195,7 @@ def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]
                        "received_on": p["received_on"] and p["received_on"].isoformat(), "notes": p["notes"],
                        "documents": order_documents.get(p["order_id"], [])} for p in parts]})
     items.sort(key=lambda i: (i["ordered_on"], -i["amount_clp"], i["supplier"]))
-    return {"transferir": items, "transferir_total": sum(i["amount_clp"] for i in items),
+    return {"transferir": items, "transferir_total": sum(i["amount_clp"] - min(i["held_clp"], i["amount_clp"]) for i in items),
             "capital": {**capital, "estimated": True}, "nosotros": payees.get("nosotros")}
 
 

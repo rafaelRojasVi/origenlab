@@ -44,6 +44,22 @@ describe("MiPlataArriba", () => {
     expect(await screen.findByRole("heading", { name: "Proveedor Ficticio — pedido 9" })).toBeTruthy();
     hoy.data = null;
   });
+  it("an order Sebastián already sent money for says so and is left out of the message to him", async () => {
+    const order = (id: string, supplier: string, held_clp: number) => ({ id, supplier, supplier_key: supplier.toLowerCase(), ordered_on: "2026-12-10", amount_clp: 300000,
+      overdue_days: 0, source: "pedido_pdf", sin_venta: false, payee: null, held_clp,
+      parts: [{ order_id: id, version: 1, label: "Instituto Ficticio · Balanza", case_id: null, amount_clp: 300000, total_clp: 300000, paid_clp: 0, currency: "CLP", amount_original: 300000, documents: [] }] });
+    hoy.data = { today: "2026-12-15", sebastian: { transferir_total: 300000, nosotros: null, transferir: [order("o1", "Proveedor Uno", 300000), order("o2", "Proveedor Dos", 0)] },
+      tatiana: { le_deben_total: 0, le_deben: [] } };
+    const write = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText: write } });
+    render(<MiPlataArriba data={page({})} />);
+    expect(await screen.findByRole("button", { name: /Proveedor Uno/ })).toHaveTextContent("Ya transfirió");
+    fireEvent.click(screen.getByRole("button", { name: /Copiar para Sebastián/ }));
+    await waitFor(() => expect(write).toHaveBeenCalled());
+    expect(write.mock.calls[0][0]).toContain("Proveedor Dos");
+    expect(write.mock.calls[0][0]).not.toContain("Proveedor Uno");
+    hoy.data = null;
+  });
   it("counts as «ya facturado» only the facturas, not the advances still waiting for theirs", async () => {
     hoy.data = { sebastian: { transferir: [], transferir_total: 0 }, tatiana: { le_deben_total: 1500000, le_deben: [
       { kind: "factura", amount_clp: 1000000 }, { kind: "anticipo", amount_clp: 500000 }] } };

@@ -65,4 +65,18 @@ describe("PagarSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(api.payOrdersByPartner.mock.calls[0][0]).toEqual(expect.objectContaining({ paid_to: "proveedor", amount_clp: 301000 })));
   });
+  it("paying directly shows the estimate and warns when the pesos typed are far from it", () => {
+    sheet();
+    fireEvent.click(screen.getByRole("button", { name: "Sebastián pagó directo" }));
+    expect(screen.getByText(/Estimado ≈ \$ 300\.000/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Pesos que salieron de su cuenta/), { target: { value: "30.000" } });
+    expect(screen.getByText(/muy distinto del estimado/)).toBeTruthy();
+  });
+  it("once Sebastián sent the money it says so and does not offer to register it again", () => {
+    sheet(item({ held_clp: 300000 }));
+    expect(screen.getByText(/Sebastián ya transfirió \$ 300\.000/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sebastián nos transfirió" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sebastián pagó directo" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Marcar pagado" })).toBeTruthy();
+  });
 });

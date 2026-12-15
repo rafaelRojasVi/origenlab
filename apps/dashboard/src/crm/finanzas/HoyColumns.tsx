@@ -96,7 +96,7 @@ export function SebastianColumn({ data, today, navigate }: { data: HoyData["seba
       big={t.length ? clp(data.transferir_total) : "Nada pendiente"} dim={t.length === 0}
       note={t.length ? `${plural(t.length, "pedido", "pedidos")} sin pagar, con IVA. Quién puso la plata se elige al registrar el pago.` : "Ningún pedido al proveedor está sin pagar."}
       extra={t.length ? (
-        <Button className="mt-3" onClick={() => { void navigator.clipboard?.writeText(payText(t, data.transferir_total, { nosotros: data.nosotros ?? null })).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>
+        <Button className="mt-3" onClick={() => { void navigator.clipboard?.writeText(payText(t.filter((i) => !i.held_clp), data.transferir_total, { nosotros: data.nosotros ?? null })).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>
           Copiar para Sebastián
         </Button>
       ) : undefined}>

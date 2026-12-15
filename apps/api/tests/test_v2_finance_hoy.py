@@ -17,11 +17,11 @@ def _mv(when, amount, direction="entra", kind="factura", estimated=False, **extr
             "case_id": None, "estimated": estimated, "overdue": date.fromisoformat(when) < TODAY, **extra}
 
 
-def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None):
+def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None, held=0):
     return {"order_id": oid, "version": 1, "supplier_name": supplier, "ordered_on": ordered_on, "paid_on": paid,
             "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "owed_clp": amount, "owed_original": float(amount), "paid_clp": 0, "expected_arrival_on": None,
             "received_on": None, "notes": None, "case_id": case, "quote_id": None, "title": f"Caso {oid}",
-            "org_name": "Instituto Ficticio", "has_pdf": pdf}
+            "org_name": "Instituto Ficticio", "has_pdf": pdf, "held_clp": held}
 
 
 DATA = {"giros": [{"folio": 900301, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 210_000},
@@ -65,6 +65,14 @@ def test_sebastian_groups_the_same_order_and_the_headline_is_the_sum_of_the_item
     assert seb["transferir_total"] == sum(i["amount_clp"] for i in seb["transferir"]) == 4_640_000
     assert all(sum(p["amount_clp"] for p in i["parts"]) == i["amount_clp"] for i in seb["transferir"])
     assert seb["capital"]["estimated"] is True
+
+
+def test_an_order_sebastian_already_sent_money_for_stays_listed_but_he_is_not_asked_for_it_again() -> None:
+    orders = [_order("o1", "Proveedor Ficticio", date(2026, 12, 2), 300_000, held=300_000),
+              _order("o2", "Otro Proveedor Ficticio", date(2026, 12, 3), 100_000)]
+    seb = _compose(orders, MOVES)["sebastian"]
+    assert [(i["supplier"], i["held_clp"]) for i in seb["transferir"]] == [("Proveedor Ficticio", 300_000), ("Otro Proveedor Ficticio", 0)]
+    assert seb["transferir_total"] == 100_000  # what he still has to send
 
 
 def test_a_giro_with_a_convenio_typed_by_hand_is_listed_labelled_and_still_owed() -> None:

@@ -372,6 +372,10 @@
       "expect": 0,
       "why": "Finanzas desde cero: no cession payout exists in a fresh build."
     },
+    "crm.supplier_payee": {
+      "expect": 0,
+      "why": "Hay que pagar ahora: no bank data exists in a fresh build; an operator types a supplier's data from Mi plata."
+    },
     "crm.row_payment": {
       "expect": 0,
       "why": "Finanzas desde cero: no row payment exists in a fresh build; an operator records the payments of a row from Gastos."

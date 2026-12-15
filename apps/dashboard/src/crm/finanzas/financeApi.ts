@@ -274,6 +274,7 @@ export interface HoyTransfer {
   /** The supplier without the order note, folded: the key its bank data is saved under. */
   supplier_key: string;
   payee: Payee | null;
+  held_clp?: number;  // Sebastián's money already split to these orders: he is not asked for it again
   ordered_on: string;
   amount_clp: number;
   overdue_days: number;

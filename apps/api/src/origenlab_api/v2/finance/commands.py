@@ -591,7 +591,7 @@ def _require_version(row_id: str | None, expected_version: int | None) -> None:
 
 def payee_key(supplier_name: str | None) -> str:
     """The `crm.supplier_payee` key of an order's supplier: the text before « — », case and spaces folded («Proveedor Ficticio — pedido 9» → «proveedor ficticio»)."""
-    return " ".join((supplier_name or "").split(" — ")[0].casefold().split())
+    return " ".join((supplier_name or "").split()).split(" — ")[0].casefold().strip()  # spaces folded first: the same key twice over
 
 
 def validated_finance(command_name: str, body: Any) -> dict[str, Any]:

@@ -5,6 +5,9 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
+from origenlab_api.v2.commands import CommandRefused
 from origenlab_api.v2.finance.commands import (
     PAY_ORDERS_BY_PARTNER,
     UPSERT_SUPPLIER_ORDER,
@@ -12,7 +15,9 @@ from origenlab_api.v2.finance.commands import (
     PayOrdersByPartnerBody,
     UpsertSupplierOrderBody,
     UpsertSupplierPayeeBody,
+    payee_key,
 )
+from origenlab_api.v2.finance.transfers import split_payment
 
 from test_v2_finance_links_db import _owner, _refused, _run, db, needs_db, world  # noqa: F401
 
@@ -56,8 +61,9 @@ def test_sebastian_transfers_to_us_the_orders_stay_owed_and_the_money_is_assigne
     ids = [_usd_order(world, p, u) for p, u in ((100_000, 100.0), (200_000, 200.0))]
     body = _pay(world, ids, 300_000, "empresa")
     body.transfer_notes = f"Transferencia {world['tag']}"
-    _run(world, PAY_ORDERS_BY_PARTNER, body)
+    out = _run(world, PAY_ORDERS_BY_PARTNER, body)
     assert _orders(world, ids) == [(100_000, None, None), (200_000, None, None)]
+    assert _owner(world["db"], "select version from crm.partner_transfer where id = %s", out["transfer_id"])[0][0] == out["version"]  # after its split
     assert _transfers(world) == [("empresa", 300_000, "partner_b", "in", True, [100_000, 200_000])]
 
 
@@ -81,6 +87,28 @@ def test_an_order_already_paid_is_refused_and_nothing_is_written(world) -> None:
     body.transfer_notes = f"Pagado {world['tag']}"
     assert _refused(world, PAY_ORDERS_BY_PARTNER, body) == (409, "supplier_order_paid")
     assert _transfers(world) == [] and _orders(world, [owed]) == [(70_000, None, None)]
+
+
+@needs_db
+def test_orders_that_already_hold_an_entrega_are_not_paid_a_second_time(world) -> None:
+    ids = [_usd_order(world, 100_000, 100.0)]
+    first = _pay(world, ids, 100_000, "empresa")
+    first.transfer_notes = f"Primera {world['tag']}"
+    _run(world, PAY_ORDERS_BY_PARTNER, first)
+    again = _pay(world, ids, 101_000, "proveedor")
+    again.transfer_notes = f"Segunda {world['tag']}"
+    assert _refused(world, PAY_ORDERS_BY_PARTNER, again) == (409, "supplier_order_holds_allocation")
+    assert [x[0] for x in _transfers(world)] == ["empresa"] and _orders(world, ids) == [(100_000, None, None)]
+
+
+def test_a_payment_too_small_to_give_every_foreign_order_a_peso_is_refused() -> None:
+    with pytest.raises(CommandRefused) as e:
+        split_payment(5, [("USD", 1_000), ("USD", 10_000_000)], "proveedor")
+    assert (e.value.status_code, e.value.code) == (422, "amount_not_owed")
+
+
+def test_the_payee_key_is_the_same_when_computed_twice_whatever_the_spaces() -> None:
+    assert payee_key("Proveedor  Ficticio\t—\tpedido 9") == payee_key(payee_key("Proveedor  Ficticio\t—\tpedido 9")) == "proveedor ficticio"
 
 
 @needs_db

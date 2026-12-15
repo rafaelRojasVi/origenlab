@@ -144,7 +144,9 @@ export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDo
         </Section>
 
         <Section title="Cómo se paga">
-          <div className="grid gap-3 sm:grid-cols-2">
+          {item.held_clp ? (
+            <p>Sebastián ya transfirió {clp(item.held_clp)} para {item.parts.length === 1 ? "este pedido" : "estos pedidos"} (por confirmar en Mi plata). Falta pagarle a {who}.</p>
+          ) : <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-lg border border-line px-3 py-3">
               <h4 className="font-semibold text-ink">Sebastián nos transfiere</h4>
               <p className="mt-0.5">Él transfiere a nuestra cuenta y nosotros le pagamos al proveedor.</p>
@@ -158,7 +160,7 @@ export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDo
               <p className="mt-0.5">Él le paga desde su Wise a {who}, con los datos de arriba.</p>
               <Button variant="primary" className="mt-2.5 w-full" onClick={() => setView({ k: "pay", to: "proveedor" })}>Sebastián pagó directo</Button>
             </div>
-          </div>
+          </div>}
           <p className="mt-3">¿Lo pagó Tatiana con plata de la empresa? <a className={link} href={crmHash("fin-gastos", item.parts[0]?.order_id ?? null)}>Marcar pagado</a></p>
         </Section>
       </div>
@@ -202,6 +204,7 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
   const [key] = useState(newCaseCommandKey);  // one key per opening: a retry after a lost answer is not a second entrega
   const a = amountEcho(amount);
   const future = date > today;
+  const far = direct && a.value !== null && Math.abs(a.value - item.amount_clp) > item.amount_clp / 4;  // a typo would rewrite the cost of the sale
   const save = async () => {
     if (a.value === null) return;
     setBusy(true); setError(null);
@@ -224,7 +227,8 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
         <DayInput id="pg-date" value={date} onChange={setDate} invalid={future} />
       </FormField>
       <FormField label={direct ? "Pesos que salieron de su cuenta (lo que cobró Wise)" : "Monto que transfirió (pesos)"} htmlFor="pg-amount" required error={a.error}
-        hint={a.echo || (item.parts.length > 1 ? `Se reparte entre los ${item.parts.length} pedidos según lo que debe cada uno.` : "Sin decimales.")}>
+        hint={[a.echo || (item.parts.length > 1 ? `Se reparte entre los ${item.parts.length} pedidos según lo que debe cada uno.` : "Sin decimales."),
+          direct ? `Estimado ≈ ${clp(item.amount_clp)}${far ? ": este monto es muy distinto del estimado, revísalo." : "."}` : ""].filter(Boolean).join(" ")}>
         <TextInput id="pg-amount" value={amount} onChange={setAmount} placeholder="250.000" invalid={!!a.error} describedBy="pg-amount-error" />
       </FormField>
       <FormField label={direct ? "Comprobante de Wise (opcional)" : "Comprobante (opcional)"} htmlFor="pg-file">

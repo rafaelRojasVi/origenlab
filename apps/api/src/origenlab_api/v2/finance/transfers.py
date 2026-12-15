@@ -781,12 +781,13 @@ class TransferCommands:
                 raise CommandRefused(409, "supplier_order_has_payments", f"el pedido {o['supplier_name']} tiene abonos: regístralo en Gastos")
             if not o["amount_clp"]:
                 raise CommandRefused(409, "row_has_no_total", f"el pedido {o['supplier_name']} no tiene monto en pesos")
+            self.refuse_if_it_holds_a_split(cur, "supplier_order_id", o["id"], "supplier_order")  # one entrega per order: never paid twice
         shares = split_payment(fields["amount_clp"], [(o["currency"].upper(), int(o["amount_clp"])) for o in orders], fields["paid_to"])
         transfer = self._upsert_partner_transfer(cur, operator, {
             "transfer_id": None, "expected_version": None, "partner": "partner_b", "direction": "in", "transferred_on": fields["transferred_on"],
             "amount_clp": fields["amount_clp"], "paid_to": fields["paid_to"], "transfer_notes": fields["transfer_notes"],
             "confirm_duplicate": False, "before_start": None, "note": fields["note"]}, receipt_id)
-        self._allocate_partner_transfer(cur, operator, {
+        split = self._allocate_partner_transfer(cur, operator, {
             "transfer_id": transfer["transfer_id"], "expected_version": transfer["version"], "note": fields["note"],
             "allocations": [{"amount_clp": s, "supplier_order_id": o["id"], "purchase_document_id": None, "expense_id": None,
                              "opportunity_id": None, "is_retiro": False, "note": None} for o, s in zip(orders, shares, strict=True) if s]}, receipt_id)
@@ -797,7 +798,7 @@ class TransferCommands:
                     "supplier_name": o["supplier_name"], "ordered_on": o["ordered_on"], "paid_on": fields["transferred_on"],
                     "amount_original": o["amount_original"], "currency": o["currency"], "amount_clp": s, "expected_arrival_on": o["expected_arrival_on"],
                     "received_on": o["received_on"], "order_notes": o["notes"], "paid_by_said": True, "paid_by": "partner_b", "note": fields["note"]}, receipt_id)
-        return {"command": PAY_ORDERS_BY_PARTNER, "transfer_id": transfer["transfer_id"], "version": transfer["version"],
+        return {"command": PAY_ORDERS_BY_PARTNER, "transfer_id": transfer["transfer_id"], "version": split["version"],
                 "event_type": "partner_transfer.registered", "orders": [{"order_id": o["id"], "amount_clp": s} for o, s in zip(orders, shares, strict=True)]}
 
 
@@ -813,9 +814,12 @@ def split_payment(amount: int, orders: list[tuple[str, int]], paid_to: str) -> l
     pesos = sum(o for c, o in orders if c == "CLP")
     foreign = [o for c, o in orders if c != "CLP"]
     rest = amount - pesos
-    if rest < 0 or (not foreign and rest) or (foreign and rest < len(foreign)):
+    if rest < 0 or (not foreign and rest):
         raise CommandRefused(422, "amount_not_owed", f"los pedidos en pesos se pagan exactos (${pesos:,}); el monto no calza".replace(",", "."))
-    split = iter(_by_weight(rest, foreign))
+    shares = _by_weight(rest, foreign)
+    if min(shares) < 1:  # an order paid «directly» with $0 would be marked paid at no cost
+        raise CommandRefused(422, "amount_not_owed", "el monto es muy chico para repartirlo entre los pedidos")
+    split = iter(shares)
     return [o if c == "CLP" else next(split) for c, o in orders]
 
 

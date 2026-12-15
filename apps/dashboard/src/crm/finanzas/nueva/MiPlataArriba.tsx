@@ -32,7 +32,7 @@ function OrderLine({ o, onOpen }: { o: HoyTransfer; onOpen: () => void }) {
     <li>
       <button type="button" onClick={onOpen} className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-canvas-sunken active:scale-[0.99] motion-reduce:transition-none">
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5"><b className="truncate font-semibold text-ink">{o.supplier}</b>{o.source === "anotado_a_mano" ? <Badge tone="warn" glyph={false}>Estimado</Badge> : null}</span>
+          <span className="flex items-center gap-1.5"><b className="truncate font-semibold text-ink">{o.supplier}</b>{o.source === "anotado_a_mano" ? <Badge tone="warn" glyph={false}>Estimado</Badge> : null}{o.held_clp ? <Badge tone="info" glyph={false}>Ya transfirió</Badge> : null}</span>
           <span className="block truncate text-[12px]">{cases > 1 ? `${cases} casos` : o.parts[0]?.label} · pedido el {shortDate(o.ordered_on, 0)}</span>
         </span>
         <span className="shrink-0 text-right tabular-nums text-ink">{f.length ? foreignText(f) : clp(o.amount_clp)}{f.length ? <span className="block text-[12px] text-ink-muted">≈ {clp(o.amount_clp)}</span> : null}</span>
@@ -51,7 +51,8 @@ export function MiPlataArriba({ data, onChanged }: { data: MiPlata; onChanged?: 
   const orders = h?.sebastian.transferir ?? [];
   const [openId, setOpenId] = useState<string | null>(null);
   const open = orders.find((o) => o.id === openId) ?? null;  // paid and gone after a reload: the sheet closes by itself
-  const vuelve = fichas ? casosDe(orders.flatMap((o) => o.parts), fichas).total : null;
+  const ask = orders.filter((o) => !o.held_clp);  // what he already sent is not asked for again
+  const vuelve = fichas ? casosDe(ask.flatMap((o) => o.parts), fichas).total : null;
   const facturas = h?.tatiana.le_deben.filter((x) => x.kind === "factura") ?? [];  // anticipos esperados no son facturas
   const d = deudaOf(data.falta_entregar);
   // A few pesos between an order and its invoice are not «falta decir quién pagó»: under $1.000 the figure is shown.
@@ -67,7 +68,7 @@ export function MiPlataArriba({ data, onChanged }: { data: MiPlata; onChanged?: 
           <>
             <p>Pedidos a proveedores sin pagar, con IVA. Los pesos de moneda extranjera son estimados. Toca uno para ver sus papeles, a quién pagar y cuánto vuelve.</p>
             <ul className="-mx-2">{orders.map((o) => <OrderLine key={o.id} o={o} onOpen={() => setOpenId(o.id)} />)}</ul>
-            <Button onClick={() => { void navigator.clipboard?.writeText(payText(orders, h!.sebastian.transferir_total,
+            <Button disabled={!ask.length} onClick={() => { void navigator.clipboard?.writeText(payText(ask, h!.sebastian.transferir_total,
               { nosotros: h!.sebastian.nosotros ?? null, ...(vuelve ? { vuelve: { total: vuelve.venta, cobrado: vuelve.cobrado } } : {}) })).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>Copiar para Sebastián</Button>
           </>
         ) : <p>{h ? "Ningún pedido al proveedor está sin pagar." : "Cargando…"}</p>}
