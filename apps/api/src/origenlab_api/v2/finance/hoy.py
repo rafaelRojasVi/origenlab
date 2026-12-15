@@ -274,7 +274,7 @@ def _read_hoy(repo: Any) -> dict[str, Any]:
     loaded, resumed = load_queries(today), resumen_queries(today)
     results = repo._batch([*loaded, *resumed, (_ORDERS_SQL, None), (_WON_FACTS_SQL, None), (_PURCHASES_SQL, None),
                            (_INVOICES_FACTS_SQL, None), (_FACTURADO_SQL, None), (_SII_READ_SQL, {"names": list(SII_COMMANDS)}),
-                           (_ANTICIPO_SQL, None)])
+                           (_ANTICIPO_SQL, None)], last=False)
     data = load_from(today, results[:len(loaded)])
     resumen = resumen_from(today, results[len(loaded):len(loaded) + len(resumed)], data["param_rows"])
     orders, won, purchases, invoices, facturado_rows, sii_rows, anticipo_rows = results[len(loaded) + len(resumed):]
@@ -289,7 +289,7 @@ def _read_hoy(repo: Any) -> dict[str, Any]:
     recent = {w["case_id"] for w in won if w["won_on"] is not None and w["won_on"] >= today - timedelta(days=LIST_DAYS)}
     owed = {m["case_id"] for m in moves if "invoice_id" in m} | {w["case_id"] for w in data["won"]}
     ids = sorted((recent | owed) - {None})
-    every = _load_fichas(repo, None, False, only=ids)[1] if ids else []
+    every = _load_fichas(repo, None, False, only=ids)[1] if ids else []  # the 2nd and last batch (the rollback rides with it)
     fichas = [f for f in every if f["case_id"] in recent]
     iva_fichas = fichas + [f for f in every if f["case_id"] not in recent]
     facts = {"won": won, "purchases": purchases, "invoices": invoices,

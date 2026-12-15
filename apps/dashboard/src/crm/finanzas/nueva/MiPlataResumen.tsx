@@ -4,8 +4,7 @@ import { crmHash, type CrmSection } from "../../crmRoute";
 import { formatMoney } from "../../money";
 import { Badge, ResourceGate } from "../../ui";
 import { useResource } from "../../useResource";
-import { fetchFinanceHoy, fetchFinanceReparto } from "../financeApi";
-import { plural } from "../hoyFormat";
+import { fetchFinanceReparto } from "../financeApi";
 import { repartoHeadline } from "../repartoHeadline";
 import { costKindLabel } from "../ventaFicha";
 
@@ -13,19 +12,11 @@ type Navigate = (section: CrmSection, id?: string | null) => void;
 const clp = (n: number) => formatMoney(String(Math.round(n)), "CLP") ?? "—";
 const signed = (n: number) => `${n < 0 ? "−" : ""}${clp(Math.abs(n))}`;
 
-function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate }) {
-  const [month, setMonth] = useState(today.slice(0, 7));
+/** Asks for the reparto only once the block has been opened. */
+function RepartoBody({ month, navigate }: { month: string; navigate: Navigate }) {
   const [state, reload] = useResource(() => fetchFinanceReparto(month), [month]);
   return (
-    <details className="rounded-xl border border-line bg-raised" aria-labelledby="reparto-mes">
-      <summary className="cursor-pointer px-4 py-3 text-[15px] font-bold" id="reparto-mes">Reparto del mes</summary>
-      <div className="flex min-w-0 flex-col gap-3 px-4 pb-4">
-      <p className="rounded-md border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[12.5px] text-ink">Base: lo cobrado en el mes. El «capital que vuelve a Sebastián» cuenta todo el costo de cada venta cobrada, aunque no esté probado quién lo pagó: es la cuenta «si todo lo sin dato fuera suyo». La deuda con respaldo está arriba.</p>
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <input type="month" aria-label="Mes del reparto" className="h-9 rounded-lg border border-line-strong bg-raised px-2 text-sm"
-          value={month} max={today.slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} />
-      </div>
-      <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el reparto">
+    <ResourceGate state={state} reload={reload} errorTitle="No se pudo cargar el reparto">
         {(r) => (
           <>
             <p className="text-[18px] font-semibold tracking-tight" data-testid="reparto-headline">{repartoHeadline(r, clp)} {r.probado ? <span className="block text-[12px] font-normal text-warn">Si todo lo sin dato fuera suyo: a Sebastián {clp(r.sebastian.total)} (capital {clp(r.sebastian.capital)}). Es el tope, no lo probado.</span> : null}</p>
@@ -80,6 +71,22 @@ function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate 
           </>
         )}
       </ResourceGate>
+  );
+}
+
+function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate }) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [opened, setOpened] = useState(false);
+  return (
+    <details className="rounded-xl border border-line bg-raised" aria-labelledby="reparto-mes" onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}>
+      <summary className="cursor-pointer px-4 py-3 text-[15px] font-bold" id="reparto-mes">Reparto del mes</summary>
+      <div className="flex min-w-0 flex-col gap-3 px-4 pb-4">
+      <p className="rounded-md border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[12.5px] text-ink">Base: lo cobrado en el mes. El «capital que vuelve a Sebastián» cuenta todo el costo de cada venta cobrada, aunque no esté probado quién lo pagó: es la cuenta «si todo lo sin dato fuera suyo». La deuda con respaldo está arriba.</p>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <input type="month" aria-label="Mes del reparto" className="h-9 rounded-lg border border-line-strong bg-raised px-2 text-sm"
+          value={month} max={today.slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+      </div>
+      {opened ? <RepartoBody month={month} navigate={navigate} /> : null}
       </div>
     </details>
   );
@@ -87,28 +94,9 @@ function RepartoDelMes({ today, navigate }: { today: string; navigate: Navigate 
 
 
 
-/** One line: how many things wait today, with the link to the place that lists them. */
-function Pendientes({ navigate }: { navigate: Navigate }) {
-  const [state] = useResource(fetchFinanceHoy);
-  if (state.kind !== "ready") return null;
-  const d = state.data;
-  const parts = [
-    d.sebastian.transferir.length ? plural(d.sebastian.transferir.length, "pedido por pagar", "pedidos por pagar") : null,
-    d.tatiana.giros.length ? plural(d.tatiana.giros.length, "giro de IVA", "giros de IVA") : null,
-    d.tatiana.le_deben.length ? plural(d.tatiana.le_deben.length, "factura por cobrar", "facturas por cobrar") : null,
-  ].filter(Boolean);
-  return (
-    <p className="rounded-lg border border-line bg-canvas-raised px-4 py-2.5 text-[13px] text-ink-muted">
-      Pendientes de hoy: {parts.length ? parts.join(" · ") : "nada"}.{" "}
-      <a className="font-medium text-accent underline underline-offset-2" href={crmHash("fin-calendario")} onClick={(e) => { e.preventDefault(); navigate("fin-calendario"); }}>Verlos en el Calendario</a>
-    </p>
-  );
-}
-
 export function MiPlataResumen({ navigate, today }: { navigate: Navigate; today: string }) {
   return (
     <section aria-label="Pendientes y reparto del mes" className="mt-6 grid gap-4 [&>*]:min-w-0">
-      <Pendientes navigate={navigate} />
       <RepartoDelMes today={today} navigate={navigate} />
     </section>
   );

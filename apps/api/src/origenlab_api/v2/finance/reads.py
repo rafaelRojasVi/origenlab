@@ -32,7 +32,9 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
+from psycopg.pq import TransactionStatus
+
+from origenlab_api.v2.connection_pool import pipelined_read, read_only_batch, read_only_transaction
 from origenlab_api.v2.finance._util import _iso, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
@@ -714,7 +716,13 @@ def resumen_from(today: date, results: list[list[dict[str, Any]]], param_rows: l
     }
 
 
-_shared_cursor: ContextVar[Any] = ContextVar("finance_shared_cursor", default=None)
+class _Session:
+    """The one transaction of a request: `begun` once its first batch carried the `begin`, `ended` once the last carried the `rollback`."""
+    def __init__(self, conn: Any) -> None:
+        self.conn, self.begun, self.ended = conn, False, False
+
+
+_session: ContextVar[_Session | None] = ContextVar("finance_session", default=None)
 _SANTIAGO = ZoneInfo("America/Santiago")
 
 
@@ -745,30 +753,43 @@ class FinanceReadRepository:
 
     @contextmanager
     def one_connection(self) -> Iterator[None]:
-        """Inside it every `_read` of this request (this thread) reuses one connection: a read endpoint that
-        composes several loaders pays one connect, not one each."""
-        with self._read() as cur:
-            token = _shared_cursor.set(cur)
+        """Inside it every `_batch` of this request (this thread) runs on one connection and ONE snapshot: the first sends
+        the `begin`, the one called `last=True` the `rollback`, so the transaction costs no round trip of its own."""
+        if _session.get() is not None:
+            yield
+            return
+        with self._connect(self._dsn, autocommit=False) as conn:
+            conn.autocommit = True  # the `begin` is sent by hand, inside the first batch
+            token = _session.set(_Session(conn))
             try:
                 yield
             finally:
-                _shared_cursor.reset(token)
+                _session.reset(token)
+                try:
+                    if not conn.closed and conn.info.transaction_status != TransactionStatus.IDLE:
+                        conn.rollback()  # the read never said `last=True`, or failed half way
+                finally:
+                    if not conn.closed:
+                        conn.autocommit = False
 
     @contextmanager
     def _read(self) -> Iterator[Any]:
-        if (shared := _shared_cursor.get()) is not None:
-            yield shared
-            return
+        """A cursor in its own read-only transaction, for a read that decides its next statement from the last result."""
         with self._connect(self._dsn, autocommit=False) as conn:
             with read_only_transaction(conn, self._statement_timeout_ms) as cur:
                 yield cur
 
-    def _batch(self, queries: list[tuple[str, Any]]) -> list[list[dict[str, Any]]]:
-        """Statements known up front, as dict rows, in ONE round trip for the whole transaction."""
-        if (shared := _shared_cursor.get()) is not None:
-            return run_batch(shared, queries)
-        with self._connect(self._dsn, autocommit=False) as conn:
-            results = read_only_batch(conn, self._statement_timeout_ms, queries)
+    def _batch(self, queries: list[tuple[str, Any]], last: bool = True) -> list[list[dict[str, Any]]]:
+        """Statements known up front, as dict rows, in ONE round trip. Alone it is the whole transaction; inside `one_connection`
+        the first batch carries the `begin` and the one with `last=True` the `rollback` (none may follow it)."""
+        if (s := _session.get()) is None:
+            with self._connect(self._dsn, autocommit=False) as conn:
+                results = read_only_batch(conn, self._statement_timeout_ms, queries)
+        else:
+            if s.ended:
+                raise RuntimeError("a finance read sent a batch after its last one")
+            results = pipelined_read(s.conn, self._statement_timeout_ms, queries, begin=not s.begun, end=last)
+            s.begun, s.ended = True, last
         return [[dict(zip(names, r, strict=True)) for r in rows] for names, rows in results]
 
     def mes(self) -> dict[str, Any]:

@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import type { CrmSection } from "../../crmRoute";
 import { Badge, ConfirmDialog, fmtDate, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../../ui";
 import { useResource } from "../../useResource";
-import { fetchJsonGet, operatorApiUrl } from "../../../api/operatorClient";
+import { fetchCompras } from "./facturasApi";
 import { ChipBar } from "./ChipBar";
 import { DocCell } from "./DocCell";
 import { DocViewer } from "./DocViewer";
@@ -23,7 +23,6 @@ import { RegistroPanel } from "./RegistroPanel";
 import { useWrites } from "./useWrites";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
-const fetchCompras = () => fetchJsonGet<ComprasData>(operatorApiUrl("/v2/workspace/finance/compras"));
 const nd = (n: number | null) => (n === null ? <span className="text-ink-faint">sin dato</span> : clp(n));
 
 function Body({ data, patch, reload, navigate }: { navigate: Navigate; data: ComprasData; patch: (c: (d: ComprasData) => ComprasData) => void; reload: () => void }) {

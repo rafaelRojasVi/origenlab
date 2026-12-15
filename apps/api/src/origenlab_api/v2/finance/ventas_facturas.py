@@ -10,7 +10,6 @@ from typing import Any
 
 from origenlab_api.v2.finance.gastos import _in, period_bounds
 from origenlab_api.v2.finance.mi_plata import DOCUMENTS_SQL, document_item
-from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.invoices.balance import cession_discount
 
 _INVOICES_SQL = """
@@ -142,9 +141,15 @@ def facturas_venta(invoices: list[dict[str, Any]], payments: list[dict[str, Any]
 
 def read_facturas_venta(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/facturas-venta?period=`."""
-    with repo._read() as cur:
-        invoices, payments, files, cessions, payouts, advances = run_batch(cur, [
-            (_INVOICES_SQL, None), (_PAYMENTS_SQL, None), (DOCUMENTS_SQL, None), (_CESSIONS_SQL, None), (_PAYOUTS_SQL, None), (_ADVANCES_SQL, None)])
+    return facturas_venta_report(period, repo._batch(FACTURAS_VENTA_QUERIES))
+
+
+FACTURAS_VENTA_QUERIES = [(_INVOICES_SQL, None), (_PAYMENTS_SQL, None), (DOCUMENTS_SQL, None), (_CESSIONS_SQL, None), (_PAYOUTS_SQL, None), (_ADVANCES_SQL, None)]
+
+
+def facturas_venta_report(period: str | None, results: list[list[dict[str, Any]]]) -> dict[str, Any]:
+    """`read_facturas_venta` over the results of `FACTURAS_VENTA_QUERIES`."""
+    invoices, payments, files, cessions, payouts, advances = results
     out = {"period": period, **facturas_venta(invoices, payments, files, period_bounds(period), cessions, payouts)}
     sin = anticipos_sin_factura(advances) if period is None else []  # an advance has no invoice month: only the all-time view carries them
     out["anticipos_sin_factura"] = sin

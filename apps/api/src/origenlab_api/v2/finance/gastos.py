@@ -23,7 +23,6 @@ from typing import Any
 from origenlab_api.v2.finance._util import _iso
 from origenlab_api.v2.finance.mi_plata import ENTREGA_COUNTS_SQL, DOCUMENTS_SQL, document_item
 from origenlab_api.v2.finance.partners import paid_by_to_json
-from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.invoices.balance import CESSION_DISCOUNT_SQL
 from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, pair_invoices, shared_part
 
@@ -475,11 +474,13 @@ def separar_candidatos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted((e for e in out.values() if e["pending_clp"] > 0), key=lambda e: (e["date"] or "", e["target_id"]), reverse=True)
 
 
+LOAD_QUERIES = [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None), (_RETIROS_SQL, None),
+                (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None), (_LINKS_SQL, None), (DOC_SHARES_SQL, None), (_PAYMENTS_SQL, None), (_FACTORING_SQL, None)]
+
+
 def _load(repo: Any) -> tuple[list[dict[str, Any]], ...]:
-    with repo._read() as cur:
-        return tuple(run_batch(cur, [(_ORDERS_SQL, None), (_DOCS_SQL, None), (_EXPENSES_SQL, None), (_GIROS_SQL, None), (_RETIROS_SQL, None),
-                                     (_ALLOCS_SQL, None), (DOCUMENTS_SQL, None), (_LINKS_SQL, None), (DOC_SHARES_SQL, None),
-                                     (_PAYMENTS_SQL, None), (_FACTORING_SQL, None)]))
+    """The tables of Gastos and Compras: one round trip."""
+    return tuple(repo._batch(LOAD_QUERIES))
 
 
 def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: str | None, want: str = "both") -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -492,17 +493,14 @@ def build_gastos_and_compras(loaded: tuple[list[dict[str, Any]], ...], period: s
 
 def read_gastos(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/gastos?period=YYYY-MM|YYYY` (no period = everything)."""
-    with repo.one_connection():
-        return build_gastos_and_compras(_load(repo), period, "gastos")[0]
+    return build_gastos_and_compras(_load(repo), period, "gastos")[0]
 
 
 def read_separar_candidatos(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/separar-candidatos`."""
-    with repo.one_connection():
-        return {"rows": separar_candidatos(build_gastos_and_compras(_load(repo), None, "gastos")[0]["rows"])}
+    return {"rows": separar_candidatos(build_gastos_and_compras(_load(repo), None, "gastos")[0]["rows"])}
 
 
 def read_compras(repo: Any, period: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/compras?period=`: the SII purchase documents."""
-    with repo.one_connection():
-        return build_gastos_and_compras(_load(repo), period, "compras")[1]
+    return build_gastos_and_compras(_load(repo), period, "compras")[1]

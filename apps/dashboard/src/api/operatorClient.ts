@@ -129,18 +129,60 @@ export function notifyIfSessionRefused(status: number): void {
   }
 }
 
+/** GETs on the wire, by URL: components asking for the same read at once share one request (each parses its own copy). */
+const inflightGets = new Map<string, Promise<unknown>>();
+let writeCount = 0;
+const writeListeners = new Set<() => void>();
+
+/** How many writes have succeeded: a read that started before the last one may carry a number older than the save. */
+export const writesSoFar = () => writeCount;
+
+/** Runs after each successful write (POST/PUT/PATCH/DELETE), once the in-flight reads are forgotten. */
+export function onWriteSucceeded(listener: () => void): () => void {
+  writeListeners.add(listener);
+  return () => writeListeners.delete(listener);
+}
+
+export function noteWrite(): void {
+  writeCount += 1;
+  inflightGets.clear();
+  writeListeners.forEach((fn) => fn());
+}
+
+/** Watches `fetch` once, so every writer (they are many) invalidates the page memory without being edited. */
+export function installWriteWatch(): void {
+  const w = window as Window & { __writeWatch?: true };
+  if (w.__writeWatch) return;
+  w.__writeWatch = true;
+  const real = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const res = await real(input, init);
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (res.ok && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") noteWrite();
+    return res;
+  };
+}
+
 export async function fetchJsonGet<T>(url: string): Promise<T> {
-  const res = await fetch(url, {
-    method: "GET",
-    credentials: "include",
-    headers: { Accept: "application/json" },
-  });
-  if (!res.ok) {
-    notifyIfSessionRefused(res.status);
-    const text = await res.text().catch(() => "");
-    throw new OperatorApiError(text || res.statusText || `HTTP ${res.status}`, res.status);
-  }
-  return res.json() as Promise<T>;
+  const shared = inflightGets.get(url);
+  if (shared) return JSON.parse(JSON.stringify(await shared)) as T; // its own copy: a consumer may edit what it got
+  const mine: Promise<unknown> = (async () => {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      notifyIfSessionRefused(res.status);
+      const text = await res.text().catch(() => "");
+      throw new OperatorApiError(text || res.statusText || `HTTP ${res.status}`, res.status);
+    }
+    return res.json();
+  })();
+  inflightGets.set(url, mine);
+  const forget = () => { if (inflightGets.get(url) === mine) inflightGets.delete(url); };
+  mine.then(forget, forget);
+  return (await mine) as T;
 }
 
 export function fetchHealth(): Promise<HealthResponse> {

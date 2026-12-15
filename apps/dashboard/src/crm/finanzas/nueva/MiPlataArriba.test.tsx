@@ -1,0 +1,22 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MiPlataArriba } from "./MiPlataArriba";
+import type { MiPlata } from "./plataApi";
+
+vi.mock("../financeApi", () => ({ fetchFinanceHoy: () => new Promise(() => {}), fetchFinanceVentas: () => new Promise(() => {}) }));
+
+const page = (fe: Record<string, unknown>) => ({ falta_entregar: { falta_despues: 700000, steps: [], warnings: [], ...fe } } as unknown as MiPlata);
+
+describe("MiPlataArriba", () => {
+  it("gives no debt figure while purchases lack who paid them, and says what is missing", () => {
+    render(<MiPlataArriba data={page({ probado: -100000, si_todo_fuera_suyo: 900000, capital_sin_respaldo: 800000 })} />);
+    expect(screen.getByText("No se puede calcular todavía")).toBeTruthy();
+    expect(screen.getByText("$ 800.000")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Asignar las compras sin dato" })).toBeTruthy();
+  });
+  it("shows the debt once every purchase says who paid it", () => {
+    render(<MiPlataArriba data={page({ probado: 450000, capital_sin_respaldo: 0 })} />);
+    expect(screen.getByText("$ 450.000")).toBeTruthy();
+    expect(screen.queryByText("No se puede calcular todavía")).toBeNull();
+  });
+});

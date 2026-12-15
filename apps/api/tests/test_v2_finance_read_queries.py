@@ -119,3 +119,41 @@ def test_read_only_batch_is_one_round_trip_read_only_and_leaves_the_connection_c
         assert conn.autocommit is False and conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
         conn.execute("select 1")  # still usable, and a normal transaction again
         assert conn.execute("show transaction_read_only").fetchone() == ("off",)
+
+
+@needs_db
+def test_one_connection_shares_one_snapshot_and_leaves_the_connection_clean(db) -> None:
+    import contextlib
+
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    idle = psycopg.pq.TransactionStatus.IDLE
+    with psycopg.connect(runtime_dsn(db)) as conn:
+        repo = FinanceReadRepository(lambda dsn, autocommit=False: contextlib.nullcontext(conn), "ignored")
+
+        def clean() -> None:
+            assert conn.autocommit is False and conn.info.transaction_status == idle
+            assert conn.execute("show transaction_read_only").fetchone() == ("off",)  # a normal transaction again
+            conn.rollback()
+
+        with repo.one_connection():  # the `begin` rides with the first batch, the `rollback` with the last
+            [[a]] = repo._batch([("select txid_current_snapshot()::text as s, current_setting('transaction_read_only') as ro", None)], last=False)
+            [[b]] = repo._batch([("select txid_current_snapshot()::text as s, current_setting('statement_timeout') as t", None)])
+            assert a["s"] == b["s"] and a["ro"] == "on" and b["t"] == "30s"
+            assert conn.info.transaction_status == idle
+            with pytest.raises(RuntimeError):
+                repo._batch([("select 1", None)])
+        clean()
+        with repo.one_connection():  # a read that never says `last`: the exit rolls it back
+            repo._batch([("select 1 as n", None)], last=False)
+        clean()
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):  # a failed statement: the same error, and nothing left open
+            with repo.one_connection():
+                repo._batch([("select 1 as n", None)], last=False)
+                repo._batch([("create temp table t_nope (x int)", None)])
+        clean()
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            repo2 = FinanceReadRepository(lambda dsn, autocommit=False: contextlib.nullcontext(conn), "ignored", statement_timeout_ms=50)
+            with repo2.one_connection():
+                repo2._batch([("select pg_sleep(1)", None)])
+        clean()
