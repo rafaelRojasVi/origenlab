@@ -27,7 +27,6 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance._util import _r, _rows
 from origenlab_api.v2.finance.venta import DEFAULT_SPLIT, _es, _load, cobrado
 
@@ -214,53 +213,77 @@ def advance_payments(fichas: dict[str, dict[str, Any]], payments: list[dict[str,
 
 
 def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tuple[str, Any], with_advances: bool = False,
-             with_facturas: bool = False) -> dict[str, Any]:
-    with repo.one_connection():
-        with repo._read() as cur:
-            payments, expenses, rule_rows, earlier, advance_rows, facturas = run_batch(cur, [
-                (_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query, (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start}),
-                (_ADVANCE_CASES_SQL, None), (_FACTURAS_SQL, {"start": start, "end": end})])
-        rule = rule_rows[0] if rule_rows else None
-        ids = sorted({p["case_id"] for p in payments if p["case_id"]} | ({r["case_id"] for r in advance_rows} if with_advances else set()))
-        # One load for every case paid in the period (not one per case): `_load` batches its own reads.
-        fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
-        if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
-            payments = [*payments, *advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, payments)]
-        out = reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
-        if with_facturas:
-            f = facturas[0]
-            # entro (cash of the month) = same_month + earlier_invoices; Facturas' cobrado of the month's invoices = same_month + paid_in_other_months
-            out["facturas"] = {"pagos_de_facturas_del_mes": int(f["same_month"]), "pagos_de_facturas_de_otros_meses": int(f["earlier_invoices"]),
-                               "facturas_del_mes_pagadas_en_otro_mes": int(f["paid_in_other_months"]),
-                               "cobrado_en_facturas_del_mes": int(f["same_month"]) + int(f["paid_in_other_months"]),
-                               "nota": "Reparto cuenta la plata que entró en el mes (por fecha de pago); Facturas cuenta lo cobrado de las facturas emitidas en el mes."}
-        return out
+             with_facturas: bool = False, extra: list[tuple[str, Any]] | None = None) -> tuple[dict[str, Any], list[list[dict[str, Any]]]]:
+    """The reparto and the rows of `extra`: queries of the caller that need none of this read's results, sent in this read's first batch.
+
+    Two round trips, in `one_connection`: the batch (with the `begin` and `extra`), then the fichas of the cases it found (with the `rollback`)."""
+    extra = extra or []
+    payments, expenses, rule_rows, earlier, advance_rows, facturas, *extra_rows = repo._batch([
+        (_PAYMENTS_SQL, {"start": start, "end": end}), expenses_query, (_RULE_SQL, {"end": end}), (_EARLIER_SQL, {"start": start}),
+        (_ADVANCE_CASES_SQL, None), (_FACTURAS_SQL, {"start": start, "end": end}), *extra], last=False)
+    rule = rule_rows[0] if rule_rows else None
+    ids = sorted({p["case_id"] for p in payments if p["case_id"]} | ({r["case_id"] for r in advance_rows} if with_advances else set()))
+    # One load for every case paid in the period (not one per case): `_load` is one batch.
+    fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
+    if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
+        payments = [*payments, *advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, payments)]
+    out = reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
+    if with_facturas:
+        f = facturas[0]
+        # entro (cash of the month) = same_month + earlier_invoices; Facturas' cobrado of the month's invoices = same_month + paid_in_other_months
+        out["facturas"] = {"pagos_de_facturas_del_mes": int(f["same_month"]), "pagos_de_facturas_de_otros_meses": int(f["earlier_invoices"]),
+                           "facturas_del_mes_pagadas_en_otro_mes": int(f["paid_in_other_months"]),
+                           "cobrado_en_facturas_del_mes": int(f["same_month"]) + int(f["paid_in_other_months"]),
+                           "nota": "Reparto cuenta la plata que entró en el mes (por fecha de pago); Facturas cuenta lo cobrado de las facturas emitidas en el mes."}
+    return out, extra_rows
 
 
-def with_proven_basis(repo: Any, repart: dict[str, Any]) -> dict[str, Any]:
+def period_args(period: str) -> tuple[date, date, tuple[str, Any]]:
+    """`start`, `end` and the expenses query of one month or one whole year (`YYYY-MM` or `YYYY`)."""
+    start = date.fromisoformat(period + "-01" if len(period) == 7 else period + "-01-01")
+    end = month_bounds(period)[1] if len(period) == 7 else date(start.year + 1, 1, 1)
+    return start, end, (_RANGE_EXPENSES_SQL, {"start": start, "end": end})
+
+
+def total_args(today: date) -> tuple[date, date, tuple[str, Any]]:
+    """The same for everything collected and spent so far."""
+    return date(2000, 1, 1), today + timedelta(days=1), (_ALL_EXPENSES_SQL, None)
+
+
+def proven_rows(gastos_loaded: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The Gastos rows over the results of `gastos.LOAD_QUERIES`: what `with_proven_basis` reads the proof of payment from."""
+    from origenlab_api.v2.finance.gastos import build_gastos_and_compras  # gastos imports mi_plata imports this module
+
+    return build_gastos_and_compras(tuple(gastos_loaded), None, "gastos")[0]["rows"]
+
+
+def with_proven_basis(repart: dict[str, Any], gastos_rows: list[dict[str, Any]]) -> dict[str, Any]:
     from origenlab_api.v2.finance.mi_plata import with_proven_basis as _w  # mi_plata imports this module
-    return _w(repo, repart)
+    return _w(repart, gastos_rows)
 
 
 def read_reparto(repo: Any, month: str | None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/reparto?month=YYYY-MM` (default: the current Santiago month)."""
+    from origenlab_api.v2.finance.gastos import LOAD_QUERIES  # gastos imports mi_plata imports this module
+
+    month = month or repo._today().isoformat()[:7]
+    start, end = month_bounds(month)
     with repo.one_connection():
-        with repo._read() as cur:
-            month = month or repo._today(cur).isoformat()[:7]
-        start, end = month_bounds(month)
-        return with_proven_basis(repo, _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}), with_facturas=True))
+        out, gastos = _compute(repo, month, start, end, (_EXPENSES_SQL, {"start": start}), with_facturas=True, extra=LOAD_QUERIES)
+    return with_proven_basis(out, proven_rows(gastos))
 
 
 def reparto_period(repo: Any, period: str) -> dict[str, Any]:
     """The same rule over one month or one whole year (`YYYY-MM` or `YYYY`), cash basis: advances without a payment month are not in it."""
-    start = date.fromisoformat(period + "-01" if len(period) == 7 else period + "-01-01")
-    end = month_bounds(period)[1] if len(period) == 7 else date(start.year + 1, 1, 1)
-    return with_proven_basis(repo, _compute(repo, period, start, end, (_RANGE_EXPENSES_SQL, {"start": start, "end": end}), with_facturas=True))
+    from origenlab_api.v2.finance.gastos import LOAD_QUERIES  # gastos imports mi_plata imports this module
+
+    start, end, expenses = period_args(period)
+    with repo.one_connection():
+        out, gastos = _compute(repo, period, start, end, expenses, with_facturas=True, extra=LOAD_QUERIES)
+    return with_proven_basis(out, proven_rows(gastos))
 
 
 def reparto_total(repo: Any) -> dict[str, Any]:
     """The same rule over everything collected and spent so far (`month` is «todo»): «Mi plata»'s estimate of what is owed to Sebastián."""
     with repo.one_connection():
-        with repo._read() as cur:
-            today = repo._today(cur)
-        return _compute(repo, "todo", date(2000, 1, 1), today + timedelta(days=1), (_ALL_EXPENSES_SQL, None), with_advances=True)
+        return _compute(repo, "todo", *total_args(repo._today()), with_advances=True)[0]

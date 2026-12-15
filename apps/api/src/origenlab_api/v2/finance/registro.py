@@ -63,8 +63,18 @@ select e.recorded_at, e.aggregate_kind, e.aggregate_id::text as aggregate_id, e.
 
 
 # The human name and the screen link of the rows an entry is about (L8): one lookup for the page of events.
-_NAMES_SQL = """
-with want as (select k as kind, i as id from unnest(%(kinds)s::text[], %(ids)s::uuid[]) as w(k, i))
+# `want` is read from the page itself (its aggregate, the row a payload names, an invoice, the lines of a payment), so the lookup needs no round trip after the page.
+_NAMES_SQL = f"""
+with page as ({_SQL}),
+want as (
+  select aggregate_kind as kind, aggregate_id::uuid as id from page
+  union select payload ->> 'subject_kind', (payload ->> 'subject_id')::uuid from page
+   where coalesce(payload ->> 'subject_kind', '') <> '' and coalesce(payload ->> 'subject_id', '') <> ''
+  union select 'invoice', (payload ->> 'invoice_id')::uuid from page where coalesce(payload ->> 'invoice_id', '') <> ''
+  union select l ->> 'subject_kind', (l ->> 'subject_id')::uuid
+    from page, jsonb_array_elements(case when jsonb_typeof(payload -> 'lines') = 'array' then payload -> 'lines' else '[]'::jsonb end) l
+   where coalesce(l ->> 'subject_kind', '') <> '' and coalesce(l ->> 'subject_id', '') <> ''
+)
 select w.kind, w.id::text as id,
        coalesce(so.supplier_name, pd.supplier_name, ex.category, g.folio::text, inv.client_name, ic.factor_name, tp.period::text, fd.original_filename,
                 sods.supplier_name, pad.supplier_name, t.partner) as label,
@@ -166,19 +176,6 @@ def _changes(p: dict[str, Any]) -> list[dict[str, Any]]:
     return [_change(f, None, p[f]) for f in FIELD_LABELS if p.get(f) is not None]
 
 
-def _wanted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    out: set[tuple[str, str]] = set()
-    for e in events:
-        p = e["payload"] or {}
-        out.add((e["aggregate_kind"], e["aggregate_id"]))
-        if p.get("subject_kind") and p.get("subject_id"):
-            out.add((p["subject_kind"], p["subject_id"]))
-        if p.get("invoice_id"):
-            out.add(("invoice", p["invoice_id"]))
-        out |= {(x["subject_kind"], x["subject_id"]) for x in p.get("lines", []) if x.get("subject_kind") and x.get("subject_id")}
-    return out
-
-
 def registro(events: list[dict[str, Any]], names: dict[tuple[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
     names = names or {}
     items = []
@@ -212,20 +209,24 @@ def read_registro(repo: Any, subject_kind: str | None, subject_id: str | None, l
                   operator: str | None = None, date_from: Any = None, date_to: Any = None, offset: int = 0) -> dict[str, Any]:
     """`GET /v2/workspace/finance/registro[?subject_kind=&subject_id=]`: newest first, `limit` events from `offset`, optionally only
     one kind of row (`event_kind`), one operator (name contains) or a Santiago-day range; `has_more` says another page exists."""
+    return registro_report(repo._batch(registro_queries(subject_kind, subject_id, limit, event_kind=event_kind, operator=operator,
+                                                        date_from=date_from, date_to=date_to, offset=offset)), limit, offset)
+
+
+def registro_queries(subject_kind: str | None, subject_id: str | None, limit: int = 200, *, event_kind: str | None = None,
+                     operator: str | None = None, date_from: Any = None, date_to: Any = None, offset: int = 0) -> list[tuple[str, Any]]:
+    """The three statements of `read_registro` (the count, the page and the names of its rows), known up front."""
     args = {"kinds": list(AGGREGATES), "kind": subject_kind, "id": subject_id, "event_kind": event_kind, "operator": operator,
-            "date_from": date_from, "date_to": date_to}
-    with repo._read() as cur:
-        cur.execute(_COUNT_SQL, args)
-        total = int(cur.fetchone()[0])
-        cur.execute(_SQL, {**args, "limit": limit + 1, "offset": offset})
-        cols = [c.name for c in cur.description]
-        events = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()][:limit]
-        wanted = sorted(_wanted(events))
-        names = {}
-        if wanted:
-            cur.execute(_NAMES_SQL, {"kinds": [k for k, _ in wanted], "ids": [i for _, i in wanted]})
-            ncols = [c.name for c in cur.description]
-            names = {(r["kind"], r["id"]): r for r in (dict(zip(ncols, row, strict=True)) for row in cur.fetchall())}
+            "date_from": date_from, "date_to": date_to, "limit": limit + 1, "offset": offset}
+    return [(_COUNT_SQL, args), (_SQL, args), (_NAMES_SQL, args)]
+
+
+def registro_report(results: list[list[dict[str, Any]]], limit: int, offset: int) -> dict[str, Any]:
+    """`read_registro` over the results of `registro_queries`."""
+    count, page, name_rows = results
+    total = int(count[0]["count"])
+    events = page[:limit]
+    names = {(r["kind"], r["id"]): r for r in name_rows}
     out = registro(events, names=names)
     # `total` = every event that matches the filters (the panel says «N de total»); `has_more` = another page starts at offset + limit
     out["total"], out["offset"], out["has_more"] = total, offset, offset + len(events) < total

@@ -178,9 +178,9 @@ def _reads(cases: dict[str, str]) -> dict[str, Any]:
 
 
 #: the most round trips each read may cost
-BUDGET = {"hoy": 5, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 4, "venta": 4, "reparto": 6,
-          "expenses": 1, "supplier-orders": 1, "ocs": 5, "importaciones": 1, "settings": 1, "invoices": 1,
-          "mi-plata": 7, "mi-plata-mes": 8, "gastos": 3, "compras": 3, "facturas-venta": 3, "registro": 5, "quitadas": 1, "separar-candidatos": 3, "export": 17}
+BUDGET = {"hoy": 2, "resumen": 1, "mes": 1, "calendario": 1, "pronostico": 1, "iva": 1, "ventas": 1, "venta": 1, "reparto": 2,
+          "expenses": 1, "supplier-orders": 1, "ocs": 1, "importaciones": 1, "settings": 1, "invoices": 1,
+          "mi-plata": 2, "mi-plata-mes": 2, "gastos": 1, "compras": 1, "facturas-venta": 1, "registro": 1, "quitadas": 1, "separar-candidatos": 1, "export": 2}
 
 
 def _normal(out: Any, ids: dict[str, str]) -> str:

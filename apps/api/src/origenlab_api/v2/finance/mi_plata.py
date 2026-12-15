@@ -21,8 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.finance.partners import paid_by_to_json
-from origenlab_api.v2.finance.reads import run_batch
-from origenlab_api.v2.finance.reparto import reparto_period, reparto_total
+from origenlab_api.v2.finance.reparto import _compute, period_args, proven_rows, total_args
 from origenlab_api.v2.finance._util import _r
 from origenlab_api.v2.invoices.balance import CEDIDO_SIN_LIQUIDAR_SQL
 from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, shared_part
@@ -154,11 +153,10 @@ def capital_split(repart: dict[str, Any], rows: list[dict[str, Any]]) -> dict[st
     return out
 
 
-def with_proven_basis(repo: Any, repart: dict[str, Any]) -> dict[str, Any]:
+def with_proven_basis(repart: dict[str, Any], gastos_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Next to the reparto headline (which counts the whole cost as Sebastián's capital) the same figures on the proof of who paid:
     `probado` = only the cost the Gastos rows prove he paid. Sums to the headline with the other three parts."""
-    from origenlab_api.v2.finance.gastos import _load, build_gastos_and_compras  # gastos imports this module
-    cap = capital_split(repart, build_gastos_and_compras(_load(repo), None, "gastos")[0]["rows"])
+    cap = capital_split(repart, gastos_rows)
     rest = int(repart["capital"]) - cap["probado"]
     return {**repart, "probado": {"capital": cap["probado"], "capital_de_tatiana": cap["de_tatiana"], "capital_sin_respaldo": cap["sin_respaldo"],
                                   "capital_estimado": cap["estimado"], "sebastian_antes": int(repart["sebastian_antes"]) - rest,
@@ -273,26 +271,40 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
 
 def read_mi_plata(repo: Any, period: str | None = None) -> dict[str, Any]:
     """`GET /v2/workspace/finance/mi-plata?period=YYYY[-MM]`: the transfers and the reparto figures of that period (default: everything)."""
-    from origenlab_api.v2.finance.gastos import _load, build_gastos_and_compras  # gastos imports this module
-
     with repo.one_connection():
-        repart = reparto_period(repo, period) if period else reparto_total(repo)
-        rows = build_gastos_and_compras(_load(repo), None, "gastos")[0]["rows"]  # proof of payment is all-time: a cost paid in another month still backs this one
-        with repo._read() as cur:
-            today = repo._today(cur)
-            transfers, allocations, documents, shares, seba, [ceded] = run_batch(
-                cur, [(_TRANSFERS_SQL, None), (_ALLOCATIONS_SQL, None), (DOCUMENTS_SQL, None), (DOC_SHARES_SQL, None), (_SEBA_EXPENSES_SQL, None),
-                      (CEDIDO_SIN_LIQUIDAR_SQL, None)])
-        if period:  # the transfers of the period; the allocations follow their transfer
-            from origenlab_api.v2.finance.gastos import _in, period_bounds
+        return mi_plata_with(repo, period)[0]
 
-            bounds = period_bounds(period)
-            transfers = [t for t in transfers if _in(bounds, t["transferred_on"])]
-        out = mi_plata(transfers, allocations, documents, repart, today, shares, seba, rows)
-        out["period"] = period
-        # the cobrado above leaves out what is sold in ceded invoices the factor has not settled: said apart, never lost
-        out["cedido_sin_liquidar"] = {"count": int(ceded["count"]), "total": int(ceded["total"])}
-        out["falta_entregar"]["gastos_antes_de_la_primera_venta"] = repart["gastos_antes_de_la_primera_venta"]
-        if "facturas" in repart:
-            out["facturas"] = repart["facturas"]
-        return out
+
+def mi_plata_with(repo: Any, period: str | None, extra: list[tuple[str, Any]] | None = None
+                  ) -> tuple[dict[str, Any], list[list[dict[str, Any]]], list[list[dict[str, Any]]]]:
+    """`read_mi_plata` inside `one_connection`, with the results of `extra` (queries of the caller, sent in the first batch) and of the Gastos tables it read.
+
+    Two round trips for everything: the reparto's batch carries the Gastos tables, this read's own statements and `extra`, then the fichas of the paid cases."""
+    from origenlab_api.v2.finance.gastos import LOAD_QUERIES  # gastos imports this module
+
+    own = [(_TRANSFERS_SQL, None), (_ALLOCATIONS_SQL, None), (DOCUMENTS_SQL, None), (DOC_SHARES_SQL, None), (_SEBA_EXPENSES_SQL, None),
+           (CEDIDO_SIN_LIQUIDAR_SQL, None)]
+    today = repo._today()
+    queries = [*LOAD_QUERIES, *own, *(extra or [])]
+    if period:
+        repart, rest = _compute(repo, period, *period_args(period), with_facturas=True, extra=queries)
+    else:
+        repart, rest = _compute(repo, "todo", *total_args(today), with_advances=True, extra=queries)
+    gastos_loaded, rest = rest[:len(LOAD_QUERIES)], rest[len(LOAD_QUERIES):]
+    transfers, allocations, documents, shares, seba, [ceded] = rest[:len(own)]
+    rows = proven_rows(gastos_loaded)  # proof of payment is all-time: a cost paid in another month still backs this one
+    if period:
+        repart = with_proven_basis(repart, rows)
+    if period:  # the transfers of the period; the allocations follow their transfer
+        from origenlab_api.v2.finance.gastos import _in, period_bounds
+
+        bounds = period_bounds(period)
+        transfers = [t for t in transfers if _in(bounds, t["transferred_on"])]
+    out = mi_plata(transfers, allocations, documents, repart, today, shares, seba, rows)
+    out["period"] = period
+    # the cobrado above leaves out what is sold in ceded invoices the factor has not settled: said apart, never lost
+    out["cedido_sin_liquidar"] = {"count": int(ceded["count"]), "total": int(ceded["total"])}
+    out["falta_entregar"]["gastos_antes_de_la_primera_venta"] = repart["gastos_antes_de_la_primera_venta"]
+    if "facturas" in repart:
+        out["facturas"] = repart["facturas"]
+    return out, gastos_loaded, rest[len(own):]

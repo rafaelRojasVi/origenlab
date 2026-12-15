@@ -32,9 +32,8 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from origenlab_api.v2.finance._util import _r, _rows, order_paid_clp, order_paid_on
+from origenlab_api.v2.finance._util import _r, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, _INVOICES_SQL, _ORDERS_SQL, _WON_SQL, expected_movements
-from origenlab_api.v2.finance.reads import run_batch
 from origenlab_api.v2.finance.won_amount import estimate_factor
 from origenlab_api.v2.invoices.balance import CESSION_DISCOUNT_SQL, INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -431,7 +430,11 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
 
 # -- loaders -------------------------------------------------------------------
 
-_CASES_SQL = """
+_WON_WHERE = """o.stage = 'won' and (%(id)s::uuid is null or o.id = %(id)s::uuid)
+   and (%(only)s::text[] is null or o.id::text = any(%(only)s))
+   and (%(id)s::uuid is not null or %(only)s::text[] is not null
+        or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date)"""
+_CASES_SQL = f"""
 select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as quote_id,
        (o.closed_at at time zone 'America/Santiago')::date as closed_on,
        qr.id::text as revision_id, qr.quote_currency, qr.tax_rate, qr.tax_base, qr.expense_allocation_mode,
@@ -440,12 +443,13 @@ select o.id::text as id, o.title, org.name as org_name, o.won_quote_id::text as 
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
- where o.stage = 'won' and (%(id)s::uuid is null or o.id = %(id)s::uuid)
-   and (%(only)s::text[] is null or o.id::text = any(%(only)s))
-   and (%(id)s::uuid is not null or %(only)s::text[] is not null
-        or (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date)
+ where {_WON_WHERE}
  order by o.closed_at desc
 """
+# The cases the statements below belong to, as a subquery: they need no round trip to learn the ids from the cases read.
+_CASE_IDS = f"array(select o.id::text from crm.opportunity o where {_WON_WHERE})"
+_REVISION_IDS = ("array(select qr.id::text from crm.opportunity o join crm.quote_revision qr "
+                 f"on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no where {_WON_WHERE})")
 # The person's order <-> document links of the cases' orders (a link is read by the case that holds the order; the document
 # must also be one of that case's, see `_cost`).
 _LINKS_SQL = """
@@ -511,6 +515,11 @@ _PPM_SQL = ("select ppm_rate from crm.tax_period where ppm_rate is not null "
 _SPLIT_SQL = "select split_pct from crm.partner_rule where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1"
 
 
+# `_FX_SQL` only when a live order of the cases is in another currency with no pesos yet (the only case that reads it).
+_FX_IF_NEEDED_SQL = (f"select * from ({_FX_SQL}) fx where exists (select 1 from crm.supplier_order so where so.removed_at is null "
+                     f"and so.currency <> 'CLP' and so.amount_clp is null and so.opportunity_id::text = any({_CASE_IDS}))")
+
+
 def _by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
@@ -518,38 +527,43 @@ def _by_case(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_DAYS,
-          only: list[str] | None = None) -> tuple[date, list[dict[str, Any]]]:
-    """The ficha of one won case, of the won cases in `only`, or of every case won in the last `days` days
-    (default `LIST_DAYS`; no timeline)."""
-    with repo._read() as cur:
-        today = repo._today(cur)
-        cur.execute(_CASES_SQL, {"id": case_id, "only": only, "since": today - timedelta(days=days)})
-        cases = _rows(cur)
-        if not cases:
-            return today, []
-        ids = [c["id"] for c in cases]
-        rev_ids = [c["revision_id"] for c in cases if c["revision_id"]]
+def load_queries(today: date, case_id: str | None, with_timeline: bool, days: int = LIST_DAYS,
+                 only: list[str] | None = None) -> list[tuple[str, Any]]:
+    """The statements of `load_from`, all known up front (the dependent ones select by the cases' own filter), so a caller may batch them with others."""
+    p = {"id": case_id, "only": only, "since": today - timedelta(days=days)}
+    queries = [(_CASES_SQL, p)]
+    queries += [(sql.replace("%(ids)s", _CASE_IDS), p) for sql in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL,
+                                                                  _PAYMENTS_SQL, _OC_SQL, _LINKS_SQL, _FACTORING_SQL)]
+    queries += [(_LINES_SQL.replace("%(ids)s", _REVISION_IDS), p), (PARAMETERS_SQL, None), (_PPM_SQL, None), (_SPLIT_SQL, None),
+                (_FX_IF_NEEDED_SQL, p)]
+    if with_timeline:
+        queries += [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None)]
+    return queries
 
-        # The statements below need only the cases just read: one round trip for all of them.
-        queries = [(sql, {"ids": ids}) for sql in (_ORDERS_BY_CASE_SQL, _DOCS_SQL, _ALLOCATIONS_SQL, _INVOICES_BY_CASE_SQL,
-                                                   _PAYMENTS_SQL, _OC_SQL, _LINKS_SQL, _FACTORING_SQL)]
-        queries += [(_LINES_SQL, {"ids": rev_ids}), (PARAMETERS_SQL, None), (_PPM_SQL, None), (_SPLIT_SQL, None)]
-        if with_timeline:
-            queries += [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None)]
-        orders, docs, allocs, invs, pays, oc_rows, link_rows, factoring_rows, line_rows, param_rows, ppm_rows, split_rows, *timeline = run_batch(cur, queries)
-        orders, docs, allocs, invs, pays, links, factoring = (_by_case(r) for r in (orders, docs, allocs, invs, pays, link_rows, factoring_rows))
-        lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in line_rows])
-        params = parameters_from([tuple(r.values()) for r in param_rows])
-        fx: dict[str, dict[date, Decimal]] = {}
-        if any(o["currency"] != "CLP" and o["amount_clp"] is None for os_ in orders.values() for o in os_):
-            cur.execute(_FX_SQL)
-            for r in _rows(cur):
-                fx.setdefault(r["currency"], {})[r["rate_date"]] = Decimal(r["clp_per_unit"])
-        oc = {r["case_id"]: r["oc_on"] for r in oc_rows}
-        ppm = ppm_rows[0]["ppm_rate"] if ppm_rows else None
-        split = split_rows[0]["split_pct"] if split_rows else None
-        cal: tuple[list, list, list] | None = tuple(timeline) if with_timeline else None  # type: ignore[assignment]
+
+def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_DAYS,
+          only: list[str] | None = None, last: bool = True) -> tuple[date, list[dict[str, Any]]]:
+    """The ficha of one won case, of the won cases in `only`, or of every case won in the last `days` days
+    (default `LIST_DAYS`; no timeline). One round trip; `last=False` when the read goes on with another batch."""
+    today = repo._today()
+    return today, load_from(today, with_timeline, repo._batch(load_queries(today, case_id, with_timeline, days, only), last=last))
+
+
+def load_from(today: date, with_timeline: bool, results: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The fichas over the results of `load_queries`."""
+    cases, orders, docs, allocs, invs, pays, oc_rows, link_rows, factoring_rows, line_rows, param_rows, ppm_rows, split_rows, fx_rows, *timeline = results
+    if not cases:
+        return []
+    orders, docs, allocs, invs, pays, links, factoring = (_by_case(r) for r in (orders, docs, allocs, invs, pays, link_rows, factoring_rows))
+    lines = _by_case([{**r, "case_id": str(r["quote_revision_id"])} for r in line_rows])
+    params = parameters_from([tuple(r.values()) for r in param_rows])
+    fx: dict[str, dict[date, Decimal]] = {}
+    for r in fx_rows:
+        fx.setdefault(r["currency"], {})[r["rate_date"]] = Decimal(r["clp_per_unit"])
+    oc = {r["case_id"]: r["oc_on"] for r in oc_rows}
+    ppm = ppm_rows[0]["ppm_rate"] if ppm_rows else None
+    split = split_rows[0]["split_pct"] if split_rows else None
+    cal: tuple[list, list, list] | None = tuple(timeline) if with_timeline else None  # type: ignore[assignment]
     out = []
     for c in cases:
         cid = c["id"]
@@ -582,18 +596,17 @@ def _load(repo: Any, case_id: str | None, with_timeline: bool, days: int = LIST_
             "oc_on": oc.get(cid), "movements": movements,
             "quoted_net": quoted_net, "won_net_override": override,
         }))
-    return today, out
+    return out
 
 
 def read_venta(repo: Any, case_id: str) -> dict[str, Any] | str | None:
     """`GET /v2/workspace/finance/venta/{id}`: the ficha; None when the case does not exist, `"not_won"` when
     it is not won yet (the route says 404 / 409: no projection is computed)."""
-    _, fichas = _load(repo, case_id, True)
-    if fichas:
+    today = repo._today()
+    *results, exists = repo._batch([*load_queries(today, case_id, True), ("select 1 from crm.opportunity where id = %(id)s::uuid", {"id": case_id})])
+    if fichas := load_from(today, True, results):
         return fichas[0]
-    with repo._read() as cur:
-        cur.execute("select 1 from crm.opportunity where id = %(id)s::uuid", {"id": case_id})
-        return "not_won" if cur.fetchone() else None
+    return "not_won" if exists else None
 
 
 def read_ventas(repo: Any) -> dict[str, Any]:

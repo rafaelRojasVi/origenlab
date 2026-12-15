@@ -401,7 +401,11 @@ def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple
 
 def read_calendario(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/calendario`: the sources through `all_movements`, with the window's totals."""
-    today, data = _load(repo)
+    return calendario_report(*_load(repo))
+
+
+def calendario_report(today: date, data: dict[str, Any]) -> dict[str, Any]:
+    """`read_calendario` over `load_from`'s inputs."""
     moves, skipped = all_movements(today, data, HORIZON_DAYS)
     return {"today": today.isoformat(), "horizon_days": HORIZON_DAYS, "movements": moves, "totals": totals(moves),
             # The month rows of «Pronóstico» (overdue counted on today): the month header reads the same numbers.

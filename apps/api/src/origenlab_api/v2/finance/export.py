@@ -11,13 +11,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 
-from origenlab_api.v2.finance.calendario import read_calendario
-from origenlab_api.v2.finance.gastos import _in, _load, build_gastos_and_compras, period_bounds
-from origenlab_api.v2.finance.iva import read_iva
-from origenlab_api.v2.finance.mi_plata import read_mi_plata
-from origenlab_api.v2.finance.registro import read_registro
-from origenlab_api.v2.finance.venta import read_ventas
-from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
+from origenlab_api.v2.finance import calendario, venta
+from origenlab_api.v2.finance.calendario import calendario_report
+from origenlab_api.v2.finance.gastos import _in, build_gastos_and_compras, period_bounds
+from origenlab_api.v2.finance.iva import iva_report
+from origenlab_api.v2.finance.mi_plata import mi_plata_with
+from origenlab_api.v2.finance.registro import registro_queries, registro_report
+from origenlab_api.v2.finance.ventas_facturas import FACTURAS_VENTA_QUERIES, facturas_venta_report
 
 SHEETS = ("Mi plata", "Ventas", "Entregas", "Gastos", "Facturas de compra", "Facturas de venta", "Impuestos", "IVA por mes", "Calendario", "Registro")
 _KIND = {"caso": "Compra de caso", "empresa": "Empresa", "impuesto": "Impuesto", "retiro": "Retiro"}
@@ -178,23 +178,25 @@ def workbook(period: str | None, mi: dict[str, Any], gas: dict[str, Any], com: d
 _GIROS_SQL = "select folio, form, period, issued_on, due_on, balance, status from crm.tax_giro order by due_on desc"
 
 
+_EVERY_EVENT = 1_000_000  # the workbook holds the whole Registro, in one page
+
+
 def read_export(repo: Any, period: str | None) -> bytes:
     bounds = period_bounds(period)
+    today = repo._today()
+    # Two round trips for the whole workbook: the first batch carries every section's statements (Mi plata's reparto batch carries them),
+    # the second the fichas of the cases Mi plata found paid. Each section is its own screen's read, over these results.
+    parts = [calendario.load_queries(today), venta.load_queries(today, None, False), registro_queries(None, None, _EVERY_EVENT),
+             FACTURAS_VENTA_QUERIES, [(_GIROS_SQL, None)]]
     with repo.one_connection():
-        mi = read_mi_plata(repo, period)
-        reg = {"items": []}
-        while True:  # every page: the workbook holds the whole Registro, never the first 1000
-            page = read_registro(repo, None, None, 1000, offset=len(reg["items"]))
-            reg["items"] += page["items"]
-            if not page["has_more"]:
-                break
-        fichas, iva, cal = read_ventas(repo)["items"], read_iva(repo)["months"], read_calendario(repo)["movements"]
-        gas, com = build_gastos_and_compras(_load(repo), period)  # the purchase tables are read once for both sheets
-        with repo._read() as cur:
-            ventas = read_facturas_venta(repo, period)["rows"]  # the one function of the screen
-            cur.execute(_GIROS_SQL)
-            cols = [c.name for c in cur.description]
-            giros = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+        mi, gastos_loaded, rest = mi_plata_with(repo, period, [q for part in parts for q in part])
+    cal_r, ventas_r, reg_r, fv_r, [giros] = (rest[sum(len(p) for p in parts[:i]):][:len(part)] for i, part in enumerate(parts))
+    reg = {"items": registro_report(reg_r, _EVERY_EVENT, 0)["items"]}
+    fichas = venta.load_from(today, False, ventas_r)
+    iva = iva_report(today, cal_r[7:12])["months"]  # the calendar's own inputs end with the IVA and giros statements
+    cal = calendario_report(today, calendario.load_from(today, cal_r))["movements"]
+    gas, com = build_gastos_and_compras(tuple(gastos_loaded), period)  # the purchase tables are read once for both sheets
+    ventas = facturas_venta_report(period, fv_r)["rows"]
     if bounds:
         giros = [g for g in giros if bounds[0] <= g["due_on"] < bounds[1]]
     return workbook(period, mi, gas, com, ventas, giros, reg, fichas=fichas, iva=iva, calendario=cal, today=date.fromisoformat(mi["today"]))

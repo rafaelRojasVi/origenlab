@@ -205,7 +205,12 @@ def iva_inputs_from(debit_rows: list[dict[str, Any]], credit_rows: list[dict[str
 def read_iva(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/iva`: the three sources through `iva_months`."""
     today = repo._today()
-    *iva_rows, giros_rows, giros_read = repo._batch([*IVA_QUERIES, *GIROS_QUERIES])
+    return iva_report(today, repo._batch([*IVA_QUERIES, *GIROS_QUERIES]))
+
+
+def iva_report(today: date, results: list[list[dict[str, Any]]]) -> dict[str, Any]:
+    """`read_iva` over the results of `IVA_QUERIES` + `GIROS_QUERIES`."""
+    *iva_rows, giros_rows, giros_read = results
     debit, credit, periods = iva_inputs_from(*iva_rows)
     giros, _ = giros_from(giros_rows, giros_read)
     months = iva_months(today, debit, credit, periods, giros=giros)
