@@ -432,7 +432,7 @@ export interface VentaCostLine {
   supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null;
   /** What the line is: pedido, compra, flete, din (customs), est_producto / est_import (the quote's estimate); absent from an older API. */
   kind?: "pedido" | "compra" | "flete" | "din" | "est_producto" | "est_import" | "factoring";
-  /** What the line is, in words («pedido OHAUS 002-26 · US$ 4.022,99 × $1.024,61»); absent from an older API. */
+  /** What the line is, in words («pedido Proveedor Ficticio 9 · US$ 1.000,00 × $950,00»); absent from an older API. */
   source?: string;
   /** The dólar used for a foreign order the operator typed no pesos for. */
   fx?: { currency: string; rate: number; as_of: string; kind: "dolar_del_dia" | "estimado" } | null;

@@ -590,7 +590,7 @@ def _require_version(row_id: str | None, expected_version: int | None) -> None:
 
 
 def payee_key(supplier_name: str | None) -> str:
-    """The `crm.supplier_payee` key of an order's supplier: the text before « — », case and spaces folded («OHAUS — pedido 002-26» → «ohaus»)."""
+    """The `crm.supplier_payee` key of an order's supplier: the text before « — », case and spaces folded («Proveedor Ficticio — pedido 9» → «proveedor ficticio»)."""
     return " ".join((supplier_name or "").split(" — ")[0].casefold().split())
 
 
