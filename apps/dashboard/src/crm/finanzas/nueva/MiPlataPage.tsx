@@ -66,6 +66,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const removedRows = data.transfers.filter((t) => t.status === "quitada");
   const keep = (t: Transfer) => (filter === "confirmar" ? t.status === "por_confirmar" : filter === "separar" ? t.kind === "entrega" && t.por_separar_clp > 0 : true);
   const entregas = [...live.filter((t) => t.kind === "entrega" && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "entrega") : [])];
+  const contadas = entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false);  // the rows the totals add up
   const pagos = [...live.filter((t) => t.kind === "te_volvio" && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "te_volvio") : [])];
   const tati = [...live.filter((t) => (t.kind === "retiro" || t.kind === "aporte") && keep(t)), ...(showRemoved ? removedRows.filter((t) => t.kind === "retiro" || t.kind === "aporte") : [])];
   const nConfirmar = live.filter((t) => t.status === "por_confirmar").length;
@@ -122,10 +123,10 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
 
   const entregaCols: Col<Transfer>[] = [
     { key: "fecha", label: "Fecha", width: "7rem", cell: (t) => fmtDate(t.date), total: <span title="No cuenta las por confirmar ni las quitadas">Total confirmado</span> },
-    { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.amount_clp)) },
+    { key: "monto", label: "Monto", align: "right", cell: (t) => clp(t.amount_clp), total: clp(sum(contadas, (t) => t.amount_clp)) },
     { key: "estado", label: "Estado", cell: (t) => stateBadge(t, data.desde) },
-    { key: "gastos", label: "Ya en gastos", align: "right", cell: (t) => clp(t.amount_clp - t.por_separar_clp), total: clp(sum(entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.amount_clp - t.por_separar_clp)) },
-    { key: "sin", label: "Sin asignar", align: "right", cell: (t) => (t.por_separar_clp ? <b>{clp(t.por_separar_clp)}</b> : clp(0)), total: clp(sum(entregas.filter((t) => t.status === "confirmada" && t.cuenta !== false), (t) => t.por_separar_clp)) },
+    { key: "gastos", label: "Ya en gastos", align: "right", cell: (t) => clp(t.amount_clp - t.por_separar_clp), total: clp(sum(contadas, (t) => t.amount_clp - t.por_separar_clp)) },
+    { key: "sin", label: "Sin asignar", align: "right", cell: (t) => (t.por_separar_clp ? <b>{clp(t.por_separar_clp)}</b> : clp(0)), total: clp(sum(contadas, (t) => t.por_separar_clp)) },
     { key: "doc", label: "Comprobante", cell: docCell },
     { key: "acc", label: "", align: "right", cell: actions },
   ];
