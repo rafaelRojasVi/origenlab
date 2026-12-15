@@ -30,7 +30,9 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
   const orders = h?.sebastian.transferir ?? [];
   const lines = h && orders.length ? payText(orders, h.sebastian.transferir_total).split("\n").slice(1, -1) : [];
   const d = deudaOf(data.falta_entregar);
-  const sinDato = d.parts.find((p) => p.key === "sin_respaldo")?.amount ?? 0;
+  // A few pesos between an order and its invoice are not «falta decir quién pagó»: under $1.000 the figure is shown.
+  const sinDatoRaw = d.parts.find((p) => p.key === "sin_respaldo")?.amount ?? 0;
+  const sinDato = sinDatoRaw < 1000 ? 0 : sinDatoRaw;
   const debt = d.probado ?? d.fallback;
   return (
     <>
