@@ -27,7 +27,7 @@ from origenlab_api.v2.invoices.balance import CEDIDO_SIN_LIQUIDAR_SQL
 from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, shared_part
 
 _TRANSFERS_SQL = """
-select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.version,
+select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.before_start, t.version,
        t.registered_by_operator_id::text as registered_by_id, reg.display_name as registered_by_name,
        t.confirmed_at, t.confirmed_by_operator_id::text as confirmed_by_id, conf.display_name as confirmed_by_name,
        t.removed_at, rem.display_name as removed_by_name, t.remove_reason
@@ -103,7 +103,8 @@ def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[s
         "allocations": [{"id": a["id"], "amount_clp": int(a["amount_clp"]), "note": a["note"],
                          "target": {"kind": a["target_kind"], "id": a["target_id"], "label": a["label"]}} for a in allocs],
         "documents": [document_item(d) for d in docs],
-        "cuenta": cuenta,  # false: dated before the accounts' start day, listed but in no figure
+        "cuenta": cuenta,  # false: dated before the accounts' start day or marked before_start; listed but in no figure
+        "antes_del_inicio": bool(t["before_start"]),
     }
 
 
@@ -176,7 +177,7 @@ def mi_plata(transfers: list[dict[str, Any]], allocations: list[dict[str, Any]],
         if d["subject_kind"] == "partner_transfer":
             docs.setdefault(d["subject_id"], []).append(d)
     desde = repart.get("desde")  # ISO day (the reparto's «todo» only) before which nothing counts
-    cuenta = lambda t: desde is None or t["transferred_on"].isoformat() >= desde  # noqa: E731
+    cuenta = lambda t: not t["before_start"] and (desde is None or t["transferred_on"].isoformat() >= desde)  # noqa: E731
     items = [_transfer(t, by_transfer.get(t["id"], []), docs.get(t["id"], []), cuenta(t)) for t in transfers]
     live = [t for t in transfers if t["removed_at"] is None and cuenta(t)]
 

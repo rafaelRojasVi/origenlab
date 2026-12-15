@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clp, confirmedPatch, lineSum, queda, removedPatch, transferTitle, type Transfer } from "./plataCalc";
+import { clp, confirmedPatch, lineSum, noCuentaText, queda, removedPatch, transferTitle, type Transfer } from "./plataCalc";
 
 const t = (over: Partial<Transfer> = {}): Transfer => ({
   id: "t1", kind: "entrega", partner: "sebastian", direction: "in", date: "2026-11-10", amount_clp: 100000, paid_to: "empresa",
@@ -26,6 +26,12 @@ describe("plataCalc", () => {
     const row = removedPatch(t(), { id: "u2", name: "Operador Dos" }, "estaba duplicada", "2026-12-15T10:00:00Z");
     expect(row.status).toBe("quitada");
     expect(row.removed?.reason).toBe("estaba duplicada");
+  });
+  it("says why a transfer is in no Mi plata figure, and says nothing when it counts", () => {
+    expect(noCuentaText(t(), "2026-12-01")).toBeNull();
+    expect(noCuentaText(t({ cuenta: true }), "2026-12-01")).toBeNull();
+    expect(noCuentaText(t({ cuenta: false, antes_del_inicio: true }), "2026-12-01")).toBe("De cuentas de antes del 1 dic · no cuenta");
+    expect(noCuentaText(t({ cuenta: false, antes_del_inicio: true }), null)).toBe("De cuentas de antes del inicio · no cuenta");
   });
   it("names a transfer in plain words", () => {
     expect(transferTitle(t())).toBe("Entrega de Sebastián");

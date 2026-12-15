@@ -77,7 +77,7 @@ def _iso(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _snapshot(t: dict[str, Any]) -> dict[str, Any]:
-    return _iso({k: t[k] for k in ("partner", "direction", "transferred_on", "amount_clp", "paid_to", "notes")})
+    return _iso({k: t[k] for k in ("partner", "direction", "transferred_on", "amount_clp", "paid_to", "notes", "before_start")})
 
 
 class TransferCommands:
@@ -87,7 +87,7 @@ class TransferCommands:
         """The transfer, locked, with what is allocated live."""
         cur.execute(
             """
-            select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes,
+            select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.before_start,
                    t.registered_by_operator_id::text as registered_by, t.updated_by_operator_id::text as updated_by,
                    t.confirmed_at, t.version, t.removed_at,
                    (select coalesce(sum(a.amount_clp), 0) from crm.partner_transfer_allocation a
@@ -124,6 +124,7 @@ class TransferCommands:
     def _upsert_partner_transfer(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
         self._not_in_future(cur, fields["transferred_on"])
         new = {k: fields[k] for k in ("partner", "direction", "transferred_on", "amount_clp", "paid_to")} | {"notes": fields["transfer_notes"]}
+        before_start = fields["before_start"]
         if fields["transfer_id"] is None:
             if not fields["confirm_duplicate"]:
                 cur.execute("select id::text, version from crm.partner_transfer where partner = %s and direction = %s and transferred_on = %s "
@@ -136,8 +137,9 @@ class TransferCommands:
                                          {"transfer_id": twin[0], "version": int(twin[1])})
             cur.execute(
                 "insert into crm.partner_transfer (partner, direction, transferred_on, amount_clp, paid_to, notes, "
-                "registered_by_operator_id) values (%s, %s, %s, %s, %s, %s, %s) returning id::text, version",
-                (*new.values(), operator.operator_id))
+                "before_start, registered_by_operator_id) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id::text, version",
+                (*new.values(), bool(before_start), operator.operator_id))
+            new["before_start"] = bool(before_start)
             transfer_id, version = cur.fetchone()
             event_type, before, cleared = "partner_transfer.registered", None, False
         else:
@@ -151,10 +153,11 @@ class TransferCommands:
                 raise CommandRefused(409, "transfer_below_allocated",
                                      f"{t['allocated']} is already allocated; the amount cannot be lower")
             before = _snapshot(t)
+            new["before_start"] = t["before_start"] if before_start is None else before_start
             cleared = t["confirmed_at"] is not None  # what was confirmed is no longer what the last person typed
             cur.execute(
                 "update crm.partner_transfer set partner = %s, direction = %s, transferred_on = %s, amount_clp = %s, "
-                "paid_to = %s, notes = %s, confirmed_at = null, confirmed_by_operator_id = null, updated_by_operator_id = %s, "
+                "paid_to = %s, notes = %s, before_start = %s, confirmed_at = null, confirmed_by_operator_id = null, updated_by_operator_id = %s, "
                 "version = version + 1, updated_at = now() where id = %s returning version",
                 (*new.values(), operator.operator_id, transfer_id))
             version = cur.fetchone()[0]

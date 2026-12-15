@@ -341,6 +341,8 @@ class UpsertPartnerTransferBody(DecisionBody):
     amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
     paid_to: Literal["empresa", "proveedor"] = "empresa"
     transfer_notes: str | None = None
+    #: true: settles accounts from before the accounts start (counts in Caja, not in Mi plata). None: keep what is stored (false when new).
+    before_start: bool | None = None
     #: A second identical registration a moment later is refused (a double click); `true` says «es otra entrega igual».
     confirm_duplicate: bool = False
 
@@ -713,7 +715,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "transfer_id": str(as_uuid(body.transfer_id, "transfer_id")) if body.transfer_id else None,
             "expected_version": body.expected_version, "partner": partner, "direction": body.direction,
             "transferred_on": body.transferred_on, "amount_clp": body.amount_clp, "paid_to": body.paid_to,
-            "transfer_notes": (body.transfer_notes or "").strip() or None, "confirm_duplicate": body.confirm_duplicate})
+            "transfer_notes": (body.transfer_notes or "").strip() or None, "confirm_duplicate": body.confirm_duplicate, "before_start": body.before_start})
 
     elif isinstance(body, (ConfirmPartnerTransferBody, RestorePartnerTransferBody, RemovePartnerTransferBody)):
         fields.update({"transfer_id": str(as_uuid(body.transfer_id, "transfer_id")), "expected_version": body.expected_version})

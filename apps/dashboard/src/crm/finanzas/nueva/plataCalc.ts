@@ -29,6 +29,13 @@ export function transferTitle(t: Pick<Transfer, "kind" | "partner">): string {
 
 export const STATUS_TEXT = { por_confirmar: "Por confirmar", confirmada: "Confirmada", quitada: "Quitada" } as const;
 
+/** Why a transfer is in no Mi plata figure (null when it counts). `desde` is the accounts' start day (ISO), when there is one. */
+export function noCuentaText(t: Pick<Transfer, "cuenta" | "antes_del_inicio">, desde?: string | null): string | null {
+  if (t.cuenta !== false) return null;
+  const day = desde && !Number.isNaN(Date.parse(desde)) ? new Date(`${desde}T12:00:00`).toLocaleDateString("es-CL", { day: "numeric", month: "short" }).replace(".", "") : null;
+  return `De cuentas de antes del ${day ?? "inicio"} · no cuenta`;
+}
+
 // ── the page after a button, before the server answers (the next read replaces it) ──
 import type { MiPlata, Partner } from "./plataApi";
 export type { MiPlata } from "./plataApi";

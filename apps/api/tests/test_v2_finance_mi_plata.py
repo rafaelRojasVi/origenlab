@@ -16,7 +16,7 @@ OP1, OP2 = {"id": "o1", "name": "Operadora Uno"}, {"id": "o2", "name": "Operador
 
 def _t(tid, partner="partner_b", direction="in", amount=100_000, paid_to="empresa", confirmed=False, removed=False, day=10):
     return {"id": tid, "partner": partner, "direction": direction, "transferred_on": date(2026, 11, day), "amount_clp": amount,
-            "paid_to": paid_to, "notes": None, "version": 1, "registered_by_id": "o1", "registered_by_name": "Operadora Uno",
+            "paid_to": paid_to, "notes": None, "before_start": False, "version": 1, "registered_by_id": "o1", "registered_by_name": "Operadora Uno",
             "confirmed_at": datetime(2026, 11, day, 12, tzinfo=timezone.utc) if confirmed else None,
             "confirmed_by_id": "o2" if confirmed else None, "confirmed_by_name": "Operador Dos" if confirmed else None,
             "removed_at": datetime(2026, 11, day, 13, tzinfo=timezone.utc) if removed else None,

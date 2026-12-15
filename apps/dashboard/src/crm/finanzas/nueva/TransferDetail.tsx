@@ -2,13 +2,15 @@
 import { DOC_ACCEPT } from "./docsApi";
 import { useRef } from "react";
 import { Badge, Button, Drawer, fmtDate } from "../../ui";
-import { clp, STATUS_TEXT, transferTitle } from "./plataCalc";
+import { clp, noCuentaText, STATUS_TEXT, transferTitle } from "./plataCalc";
 import type { FinDocument, Transfer } from "./plataApi";
 
 const who = (p: { name: string } | string) => (typeof p === "string" ? p : p.name);
 
-export function TransferDetail({ t, pending, canConfirm, onClose, onConfirm, onSeparar, onEdit, onRemove, onRestore, onAttach, onRemoveDoc, onOpenDoc }: {
+export function TransferDetail({ t, desde, pending, canConfirm, onClose, onConfirm, onSeparar, onEdit, onRemove, onRestore, onAttach, onRemoveDoc, onOpenDoc }: {
   t: Transfer;
+  /** The accounts' start day (ISO), for the «no cuenta» reason. */
+  desde?: string | null;
   pending: boolean;
   canConfirm: boolean;
   onClose: () => void;
@@ -41,6 +43,7 @@ export function TransferDetail({ t, pending, canConfirm, onClose, onConfirm, onS
         <dt className="text-ink-muted">Estado</dt>
         <dd><Badge tone={removed ? "bad" : t.status === "confirmada" ? "good" : "warn"}>{STATUS_TEXT[t.status]}</Badge></dd>
         <dt className="text-ink-muted">Anotada por</dt><dd>{t.registered_by.name}</dd>
+        {noCuentaText(t, desde) ? <><dt className="text-ink-muted">En Mi plata</dt><dd>{noCuentaText(t, desde)}</dd></> : null}
         {t.confirmed ? (<><dt className="text-ink-muted">Confirmada por</dt><dd>{t.confirmed.by.name}</dd></>) : null}
         {t.status === "por_confirmar" && !canConfirm ? <><dt /><dd className="text-[12px] text-ink-muted">Todavía no cuenta (por eso Mi plata la deja en $0): la tiene que confirmar otra persona, no quien la anotó. Con un solo usuario, pídele a Tatiana o a Sebastián que entre y la confirme.</dd></> : null}
         {t.kind === "entrega" ? (<><dt className="text-ink-muted">Se pagó</dt><dd>{t.paid_to === "proveedor" ? "Directo al proveedor" : "A la empresa"}</dd></>) : null}

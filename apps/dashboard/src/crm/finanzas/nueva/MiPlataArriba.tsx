@@ -29,6 +29,7 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
   const porCobrar = ventas.kind === "ready" ? ventas.data.items.reduce((a, v) => a + (v.por_cobrar ?? 0), 0) : null;
   const orders = h?.sebastian.transferir ?? [];
   const lines = h && orders.length ? payText(orders, h.sebastian.transferir_total).split("\n").slice(1, -1) : [];
+  const facturas = h?.tatiana.le_deben.filter((x) => x.kind === "factura") ?? [];  // anticipos esperados no son facturas
   const d = deudaOf(data.falta_entregar);
   // A few pesos between an order and its invoice are not «falta decir quién pagó»: under $1.000 the figure is shown.
   const sinDatoRaw = d.parts.find((p) => p.key === "sin_respaldo")?.amount ?? 0;
@@ -48,7 +49,7 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
         ) : <p>{h ? "Ningún pedido al proveedor está sin pagar." : "Cargando…"}</p>}
       </Block>
       <Block title="Va a entrar" big={porCobrar !== null ? clp(porCobrar) : "…"}>
-        <p>Lo que falta cobrar de las ventas ganadas, con IVA.{h ? ` Ya facturado: ${clp(h.tatiana.le_deben_total)} (${h.tatiana.le_deben.length} ${h.tatiana.le_deben.length === 1 ? "factura" : "facturas"}).` : ""} <button type="button" className={link} onClick={() => go("#/finanzas/casos")}>Ver las ventas</button></p>
+        <p>Lo que falta cobrar de las ventas ganadas, con IVA.{h ? ` Ya facturado: ${clp(facturas.reduce((a, x) => a + x.amount_clp, 0))} (${facturas.length} ${facturas.length === 1 ? "factura" : "facturas"}).` : ""} <button type="button" className={link} onClick={() => go("#/finanzas/casos")}>Ver las ventas</button></p>
       </Block>
       {sinDato > 0 ? (
         <Block title="Lo que se le debe a Sebastián" big="No se puede calcular todavía" tone="muted">

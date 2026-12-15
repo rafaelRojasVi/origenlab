@@ -23,6 +23,8 @@ export interface Transfer {
   registered_by: Person; confirmed: { at: string; by: Person } | null; status: TransferStatus;
   removed: { at: string; by: Person | string; reason: string } | null;
   allocated_clp: number; por_separar_clp: number; allocations: Allocation[]; documents: FinDocument[];
+  /** false: listed but in no figure, either dated before the start day or marked as settling older accounts (`antes_del_inicio`). Absent on a row not yet read back. */
+  cuenta?: boolean; antes_del_inicio?: boolean;
 }
 
 export interface MiPlata {
@@ -55,6 +57,8 @@ export interface UpsertTransferArgs {
   transfer_id?: string; expected_version?: number;
   partner: Partner; direction: "in" | "out"; transferred_on: string; amount_clp: number;
   paid_to?: "empresa" | "proveedor"; transfer_notes?: string; note: string;
+  /** true: settles accounts from before the start (in Caja, not in Mi plata); omitted on an edit keeps what is stored. */
+  before_start?: boolean;
 }
 export interface TransferReceipt { transfer_id: string; version: number; replayed?: boolean }
 

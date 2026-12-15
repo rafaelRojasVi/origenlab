@@ -17,6 +17,7 @@ select 'invoice_payment' as src, p.id::text as id, p.paid_on as day, p.amount::b
        false as estimated, i.opportunity_id::text as case_id
   from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
  where p.removed_at is null and (p.paid_on >= %(desde)s::date or i.opportunity_id in (select id from crm.opportunity where advance_received_clp > 0))
+   and not exists (select 1 from crm.invoice_cession c where c.invoice_id = i.id and c.removed_at is null)  -- ceded: the factor's payouts count, not the client's payments
 union all
 select 'advance', o.id::text, o.advance_received_on, o.advance_received_clp::bigint, 'Anticipo · ' || coalesce(org.name, o.title), 'case', o.id::text, false, o.id::text
   from crm.opportunity o left join crm.organization org on org.id = o.organization_id
@@ -41,10 +42,22 @@ select 'purchase', d.id::text, coalesce(d.paid_on, d.issued_on), d.total_amount:
   from crm.purchase_document d
  where d.doc_type <> 61 and (d.classification = 'flete' or (d.classification = 'gasto' and d.expense_id is null))
    and coalesce(d.paid_on, d.issued_on) >= %(desde)s::date
+   and not exists (select 1 from crm.row_payment rp where rp.subject_kind = 'purchase_document' and rp.subject_id = d.id and rp.removed_at is null)
+union all
+select 'purchase', rp.id::text, rp.paid_on, rp.amount::bigint,
+       case d.classification when 'flete' then 'Flete · ' else 'Gasto · ' end || coalesce(d.supplier_name, ''), 'purchase_document', d.id::text, false, null
+  from crm.row_payment rp join crm.purchase_document d on d.id = rp.subject_id
+ where rp.subject_kind = 'purchase_document' and rp.removed_at is null and d.doc_type <> 61
+   and (d.classification = 'flete' or (d.classification = 'gasto' and d.expense_id is null)) and rp.paid_on >= %(desde)s::date
 union all
 select 'expense', e.id::text, coalesce(e.paid_on, e.spent_on, e.month), e.amount_clp::bigint, 'Gasto · ' || coalesce(e.notes, e.category), 'expense', e.id::text,
        e.paid_on is null and e.spent_on is null, null
   from crm.expense e where e.removed_at is null and coalesce(e.paid_on, e.spent_on, e.month) >= %(desde)s::date
+   and not exists (select 1 from crm.row_payment rp where rp.subject_kind = 'expense' and rp.subject_id = e.id and rp.removed_at is null)
+union all
+select 'expense', rp.id::text, rp.paid_on, rp.amount::bigint, 'Gasto · ' || coalesce(e.notes, e.category), 'expense', e.id::text, false, null
+  from crm.row_payment rp join crm.expense e on e.id = rp.subject_id
+ where rp.subject_kind = 'expense' and rp.removed_at is null and e.removed_at is null and rp.paid_on >= %(desde)s::date
 union all
 select 'transfer_out', t.id::text, t.transferred_on, t.amount_clp::bigint, case t.partner when 'partner_a' then 'Retiro de Tatiana' else 'Pago a Sebastián' end, null, null, false, null
   from crm.partner_transfer t where t.removed_at is null and t.direction = 'out' and t.transferred_on >= %(desde)s::date

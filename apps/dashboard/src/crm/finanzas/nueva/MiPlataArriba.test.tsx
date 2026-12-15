@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MiPlataArriba } from "./MiPlataArriba";
 import type { MiPlata } from "./plataApi";
 
-vi.mock("../financeApi", () => ({ fetchFinanceHoy: () => new Promise(() => {}), fetchFinanceVentas: () => new Promise(() => {}) }));
+const hoy = vi.hoisted(() => ({ data: null as unknown }));
+vi.mock("../financeApi", () => ({ fetchFinanceHoy: () => (hoy.data ? Promise.resolve(hoy.data) : new Promise(() => {})), fetchFinanceVentas: () => new Promise(() => {}) }));
 
 const page = (fe: Record<string, unknown>) => ({ falta_entregar: { falta_despues: 700000, steps: [], warnings: [], ...fe } } as unknown as MiPlata);
 
@@ -28,5 +29,12 @@ describe("MiPlataArriba", () => {
     expect(screen.getByText("Cuentas desde el 2 dic 2026")).toBeTruthy();
     rerender(<MiPlataArriba data={{ ...page({}), desde: null }} />);
     expect(screen.queryByText(/Cuentas desde/)).toBeNull();
+  });
+  it("counts as «ya facturado» only the facturas, not the advances still waiting for theirs", async () => {
+    hoy.data = { sebastian: { transferir: [], transferir_total: 0 }, tatiana: { le_deben_total: 1500000, le_deben: [
+      { kind: "factura", amount_clp: 1000000 }, { kind: "anticipo", amount_clp: 500000 }] } };
+    render(<MiPlataArriba data={page({})} />);
+    await waitFor(() => expect(screen.getByText(/Ya facturado: \$ 1\.000\.000 \(1 factura\)/)).toBeTruthy());
+    hoy.data = null;
   });
 });
