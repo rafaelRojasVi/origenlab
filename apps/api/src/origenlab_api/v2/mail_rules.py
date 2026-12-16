@@ -1054,8 +1054,10 @@ def _plan_one(e: MailEvidence, ix: _Index) -> PlannedAction | None:
         if e.thread_id else []
     if any(not c.closed for c in thread_cases):
         # An abandoned case (a duplicate, a request closed for the case that quoted it) yields its
-        # thread to the open one (production 2026-11-26: a purchase order became a «2 casos» proposal).
-        thread_cases = [c for c in thread_cases if c.stage != "abandoned"]
+        # thread to the open one (production 2026-11-26: a purchase order became a «2 casos» proposal);
+        # so does a lost one, when a new quote went out on its thread (production 2026-12-09: the reply
+        # waited as a proposal and the case sat in «Enviada»). A won case does not: its mail is its own.
+        thread_cases = [c for c in thread_cases if c.stage not in ("abandoned", "lost")]
     if e.linked_case_ids:
         # A person (or an earlier run) already put this email on a case. Only a won/lost signal
         # on that same, single case may still act; nothing else is ours to decide.

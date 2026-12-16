@@ -1411,6 +1411,17 @@ def test_r5_wins_the_open_case_when_its_thread_also_holds_an_abandoned_duplicate
     assert (action.rule_id, action.mode, action.case_id) == ("R5", "auto", "c-1")
 
 
+def test_r1_links_a_reply_to_the_open_case_when_its_thread_also_holds_a_lost_one() -> None:
+    # Production 2026-12-09: a quote re-sent on the thread of the client's lost case; the reply became a
+    # «2 casos» proposal, R17 never read it and the case sat in «Enviada» (Hoy: «atascado»).
+    action = only(Snapshot(
+        evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización", documents=()),),
+        cases=(case(thread_ids=("t-1",)), case(id="c-lost", stage="lost", closed=True, thread_ids=("t-1",))),
+        organizations=(org(),),
+    ))
+    assert (action.rule_id, action.mode, action.case_id) == ("R1", "auto", "c-1")
+
+
 def test_a_thread_with_an_open_and_a_won_case_still_asks_a_human() -> None:
     action = only(Snapshot(
         evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización", documents=()),),
