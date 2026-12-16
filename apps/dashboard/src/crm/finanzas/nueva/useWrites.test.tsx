@@ -2,6 +2,9 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useWrites } from "./useWrites";
 
+const ui = vi.hoisted(() => ({ toast: vi.fn() }));
+vi.mock("../../ui", async (orig) => ({ ...(await orig<typeof import("../../ui")>()), toast: ui.toast }));
+
 describe("useWrites", () => {
   it("on a lost connection: puts the page back, answers in Spanish and does NOT reload (the page must not turn into an error)", async () => {
     const patch = vi.fn();
@@ -14,6 +17,14 @@ describe("useWrites", () => {
     expect(reload).not.toHaveBeenCalled();
     expect(patch).toHaveBeenLastCalledWith(expect.any(Function));
     expect(patch.mock.calls.at(-1)![0]({ n: 5 })).toEqual({ n: 1 });
+  });
+  it("a write with no message stays quiet (a batch shows one summary of its own)", async () => {
+    ui.toast.mockClear();
+    const { result } = renderHook(() => useWrites<{ n: number }>({ n: 1 }, vi.fn(), vi.fn()));
+    await act(async () => { await result.current.run("a", (d) => d, () => Promise.resolve(), ""); });
+    expect(ui.toast).not.toHaveBeenCalled();
+    await act(async () => { await result.current.run("b", (d) => d, () => Promise.resolve(), "Guardado."); });
+    expect(ui.toast).toHaveBeenCalledWith("Guardado.", "good", {});
   });
   it("while a save is on its way, closing the tab asks first", async () => {
     let finish: () => void = () => {};
