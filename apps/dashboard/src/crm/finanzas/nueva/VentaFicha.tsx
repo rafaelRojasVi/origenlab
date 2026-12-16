@@ -11,7 +11,7 @@ import { faltasOf } from "./ventaFalta";
 import { DocViewer } from "./DocViewer";
 import { fetchCaseDocumentUrl } from "../../caseDocuments";
 import { fetchVentaInvoices, type VentaInvoice } from "./facturasApi";
-import { fetchGastos } from "./gastosApi";
+import { fetchGastos, type GastoRow } from "./gastosApi";
 import { documentUrl } from "./docsApi";
 import type { FinDocument } from "./plataApi";
 import { useResource } from "../../useResource";
@@ -195,12 +195,18 @@ export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) 
   const invRows: VentaInvoice[] | undefined = inv.kind === "ready" ? inv.data.rows : undefined;
   const noPdf = (invRows ?? []).filter((r) => r.case?.id === c.opportunity_id && r.documents.length === 0 && !r.anulada_por && r.doc_type !== 61).map((r) => r.folio);
   const invGap = noPdf.length === 0 ? undefined : noPdf.length === 1 ? `Factura ${noPdf[0]} registrada, falta su PDF` : `Facturas ${noPdf.join(", ")} registradas, falta su PDF`;
-  const orderGap = c.supplier_orders.length === 0 && ["hecho", "parcial"].includes(c.steps?.find((s) => s.key === "pedido")?.state ?? "") ? "Pedido registrado, falta su archivo" : undefined;
+  // A supplier order's own OC and proforma (attached to the order, not the case) are the order's papers; its invoices and receipts stay purchases.
+  const gasRows: GastoRow[] | undefined = gas.kind === "ready" ? gas.data.rows : undefined;
+  const gasDocs = mine(gasRows);
+  const orderDocIds = new Set((gasRows ?? []).filter((r) => r.case?.id === c.opportunity_id && r.refs?.supplier_order_id)
+    .flatMap((r) => r.documents).filter((d) => d.kind === "oc" || d.kind === "otro").map((d) => d.id));
+  const orderDocs = [...c.supplier_orders.map((d) => caseDoc(d, "oc")), ...gasDocs.filter((d) => orderDocIds.has(d.id))];
+  const orderGap = orderDocs.length === 0 && ["hecho", "parcial"].includes(c.steps?.find((s) => s.key === "pedido")?.state ?? "") ? "Pedido registrado, falta su archivo" : undefined;
   const groups: Array<{ title: string; docs: FinDocument[]; missing: string; gap?: string; fin: boolean }> = [
     { title: "OC del cliente", docs: c.purchase_orders.map((d) => caseDoc(d, "oc")), missing: "Falta la OC del cliente", fin: false },
-    { title: "Pedido al proveedor", docs: c.supplier_orders.map((d) => caseDoc(d, "oc")), missing: "Falta el pedido al proveedor", gap: orderGap, fin: false },
+    { title: "Pedido al proveedor", docs: orderDocs, missing: "Falta el pedido al proveedor", gap: orderGap, fin: false },
     { title: "Facturas de venta", docs: mine(inv.kind === "ready" ? inv.data.rows : undefined), missing: inv.kind === "ready" ? "Falta la factura de venta" : "Cargando…", gap: invGap, fin: true },
-    { title: "Facturas de compra y comprobantes", docs: mine(gas.kind === "ready" ? gas.data.rows : undefined), missing: gas.kind === "ready" ? "Ningún gasto de esta venta tiene papel" : "Cargando…", fin: true },
+    { title: "Facturas de compra y comprobantes", docs: gasDocs.filter((d) => !orderDocIds.has(d.id)), missing: gas.kind === "ready" ? "Ningún gasto de esta venta tiene papel" : "Cargando…", fin: true },
   ];
   const all = groups.flatMap((g) => g.docs);
   const caseIds = new Set([...c.purchase_orders, ...c.supplier_orders].map((d) => d.document_id));

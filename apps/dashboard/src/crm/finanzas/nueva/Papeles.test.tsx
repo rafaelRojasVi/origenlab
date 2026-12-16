@@ -52,6 +52,26 @@ describe("Papeles: registered but without its file", () => {
   });
 });
 
+describe("Papeles: the supplier order's own files", () => {
+  it("lists the OC and proforma attached to the supplier order under «Pedido al proveedor», its invoice under purchases", async () => {
+    const fd = (id: string, kind: string, filename: string) => ({ id, kind, filename, content_type: "application/pdf", byte_size: 1, attached_at: "2026-12-08T10:00:00Z", attached_by: "x" });
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const u = String(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      const body = u.includes("facturas-venta") ? { period: null, rows: [], totals: {} }
+        : u.includes("/gastos") ? { rows: [{ id: "g1", case: { id: "c1" }, refs: { supplier_order_id: "so1", purchase_document_ids: [] },
+            documents: [fd("p1", "oc", "orden-ficticia.pdf"), fd("p2", "otro", "proforma-ficticia.pdf"), fd("p3", "factura", "factura-proveedor.pdf")] }] } : {};
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }));
+    render(<Papeles c={sale([])} onChanged={() => {}} />);
+    const pedido = (await screen.findByText("orden-ficticia.pdf")).closest("div")!;
+    expect(pedido.querySelector("h4")?.textContent).toBe("Pedido al proveedor");
+    expect(pedido.textContent).toContain("proforma-ficticia.pdf");
+    expect(pedido.textContent).not.toContain("factura-proveedor.pdf");
+    expect(screen.queryByText("Falta el pedido al proveedor")).toBeNull();
+    expect(screen.getByText("factura-proveedor.pdf").closest("div")!.querySelector("h4")?.textContent).toBe("Facturas de compra y comprobantes");
+  });
+});
+
 describe("DocViewer failure text", () => {
   const docs = [{ id: "a", kind: "oc", filename: "a.pdf", content_type: "application/pdf", byte_size: 0, attached_at: "2026-12-01", attached_by: "" }];
   const show = (err: unknown) => render(<DocViewer title="t" docs={docs} docId="a" onSelect={() => {}} onClose={() => {}} getUrl={() => Promise.reject(err)} />);
