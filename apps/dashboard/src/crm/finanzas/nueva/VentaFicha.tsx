@@ -10,8 +10,8 @@ import { Badge, Button, Drawer, EmptyState, ResourceGate, fmtDate, toast } from 
 import { faltasOf } from "./ventaFalta";
 import { DocViewer } from "./DocViewer";
 import { fetchCaseDocumentUrl } from "../../caseDocuments";
-import { fetchVentaInvoices } from "./facturasApi";
-import { fetchGastos } from "./gastosApi";
+import { fetchVentaInvoices, type VentaInvoice } from "./facturasApi";
+import { fetchGastos, type GastoRow } from "./gastosApi";
 import { documentUrl } from "./docsApi";
 import type { FinDocument } from "./plataApi";
 import { useResource } from "../../useResource";
@@ -23,7 +23,7 @@ import { AttachButton } from "../VentaDocs";
 import { AdvanceReceived } from "../AdvanceReceived";
 import { WonAmount } from "../WonAmount";
 import { ivaLine, reservaNote } from "../ventaFicha";
-import { SRC, costSources, costSplit, profitIsFinal, saleName, saleSource, type Source } from "../ventasView";
+import { SRC, costSources, costSplit, freightMissing, profitIsFinal, saleName, saleSource, type Source } from "../ventasView";
 
 type Navigate = (section: CrmSection, id?: string | null) => void;
 
@@ -67,14 +67,14 @@ function LaPlata({ f, c, reload, patch }: { f: VentaFicha; c: OcCase; reload: ()
   return (
     <Panel title="La plata de esta venta">
       <dl>
-        <MoneyRow label="Venta con IVA" note={c.steps.find((s) => s.key === "facturado")?.state === "hecho" ? "Factura emitida" : "Total de la OC"} value={f.sale ? clp(f.sale.total) : "-"} sources={[saleSource(c)]} />
+        <MoneyRow label="Venta con IVA" note={c.steps.find((s) => s.key === "facturado")?.state === "hecho" ? "Factura emitida" : c.purchase_orders.length > 0 || f.won_amount.oc_net != null ? "Total de la OC" : "Total cotizado"} value={f.sale ? clp(f.sale.total) : "-"} sources={[saleSource(c)]} />
         <VentaSinIvaRow f={f} c={c} reload={reload} />
         {f.cost.kind === "mixto" ? <p className="mb-1 text-[12px] font-semibold text-warn">Costo mixto: pedido real, importación estimada.</p> : null}
         <MoneyRow label="Costo del proveedor" value={f.cost.kind === "sin_costo" ? "Sin pedido" : `− ${clp(split.goods)}`} sources={costSources(f, c)} dashed={f.cost.kind === "estimado"} />
         <MoneyRow label={estImport ? "Fletes y aduana (estimado)" : "Fletes y aduana"} value={split.hasFreight ? `− ${clp(split.freight)}` : "Sin dato"} sources={freightSources} dashed={estImport && split.hasFreight} />
         {factoringNeto > 0 ? <MoneyRow label="Factoring (descuento)" note="Diferencia de precio de la cesión: un costo de esta venta, no plata que puso Sebastián. Sin IVA." value={`− ${clp(factoringNeto)}`} sources={[SRC.sii]} /> : null}
         <MoneyRow label="Reserva de renta" note={reservaNote(f)} value={`− ${clp(f.renta.reserva)}`} sources={[SRC.mano]} />
-        <MoneyRow total label={`Ganancia ${final ? "final" : "estimada"}`} note={f.ganancia_real === null ? "No se puede calcular: falta el costo del proveedor." : undefined}
+        <MoneyRow total label={`Ganancia ${final ? "final" : "estimada"}`} note={f.ganancia_real === null ? "No se puede calcular: falta el costo del proveedor." : freightMissing(f) ? "Sin flete ni aduana: la real será menor." : undefined}
           value={f.ganancia_real === null ? "-" : `${final ? "" : "≈ "}${clp(f.ganancia_real)}`} sources={f.ganancia_real === null ? undefined : [final ? { tone: "good", text: "Final" } : SRC.est]} />
       </dl>
       <p className="mt-3 text-[13px]" data-testid="venta-iva">{ivaLine(f, clp)}</p>
@@ -156,7 +156,7 @@ function Repartida({ f, final, reload, patch }: { f: VentaFicha; final: boolean;
 
 function Reparto({ f, c, reload, patch }: { f: VentaFicha; c: OcCase; reload: () => void; patch: PatchFicha }) {
   const final = profitIsFinal(f, c);
-  const why = f.cost.kind === "mixto" ? "falta el costo real de importación" : f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
+  const why = freightMissing(f) ? "falta el flete y la aduana" : f.cost.kind === "mixto" ? "falta el costo real de importación" : f.cost.kind !== "real" ? "el costo todavía es una estimación" : !c.terminada ? "el cliente aún no paga todo" : "";
   return (
     <Panel title="Reparto de la ganancia">
       {!f.sebastian || !f.tatiana ? <p className="text-[13px] text-ink-muted">El reparto se calcula cuando estén el pedido y los gastos.</p> : (
@@ -191,11 +191,22 @@ export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) 
   const [err, setErr] = useState<string | null>(null);
   const caseDoc = (d: { document_id: string; original_filename: string; attached_at: string }, kind: string): FinDocument => ({ id: d.document_id, kind, filename: d.original_filename, content_type: /\.pdf$/i.test(d.original_filename) ? "application/pdf" : "image/jpeg", byte_size: 0, attached_at: d.attached_at, attached_by: "" });
   const mine = <T extends { case: { id: string } | null; documents: FinDocument[] }>(rows: T[] | undefined) => (rows ?? []).filter((r) => r.case?.id === c.opportunity_id).flatMap((r) => r.documents).filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i);
-  const groups: Array<{ title: string; docs: FinDocument[]; missing: string; fin: boolean }> = [
+  // Registered without its file: the invoice or the order exists, only the paper is missing (never «Falta la factura»).
+  const invRows: VentaInvoice[] | undefined = inv.kind === "ready" ? inv.data.rows : undefined;
+  const noPdf = (invRows ?? []).filter((r) => r.case?.id === c.opportunity_id && r.documents.length === 0 && !r.anulada_por && r.doc_type !== 61).map((r) => r.folio);
+  const invGap = noPdf.length === 0 ? undefined : noPdf.length === 1 ? `Factura ${noPdf[0]} registrada, falta su PDF` : `Facturas ${noPdf.join(", ")} registradas, falta su PDF`;
+  // A supplier order's own OC and proforma (attached to the order, not the case) are the order's papers; its invoices and receipts stay purchases.
+  const gasRows: GastoRow[] | undefined = gas.kind === "ready" ? gas.data.rows : undefined;
+  const gasDocs = mine(gasRows);
+  const orderDocIds = new Set((gasRows ?? []).filter((r) => r.case?.id === c.opportunity_id && r.refs?.supplier_order_id)
+    .flatMap((r) => r.documents).filter((d) => d.kind === "oc" || d.kind === "otro").map((d) => d.id));
+  const orderDocs = [...c.supplier_orders.map((d) => caseDoc(d, "oc")), ...gasDocs.filter((d) => orderDocIds.has(d.id))];
+  const orderGap = orderDocs.length === 0 && ["hecho", "parcial"].includes(c.steps?.find((s) => s.key === "pedido")?.state ?? "") ? "Pedido registrado, falta su archivo" : undefined;
+  const groups: Array<{ title: string; docs: FinDocument[]; missing: string; gap?: string; fin: boolean }> = [
     { title: "OC del cliente", docs: c.purchase_orders.map((d) => caseDoc(d, "oc")), missing: "Falta la OC del cliente", fin: false },
-    { title: "Pedido al proveedor", docs: c.supplier_orders.map((d) => caseDoc(d, "oc")), missing: "Falta el pedido al proveedor", fin: false },
-    { title: "Facturas de venta", docs: mine(inv.kind === "ready" ? inv.data.rows : undefined), missing: inv.kind === "ready" ? "Falta la factura de venta" : "Cargando…", fin: true },
-    { title: "Facturas de compra y comprobantes", docs: mine(gas.kind === "ready" ? gas.data.rows : undefined), missing: gas.kind === "ready" ? "Ningún gasto de esta venta tiene papel" : "Cargando…", fin: true },
+    { title: "Pedido al proveedor", docs: orderDocs, missing: "Falta el pedido al proveedor", gap: orderGap, fin: false },
+    { title: "Facturas de venta", docs: mine(inv.kind === "ready" ? inv.data.rows : undefined), missing: inv.kind === "ready" ? "Falta la factura de venta" : "Cargando…", gap: invGap, fin: true },
+    { title: "Facturas de compra y comprobantes", docs: gasDocs.filter((d) => !orderDocIds.has(d.id)), missing: gas.kind === "ready" ? "Ningún gasto de esta venta tiene papel" : "Cargando…", fin: true },
   ];
   const all = groups.flatMap((g) => g.docs);
   const caseIds = new Set([...c.purchase_orders, ...c.supplier_orders].map((d) => d.document_id));
@@ -204,11 +215,13 @@ export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) 
       {groups.map((g) => (
         <div key={g.title}>
           <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink-muted">{g.title}</h4>
-          {g.docs.length === 0 ? <p><Badge tone="bad">{g.missing}</Badge></p> : (
+          {g.docs.length === 0 && !g.gap ? <p><Badge tone="bad">{g.missing}</Badge></p> : null}
+          {g.docs.length > 0 ? (
             <ul className="flex flex-col gap-1.5">{g.docs.map((d) => (
               <li key={d.id}><button type="button" onClick={() => setOpen(d.id)} className="text-left text-[13px] text-accent underline underline-offset-2">{d.filename}</button> <span className="text-xs text-ink-muted">{fmtDate(d.attached_at)}</span></li>
             ))}</ul>
-          )}
+          ) : null}
+          {g.gap ? <p className={g.docs.length > 0 ? "mt-1.5" : undefined}><Badge tone="warn">{g.gap}</Badge></p> : null}
         </div>
       ))}
       <div className="flex flex-wrap gap-2">
