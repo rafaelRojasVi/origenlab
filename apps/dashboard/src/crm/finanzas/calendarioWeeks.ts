@@ -27,6 +27,29 @@ export function weekStart(iso: string): string {
   return new Date(t - dow * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** One row per supplier order placed on one day: the API sends a row per sale the order covers (five rows for one payment). */
+export function mergeOrders(movements: CalendarMovement[]): CalendarMovement[] {
+  const out: CalendarMovement[] = [];
+  const orders = new Map<string, CalendarMovement>();
+  for (const m of movements) {
+    const key = `${m.date}|${m.label}`;
+    const first = m.kind === "pedido_proveedor" ? orders.get(key) : undefined;
+    if (!first) {
+      const row = { ...m };
+      if (m.kind === "pedido_proveedor") orders.set(key, row);
+      out.push(row);
+      continue;
+    }
+    first.amount_clp += m.amount_clp;
+    first.case_id = null; // several sales: no single case to open
+    first.estimated ||= m.estimated;
+    first.estimado ||= m.estimado;
+    first.original = first.original && m.original && first.original.currency === m.original.currency
+      ? { amount: first.original.amount + m.original.amount, currency: m.original.currency } : undefined;
+  }
+  return out;
+}
+
 /** Weeks that hold a movement, in order; the overdue ones apart and counted into the opening balance. */
 export function groupByWeek(movements: CalendarMovement[]): CalendarGroups {
   const overdue = movements.filter((m) => m.overdue);
