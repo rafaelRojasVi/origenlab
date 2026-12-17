@@ -82,6 +82,7 @@ def test_cobrado_por_cobrar_and_missing_facturas() -> None:
     f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[inv], payments=[pay]))
     assert f["cobrado"] == 100_000 and f["por_cobrar"] == 495_000 + (1_190_000 - 595_000)
     assert any("lo facturado es menos" in w for w in f["warnings"])
+    assert f["facturado"] == 595_000  # the screen says «facturado X de Y»
 
 
 def test_a_received_advance_counts_as_cobrado_once_even_when_its_factura_is_paid_later() -> None:
