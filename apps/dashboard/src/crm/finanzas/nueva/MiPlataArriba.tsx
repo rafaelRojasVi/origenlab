@@ -1,4 +1,4 @@
-/** The top of «Mi plata», in the order of the owner's own sheet: what must be paid now, what is coming in, what Sebastián is owed (a number only once every purchase says who paid it). */
+/** The top of «Mi plata», in the order of the owner's own sheet: what must be paid now, what is coming in, Sebastián's balance (what he put in less what came back: the figure he wants at zero). */
 import { useState, type ReactNode } from "react";
 import { Badge, Button, toast } from "../../ui";
 import { useResource } from "../../useResource";
@@ -6,7 +6,6 @@ import { fetchFinanceHoy, fetchFinanceVentas } from "../financeApi";
 import type { HoyTransfer } from "../financeApi";
 import { foreignText, owedForeign, payText } from "../HoyColumns";
 import { shortDate } from "../hoyFormat";
-import { deudaOf } from "./deudaCalc";
 import { casosDe, PagarSheet } from "./PagarSheet";
 import type { MiPlata } from "./plataApi";
 import { clp } from "./plataCalc";
@@ -54,11 +53,10 @@ export function MiPlataArriba({ data, onChanged }: { data: MiPlata; onChanged?: 
   const ask = orders.filter((o) => !o.held_clp);  // what he already sent is not asked for again
   const vuelve = fichas ? casosDe(ask.flatMap((o) => o.parts), fichas).total : null;
   const facturas = h?.tatiana.le_deben.filter((x) => x.kind === "factura") ?? [];  // anticipos esperados no son facturas
-  const d = deudaOf(data.falta_entregar);
-  // A few pesos between an order and its invoice are not «falta decir quién pagó»: under $1.000 the figure is shown.
-  const sinDatoRaw = d.parts.find((p) => p.key === "sin_respaldo")?.amount ?? 0;
-  const sinDato = sinDatoRaw < 1000 ? 0 : sinDatoRaw;
-  const debt = d.probado ?? d.fallback;
+  // What Sebastián watches: the money he put in comes back to zero. The profit is NOT here (the fold «La ganancia y el reparto» has it).
+  const { entregado, te_volvio } = data.figures;
+  const saldo = entregado - te_volvio;
+  const sinConfirmar = data.por_confirmar.entregas;
   return (
     <>
     {data.desde ? <p className="mt-3 text-[13px] text-ink-muted">Cuentas desde el {shortDate(data.desde, 0)}</p> : null}
@@ -76,17 +74,10 @@ export function MiPlataArriba({ data, onChanged }: { data: MiPlata; onChanged?: 
       <Block title="Va a entrar" big={porCobrar !== null ? clp(porCobrar) : "…"}>
         <p>Lo que falta cobrar de las ventas ganadas, con IVA.{h ? ` Ya facturado: ${clp(facturas.reduce((a, x) => a + x.amount_clp, 0))} (${facturas.length} ${facturas.length === 1 ? "factura" : "facturas"}).` : ""} <button type="button" className={link} onClick={() => go("#/finanzas/casos")}>Ver las ventas</button></p>
       </Block>
-      {sinDato > 0 ? (
-        <Block title="Lo que se le debe a Sebastián" big="No se puede calcular todavía" tone="muted">
-          <p>Falta decir quién pagó <b className="tabular-nums text-ink">{clp(sinDato)}</b> en compras.</p>
-          <Button variant="primary" onClick={() => go("#/finanzas/gastos?ver=paga_falta")}>Asignar las compras sin dato</Button>
-          {d.siTodoFueraSuyo !== null ? <p>Entre {clp(debt)} y {clp(d.siTodoFueraSuyo)}, según quién las pagó.</p> : null}
-        </Block>
-      ) : (
-        <Block title="Lo que se le debe a Sebastián" big={clp(debt)} tone={debt < 0 ? "bad" : undefined}>
-          <p>{debt < 0 ? "Negativo: los gastos de la empresa superan la ganancia cobrada. No es plata que él deba." : "Su capital más su mitad de la ganancia, menos lo que ya le volvió."}</p>
-        </Block>
-      )}
+      <Block title={saldo > 0 ? "Falta devolverle a Sebastián" : saldo < 0 ? "Sebastián tiene plata de la empresa" : "Sebastián está en cero"} big={clp(Math.abs(saldo))}>
+        <p>Puso {clp(entregado)} y le volvió {clp(te_volvio)}. No incluye la ganancia.</p>
+        {sinConfirmar.count ? <p>Además puso {clp(sinConfirmar.clp)} sin confirmar: cuenta cuando lo confirma otra persona.</p> : null}
+      </Block>
     </div>
     {open && h ? <PagarSheet item={open} ventas={fichas} nosotros={h.sebastian.nosotros ?? null} today={h.today} onClose={() => setOpenId(null)}
       onDone={() => { reloadHoy(); onChanged?.(); }} /> : null}

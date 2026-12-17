@@ -1,62 +1,39 @@
-/** The money equation of Mi plata (Entregado = Ya en gastos + Sin asignar · Te volvió) and the estimate of what is still owed. */
-import { Fragment } from "react";
-import { Badge } from "../../ui";
-import { clp } from "./plataCalc";
+/** The fold «La ganancia y el reparto» of «Mi plata»: the profit of what was collected and how it splits. What Sebastián put in is NOT here (the block above has it). */
+import type { CrmSection } from "../../crmRoute";
 import type { MiPlata } from "./plataApi";
+import { clp } from "./plataCalc";
 
-function Tile({ label, value, sub, tone, big }: { label: string; value: number; sub?: string; tone?: "bad" | "accent"; big?: boolean }) {
+const link = "font-medium text-accent underline underline-offset-2";
+const KEYS = ["ganancia", "gastos", "a_repartir", "mitad"];
+const PLAIN: Array<[RegExp, string]> = [
+  [/costo estimado, no real/i, "Una venta todavía usa el costo estimado de la cotización, no el real."],
+  [/(\d+) gasto\(s\) sin «pagó con»/i, "Hay gastos sin «pagó con»: no se sabe quién puso esa plata."],
+  [/el mes no alcanza a cubrir los gastos/i, "Lo cobrado este mes no alcanza a cubrir los gastos de la empresa."],
+];
+/** An API warning in everyday words (the API's own text stays when no rule matches). */
+const plainWarning = (w: string): string => PLAIN.find(([re]) => re.test(w))?.[1] ?? w;
+
+export function Ganancia({ f, navigate }: { f: MiPlata["falta_entregar"]; navigate: (s: CrmSection, id?: string | null) => void }) {
+  const steps = (f.steps ?? []).filter((s) => KEYS.includes(s.key));
+  const rep = steps.find((s) => s.key === "a_repartir")?.amount_clp ?? 0;
+  const estimado = f.capital_estimado ?? 0;
   return (
-    <div className="min-w-0">
-      <p className="text-[12px] text-ink-muted">{label}</p>
-      <p className={`font-bold tabular-nums leading-tight transition-[color] ${big ? "text-[28px]" : "text-[24px]"} ${tone === "bad" ? "text-bad" : tone === "accent" ? "text-accent-strong" : "text-ink"}`}>{clp(value)}</p>
-      {sub ? <p className="text-[12px] text-ink-muted">{sub}</p> : null}
+    <div className="max-w-xl text-[13px]">
+      <ul className="divide-y divide-line tabular-nums">
+        {steps.map((s) => (
+          <li key={s.key} className={`flex flex-wrap items-baseline justify-between gap-x-3 py-1 ${s.key === "mitad" ? "font-semibold" : ""}`}>
+            <span className="text-ink-muted">{s.key === "mitad" ? "La mitad de cada socio" : s.label}{" "}
+              {s.key === "ganancia" ? <button type="button" className={link} onClick={() => navigate("fin-casos")}>ver ventas</button>
+                : s.key === "gastos" ? <button type="button" className={link} onClick={() => { window.location.hash = "#/finanzas/gastos?ver=empresa"; }}>ver gastos</button> : null}</span>
+            <span className="text-ink">{clp(s.amount_clp)}</span>
+          </li>
+        ))}
+      </ul>
+      {estimado > 0 ? <p className="mt-1.5 text-[12px] text-ink-muted">Es estimada: {clp(estimado)} del costo todavía no se paga o viene de la cotización.</p> : null}
+      {rep < 0 ? <p className="mt-1.5 text-[12px] text-ink-muted">«A repartir» es negativo: los gastos de la empresa son más que la ganancia cobrada. Cada socio pone la mitad de esa diferencia.</p> : null}
+      {f.warnings.length ? <ul className="mt-1.5 space-y-0.5 text-[12px] text-warn">{f.warnings.map((w) => <li key={w}>{plainWarning(w)}</li>)}</ul> : null}
+      <p className="mt-1.5 text-[12px] text-ink-faint">Montos en pesos, netos de IVA salvo los gastos, que van con IVA.</p>
     </div>
-  );
-}
-const Op = ({ c }: { c: string }) => <span aria-hidden="true" className="self-center pb-3 text-[20px] text-ink-faint">{c}</span>;
-
-export function Equation({ data }: { data: MiPlata }) {
-  const f = data.figures;
-  const pc = data.por_confirmar;
-  return (
-    <section aria-label="Cuentas de Sebastián" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 rounded-lg border border-line bg-canvas-raised px-5 py-4">
-      <Tile big label="Entregado" value={f.entregado} sub={pc.entregas.count ? `+ ${clp(pc.entregas.clp)} sin confirmar: cuenta cuando la confirma otra persona (no quien la anotó)` : data.transfers.some((t) => t.direction === "in" && t.status !== "quitada") ? "todo confirmado" : "todavía no hay entregas"} />
-      <Op c="=" />
-      <Tile label="Ya en gastos" value={f.separado} />
-      <Op c="+" />
-      <Tile label="Sin asignar" value={f.por_separar} tone={f.por_separar > 0 ? "accent" : undefined} sub={f.por_separar > 0 ? "falta separarla en compras" : undefined} />
-      <span aria-hidden="true" className="mx-1 hidden w-px self-stretch bg-line sm:block" />
-      <Tile big label="Te volvió" value={f.te_volvio} sub={pc.pagos.count ? `${pc.pagos.count} pago${pc.pagos.count > 1 ? "s" : ""} por confirmar (${clp(pc.pagos.clp)})` : "pagos ya confirmados"} />
-    </section>
-  );
-}
-
-export function Falta({ data }: { data: MiPlata }) {
-  const f = data.falta_entregar;
-  const rows: Array<[string, number]> = (f.steps ?? []).map((s) => [s.label, s.amount_clp]);
-  return (
-    <section aria-label="Ya cobrado, falta entregártelo" className="rounded-lg border border-brand-600/30 bg-brand-50 px-5 py-4">
-      <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
-        <div>
-          <p className="text-[12px] text-ink-muted">Ya cobrado, falta entregártelo</p>
-          <p className="text-[28px] font-bold leading-tight tabular-nums text-accent-strong">{clp(f.falta_antes)}</p>
-          <Badge tone="warn" title="Su parte de lo cobrado hasta hoy, sin descontar los gastos de la empresa ni el PPM.">estimado, antes de gastos de la empresa y PPM</Badge>
-        </div>
-        <div>
-          <p className="text-[12px] text-ink-muted">Después de gastos y PPM</p>
-          <p className="text-[22px] font-bold leading-tight tabular-nums text-ink">{clp(f.falta_despues)}</p>
-          <Badge tone="warn" title="Lo mismo, descontando los gastos de la empresa y el PPM.">estimado</Badge>
-        </div>
-        {f.falta_despues < 0 ? <p className="max-w-xs text-[12px] text-ink-muted">Negativo: según lo cobrado, ya se le devolvió de más.</p> : null}
-        <details className="ml-auto min-w-[16rem] text-[12px]">
-          <summary className="cursor-pointer text-ink-muted underline underline-offset-2">Cómo se calcula</summary>
-          <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 tabular-nums">
-            {rows.map(([k, v]) => (<Fragment key={k}><dt className="text-ink-muted">{k}</dt><dd className="text-right text-ink">{clp(v)}</dd></Fragment>))}
-          </dl>
-        </details>
-      </div>
-      {f.warnings.length ? <ul className="mt-2 space-y-0.5 text-[12px] text-warn">{f.warnings.map((w) => <li key={w}>{w}</li>)}</ul> : null}
-    </section>
   );
 }
 

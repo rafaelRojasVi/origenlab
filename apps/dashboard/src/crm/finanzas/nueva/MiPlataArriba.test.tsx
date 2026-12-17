@@ -7,23 +7,34 @@ import type { MiPlata } from "./plataApi";
 const hoy = vi.hoisted(() => ({ data: null as unknown }));
 vi.mock("../financeApi", () => ({ fetchFinanceHoy: () => (hoy.data ? Promise.resolve(hoy.data) : new Promise(() => {})), fetchFinanceVentas: () => new Promise(() => {}) }));
 
-const page = (fe: Record<string, unknown>) => ({ falta_entregar: { falta_despues: 700000, steps: [], warnings: [], ...fe } } as unknown as MiPlata);
+const page = (fe: Record<string, unknown>, figures: Record<string, number> = {}, sinConfirmar = 0) => ({
+  falta_entregar: { falta_despues: 700000, steps: [], warnings: [], ...fe },
+  figures: { entregado: 0, separado: 0, por_separar: 0, te_volvio: 0, ...figures },
+  por_confirmar: { entregas: { count: sinConfirmar ? 1 : 0, clp: sinConfirmar }, pagos: { count: 0, clp: 0 } },
+} as unknown as MiPlata);
 
 describe("MiPlataArriba", () => {
-  it("gives no debt figure while purchases lack who paid them, and says what is missing", () => {
-    render(<MiPlataArriba data={page({ probado: -100000, si_todo_fuera_suyo: 900000, capital_sin_respaldo: 800000 })} />);
-    expect(screen.getByText("No se puede calcular todavía")).toBeTruthy();
-    expect(screen.getByText("$ 800.000")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Asignar las compras sin dato" })).toBeTruthy();
+  it("Sebastián's figure is what he put in less what came back, and the profit is not in it", () => {
+    render(<MiPlataArriba data={page({ probado: 450000 }, { entregado: 900000, te_volvio: 250000 })} />);
+    const block = screen.getByRole("region", { name: "Falta devolverle a Sebastián" });
+    expect(block).toHaveTextContent("$ 650.000");
+    expect(block).toHaveTextContent("Puso $ 900.000 y le volvió $ 250.000");
+    expect(screen.queryByText("$ 450.000")).toBeNull();
   });
-  it("shows the debt once every purchase says who paid it", () => {
-    render(<MiPlataArriba data={page({ probado: 450000, capital_sin_respaldo: 0 })} />);
-    expect(screen.getByText("$ 450.000")).toBeTruthy();
+  it("when more came back than he put in, it says he holds company money, never a negative debt", () => {
+    render(<MiPlataArriba data={page({}, { entregado: 300000, te_volvio: 1200000 })} />);
+    const block = screen.getByRole("region", { name: "Sebastián tiene plata de la empresa" });
+    expect(block).toHaveTextContent("$ 900.000");
+    expect(block).not.toHaveTextContent("-");
+  });
+  it("at zero it says so, and purchases without who paid them do not hide the figure", () => {
+    render(<MiPlataArriba data={page({ capital_sin_respaldo: 800000 }, { entregado: 500000, te_volvio: 500000 })} />);
+    expect(screen.getByRole("region", { name: "Sebastián está en cero" })).toHaveTextContent("$ 0");
     expect(screen.queryByText("No se puede calcular todavía")).toBeNull();
   });
-  it("shows the debt when only a few pesos lack who paid them", () => {
-    render(<MiPlataArriba data={page({ probado: 450000, capital_sin_respaldo: 5 })} />);
-    expect(screen.queryByText("No se puede calcular todavía")).toBeNull();
+  it("says how much he put in is still waiting for the other person to confirm", () => {
+    render(<MiPlataArriba data={page({}, { entregado: 900000, te_volvio: 250000 }, 120000)} />);
+    expect(screen.getByRole("region", { name: "Falta devolverle a Sebastián" })).toHaveTextContent("$ 120.000 sin confirmar");
   });
   it("says from which day the accounts count, and says nothing without one", () => {
     const { rerender } = render(<MiPlataArriba data={{ ...page({}), desde: "2026-12-02" }} />);
