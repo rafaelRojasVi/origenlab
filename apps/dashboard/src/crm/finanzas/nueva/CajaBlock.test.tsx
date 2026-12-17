@@ -23,6 +23,14 @@ describe("CajaBlock", () => {
     expect(screen.getByText("fecha de la factura")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pago a Proveedor Ficticio" }).getAttribute("href")).toBe("#/finanzas/gastos/o1");
   });
+  it("keeps the movements folded until someone opens them, with the balance in view", async () => {
+    answer = base;
+    render(<CajaBlock />);
+    const fold = (await screen.findByText(/Ver los movimientos/)).closest("details") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.textContent).toContain("Anticipo · Instituto Ficticio");
+    expect(fold.textContent).not.toContain("$ 604.000");
+  });
   it("starts from the day the accounts start unless the browser stored another", async () => {
     answer = base;
     const { unmount } = render(<CajaBlock inicio="2026-12-02" />);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, headerFor, monthGrid, monthSummary, shiftMonth, weekLabel, weekStart } from "./calendarioWeeks";
+import { capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, headerFor, mergeOrders, monthGrid, monthSummary, shiftMonth, weekLabel, weekStart } from "./calendarioWeeks";
 import type { CalendarMovement } from "./financeApi";
 
 // Every value is invented; the repository is public.
@@ -93,5 +93,21 @@ describe("month view", () => {
     expect(chipActor(mv({ kind: "factura", estimated: true }))).toBe("Tati emite, cliente paga");
     expect(chipActor(mv({ kind: "anticipo" }))).toBe("Cliente paga anticipo");
     expect([clpShort(1_250_000), clpShort(350_400), clpShort(900)]).toEqual(["$1,3 M", "$350 mil", "$900"]);
+  });
+});
+
+describe("mergeOrders", () => {
+  it("shows one row per supplier order placed on one day: amounts and the original currency summed, no single case link", () => {
+    const order = { kind: "pedido_proveedor" as const, direction: "sale" as const, label: "Proveedor Ficticio — pedido 9-99 · pedido a proveedor", date: "2026-12-02", overdue: true, estimado: true };
+    const input = [
+      mv({ ...order, amount_clp: 300, case_id: "a", original: { amount: 1.5, currency: "USD" } }),
+      mv({ date: "2026-12-03", amount_clp: 50 }),
+      mv({ ...order, amount_clp: 700, case_id: "b", original: { amount: 2.25, currency: "USD" } }),
+      mv({ ...order, date: "2026-12-09", amount_clp: 40, case_id: "c" }),
+    ];
+    const out = mergeOrders(input);
+    expect(out.map((m) => [m.date, m.amount_clp, m.case_id])).toEqual([["2026-12-02", 1000, null], ["2026-12-03", 50, null], ["2026-12-09", 40, "c"]]);
+    expect(out[0].original).toEqual({ amount: 3.75, currency: "USD" });
+    expect(input[0].amount_clp).toBe(300); // the API's rows are left as they came
   });
 });

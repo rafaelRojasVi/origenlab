@@ -6,13 +6,13 @@
  * (`PaymentTermsSelect`) and the factura rule, in the API (`finance/calendario.py`); «estimado» marks a
  * date that rests on an assumption (a delivery day nobody entered, a factura not yet issued).
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { crmHash, type CrmSection } from "../crmRoute";
 import { formatMoney } from "../money";
 import { ResourceGate, Segmented } from "../ui";
 import { useResource } from "../useResource";
 import {
-  capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, headerFor, monthGrid, monthLabel, shiftMonth,
+  capitalHeadline, chipActor, chipTone, clpShort, dayLabel, groupByWeek, headerFor, mergeOrders, monthGrid, monthLabel, shiftMonth,
   weekLabel, type ChipTone, type GridDay,
 } from "./calendarioWeeks";
 import {
@@ -178,9 +178,9 @@ function MonthGrid({ weeks, selected, onSelect }: { weeks: GridDay[][]; selected
 /** «Pronóstico por mes»: four months, and the capital Sebastián has to put up (`finance/calendario.py`). */
 function Pronostico({ data }: { data: PronosticoData }) {
   return (
-    <section className="rounded-xl border border-line bg-raised px-4 pb-3 pt-3.5" aria-labelledby="cal-pronostico">
-      <h2 id="cal-pronostico" className="text-[13px] font-bold">Pronóstico por mes</h2>
-      <p className="mb-2 mt-1 text-[14px] font-semibold">{capitalHeadline(data.capital, clp, data.today)}</p>
+    <details className="rounded-xl border border-line bg-raised px-4 py-3">
+      <summary className="cursor-pointer text-[13px] font-bold">Pronóstico por mes</summary>
+      <p className="mb-2 mt-2 text-[14px] font-semibold">{capitalHeadline(data.capital, clp, data.today)}</p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[520px] whitespace-nowrap text-right text-[12px]">
           <thead className="text-ink-muted">
@@ -213,7 +213,7 @@ function Pronostico({ data }: { data: PronosticoData }) {
           ? ` ${data.costs_without_coverage} venta(s) ganada(s) sin costo completo en la cotización no tienen costo estimado.`
           : ""}
       </p>
-    </section>
+    </details>
   );
 }
 
@@ -223,9 +223,10 @@ function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; fo
   const [ym, setYm] = useState(data.today.slice(0, 7));
   const [view, setView] = useState<View>("mes");
   const [picked, setPicked] = useState<string | null>(null);
-  const { overdue, overdueNet, weeks } = groupByWeek(data.movements.filter((m) => m.overdue || m.date.startsWith(ym)));
+  const movements = useMemo(() => mergeOrders(data.movements), [data.movements]);
+  const { overdue, weeks } = groupByWeek(movements.filter((m) => m.overdue || m.date.startsWith(ym)));
   const day = picked?.startsWith(ym) ? picked : null;
-  const dayItems = day ? data.movements.filter((m) => m.date === day) : [];
+  const dayItems = day ? movements.filter((m) => m.date === day) : [];
   const go = (delta: number) => { setYm(shiftMonth(ym, delta)); setPicked(null); };
   const nav = "inline-flex h-8 w-8 items-center justify-center rounded-md border border-line bg-raised text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
   return (
@@ -243,7 +244,7 @@ function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; fo
           <Segmented<View> label="Vista" value={view} onChange={setView} options={[{ value: "mes", label: "Mes" }, { value: "lista", label: "Lista" }]} />
         </div>
       </div>
-      <Strip ym={ym} movements={data.movements} today={data.today} months={data.months} />
+      <Strip ym={ym} movements={movements} today={data.today} months={data.months} />
       <p className="text-xs text-ink-faint">Montos con IVA. El saldo es entra menos sale menos IVA. Próximos {data.horizon_days} días y lo atrasado.</p>
       {data.movements.length === 0 ? (
         <p className="rounded-xl border border-line bg-raised px-4 py-6 text-center text-[13px] text-ink-muted">
@@ -252,17 +253,14 @@ function CalendarioBody({ data, forecast, navigate }: { data: CalendarioData; fo
       ) : null}
       {overdue.length > 0 ? (
         <section className="rounded-xl border border-bad/40 bg-raised px-4 pb-2 pt-3.5" aria-labelledby="cal-atrasado">
-          <div className="mb-1 flex items-baseline justify-between gap-3">
-            <h2 id="cal-atrasado" className="text-[13px] font-bold text-bad">Atrasado</h2>
-            <span className="text-xs text-ink-muted">Neto {signed(overdueNet)}</span>
-          </div>
+          <h2 id="cal-atrasado" className="mb-1 text-[13px] font-bold text-bad">Atrasado</h2>
           <ul>{overdue.map((m, i) => <MovementRow key={i} m={m} navigate={navigate} />)}</ul>
         </section>
       ) : null}
       <Legend />
       {/* Month grid from 640 px up; phones always get the week list below. */}
       <section aria-label="Mes" className={view === "mes" ? "hidden sm:block" : "hidden"}>
-        <MonthGrid weeks={monthGrid(data.movements.filter((m) => !m.overdue), ym, data.today)} selected={day} onSelect={setPicked} />
+        <MonthGrid weeks={monthGrid(movements.filter((m) => !m.overdue), ym, data.today)} selected={day} onSelect={setPicked} />
         {day ? (
           <div className="mt-3 rounded-xl border border-line bg-raised px-4 pb-2 pt-3.5" aria-label={`Movimientos del ${dayLabel(day)}`}>
             <h3 className="mb-1 text-[13px] font-bold">{dayLabel(day)}</h3>
