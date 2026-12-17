@@ -90,8 +90,14 @@ select distinct q.opportunity_id::text as opportunity_id
 # (`won_amount.py`) less its facturas. A case whose won amount is unknown always has room.
 _WON_CASES = f"""
 select o.id::text as opportunity_id,
-       coalesce({won_net_sql()} - coalesce((select sum(i.net_amount + i.exempt_amount) from crm.invoice i
-                                             where i.opportunity_id = o.id and i.doc_type in (33, 34)), 0) >= %s - 1, true) as has_room
+       coalesce({won_net_sql()} - coalesce((
+           -- each factura with the notes that correct it, as `balance.py` counts `billed`, in neto
+           select sum(i.net_amount + i.exempt_amount + coalesce((
+                      select sum(case n.doc_type when 56 then 1 else -1 end * (n.net_amount + n.exempt_amount))
+                        from crm.invoice n
+                       where n.doc_type in (56, 61) and n.reference_doc_type = i.doc_type and n.reference_folio = i.folio), 0))
+             from crm.invoice i
+            where i.opportunity_id = o.id and i.doc_type in (33, 34)), 0) >= %s - 1, true) as has_room
   from crm.opportunity o
   left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
  where o.organization_id = any(%s::uuid[]) and o.stage = 'won'

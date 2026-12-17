@@ -403,6 +403,25 @@ def test_a_later_factura_goes_to_the_won_case_that_still_has_that_much_to_invoic
 
 
 @needs_db
+def test_a_debit_note_uses_up_what_its_case_has_left_to_invoice(world) -> None:
+    """A nota de débito raises what its factura billed: the case has that much less left for a later factura."""
+    tag = uuid.uuid4().hex[:8]
+    org = _client_without_rut(world, f"Naviera Ficticia {tag}")
+    name, rut = f"NAVIERA FICTICIA {tag.upper()} SPA", f"{next(_RUTS)}-6"
+    big = _case_with_quote(world["db"], world["operator_id"], org, 1190000, tag + "a", stage="won")  # neto 1.000.000
+    _case_with_quote(world["db"], world["operator_id"], org, 476000, tag + "b", stage="won")  # neto 400.000
+    first = _doc(world, total=357000, rut=rut, name=name)  # neto 300.000
+    more = _doc(world, doc_type=56, total=416500, rut=rut, name=name, ref=(33, first["folio"]))  # + neto 350.000
+    _import(world, first, more)
+    inv = _invoice(world, first["folio"])
+    _run(world, SET_INVOICE_CASE, SetInvoiceCaseBody(invoice_id=inv["id"], invoice_version=inv["version"],
+                                                    opportunity_id=big, note="anticipo"))
+    rest = _doc(world, total=595000, rut=rut, name=name)  # neto 500.000: the big case has 350.000 left, the small 400.000
+    _import(world, rest, sha="e" * 64)
+    assert _invoice(world, rest["folio"])["opportunity_id"] is None  # no case has that much left: for a person
+
+
+@needs_db
 def test_a_client_known_by_its_domain_is_found_by_its_legal_name(world) -> None:
     tag = uuid.uuid4().hex[:8]
     [(org,)] = _owner(world, "insert into crm.organization (kind, name, legal_name, confirmation) values "
