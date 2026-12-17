@@ -16,6 +16,10 @@ describe("faltasOf", () => {
     expect(flete.text).toBe("Falta el flete y la aduana: la ganancia todavía no los descuenta.");
     expect(flete.go).toBe("gastos");
   });
+  it("says how much is invoiced when it knows the amounts", () => {
+    const [part] = faltasOf(["faltan facturas: lo facturado es menos que el total de la venta"], "real", { facturado: 400000, total: 1190000 });
+    expect(part.text).toBe("Facturado $\u00a0400.000 de $\u00a01.190.000 con IVA: falta facturar $\u00a0790.000.");
+  });
   it("a sale with no cost always points to Gastos", () => {
     expect(faltasOf([], "sin_costo")[0].go).toBe("gastos");
     expect(faltasOf([], "real")).toEqual([]);

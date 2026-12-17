@@ -457,6 +457,8 @@ export interface VentaFicha {
   tatiana: { mitad: number } | null;
   cobrado: number;
   por_cobrar: number | null;
+  /** What its facturas add up to, with IVA (absent from an older API). */
+  facturado?: number;
   /** «Anticipo recibido»: the advance paid with the OC before any factura (`set-case-advance-received`); null = none. */
   advance_received?: { on: string; clp: number } | null;
   timeline: VentaTimelineStep[];

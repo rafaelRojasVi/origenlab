@@ -380,3 +380,62 @@ def test_undo_removes_the_latest_payment_and_the_factura_is_owed_again(world) ->
     [(removed,)] = _owner(world, "select count(*) from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id "
                                  "where i.folio = %s and p.removed_at is not null", doc["folio"])
     assert removed == 1
+
+
+@needs_db
+def test_a_later_factura_goes_to_the_won_case_that_still_has_that_much_to_invoice(world) -> None:
+    """Two won cases, no quote of the factura's neto: the one already invoiced in full is no candidate."""
+    tag = uuid.uuid4().hex[:8]
+    org = _client_without_rut(world, f"Minera Ficticia {tag}")
+    name, rut = f"MINERA FICTICIA {tag.upper()} SPA", f"{next(_RUTS)}-6"
+    big = _case_with_quote(world["db"], world["operator_id"], org, 1190000, tag + "a", stage="won")  # neto 1.000.000
+    small = _case_with_quote(world["db"], world["operator_id"], org, 476000, tag + "b", stage="won")  # neto 400.000
+    first, whole = _doc(world, total=357000, rut=rut, name=name), _doc(world, total=476000, rut=rut, name=name)
+    _import(world, first, whole)
+    assert _invoice(world, whole["folio"])["opportunity_id"] == small  # the quote of that neto
+    inv = _invoice(world, first["folio"])
+    assert inv["opportunity_id"] is None  # 300.000 fits both cases: left for a person
+    _run(world, SET_INVOICE_CASE, SetInvoiceCaseBody(invoice_id=inv["id"], invoice_version=inv["version"],
+                                                    opportunity_id=big, note="anticipo"))
+    rest = _doc(world, total=833000, rut=rut, name=name)  # neto 700.000: only the big case has that much left
+    _import(world, rest, sha="d" * 64)
+    assert (_invoice(world, rest["folio"])["opportunity_id"], _invoice(world, rest["folio"])["case_link"]) == (big, "machine")
+
+
+@needs_db
+def test_a_client_known_by_its_domain_is_found_by_its_legal_name(world) -> None:
+    tag = uuid.uuid4().hex[:8]
+    [(org,)] = _owner(world, "insert into crm.organization (kind, name, legal_name, confirmation) values "
+                             "('company', %s, %s, 'confirmed') returning id::text",
+                      f"dominio{tag}.cl", f"Química Ficticia {tag} SpA")
+    won = _case_with_quote(world["db"], world["operator_id"], org, None, tag, stage="won")
+    doc = _doc(world, total=640000, rut=f"{next(_RUTS)}-7", name=f"QUIMICA FICTICIA {tag.upper()} SPA")
+    _import(world, doc)
+    inv = _invoice(world, doc["folio"])
+    assert (inv["organization_id"], inv["opportunity_id"]) == (org, won)
+
+
+@needs_db
+def test_an_unknown_client_goes_to_the_one_uninvoiced_won_case_of_that_exact_neto(world) -> None:
+    tag = uuid.uuid4().hex[:8]
+    total = 2_000_000 + next(_FOLIOS) * 119  # an amount no other test uses
+    org = _client_without_rut(world, f"otro{tag}.cl")
+    won = _case_with_quote(world["db"], world["operator_id"], org, total, tag, stage="won")
+    doc = _doc(world, total=total, rut=f"{next(_RUTS)}-8", name=f"RAZON SOCIAL SIN PISTA {tag.upper()} LIMITADA")
+    _import(world, doc)
+    inv = _invoice(world, doc["folio"])
+    assert (inv["organization_id"], inv["opportunity_id"], inv["case_link"]) == (org, won, "machine")
+    again = _doc(world, total=total, rut=f"{next(_RUTS)}-9", name=f"OTRA RAZON SOCIAL {tag.upper()} SA")
+    _import(world, again, sha="e" * 64)
+    assert _invoice(world, again["folio"])["opportunity_id"] is None  # that case is invoiced: nothing to guess
+
+
+@needs_db
+def test_an_unknown_client_and_two_won_cases_of_that_neto_attach_none(world) -> None:
+    tag = uuid.uuid4().hex[:8]
+    total = 3_000_000 + next(_FOLIOS) * 119
+    for n in "ab":
+        _case_with_quote(world["db"], world["operator_id"], _client_without_rut(world, f"gemelo{n}{tag}.cl"), total, tag + n, stage="won")
+    doc = _doc(world, total=total, rut=f"{next(_RUTS)}-0", name=f"RAZON SOCIAL SIN PISTA {tag.upper()} SPA")
+    _import(world, doc)
+    assert _invoice(world, doc["folio"])["opportunity_id"] is None

@@ -420,7 +420,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         "renta": {"rate": None if ppm is None else float(ppm), "reserva": reserva},
         "ganancia_real": ganancia, "split_pct": float(inp["split_pct"]),
         "sebastian": split and split["sebastian"], "tatiana": split and split["tatiana"],
-        "cobrado": collected, "por_cobrar": por_cobrar,
+        "cobrado": collected, "por_cobrar": por_cobrar, "facturado": invoiced,  # with IVA, as `sale.total`
         "cedido_sin_liquidar": sum(int(i.get("cedido_sin_liquidar") or 0) for i in inp["invoices"]),  # sold, ceded, the factor has paid nothing yet
         "advance_received": {"on": case["advance_received_on"].isoformat(), "clp": advance} if advance else None,
         "timeline": _timeline(inp, cost) if inp.get("movements") is not None else [],

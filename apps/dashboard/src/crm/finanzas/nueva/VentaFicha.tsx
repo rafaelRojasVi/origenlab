@@ -291,10 +291,10 @@ function Sale({ f, c, reload, patch, navigate }: { f: VentaFicha; c: OcCase; rel
           </ol>
         </details>
       ) : null}
-      {faltasOf(f.warnings, f.cost.kind).length > 0 ? (
+      {faltasOf(f.warnings, f.cost.kind, { facturado: f.facturado, total: f.sale?.total }).length > 0 ? (
         <Panel title="Qué falta en las cuentas">
           <ul className="space-y-2" data-testid="venta-warnings">
-            {faltasOf(f.warnings, f.cost.kind).map((x) => (
+            {faltasOf(f.warnings, f.cost.kind, { facturado: f.facturado, total: f.sale?.total }).map((x) => (
               <li key={x.text} className="rounded-md border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[13px]">
                 <p className="font-semibold text-warn">{x.text}</p>
                 {x.fix ? <p className="text-[12px] text-ink-muted">{x.fix}</p> : null}

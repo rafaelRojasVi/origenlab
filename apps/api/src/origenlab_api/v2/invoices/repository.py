@@ -15,11 +15,14 @@ a nota de débito imported after «Pagada» raises it again: the import clears t
 exactly as it is — its case, its «Pagada» — so uploading the same month twice, or a month that
 overlaps, is harmless. A new document gets its client organization from the RUT
 (`crm.external_identifier`, scheme `rut`, followed through a merge), else from an earlier document
-of the same RUT that has one, else from the name: «LABORATORIO FICTICIO S.A.» is the organization
-`laboratorioficticio.cl` once the legal form and the domain ending are dropped. Its case, among that
-client's cases: the one quote whose neto is the document's neto (within a peso) — the authored
-amount, or the one the quote reader read off the PDF — else the client's only won case. Either is
-`case_link = 'machine'`; anything less certain is left for a person.
+of the same RUT that has one, else from the name or the legal name: «LABORATORIO FICTICIO S.A.» is the
+organization `laboratorioficticio.cl` once the legal form and the domain ending are dropped. Its case,
+among that client's cases: the one quote whose neto is the document's neto (within a peso) — the
+authored amount, or the one the quote reader read off the PDF — else the one won case that still has
+that much left to invoice (a case invoiced in full is no candidate for the next factura), else the
+client's only won case. A client nothing identifies gets the one won case, of any client, that has no
+factura yet and was won for exactly the document's neto. Each is `case_link = 'machine'`; anything
+less certain is left for a person.
 
 A factura still without a case that no person has touched is tried again on every import, so a
 case won (or a quote read) after the upload still finds it. One a person set — or cleared — is never
@@ -34,6 +37,7 @@ from typing import Any
 
 from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.finance.won_amount import won_net_sql
 from origenlab_api.v2.identity import OperatorIdentity
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.invoices.commands import (
@@ -61,7 +65,7 @@ select coalesce(o.merged_into_organization_id, o.id)::text as organization_id
 """
 
 _ORGANIZATIONS = """
-select id::text as organization_id, name from crm.organization where merged_into_organization_id is null
+select id::text as organization_id, name, legal_name from crm.organization where merged_into_organization_id is null
 """
 
 # Cases of the organizations with a live CLP revision whose neto is the document's (±1 peso): the
@@ -82,8 +86,24 @@ select distinct q.opportunity_id::text as opportunity_id
               then (qd.payload ->> 'net_total')::numeric end) - %s) <= 1
 """
 
-_WON_CASES = """
-select id::text as opportunity_id from crm.opportunity where organization_id = any(%s::uuid[]) and stage = 'won'
+# The organizations' won cases, and whether each still has the document's neto left to invoice: its won amount
+# (`won_amount.py`) less its facturas. A case whose won amount is unknown always has room.
+_WON_CASES = f"""
+select o.id::text as opportunity_id,
+       coalesce({won_net_sql()} - coalesce((select sum(i.net_amount + i.exempt_amount) from crm.invoice i
+                                             where i.opportunity_id = o.id and i.doc_type in (33, 34)), 0) >= %s - 1, true) as has_room
+  from crm.opportunity o
+  left join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
+ where o.organization_id = any(%s::uuid[]) and o.stage = 'won'
+"""
+
+# Won cases of any client with no document yet, won for exactly this neto (within a peso).
+_UNINVOICED_WON_BY_NET = f"""
+select o.id::text as opportunity_id
+  from crm.opportunity o
+  join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
+ where o.stage = 'won' and abs({won_net_sql()} - %s) <= 1
+   and not exists (select 1 from crm.invoice i where i.opportunity_id = o.id)
 """
 
 # A legal form or a filler word never tells two clients apart.
@@ -117,22 +137,27 @@ class V2InvoiceCommandRepository(CommandTransaction):
     def _organizations_by_name(self, cur: Any) -> dict[str, list[str]]:
         cur.execute(_ORGANIZATIONS)
         by_name: dict[str, list[str]] = {}
-        for organization_id, name in cur.fetchall():
-            if key := name_key(name):
+        for organization_id, name, legal_name in cur.fetchall():
+            for key in {name_key(name), name_key(legal_name)} - {""}:
                 by_name.setdefault(key, []).append(organization_id)
         return by_name
 
     def _case_for(self, cur: Any, organization_ids: list[str], net: int) -> str | None:
-        """The one case whose quote has the document's neto, else the client's only won case."""
+        """The one case whose quote has the document's neto, else the one won case with that much left to
+        invoice, else the client's only won case. No client: the one uninvoiced won case of exactly that neto."""
         if not organization_ids:
-            return None
+            cur.execute(_UNINVOICED_WON_BY_NET, (net,))
+            rows = cur.fetchall()
+            return rows[0][0] if len(rows) == 1 and net > 0 else None
         if net > 0:
             cur.execute(_CASES_BY_NET, (organization_ids, net))
             rows = cur.fetchall()
             if rows:
                 return rows[0][0] if len(rows) == 1 else None
-        cur.execute(_WON_CASES, (organization_ids,))
+        cur.execute(_WON_CASES, (net, organization_ids))
         rows = cur.fetchall()
+        with_room = [row for row in rows if row[1]]
+        rows = with_room if len(with_room) == 1 else rows
         return rows[0][0] if len(rows) == 1 else None
 
     def _guess(self, cur: Any, doc: dict[str, Any], by_name: dict[str, list[str]]) -> tuple[str | None, str | None]:
