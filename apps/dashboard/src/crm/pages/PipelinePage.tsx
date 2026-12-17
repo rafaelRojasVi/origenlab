@@ -14,7 +14,7 @@ import { followUpsDue, isCotizarCase } from "../today";
 import { boardViewFromHash, type BoardView } from "../goals";
 import { caseAmountClp } from "../nextSteps";
 import { formatMoney } from "../money";
-import { HISTORICAL_STAGE_LABEL, byLatestActivity, isOnBoard, matchesQuery, stageBasis, type BoardColumnKey } from "../stage";
+import { HISTORICAL_STAGE_LABEL, byLatestActivity, matchesQuery, stageBasis, type BoardColumnKey } from "../stage";
 import { urgencyByCase, type CaseUrgency } from "../urgency";
 import { EmptyState, Modal, PageHeader, ResourceGate, SearchInput, Segmented, Skeleton, toast } from "../ui";
 import { useResource } from "../useResource";
@@ -120,7 +120,7 @@ function Pipeline({
   const focused = focus ? visible.filter(matchesFocus) : visible;
   const historicalCards = useMemo(() => items.filter((i) => stageBasis(i) === "historical_import"), [items]);
   const historical = historicalCards.length;
-  const closedCount = visible.filter((c) => urgency.get(c.opportunity_id)?.level === "cerrado" && isOnBoard(c, now)).length;
+  const closedCount = visible.filter((c) => urgency.get(c.opportunity_id)?.level === "cerrado").length;
   const openCard = items.find((i) => i.opportunity_id === openId) ?? null;
   const movingCard = moving ? (items.find((i) => i.opportunity_id === moving.id) ?? null) : null;
 

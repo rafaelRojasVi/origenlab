@@ -505,13 +505,14 @@ describe("Tablero · board rules (Task 8)", () => {
     expect(cardMoney(card({ money: [] }))).toEqual({ text: "", cn: "01239-26", rev: null });
   });
 
-  it("an old loss is not on the board", () => {
+  it("Perdida keeps every loss, however old (owner 2026-12-14)", () => {
     const old = card({ stage: "lost", closed_at: "2026-09-20T12:00:00Z", close_reason: "Precio" });
     const recent = card({ stage: "abandoned", closed_at: "2026-10-02T12:00:00Z", close_reason: "Sin respuesta" });
     render(<Board cards={[old, recent]} onOpen={() => undefined} now={NOW} />);
-    expect(screen.getByTestId("board-count-perdida")).toHaveTextContent("1");
-    expect(screen.queryByTestId(`board-card-${old.opportunity_id}`)).toBeNull();
-    expect(screen.getByTestId(`board-card-${recent.opportunity_id}`)).toBeInTheDocument();
+    expect(screen.getByTestId("board-count-perdida")).toHaveTextContent("2");
+    const column = screen.getByTestId("board-column-perdida");
+    expect(within(column).getByTestId(`board-card-${old.opportunity_id}`)).toBeInTheDocument();
+    expect(within(column).getByTestId(`board-card-${recent.opportunity_id}`)).toBeInTheDocument();
   });
 
   it("Ganada keeps a won case from last year", () => {

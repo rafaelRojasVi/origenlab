@@ -2,8 +2,8 @@
  * The Pipeline «Tablero»: one column per state (Solicitada, Enviada, Silenciosas,
  * Conversación, En pausa, Ganada, Perdida).
  *
- * - Every card is shown except a loss closed more than `LOST_ON_BOARD_DAYS` ago (`isOnBoard`);
- *   a won case always stays. Every column scrolls on its own, so a long
+ * - Every card is shown: Ganada and Perdida hold every closed case, however old (owner 2026-12-14:
+ *   «Perdida» shows all lost cases). Every column scrolls on its own, so a long
  *   column never stretches the page. `sort` orders them (newest quote, oldest, «respondieron
  *   primero», institution); by date, a thin divider marks each age band without hiding a card —
  *   «Enviada» by the follow-up rhythm («0–7 días», «8–21 días»: `enviadaBand`), the others by the
@@ -35,7 +35,6 @@ import {
   boardColumnOf,
   byLatestActivity,
   enviadaBand,
-  isOnBoard,
   localDaysBetween,
   pauseDayIso,
   pauseReturned,
@@ -186,7 +185,7 @@ export function sortCards(cards: OpportunityCardData[], sort: BoardSort, now: Da
 }
 
 export function Board({
-  cards: allCards,
+  cards,
   onOpen,
   onMove,
   onLose,
@@ -212,7 +211,6 @@ export function Board({
   onShowClosed?: () => void;
 }) {
   const at = useMemo(() => now ?? new Date(), [now]);
-  const cards = useMemo(() => allCards.filter((c) => isOnBoard(c, at)), [allCards, at]);
   const lose = onMove ? onLose : undefined;
   const [dragging, setDragging] = useState<{ id: string; from: BoardColumnKey } | null>(null);
   const [over, setOver] = useState<BoardColumnKey | null>(null);
