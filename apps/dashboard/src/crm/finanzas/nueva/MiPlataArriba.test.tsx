@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MiPlataArriba } from "./MiPlataArriba";
 import type { MiPlata } from "./plataApi";
@@ -58,6 +58,16 @@ describe("MiPlataArriba", () => {
     await waitFor(() => expect(write).toHaveBeenCalled());
     expect(write.mock.calls[0][0]).toContain("Proveedor Dos");
     expect(write.mock.calls[0][0]).not.toContain("Proveedor Uno");
+    // An order he sent only part of is not asked again either: the message's total is the sum of the lines it lists.
+    hoy.data = { today: "2026-12-15", sebastian: { transferir_total: 500000, nosotros: null, transferir: [order("o1", "Proveedor Uno", 100000), order("o2", "Proveedor Dos", 0)] },
+      tatiana: { le_deben_total: 0, le_deben: [] } };
+    cleanup();
+    render(<MiPlataArriba data={page({})} />);
+    await screen.findByRole("button", { name: /Proveedor Uno/ });
+    fireEvent.click(screen.getByRole("button", { name: /Copiar para Sebastián/ }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(write.mock.calls[1][0]).toContain("≈ $ 300.000 con IVA");
+    expect(write.mock.calls[1][0]).not.toContain("500.000");
     hoy.data = null;
   });
   it("counts as «ya facturado» only the facturas, not the advances still waiting for theirs", async () => {

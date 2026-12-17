@@ -1,6 +1,6 @@
 /** «Hay que pagar ahora» → one supplier order: its papers, who it is for and what comes back, where to pay, and how Sebastián pays it. */
 import { useRef, useState, type ReactNode } from "react";
-import { newCaseCommandKey } from "../../caseCommands";
+import { keyAfterFailure, newCaseCommandKey } from "../../caseCommands";
 import { crmHash } from "../../crmRoute";
 import { Badge, Button, Drawer, FormField, TextareaInput, TextInput, toast } from "../../ui";
 import type { HoyPart, HoyTransfer, Payee, VentaFicha } from "../financeApi";
@@ -174,15 +174,15 @@ function PayeeSheet({ supplierKey, payee, title, label, saved, onClose, onDone }
   const [text, setText] = useState(payee?.details ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [key] = useState(newCaseCommandKey);  // one key per opening: a retry after a lost answer is not a second save
+  const key = useRef(newCaseCommandKey());  // kept after a lost answer (the retry is not a second save), renewed after a refusal
   const save = async () => {
     setBusy(true); setError(null);
     try {
       await upsertSupplierPayee({ supplier_key: supplierKey, details: text.trim(), ...(payee ? { expected_version: payee.version } : {}),
-        note: payee ? "Cambiados desde «Hay que pagar»." : "Escritos desde «Hay que pagar»." }, key);
+        note: payee ? "Cambiados desde «Hay que pagar»." : "Escritos desde «Hay que pagar»." }, key.current);
       toast(saved, "good");
       onDone();
-    } catch (e) { setError(plainError(e)); setBusy(false); }
+    } catch (e) { key.current = keyAfterFailure(e, key.current); setError(plainError(e)); setBusy(false); }
   };
   return (
     <FormSheet title={title} subtitle="Se escriben una vez y quedan para todos los pedidos." onClose={onClose} onSubmit={() => void save()} busy={busy} canSubmit={!!text.trim()} error={error}>
@@ -201,7 +201,7 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
   const pick = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [key] = useState(newCaseCommandKey);  // one key per opening: a retry after a lost answer is not a second entrega
+  const key = useRef(newCaseCommandKey());  // kept after a lost answer (the retry is not a second entrega), renewed after a refusal
   const a = amountEcho(amount);
   const future = date > today;
   const far = direct && a.value !== null && Math.abs(a.value - item.amount_clp) > item.amount_clp / 4;  // a typo would rewrite the cost of the sale
@@ -210,7 +210,7 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
     setBusy(true); setError(null);
     try {
       const out = await payOrdersByPartner({ order_ids: item.parts.map((p) => p.order_id), paid_to: to, transferred_on: date, amount_clp: a.value,
-        note: direct ? `Sebastián pagó directo a ${who}, desde «Hay que pagar».` : `Sebastián transfirió para pagar a ${who}, desde «Hay que pagar».` }, key);
+        note: direct ? `Sebastián pagó directo a ${who}, desde «Hay que pagar».` : `Sebastián transfirió para pagar a ${who}, desde «Hay que pagar».` }, key.current);
       let msg = direct ? `Registrado: ${who} pagado por Sebastián. Su entrega queda por confirmar.` : "Entrega de Sebastián registrada y asignada a estos pedidos. Queda por confirmar.";
       if (file) {
         try { await attachDocument("partner_transfer", out.transfer_id, file, "comprobante"); }
@@ -218,7 +218,7 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
       }
       toast(msg, "good");
       onDone();
-    } catch (e) { setError(plainError(e)); setBusy(false); }
+    } catch (e) { key.current = keyAfterFailure(e, key.current); setError(plainError(e)); setBusy(false); }
   };
   return (
     <FormSheet title={direct ? "Sebastián pagó directo" : "Sebastián nos transfirió"} subtitle={`${item.supplier} · ${item.parts.length === 1 ? "1 pedido" : `${item.parts.length} pedidos`}`}

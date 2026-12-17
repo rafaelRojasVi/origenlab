@@ -107,6 +107,11 @@ def test_a_payment_too_small_to_give_every_foreign_order_a_peso_is_refused() -> 
     assert (e.value.status_code, e.value.code) == (422, "amount_not_owed")
 
 
+def test_peso_orders_paid_directly_for_exactly_what_they_owe_are_accepted() -> None:
+    assert split_payment(119_000, [("CLP", 119_000)], "proveedor") == [119_000]
+    assert split_payment(200_000, [("CLP", 119_000), ("CLP", 81_000)], "proveedor") == [119_000, 81_000]
+
+
 def test_the_payee_key_is_the_same_when_computed_twice_whatever_the_spaces() -> None:
     assert payee_key("Proveedor  Ficticio\t—\tpedido 9") == payee_key(payee_key("Proveedor  Ficticio\t—\tpedido 9")) == "proveedor ficticio"
 

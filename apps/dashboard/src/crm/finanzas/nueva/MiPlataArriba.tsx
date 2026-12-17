@@ -68,7 +68,7 @@ export function MiPlataArriba({ data, onChanged }: { data: MiPlata; onChanged?: 
           <>
             <p>Pedidos a proveedores sin pagar, con IVA. Los pesos de moneda extranjera son estimados. Toca uno para ver sus papeles, a quién pagar y cuánto vuelve.</p>
             <ul className="-mx-2">{orders.map((o) => <OrderLine key={o.id} o={o} onOpen={() => setOpenId(o.id)} />)}</ul>
-            <Button disabled={!ask.length} onClick={() => { void navigator.clipboard?.writeText(payText(ask, h!.sebastian.transferir_total,
+            <Button disabled={!ask.length} onClick={() => { void navigator.clipboard?.writeText(payText(ask, ask.reduce((a, o) => a + o.amount_clp, 0),  // the sum of the lines listed, never more
               { nosotros: h!.sebastian.nosotros ?? null, ...(vuelve ? { vuelve: { total: vuelve.venta, cobrado: vuelve.cobrado } } : {}) })).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>Copiar para Sebastián</Button>
           </>
         ) : <p>{h ? "Ningún pedido al proveedor está sin pagar." : "Cargando…"}</p>}

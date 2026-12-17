@@ -2,7 +2,7 @@
 -- Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(7);
+select plan(8);
 
 grant origenlab_api to session_user with set true, inherit false;
 
@@ -32,6 +32,8 @@ select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_payee
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.supplier_payee (supplier_key, details, created_by_operator_id)
   values ('proveedor ficticio', 'otra cuenta', '99000000-0000-4000-8000-0000000000f0') $$), 5), '23505', 'one row per supplier');
 select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_payee set details = 'Banco Ficticio · cuenta 1111', version = version + 1 $$), 'ok', 'the API edits the details');
+select is((select details || ' · v' || version from crm.supplier_payee where supplier_key = 'proveedor ficticio'),
+  'Banco Ficticio · cuenta 1111 · v2', 'and the edit is stored (an UPDATE that touches no row also says ok)');
 select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_payee set supplier_key = 'otro' $$), 5), '42501', 'the key is never edited');
 select is(left(pg_temp.run_as('origenlab_api', $$ delete from crm.supplier_payee $$), 5), '42501', 'bank data is never deleted');
 

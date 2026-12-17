@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OperatorApiError } from "../../../api/operatorClient";
 import type { HoyTransfer, VentaFicha } from "../financeApi";
 import { PagarSheet } from "./PagarSheet";
 
@@ -64,6 +65,19 @@ describe("PagarSheet", () => {
     fireEvent.change(screen.getByLabelText(/Pesos que salieron de su cuenta/), { target: { value: "301.000" } });
     fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
     await waitFor(() => expect(api.payOrdersByPartner.mock.calls[0][0]).toEqual(expect.objectContaining({ paid_to: "proveedor", amount_clp: 301000 })));
+  });
+  it("a refused payment gets a new key, so the corrected one is saved; a lost answer keeps its key", async () => {
+    api.payOrdersByPartner.mockRejectedValueOnce(new OperatorApiError("no calza", 422)).mockRejectedValueOnce(new Error("sin red"));
+    sheet();
+    fireEvent.click(screen.getByRole("button", { name: "Sebastián nos transfirió" }));
+    for (const n of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Registrar" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Registrar" }));
+      await waitFor(() => expect(api.payOrdersByPartner).toHaveBeenCalledTimes(n));
+    }
+    const keys = api.payOrdersByPartner.mock.calls.map((c) => c[1]);
+    expect(keys[1]).not.toBe(keys[0]);  // refused by the API: nothing was recorded
+    expect(keys[2]).toBe(keys[1]);  // no answer: it may have been recorded
   });
   it("paying directly shows the estimate and warns when the pesos typed are far from it", () => {
     sheet();

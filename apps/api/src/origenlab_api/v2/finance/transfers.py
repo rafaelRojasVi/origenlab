@@ -816,8 +816,8 @@ def split_payment(amount: int, orders: list[tuple[str, int]], paid_to: str) -> l
     rest = amount - pesos
     if rest < 0 or (not foreign and rest):
         raise CommandRefused(422, "amount_not_owed", f"los pedidos en pesos se pagan exactos (${pesos:,}); el monto no calza".replace(",", "."))
-    shares = _by_weight(rest, foreign)
-    if min(shares) < 1:  # an order paid «directly» with $0 would be marked paid at no cost
+    shares = _by_weight(rest, foreign) if foreign else []  # peso orders only: nothing left to split
+    if shares and min(shares) < 1:  # an order paid «directly» with $0 would be marked paid at no cost
         raise CommandRefused(422, "amount_not_owed", "el monto es muy chico para repartirlo entre los pedidos")
     split = iter(shares)
     return [o if c == "CLP" else next(split) for c, o in orders]
