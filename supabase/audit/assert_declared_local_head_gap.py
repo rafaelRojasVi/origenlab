@@ -498,7 +498,7 @@ EXPECTED_COVERED_UNCONDITIONALLY = (
 
 EXPECTED_SUMMARIES = {
     "a04": {
-        "relation_count": 85,
+        "relation_count": 86,
     },
     "a05": {
         "function_count": EXPECTED_FUNCTION_COUNT,
@@ -624,8 +624,8 @@ def main() -> int:
     if unreviewed_tables:
         refuse(f"a08 names unreviewed tables: {unreviewed_tables!r}")
 
-    if "50 entr(y|ies) are present here and not in the baseline" not in a08_text:
-        refuse("a08 does not report exactly fifty extra tables")
+    if "51 entr(y|ies) are present here and not in the baseline" not in a08_text:
+        refuse("a08 does not report exactly fifty-one extra tables")
 
     # The 93 policy additions must belong to those same twenty-nine reviewed tables, plus one each on
     # two existing tables (crm.quote_line and procurement.notice, below):
@@ -680,8 +680,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "157 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and fifty-seven extra policies")
+    if "160 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and sixty extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must
@@ -705,7 +705,7 @@ def main() -> int:
     # reviewed one would each add or change an a05 finding, and an uncovered
     # foreign key an a10 finding.
     expected_findings = {
-        "a04": ["relations in scope: observed 85, expected 34"],
+        "a04": ["relations in scope: observed 86, expected 34"],
         "a05": [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             f"{len(EXPECTED_SECURITY_DEFINERS)} entr(y|ies) are present here and not in the baseline: "

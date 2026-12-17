@@ -118,14 +118,14 @@ def current_head_report():
     checks = [_check(f"a{i:02d}") for i in (1, 2, 3, 6, 7, 11, 12)] + [
         _check("s01"),
         _check("a13", status="CORROBORATED", required=False),
-        _check("a04", "FAIL", {"relation_count": 85},
-               ["relations in scope: observed 85, expected 34"]),
+        _check("a04", "FAIL", {"relation_count": 86},
+               ["relations in scope: observed 86, expected 34"]),
         _check("a05", "FAIL", {"function_count": 42, "security_definer_count": 3}, [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             "3 entr(y|ies) are present here and not in the baseline: " + gap.EXPECTED_SECURITY_DEFINER,
             "functions in scope: observed 42, expected 3"]),
         _check("a08", "FAIL", {"table_count": 84, "schema_count": 7}, [
-            "tables: 50 entr(y|ies) are present here and not in the baseline: "
+            "tables: 51 entr(y|ies) are present here and not in the baseline: "
             + "; ".join(_table(t) for t in TABLES + SIGN_IN_TABLES + (SESSION_TABLE,)
                         + SLICE6_SELECT_ONLY_TABLES + SLICE6_FULL_TABLES + SLICE7_TABLES + SLICE4_TABLES
                         + TENDER_TABLES),
@@ -133,7 +133,7 @@ def current_head_report():
         _check("a09", "FAIL", {"policy_count": 285}, [
             "RLS policy count: observed 285, expected 127",
             "RLS policies: 2 entr(y|ies) in the baseline are absent here: " + REMOVED,
-            "RLS policies: 157 entr(y|ies) are present here and not in the baseline: " + policies]),
+            "RLS policies: 160 entr(y|ies) are present here and not in the baseline: " + policies]),
         _check("a10", "FAIL",
                {"foreign_key_count": 247, "covered_count": 247, "covered_unconditionally": 195},
                ["foreign keys: observed 247, expected 102"]),
@@ -330,11 +330,11 @@ class DeclaredGapTest(unittest.TestCase):
         a08["findings"][0] = head + sep + "; ".join(kept[1:]) + " ..."
         self.assert_refused(report, "a08 is truncated but names 11 tables, expected twelve")
 
-    def test_a_fifty_first_extra_table_is_refused(self):
+    def test_a_fifty_second_extra_table_is_refused(self):
         report = current_head_report()
         a08 = check_of(report, "a08")
-        a08["findings"][0] = a08["findings"][0].replace("50 entr(y|ies)", "51 entr(y|ies)", 1)
-        self.assert_refused(report, "a08 does not report exactly fifty extra tables")
+        a08["findings"][0] = a08["findings"][0].replace("51 entr(y|ies)", "52 entr(y|ies)", 1)
+        self.assert_refused(report, "a08 does not report exactly fifty-one extra tables")
 
     def test_a_head_without_a_catalog_table_is_refused(self):
         report = current_head_report()
@@ -437,7 +437,7 @@ class DeclaredGapTest(unittest.TestCase):
     def test_the_throttle_update_policies_must_really_be_gone(self):
         report = current_head_report()
         a09 = check_of(report, "a09")
-        a09["findings"][2] = a09["findings"][2].replace("157 entr(y|ies)", "159 entr(y|ies)")
+        a09["findings"][2] = a09["findings"][2].replace("160 entr(y|ies)", "162 entr(y|ies)")
         a09["summary"]["policy_count"] = 240
         self.assert_refused(report, "a09.policy_count: observed 240, expected 285")
 
