@@ -36,7 +36,9 @@ export function CajaBlock({ inicio }: { inicio?: string | null }) {
       </div>
       {state.kind === "error" || state.kind === "unavailable" || state.kind === "permission" ? <p role="alert" className="mt-3 text-[13px] text-bad">No se pudo cargar la caja.</p> : null}
       {data ? (data.items.length === 0 ? <p className="mt-3 text-[13px] text-ink-muted">Sin movimientos desde esa fecha.</p> : (
-        <table className="mt-3 w-full table-fixed text-[11px] tabular-nums sm:text-[13px]">
+        <details className="mt-3">
+          <summary className="cursor-pointer text-[13px] font-semibold text-ink">Ver los movimientos <span className="font-normal text-ink-muted">({data.items.length})</span></summary>
+        <table className="mt-2 w-full table-fixed text-[11px] tabular-nums sm:text-[13px]">
           <thead><tr className="text-left text-ink-muted">
             <th className="w-11 py-1 font-semibold sm:w-16">Fecha</th><th className="py-1 font-semibold">Qué</th>
             <th className="w-16 py-1 text-right font-semibold sm:w-24">Entra</th><th className="w-16 py-1 text-right font-semibold sm:w-24">Sale</th><th className="w-16 py-1 text-right font-semibold sm:w-28">Saldo</th>
@@ -52,7 +54,8 @@ export function CajaBlock({ inicio }: { inicio?: string | null }) {
                 <td className={`py-1.5 text-right font-semibold ${it.saldo < 0 ? "text-bad" : "text-ink"}`}>{it.saldo.toLocaleString("es-CL")}</td>
               </tr>);
           })}</tbody>
-        </table>)) : null}
+        </table>
+        </details>)) : null}
       {data ? <p className="mt-3 text-[13px] text-ink-muted">Falta para pagar lo pendiente (pedidos sin pagar): <b className="tabular-nums text-ink">{clp(data.falta)}</b></p> : null}
     </section>
   );

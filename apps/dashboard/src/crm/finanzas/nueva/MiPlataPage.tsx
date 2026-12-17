@@ -16,9 +16,8 @@ import { ConfirmarTodas } from "./ConfirmarTodas";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { MiPlataArriba } from "./MiPlataArriba";
-import { MiPlataDeuda } from "./MiPlataDeuda";
 import { MiPlataResumen } from "./MiPlataResumen";
-import { Equation, TatianaStrip } from "./MiPlataTiles";
+import { Ganancia, TatianaStrip } from "./MiPlataTiles";
 import { NuevaHeader, FIN_ROOT } from "./NuevaHeader";
 import { allocatedPatch, clp, quoteRef, confirmPage, newTransfer, removePage, restorePage, noCuentaText, STATUS_TEXT, transferTitle, type MiPlata } from "./plataCalc";
 import { allocateTransfer, confirmTransfer, fetchMiPlata, fetchSepararCandidatos, removeTransfer, restoreTransfer, upsertTransfer, type FinDocument, type Transfer, type UpsertTransferArgs } from "./plataApi";
@@ -188,7 +187,6 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
       </div>
       ) : null}
       <section className="mt-5">
-        {entregas.length ? <div className="mb-3"><Equation data={data} /></div> : null}
         <h3 className="mb-2 text-[15px] font-bold text-ink">Entregas <span className="text-[13px] font-normal text-ink-muted">lo que Sebastián puso</span></h3>
         <FinTable label="Entregas" cols={entregaCols} rows={entregas} rowKey={(t) => t.id} onOpen={(t) => setDetailId(t.id)} rowClass={rowClass} maxHeight="44vh"
           empty="Todavía no hay entregas. Cuando Sebastián ponga plata, regístrala aquí con su comprobante." />
@@ -214,8 +212,8 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         </div>
         <aside className="space-y-3">
           <details className="rounded-lg border border-line bg-canvas-raised px-4 py-2.5">
-            <summary className="cursor-pointer text-[14px] font-semibold text-ink">Ver el cálculo completo</summary>
-            <div className="mt-3 space-y-3"><MiPlataDeuda data={data} navigate={navigate} />
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink">La ganancia y el reparto</summary>
+            <div className="mt-3 space-y-3"><Ganancia f={data.falta_entregar} navigate={navigate} />
           <TatianaStrip data={data} onFalta={() => { window.location.hash = "#/finanzas/gastos?ver=paga_falta"; }} /></div>
           </details>
           <details id="por-caso" className="rounded-lg border border-line bg-canvas-raised px-4 py-2.5">
