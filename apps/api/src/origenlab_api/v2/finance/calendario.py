@@ -23,7 +23,7 @@ from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_owed_original, order_paid_clp, order_paid_on
-from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
+from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, personales_from, read_giros
 from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -237,9 +237,14 @@ def iva_movements(
             continue
         if giro_cutoff is not None and month <= giro_cutoff:
             continue
-        if row["status"] != "pagado" and amount > 0:
-            out.append(_move(date.fromisoformat(row["due_on"]), amount, "sale", "iva",
-                             f"IVA al SII · período {row['period']}", None, estimated, today))
+        # A month with sales and no IVA to pay still has its F29: it carries the PPM. shortcut: the row shows $0, not the
+        # PPM (the calendar's IVA rows never carried it); upgrade when the owners want the PPM as a dated amount.
+        if row["status"] != "pagado" and (amount > 0 or row["vat_debit"] > 0):
+            label = f"IVA al SII · período {row['period']}" if amount > 0 else f"F29 · período {row['period']} · sin IVA a pagar, lleva el PPM"
+            n = row.get("personales") or 0
+            if n:
+                label += f" · antes: «No incluir» en {n} compra{'s' if n > 1 else ''} personal{'es' if n > 1 else ''}"
+            out.append(_move(date.fromisoformat(row["due_on"]), amount, "sale", "iva", label, None, estimated, today))
     last = _month(today + timedelta(days=horizon_days))
     month = _next_month(current)
     while month <= last:
@@ -343,7 +348,7 @@ def load_from(today: date, results: list[list[dict[str, Any]]]) -> dict[str, Any
             "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
             "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
     debit, credit, periods = iva_inputs_from(*iva_giros[:3])
-    data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
+    data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1, personales=personales_from(iva_giros[1]))
     data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
     data["giros"], data["giro_cutoff"] = giros_from(*iva_giros[3:])
     return data

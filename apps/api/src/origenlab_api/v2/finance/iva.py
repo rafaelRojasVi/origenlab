@@ -28,7 +28,8 @@ select date_trunc('month', issued_on)::date as month,
 """
 _CREDIT_SQL = """
 select coalesce(sii_period, date_trunc('month', issued_on)::date) as month,
-       sum(case doc_type when 61 then -vat_recoverable else vat_recoverable end)::bigint as amount
+       sum(case doc_type when 61 then -vat_recoverable else vat_recoverable end)::bigint as amount,
+       count(*) filter (where classification = 'personal') as personales
   from crm.purchase_document group by 1
 """
 _PERIODS_SQL = """
@@ -127,6 +128,7 @@ def _ppm(recorded: dict[str, Any] | None) -> dict[str, Any] | None:
 def iva_months(
     today: date, debit: dict[date, int], credit: dict[date, int], periods: dict[date, dict[str, Any]],
     *, from_year: int | None = None, giros: list[dict[str, Any]] | None = None,
+    personales: dict[date, int] | None = None,
 ) -> list[dict[str, Any]]:
     """One row per month from `from_year` (default: today's year) up to today's month; the remanente is chained
     from the first month on record. The forecast asks for last year too, so a December still unpaid in January
@@ -178,6 +180,8 @@ def iva_months(
                 # the typed opening credit of an F29 may differ from the previous month's remanente (the SII revalues it)
                 "opening_gap": opening_gap,
                 "ppm": _ppm(recorded),
+                # purchases marked «personal» in this register: the SII still counts their IVA until she marks them «No incluir»
+                "personales": (personales or {}).get(month, 0),
                 "giro": {"folio": giro["folio"], "balance": int(giro["balance"]), "due_on": giro["due_on"].isoformat()} if giro else None,
                 "cubierto_por_giro": giro is not None,
             })
@@ -193,6 +197,11 @@ IVA_QUERIES = [(_DEBIT_SQL, None), (_CREDIT_SQL, None), (_PERIODS_SQL, None)]
 def iva_inputs(cur: Any) -> tuple[dict[date, int], dict[date, int], dict[date, dict[str, Any]]]:
     """The débito, crédito and recorded periods by month, read with `cur`."""
     return iva_inputs_from(*run_batch(cur, IVA_QUERIES))
+
+
+def personales_from(credit_rows: list[dict[str, Any]]) -> dict[date, int]:
+    """Per register month, how many purchases are marked «personal» (the second result of `IVA_QUERIES`)."""
+    return {r["month"]: int(r.get("personales") or 0) for r in credit_rows}
 
 
 def iva_inputs_from(debit_rows: list[dict[str, Any]], credit_rows: list[dict[str, Any]],
@@ -213,7 +222,7 @@ def iva_report(today: date, results: list[list[dict[str, Any]]]) -> dict[str, An
     *iva_rows, giros_rows, giros_read = results
     debit, credit, periods = iva_inputs_from(*iva_rows)
     giros, _ = giros_from(giros_rows, giros_read)
-    months = iva_months(today, debit, credit, periods, giros=giros)
+    months = iva_months(today, debit, credit, periods, giros=giros, personales=personales_from(iva_rows[1]))
     giros_total = sum(int(g["balance"]) for g in giros)
     unpaid = sum(m["to_pay"] for m in months if m["status"] in ("vencido", "por_pagar") and not m["cubierto_por_giro"])
     return {"today": today.isoformat(), "months": months,

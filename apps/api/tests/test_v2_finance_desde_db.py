@@ -118,9 +118,58 @@ def test_a_credit_note_marked_personal_leaves_gastos_but_not_the_register_or_iva
     assert in_gastos() and in_compras()
     assert mark("personal")["previous_classification"] == "nota_credito"
     assert not in_gastos() and in_compras()  # out of Gastos, still in the SII register
-    assert read_iva(repo)["months"] == iva_before  # the SII still counts it
+    without_reminder = lambda months: [{**m, "personales": 0} for m in months]  # noqa: E731
+    assert without_reminder(read_iva(repo)["months"]) == without_reminder(iva_before)  # the SII still counts it: every figure is the same
+    assert sum(m["personales"] for m in read_iva(repo)["months"]) == sum(m["personales"] for m in iva_before) + 1  # only the reminder moves
     assert mark("nota_credito")["classification"] == "nota_credito" and in_gastos()
     assert _refused(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(purchase_document_id=doc, classification="gasto", note="no")) == (409, "purchase_document_not_reclassifiable")
     case = _won_case(world, world["tag"][:6])  # a document assigned to a sale cannot become personal
     _owner(world["db"], "update crm.purchase_document set opportunity_id = %s where id = %s", case, doc)
     assert _refused(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(purchase_document_id=doc, classification="personal", note="no")) == (409, "purchase_document_has_allocations")
+
+
+@needs_db
+def test_a_factura_marked_personal_leaves_gastos_and_its_supplier_stays_personal_on_the_next_import(world) -> None:
+    import uuid
+
+    from origenlab_api.v2.finance.commands import IMPORT_SII_PURCHASES, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody
+    from origenlab_api.v2.finance.gastos import read_gastos
+    from origenlab_api.v2.finance.iva import read_iva
+    from origenlab_api.v2.finance.repository import FinanceCommandRepository
+    from origenlab_api.v2.finance.sii_compras import parse_purchase_register
+    from origenlab_api.v2.identity import OperatorIdentity
+    from test_v2_finance_sii_compras import _file, _row
+
+    rut, first = f"{60_000_000 + uuid.uuid4().int % 9_000_000}-K", 800_000 + uuid.uuid4().int % 99_999
+    op = OperatorIdentity(operator_id=world["op"], email_norm="uno@example.test", display_name="Operadora Uno", role="admin", status="active")
+    commands = FinanceCommandRepository(psycopg.connect, runtime_dsn(world["db"]))
+
+    def upload(folio, day):
+        parsed = parse_purchase_register(_file(_row(1, 33, rut, "Inmobiliaria Ficticia SpA", folio, day, 450000)))
+        return commands.execute(command_name=IMPORT_SII_PURCHASES, operator=op, idempotency_key=f"pytest-personal-{folio}", digest=uuid.uuid4().hex * 2,
+                                fields={"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
+                                        "documents": [d.as_fields() for d in parsed.documents], "sha256": uuid.uuid4().hex * 2, "note": "prueba"})
+
+    doc_of = lambda folio: _owner(world["db"], "select id::text, classification, expense_id is not null from crm.purchase_document "  # noqa: E731
+                                               "where supplier_rut = %s and folio = %s", rut, folio)[0]
+    live_expenses = lambda: _owner(world["db"], "select count(*) from crm.expense where supplier_rut = %s and removed_at is null", rut)[0][0]  # noqa: E731
+    mark = lambda doc, to: _run(world, RECLASSIFY_PURCHASE, ReclassifyPurchaseBody(purchase_document_id=doc, classification=to, note="arriendo de la casa"))  # noqa: E731
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+
+    assert upload(first, "09/11/2026")["added"] == 1 and live_expenses() == 1
+    doc = doc_of(first)[0]
+    iva_before = read_iva(repo)["months"]
+    assert mark(doc, "personal")["previous_classification"] == "gasto"
+    assert doc_of(first)[1:] == ("personal", False) and live_expenses() == 0  # out of Gastos
+    assert not any(doc in r["refs"]["purchase_document_ids"] for r in read_gastos(repo, None)["rows"])
+    months = read_iva(repo)["months"]  # the SII still counts its IVA until she marks it «No incluir»: only the reminder is new
+    assert [{**m, "personales": 0} for m in months] == [{**m, "personales": 0} for m in iva_before]
+    assert next(m for m in months if m["period"] == "2026-11")["personales"] >= 1
+
+    assert upload(first + 1, "09/12/2026")["added"] == 0  # every document of this supplier is personal: so is the new one
+    assert doc_of(first + 1)[1:] == ("personal", False) and live_expenses() == 0
+
+    assert mark(doc, "gasto")["classification"] == "gasto" and live_expenses() == 1  # and back: its gasto returns
+    assert upload(first + 2, "10/12/2026")["added"] == 1  # the supplier is no longer only personal
+    assert doc_of(first + 2)[1] == "gasto"
+
