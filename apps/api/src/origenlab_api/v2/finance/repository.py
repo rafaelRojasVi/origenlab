@@ -377,8 +377,11 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         cur.execute("select supplier_rut from crm.purchase_document where classification <> 'importacion' and doc_type <> %s "
                     "group by 1 having bool_and(classification = 'personal')", (CREDIT_NOTE,))
         personal = {r[0] for r in cur.fetchall()}
+        # A document already stored as personal stays out of Gastos on a new upload, whatever its supplier is now.
+        cur.execute("select doc_type || ':' || supplier_rut || ':' || folio from crm.purchase_document where classification = 'personal'")
+        personal_refs = {r[0] for r in cur.fetchall()}
         for doc in fields["expenses"]:
-            if doc["supplier_rut"] in personal:
+            if doc["supplier_rut"] in personal or doc["external_ref"] in personal_refs:
                 continue
             cur.execute("select 1 from crm.expense where source = 'sii_purchase' and external_ref = %s",
                         (doc["external_ref"],))

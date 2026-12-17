@@ -239,12 +239,12 @@ def iva_movements(
             continue
         # A month with sales and no IVA to pay still has its F29: it carries the PPM. shortcut: the row shows $0, not the
         # PPM (the calendar's IVA rows never carried it); upgrade when the owners want the PPM as a dated amount.
-        if row["status"] != "pagado" and (amount > 0 or row["vat_debit"] > 0):
+        if row["status"] != "pagado" and (amount > 0 or (row["status"] == "a_favor" and row["vat_debit"] > 0)):
             label = f"IVA al SII · período {row['period']}" if amount > 0 else f"F29 · período {row['period']} · sin IVA a pagar, lleva el PPM"
             n = row.get("personales") or 0
             if n:
                 label += f" · antes: «No incluir» en {n} compra{'s' if n > 1 else ''} personal{'es' if n > 1 else ''}"
-            out.append(_move(date.fromisoformat(row["due_on"]), amount, "sale", "iva", label, None, estimated, today))
+            out.append(_move(date.fromisoformat(row["due_on"]), max(0, amount), "sale", "iva", label, None, estimated, today))
     last = _month(today + timedelta(days=horizon_days))
     month = _next_month(current)
     while month <= last:

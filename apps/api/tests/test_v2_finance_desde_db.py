@@ -146,7 +146,7 @@ def test_a_factura_marked_personal_leaves_gastos_and_its_supplier_stays_personal
 
     def upload(folio, day):
         parsed = parse_purchase_register(_file(_row(1, 33, rut, "Inmobiliaria Ficticia SpA", folio, day, 450000)))
-        return commands.execute(command_name=IMPORT_SII_PURCHASES, operator=op, idempotency_key=f"pytest-personal-{folio}", digest=uuid.uuid4().hex * 2,
+        return commands.execute(command_name=IMPORT_SII_PURCHASES, operator=op, idempotency_key=f"pytest-personal-{uuid.uuid4().hex}", digest=uuid.uuid4().hex * 2,
                                 fields={"expenses": [e.as_fields() for e in parsed.expenses], "skipped": parsed.skipped,
                                         "documents": [d.as_fields() for d in parsed.documents], "sha256": uuid.uuid4().hex * 2, "note": "prueba"})
 
@@ -172,4 +172,5 @@ def test_a_factura_marked_personal_leaves_gastos_and_its_supplier_stays_personal
     assert mark(doc, "gasto")["classification"] == "gasto" and live_expenses() == 1  # and back: its gasto returns
     assert upload(first + 2, "10/12/2026")["added"] == 1  # the supplier is no longer only personal
     assert doc_of(first + 2)[1] == "gasto"
+    assert upload(first + 1, "09/12/2026")["added"] == 0 and live_expenses() == 2  # a document stored as personal stays out of Gastos on a new upload
 

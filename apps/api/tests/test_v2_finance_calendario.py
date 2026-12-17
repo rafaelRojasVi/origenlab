@@ -264,6 +264,12 @@ def test_a_month_with_sales_and_no_iva_to_pay_still_shows_its_f29() -> None:
     assert iva_movements(TODAY, _iva_rows(credit=300_000, status="a_favor"), [], [], set(), 120) == []  # no sales that month: no PPM either
 
 
+def test_a_month_with_a_payment_larger_than_its_iva_shows_no_negative_row() -> None:
+    row = {**_iva_rows(debit=100, period="2026-10", status="vencido")[0], "due_on": "2026-11-20",
+           "recorded": {"paid_on": "2026-11-20", "paid_amount": 150}}
+    assert iva_movements(TODAY, [row], [], [], set(), 120) == []
+
+
 def test_the_f29_row_reminds_of_the_personal_purchases_to_take_out_of_the_register() -> None:
     rows = _iva_rows(debit=300_000, credit=100_000)
     rows[0]["personales"] = 2
