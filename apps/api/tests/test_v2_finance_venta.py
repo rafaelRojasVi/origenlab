@@ -489,3 +489,25 @@ def test_the_ficha_says_what_the_screen_needs_to_word_a_paid_order_inside_custom
     assert any(t["kind"] == "anticipo" and t["amount"] == 500_000 for t in ficha({**copy.deepcopy(base), "movements": []})["timeline"])
     paid = ficha({**copy.deepcopy(base), "case": {**base["case"], "advance_received_clp": 1_190_000}, "sale_net": 1_000_000})
     assert paid["estado_cobro"] == "completo" and paid["ganancia_final"] is True
+
+
+def test_an_import_with_no_freight_or_customs_anywhere_says_the_profit_leaves_them_out() -> None:
+    order = _order("Proveedor Uno", 2_000_000, "USD")
+    f = ficha(_inp(sale_net=5_000_000, orders=[order]))
+    assert f["cost"]["kind"] == "real" and f["cost"]["neto"] == 2_000_000
+    assert any(w.startswith("falta el flete y la aduana") for w in f["warnings"])
+    # a freight document of the case, an estimate in the quote, or a local (CLP) purchase: nothing is missing
+    flete = _doc("flete", 150_000, 28_500)
+    assert not any("flete y la aduana" in w for w in ficha(_inp(sale_net=5_000_000, orders=[order], allocations=[flete]))["warnings"])
+    est = {"coverage": "full", "product_cost": 2_400_000, "import_costs": 700_000}
+    assert not any("flete y la aduana" in w for w in ficha(_inp(sale_net=5_000_000, estimate=est, orders=[order]))["warnings"])
+    local = _order("Proveedor Local", 1_190_000)
+    assert not any("flete y la aduana" in w for w in ficha(_inp(sale_net=5_000_000, orders=[local]))["warnings"])
+
+
+def test_the_quote_import_costs_stay_with_a_real_order_even_when_a_quote_line_has_no_cost() -> None:
+    # The goods come from the order; the quote's freight and customs lines are still the only estimate of them.
+    est = {"coverage": "partial", "product_cost": 1_000_000, "import_costs": 310_000}
+    f = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[_order("Proveedor Uno", 2_000_000, "USD")]))
+    assert f["cost"]["kind"] == "mixto" and f["cost"]["neto"] == 2_000_000 + 310_000
+    assert not any("flete y la aduana" in w for w in f["warnings"])

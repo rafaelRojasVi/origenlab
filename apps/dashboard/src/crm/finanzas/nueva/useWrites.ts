@@ -36,7 +36,7 @@ export function useWrites<T>(data: T | undefined, patch: (change: (d: T) => T) =
     patch(optimistic);
     try {
       await command();
-      toast(done, "good", opts.undo ? { action: { label: opts.undo.label, onClick: opts.undo.run }, sticky: opts.sticky } : {});
+      if (done) toast(done, "good", opts.undo ? { action: { label: opts.undo.label, onClick: opts.undo.run }, sticky: opts.sticky } : {});  // "": a batch says it once
       reload();
       return null;
     } catch (err) {

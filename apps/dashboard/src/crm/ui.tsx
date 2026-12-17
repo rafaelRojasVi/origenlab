@@ -983,7 +983,7 @@ export function ConfirmDialog({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <div className="absolute inset-0 bg-scrim" onClick={busy ? undefined : onCancel} aria-hidden="true" />
-      <div className="relative w-full max-w-md min-w-0 rounded-xl border border-line bg-canvas-raised p-5 shadow-xl">
+      <div className="relative max-h-[90dvh] w-full max-w-md min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-canvas-raised p-5 shadow-xl">
         <h2 id="confirm-dialog-title" className="text-base font-semibold text-ink">
           {title}
         </h2>

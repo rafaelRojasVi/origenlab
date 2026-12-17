@@ -12,6 +12,7 @@ import { attachDocument, docProblem, removeDocument } from "./docsApi";
 import { DocViewer } from "./DocViewer";
 import { RegistroPanel } from "./RegistroPanel";
 import { CajaBlock } from "./CajaBlock";
+import { ConfirmarTodas } from "./ConfirmarTodas";
 import { DocCell } from "./DocCell";
 import { FinTable, type Col } from "./FinTable";
 import { MiPlataArriba } from "./MiPlataArriba";
@@ -73,6 +74,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
   const nSeparar = live.filter((t) => t.kind === "entrega" && t.por_separar_clp > 0).length;
 
   const confirm = (t: Transfer) => run(t.id, (d) => confirmPage(d, t.id, me, now()), () => confirmTransfer(t.id, t.version, "Confirmada desde Mi plata."), `${transferTitle(t)} confirmada.`);
+  const confirmQuiet = (t: Transfer) => run(t.id, (d) => confirmPage(d, t.id, me, now()), () => confirmTransfer(t.id, t.version, "Confirmada desde Mi plata (Confirmar todas)."), "", { inline: true });
   const remove = (t: Transfer, reason: string) => {
     setRemoving(null);
     return run(t.id, (d) => removePage(d, t.id, me, reason, now()), () => removeTransfer(t.id, t.version, reason), `${transferTitle(t)} quitada.`,
@@ -182,6 +184,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
       <div className="mt-5 flex flex-wrap items-center gap-2" aria-label="Lo más urgente">
         <h3 className="mr-1 text-[13px] font-bold text-ink">Lo más urgente</h3>
         {nConfirmar ? <button type="button" onClick={() => setFilter("confirmar")} className="min-h-9 rounded-md border border-line bg-canvas-raised px-3 text-[13px] font-semibold text-ink transition-colors hover:border-brand-600">Por confirmar ({nConfirmar})</button> : null}
+        <ConfirmarTodas rows={live.filter(canConfirm)} confirm={confirmQuiet} />
       </div>
       ) : null}
       <section className="mt-5">
