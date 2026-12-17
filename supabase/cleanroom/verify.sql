@@ -130,6 +130,14 @@ union all select 'crm.purchase_document', count(*)::text from crm.purchase_docum
 union all select 'crm.tax_period', count(*)::text from crm.tax_period
 union all select 'crm.purchase_allocation', count(*)::text from crm.purchase_allocation
 union all select 'crm.tax_giro', count(*)::text from crm.tax_giro
+union all select 'crm.partner_transfer', count(*)::text from crm.partner_transfer
+union all select 'crm.partner_transfer_allocation', count(*)::text from crm.partner_transfer_allocation
+union all select 'crm.finance_document', count(*)::text from crm.finance_document
+union all select 'crm.supplier_order_document', count(*)::text from crm.supplier_order_document
+union all select 'crm.row_payment', count(*)::text from crm.row_payment
+union all select 'crm.invoice_cession', count(*)::text from crm.invoice_cession
+union all select 'crm.invoice_cession_payout', count(*)::text from crm.invoice_cession_payout
+union all select 'crm.supplier_payee', count(*)::text from crm.supplier_payee
 ;
 
 commit;

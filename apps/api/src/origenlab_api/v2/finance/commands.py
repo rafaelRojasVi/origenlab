@@ -12,6 +12,12 @@
 | `upsert_supplier_order` | one supplier order placed for a case/quote (insert or update) |
 | `set_monthly_target` | the net-sales target for a calendar month |
 | `set_partner_rule` | a new partner distribution rule (append-only; most-recent row wins) |
+| `upsert_partner_transfer` | money a partner handed over or was paid back (insert or edit at its version) |
+| `confirm_partner_transfer` | a transfer confirmed by an operator other than the one who registered it |
+| `remove_partner_transfer` / `restore_partner_transfer` | a transfer taken out with a reason, and brought back |
+| `allocate_partner_transfer` | what an entrega paid for (replaces its live split in one transaction) |
+| `set_paid_by` | who paid a supplier order or an expense |
+| `attach_finance_document` (multipart) / `remove_finance_document` | a PDF, JPEG or PNG on any finance row, and its removal |
 
 All four require `Deciding` (a `viewer` is 403) and an `Idempotency-Key`. The bodies carry a
 non-blank `note` via `DecisionBody`. `set_partner_rule` is additionally gated to admin-only at the
@@ -25,16 +31,19 @@ both and the reads answer in the dashboard's (`partners.py`).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from zoneinfo import ZoneInfo
+
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, StrictInt
 
 from origenlab_api.v2.commands import CommandRefused, DecisionBody, as_uuid
 from origenlab_api.v2.finance.partners import (
     LEGACY_PARTNER_A_SALARY,
     LEGACY_PARTNER_B_RATE,
+    PAID_BY_REFUSAL,
     PAID_BY_VALUES,
     paid_by_from_json,
 )
@@ -50,6 +59,50 @@ ALLOCATE_PURCHASE = "allocate_purchase"
 REMOVE_PURCHASE_ALLOCATION = "remove_purchase_allocation"
 RECLASSIFY_PURCHASE = "reclassify_purchase"
 IMPORT_SII_GIROS = "import_sii_giros"
+UPSERT_PARTNER_TRANSFER = "upsert_partner_transfer"
+CONFIRM_PARTNER_TRANSFER = "confirm_partner_transfer"
+REMOVE_PARTNER_TRANSFER = "remove_partner_transfer"
+RESTORE_PARTNER_TRANSFER = "restore_partner_transfer"
+ALLOCATE_PARTNER_TRANSFER = "allocate_partner_transfer"
+SET_PAID_BY = "set_paid_by"
+ATTACH_FINANCE_DOCUMENT = "attach_finance_document"
+REMOVE_FINANCE_DOCUMENT = "remove_finance_document"
+LINK_ORDER_DOCUMENT = "link_order_document"
+UNLINK_ORDER_DOCUMENT = "unlink_order_document"
+RESTORE_EXPENSE = "restore_expense"
+RESTORE_FINANCE_DOCUMENT = "restore_finance_document"
+RESTORE_PURCHASE_ALLOCATION = "restore_purchase_allocation"
+SET_PAID_ON = "set_paid_on"
+REMOVE_SUPPLIER_ORDER = "remove_supplier_order"
+RESTORE_SUPPLIER_ORDER = "restore_supplier_order"
+ADD_ROW_PAYMENT = "add_row_payment"
+REMOVE_ROW_PAYMENT = "remove_row_payment"
+CEDE_INVOICE = "cede_invoice"
+UNDO_INVOICE_CESSION = "undo_invoice_cession"
+RECORD_CESSION_PAYOUT = "record_cession_payout"
+RECORD_CESSION_RELEASE = "record_cession_release"
+REMOVE_CESSION_PAYOUT = "remove_cession_payout"
+CONVERT_PAYMENT_TO_PAYOUT = "convert_payment_to_payout"
+RESTORE_ROW_PAYMENT = "restore_row_payment"
+UPSERT_SUPPLIER_PAYEE = "upsert_supplier_payee"
+PAY_ORDERS_BY_PARTNER = "pay_orders_by_partner"
+
+
+def _since_2020(d: date) -> date:
+    if d.year < 2020:
+        raise ValueError("la fecha es anterior a 2020")
+    return d
+
+
+def _not_future(d: date) -> date:
+    if _since_2020(d) > datetime.now(ZoneInfo("America/Santiago")).date():
+        raise ValueError("la fecha está en el futuro")
+    return d
+
+
+#: A day of the calendar (no year 1900); and a day something already happened (never in the future).
+SaneDate = Annotated[date, AfterValidator(_since_2020)]
+PastDate = Annotated[date, AfterValidator(_not_future)]
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     UPSERT_EXPENSE,
@@ -63,14 +116,45 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     REMOVE_PURCHASE_ALLOCATION,
     RECLASSIFY_PURCHASE,
     IMPORT_SII_GIROS,
+    UPSERT_PARTNER_TRANSFER,
+    CONFIRM_PARTNER_TRANSFER,
+    REMOVE_PARTNER_TRANSFER,
+    RESTORE_PARTNER_TRANSFER,
+    ALLOCATE_PARTNER_TRANSFER,
+    SET_PAID_BY,
+    ATTACH_FINANCE_DOCUMENT,
+    REMOVE_FINANCE_DOCUMENT,
+    LINK_ORDER_DOCUMENT,
+    UNLINK_ORDER_DOCUMENT,
+    RESTORE_EXPENSE,
+    RESTORE_FINANCE_DOCUMENT,
+    RESTORE_PURCHASE_ALLOCATION,
+    SET_PAID_ON,
+    REMOVE_SUPPLIER_ORDER,
+    RESTORE_SUPPLIER_ORDER,
+    ADD_ROW_PAYMENT,
+    REMOVE_ROW_PAYMENT,
+    CEDE_INVOICE,
+    UNDO_INVOICE_CESSION,
+    RECORD_CESSION_PAYOUT,
+    RECORD_CESSION_RELEASE,
+    REMOVE_CESSION_PAYOUT,
+    CONVERT_PAYMENT_TO_PAYOUT,
+    RESTORE_ROW_PAYMENT,
+    UPSERT_SUPPLIER_PAYEE,
+    PAY_ORDERS_BY_PARTNER,
 )
+
+#: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
+DOCUMENT_SUBJECT_KINDS = ("partner_transfer", "expense", "supplier_order", "purchase_document", "invoice", "tax_giro", "invoice_cession")
+DOCUMENT_KINDS = ("factura", "boleta", "comprobante", "oc", "aduana", "otro")
 
 EXPENSE_CATEGORIES = frozenset({
     "arriendo", "servidores", "contador", "telefono", "software",
     "viajes", "sueldos", "honorarios", "otros",
 })
 
-EXPENSE_PAID_BY = PAID_BY_VALUES  # what the column holds: empresa, partner_a, partner_b
+EXPENSE_PAID_BY = PAID_BY_VALUES  # what the column holds: partner_a, partner_b
 
 PARTNER_RULE_NAMES = frozenset({
     "actual_50_50", "opcion_a", "opcion_b", "opcion_c", "opcion_d",
@@ -86,11 +170,14 @@ class UpsertExpenseBody(DecisionBody):
 
     expense_id: str | None = None
     #: The version the operator saw; required with `expense_id`.
-    expected_version: Annotated[int, Field(ge=1)] | None = None
-    month: date  # e.g. 2026-11-01
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+    month: SaneDate  # e.g. 2026-11-01 (replaced by the month of `spent_on` when that is given)
+    #: The day it was paid; omitted = only the month is known. Not in the future.
+    spent_on: PastDate | None = None
     category: str
-    amount_clp: Annotated[int, Field(gt=0)]
-    paid_by: str = "empresa"
+    amount_clp: Annotated[StrictInt, Field(gt=0)]
+    #: Omitted = nobody chose yet (a new expense), or keep what is stored (an edit).
+    paid_by: str | None = None
     expense_notes: str | None = None
 
 
@@ -101,7 +188,7 @@ class RemoveExpenseBody(DecisionBody):
     """
 
     expense_id: str
-    expected_version: Annotated[int, Field(ge=1)]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
     reason: Annotated[str, Field(min_length=1, max_length=500)]  # stripped by DecisionBody's config
 
 
@@ -133,23 +220,24 @@ class ReclassifyPurchaseBody(DecisionBody):
 
     A `gasto` becomes `mercaderia` or `flete` (its expense is removed, with the note, so it is not counted
     twice) and back (the expense is restored or created). A customs declaration (`importacion`) and a nota de
-    crédito are not reclassifiable (409). Becoming `gasto` is refused while the document is assigned to a sale
+    crédito are not reclassifiable (409), except that a nota de crédito may become `personal` (a partner's own purchase, out of
+    Gastos; refused while the document is assigned to a sale or linked to an order) and back. Becoming `gasto` is refused while the document is assigned to a sale
     (409 `purchase_document_has_allocations`).
     """
 
     purchase_document_id: str
-    classification: Literal["gasto", "mercaderia", "flete"]
+    classification: Literal["gasto", "mercaderia", "flete", "personal", "nota_credito"]
 
 
 class SiiGiro(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    folio: Annotated[int, Field(gt=0)]
+    folio: Annotated[StrictInt, Field(gt=0)]
     period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
-    form: Annotated[int, Field(ge=1, le=999)]
-    issued_on: date
-    due_on: date
-    balance: Annotated[int, Field(gt=0)]
+    form: Annotated[StrictInt, Field(ge=1, le=999)]
+    issued_on: SaneDate
+    due_on: SaneDate
+    balance: Annotated[StrictInt, Field(gt=0)]
     # None = this read does not know (keep what is stored); "" = not in a plan; text = the TGR convenio resolution(s).
     convenio: Annotated[str, Field(max_length=120)] | None = None
 
@@ -158,7 +246,7 @@ class ImportSiiGirosBody(DecisionBody):
     """The full list of giros vigentes the SII showed on `read_on`. Every stored vigente giro missing from
     the list becomes cerrado. An empty list is valid (nothing is owed any more)."""
 
-    read_on: date
+    read_on: SaneDate
     giros: Annotated[list[SiiGiro], Field(max_length=200)]
 
 
@@ -171,15 +259,15 @@ class RecordTaxPeriodBody(DecisionBody):
     """
 
     period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
-    expected_version: Annotated[int, Field(ge=1)] | None = None
-    vat_debit: Annotated[int, Field(ge=0)] | None = None
-    vat_credit: Annotated[int, Field(ge=0)] | None = None
-    carried_credit: Annotated[int, Field(ge=0)] | None = None
-    ppm_rate: Annotated[float, Field(ge=0, le=1)] | None = None
-    ppm_amount: Annotated[int, Field(ge=0)] | None = None
-    f29_total: Annotated[int, Field(ge=0)] | None = None
-    paid_on: date | None = None
-    paid_amount: Annotated[int, Field(ge=0)] | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+    vat_debit: Annotated[StrictInt, Field(ge=0)] | None = None
+    vat_credit: Annotated[StrictInt, Field(ge=0)] | None = None
+    carried_credit: Annotated[StrictInt, Field(ge=0)] | None = None
+    ppm_rate: Annotated[float, Field(ge=0, le=0.1)] | None = None  # a fraction: 0.0025 is 0,25 %; 25 typed in a % form is no rate
+    ppm_amount: Annotated[StrictInt, Field(ge=0)] | None = None
+    f29_total: Annotated[StrictInt, Field(ge=0)] | None = None
+    paid_on: PastDate | None = None
+    paid_amount: Annotated[StrictInt, Field(ge=0)] | None = None
     source: str | None = None
     tax_notes: str | None = None
 
@@ -194,25 +282,27 @@ class UpsertSupplierOrderBody(DecisionBody):
 
     order_id: str | None = None
     #: The version the operator saw; required with `order_id`.
-    expected_version: Annotated[int, Field(ge=1)] | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
     opportunity_id: str | None = None
     quote_id: str | None = None
     supplier_name: str
-    ordered_on: date
-    paid_on: date | None = None
-    amount_original: Annotated[float, Field(gt=0)]
+    ordered_on: SaneDate
+    paid_on: PastDate | None = None
+    amount_original: Annotated[float, Field(gt=0, strict=True)]
     currency: Annotated[str, Field(min_length=3, max_length=3)] = "CLP"
-    amount_clp: Annotated[int, Field(gt=0)] | None = None
-    expected_arrival_on: date | None = None
-    received_on: date | None = None
+    amount_clp: Annotated[StrictInt, Field(gt=0)] | None = None
+    expected_arrival_on: SaneDate | None = None
+    received_on: PastDate | None = None
     order_notes: str | None = None
+    #: Who paid it: omitted keeps what is stored (a new order is paid by `empresa`).
+    paid_by: str | None = None
 
 
 class SetMonthlyTargetBody(DecisionBody):
     """Set the net-sales target for a calendar month. `month` must be the first day of the month."""
 
-    month: date  # e.g. 2026-11-01
-    sales_target_net: Annotated[int, Field(gt=0)]
+    month: SaneDate  # e.g. 2026-11-01
+    sales_target_net: Annotated[StrictInt, Field(gt=0)]
     target_notes: str | None = None
 
 
@@ -222,21 +312,274 @@ class SetPartnerRuleBody(DecisionBody):
     Admin-only. `valid_from` is the first day the new rule applies.
     """
 
-    valid_from: date
+    valid_from: SaneDate
     rule_name: str
     #: The monthly rent the rule splits. An operator's input: there is no default amount.
-    arriendo_clp: Annotated[int, Field(gt=0)]
+    arriendo_clp: Annotated[StrictInt, Field(gt=0)]
     #: Partner B's monthly rate on the capital lent (opción D); the dashboard's name is accepted too.
     partner_b_rate: Annotated[float | None, Field(ge=0, le=1, validation_alias=AliasChoices(
         "partner_b_rate", LEGACY_PARTNER_B_RATE))] = None
     #: Partner A's monthly salary before the split (opción B/C); the dashboard's name is accepted too.
-    partner_a_salary: Annotated[int, Field(ge=0, validation_alias=AliasChoices(
+    partner_a_salary: Annotated[StrictInt, Field(ge=0, validation_alias=AliasChoices(
         "partner_a_salary", LEGACY_PARTNER_A_SALARY))] = 0
     arriendo_pct_empresa: Annotated[float, Field(ge=0, le=1)] = 0.0
     split_pct: Annotated[float, Field(ge=0, le=1)] = 0.5
     #: Net CLP from which a sale is expected to carry an advance (the contador's `ventas_sin_anticipo`).
-    anticipo_min_net: Annotated[int, Field(gt=0, le=1_000_000_000_000)] = 1_000_000
+    anticipo_min_net: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)] = 1_000_000
     rule_notes: str | None = None
+
+
+class UpsertPartnerTransferBody(DecisionBody):
+    """Register money moving between a partner and the company, or edit it at the version read.
+
+    `partner` is `sebastian` / `tatiana` (the dashboard's names) or `partner_b` / `partner_a`. `direction` `in`: the
+    partner hands money over (an entrega); `out`: the company pays the partner (te volvió, a retiro). The operator is
+    the session's, never a field. An edit clears a confirmation: what was confirmed is no longer what is stored.
+    """
+
+    transfer_id: str | None = None
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+    partner: str
+    direction: Literal["in", "out"]
+    transferred_on: PastDate
+    #: Whole pesos.
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    paid_to: Literal["empresa", "proveedor"] = "empresa"
+    transfer_notes: str | None = None
+    #: true: settles accounts from before the accounts start (counts in Caja, not in Mi plata). None: keep what is stored (false when new).
+    before_start: bool | None = None
+    #: A second identical registration a moment later is refused (a double click); `true` says «es otra entrega igual».
+    confirm_duplicate: bool = False
+
+
+class ConfirmPartnerTransferBody(DecisionBody):
+    """Confirm a transfer at the version read. 409 when the operator is the one who registered it."""
+
+    transfer_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RemovePartnerTransferBody(DecisionBody):
+    """Take a transfer out (it stays, restorable). `reason` is required."""
+
+    transfer_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class RestorePartnerTransferBody(DecisionBody):
+    """Bring a removed transfer back."""
+
+    transfer_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class TransferAllocation(BaseModel):
+    """What part of an entrega paid for exactly one thing: an order, a purchase document, an expense, a case or a retiro."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    supplier_order_id: str | None = None
+    purchase_document_id: str | None = None
+    expense_id: str | None = None
+    opportunity_id: str | None = None
+    is_retiro: bool = False
+    note: Annotated[str, Field(max_length=500)] | None = None
+
+
+class AllocatePartnerTransferBody(DecisionBody):
+    """Split an entrega. The list REPLACES the live split (an empty list clears it); the amounts add up to at most the transfer's."""
+
+    transfer_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    allocations: Annotated[list[TransferAllocation], Field(max_length=60)]
+
+
+class SetPaidByBody(DecisionBody):
+    """Who paid a supplier order or an expense: `sebastian` or `tatiana` (or `partner_b` / `partner_a`); never `empresa`."""
+
+    subject_kind: Literal["supplier_order", "expense", "purchase_document"]
+    subject_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    paid_by: str | None = None  # null = nobody chose: «Pagó con» can be cleared back
+
+
+class LinkOrderDocumentBody(DecisionBody):
+    """Say that a purchase document is the invoice (`factura`) of a supplier order, or the customs document that cleared it
+    (`aduana`), or that they are NOT the same purchase (`distinta`: the «revisar» warning stops). The operator is the session's."""
+
+    supplier_order_id: str
+    purchase_document_id: str
+    kind: Literal["factura", "aduana", "distinta"]
+    #: A `factura` whose total differs from the order's is refused unless the link says it is a partial invoice.
+    partial: bool = False
+
+
+class UnlinkOrderDocumentBody(DecisionBody):
+    """Take a link (or a «not the same» decision) back, at the version read; the reason stays in the Registro."""
+
+    link_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class RestoreExpenseBody(DecisionBody):
+    """Bring a removed expense back (the undo of `remove-expense`)."""
+
+    expense_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RestoreFinanceDocumentBody(DecisionBody):
+    """Bring a removed file back onto its row (the row must be there)."""
+
+    document_id: str
+
+
+class RestorePurchaseAllocationBody(DecisionBody):
+    """Bring a removed purchase allocation back (the shares of its document must still add up to at most 1)."""
+
+    allocation_id: str
+
+
+class SetPaidOnBody(DecisionBody):
+    """The day an order or an expense was paid; `null` clears it. Never in the future."""
+
+    subject_kind: Literal["supplier_order", "expense", "purchase_document"]
+    subject_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    paid_on: PastDate | None = None
+
+
+class RemoveSupplierOrderBody(DecisionBody):
+    """Take a supplier order out of the books (never deleted); `note` is the reason. 409 while it holds a split of an entrega, a live
+    link to a factura or a live payment: undo those first. The order, its manual paid-on and who paid come back with `restore-supplier-order`."""
+
+    order_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RestoreSupplierOrderBody(DecisionBody):
+    """The undo of `remove-supplier-order`."""
+
+    order_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RowPaymentLine(BaseModel):
+    """The part of a payment that pays one row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_kind: Literal["supplier_order", "expense", "purchase_document"]
+    subject_id: str
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+
+
+class AddRowPaymentBody(DecisionBody):
+    """One payment (a bank transfer, a receipt) against one or several rows. A row is paid in full when its payments reach its total;
+    `lines` split one transfer across rows (each row's payments may not exceed its total). `finance_document_id` is the comprobante
+    already attached to one of the rows. `paid_by` omitted or null = nobody said."""
+
+    paid_on: PastDate
+    paid_by: str | None = None
+    finance_document_id: str | None = None
+    lines: Annotated[list[RowPaymentLine], Field(min_length=1, max_length=20)]
+
+
+class RemoveRowPaymentBody(DecisionBody):
+    """Remove a payment (every row of its `payment_group`); `note` is the reason."""
+
+    payment_group: str
+
+
+class CedeInvoiceBody(DecisionBody):
+    """A sales invoice was ceded to a factoring company (the SII «Registro de transferencia de crédito» notice proves it).
+    `expected_version` is the invoice's (from `facturas-venta`); `amount_ceded` omitted = the invoice total. The debtor then pays the
+    factor, so the invoice's own client payments stop counting; what the factor pays the seller is `record-cession-payout`."""
+
+    invoice_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    ceded_on: PastDate
+    factor_name: Annotated[str, Field(min_length=1, max_length=200)]
+    factor_rut: Annotated[str, Field(max_length=20)] | None = None
+    amount_ceded: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)] | None = None
+
+
+class UndoInvoiceCessionBody(DecisionBody):
+    """Take a cession back (it was a mistake); `note` is the reason. 409 while it still has payouts: remove them first."""
+
+    cession_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class RecordCessionPayoutBody(DecisionBody):
+    """What the factor paid the seller: `amount_received` on `paid_on`, and `retained_amount` it keeps until the debtor pays.
+    The discount is what is left of the amount ceded. `finance_document_id` is the settlement already attached to the cession or its invoice."""
+
+    cession_id: str
+    paid_on: PastDate
+    amount_received: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    retained_amount: Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)] = 0
+    finance_document_id: str | None = None
+
+
+class RecordCessionReleaseBody(DecisionBody):
+    """The factor released (part of) a retention: `amount_received` on `paid_on`, never more than what it still holds."""
+
+    cession_id: str
+    paid_on: PastDate
+    amount_received: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    finance_document_id: str | None = None
+
+
+class RemoveCessionPayoutBody(DecisionBody):
+    """Remove a payout or a release recorded by mistake; `note` is the reason."""
+
+    payout_id: str
+
+
+class ConvertPaymentToPayoutBody(DecisionBody):
+    """A client payment on a ceded invoice was really the factor's settlement: remove that payment and record a payout of the same
+    amount on the same day, in one step. `payment_id` is the `crm.invoice_payment` (from `facturas-venta`); `note` says why."""
+
+    payment_id: str
+
+
+class RestoreRowPaymentBody(DecisionBody):
+    """Bring a removed payment (every row of its `payment_group`) back; the undo of `remove-row-payment`."""
+
+    payment_group: str
+
+
+class UpsertSupplierPayeeBody(DecisionBody):
+    """Where to pay one supplier («Datos para pagar»), typed once. `supplier_key` is the supplier part of an order's name (the text before
+    « — »), any case; `nosotros` is the company's own account. A key already stored is edited at `expected_version` (the version read)."""
+
+    supplier_key: Annotated[str, Field(min_length=1, max_length=120)]
+    details: Annotated[str, Field(min_length=1, max_length=2000)]
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+
+
+class PayOrdersByPartnerBody(DecisionBody):
+    """Sebastián pays a group of unpaid supplier orders, in one transaction: his entrega, split over the orders. `paid_to` `empresa`: he
+    transferred to us (each order gets what it owes; less money is split by what each owes; the orders stay owed until we pay them).
+    `proveedor`: he paid the supplier himself (e.g. by Wise): a peso order gets exactly what it owes, the foreign ones share the rest by
+    what each owes and take it as their real cost, and every order is marked paid by him that day. The entrega stays por confirmar."""
+
+    order_ids: Annotated[list[str], Field(min_length=1, max_length=20)]
+    paid_to: Literal["empresa", "proveedor"]
+    transferred_on: PastDate
+    #: The pesos that left his account (with Wise: what Wise charged him).
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    transfer_notes: Annotated[str, Field(max_length=500)] | None = None
+
+
+class RemoveFinanceDocumentBody(DecisionBody):
+    """Remove one finance document; `note` is the reason."""
+
+    document_id: str
 
 
 def _require_version(row_id: str | None, expected_version: int | None) -> None:
@@ -244,6 +587,11 @@ def _require_version(row_id: str | None, expected_version: int | None) -> None:
     if row_id and expected_version is None:
         raise CommandRefused(422, "expected_version_required",
                              "an update names the expected_version of the row it was read at")
+
+
+def payee_key(supplier_name: str | None) -> str:
+    """The `crm.supplier_payee` key of an order's supplier: the text before « — », case and spaces folded («Proveedor Ficticio — pedido 9» → «proveedor ficticio»)."""
+    return " ".join((supplier_name or "").split()).split(" — ")[0].casefold().strip()  # spaces folded first: the same key twice over
 
 
 def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
@@ -254,21 +602,23 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         if body.category not in EXPENSE_CATEGORIES:
             raise CommandRefused(422, "expense_category_invalid",
                                  f"category must be one of {sorted(EXPENSE_CATEGORIES)}")
-        paid_by = paid_by_from_json(body.paid_by)
-        if paid_by is None:
-            raise CommandRefused(422, "expense_paid_by_invalid",
-                                 f"paid_by must be one of {sorted(EXPENSE_PAID_BY)}")
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None  # "" = nobody chose
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "expense_paid_by_invalid", PAID_BY_REFUSAL)
         _require_version(body.expense_id, body.expected_version)
+        if body.spent_on is not None:
+            body.month = body.spent_on.replace(day=1)
         if body.month.day != 1:
             raise CommandRefused(422, "expense_month_not_first_day",
                                  "month must be the first day of the month (e.g. 2026-11-01)")
         fields.update({
             "expense_id": str(body.expense_id) if body.expense_id else None,
             "month": body.month,
+            "spent_on": body.spent_on,
             "category": body.category,
             "expected_version": body.expected_version,
             "amount_clp": body.amount_clp,
-            "paid_by": paid_by,
+            "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set,
             "expense_notes": (body.expense_notes or "").strip() or None,
         })
 
@@ -283,12 +633,20 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             if case in shares:
                 raise CommandRefused(422, "allocation_case_repeated", "a case may appear once per document")
             shares[case] = Decimal(str(a.share)).quantize(Decimal("0.00001"))
-        if sum(shares.values(), Decimal(0)) > 1:
+        total = sum(shares.values(), Decimal(0))
+        adjusted: dict[str, str] = {}
+        # 0.3333 three ways: the last one closes the whole to the peso. Only equal shares: a typed 0.5 + 0.4999 is the operator's.
+        if shares and Decimal("0.9999") <= total < 1 and max(shares.values()) == min(shares.values()):
+            last = next(reversed(shares))
+            adjusted[last] = str(1 - total)
+            shares[last] += 1 - total
+            total = Decimal(1)
+        if total > 1:
             raise CommandRefused(422, "allocation_shares_over_one", "the shares of a document add up to at most 100 %")
         if any(v <= 0 for v in shares.values()):
             raise CommandRefused(422, "allocation_share_too_small", "a share must be at least 0,001 %")
         fields.update({"purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")),
-                       "allocations": shares})
+                       "allocations": shares, "share_adjusted": adjusted})
 
     elif isinstance(body, RemovePurchaseAllocationBody):
         fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id")), "reason": body.reason})
@@ -332,11 +690,12 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             raise CommandRefused(422, "received_before_ordered",
                                  "received_on cannot be before ordered_on")
         _require_version(body.order_id, body.expected_version)
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
         if body.currency.upper() == "CLP" and body.amount_clp is None and round(body.amount_original) < 1:
             raise CommandRefused(422, "amount_clp_required", "a CLP order is at least one peso")
-        if body.currency != "CLP" and body.amount_clp is None:
-            raise CommandRefused(422, "amount_clp_required",
-                                 "amount_clp (CLP equivalent) is required when currency is not CLP")
+        # a foreign order without its pesos is converted with the stored daily rate when it is written (`_upsert_supplier_order`)
         fields.update({
             "order_id": str(body.order_id) if body.order_id else None,
             "expected_version": body.expected_version,
@@ -347,10 +706,11 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "paid_on": body.paid_on,
             "amount_original": body.amount_original,
             "currency": body.currency.upper(),
-            "amount_clp": body.amount_clp if body.amount_clp else round(body.amount_original),
+            "amount_clp": body.amount_clp or (round(body.amount_original) if body.currency.upper() == "CLP" else None),  # a foreign order without pesos is converted on write
             "expected_arrival_on": body.expected_arrival_on,
             "received_on": body.received_on,
             "order_notes": (body.order_notes or "").strip() or None,
+            "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set,
         })
 
     elif isinstance(body, SetMonthlyTargetBody):
@@ -378,5 +738,118 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "anticipo_min_net": body.anticipo_min_net,
             "rule_notes": (body.rule_notes or "").strip() or None,
         })
+
+    elif isinstance(body, UpsertPartnerTransferBody):
+        partner = paid_by_from_json(body.partner)
+        if partner not in ("partner_a", "partner_b"):
+            raise CommandRefused(422, "partner_invalid", "partner must be sebastian or tatiana")
+        _require_version(body.transfer_id, body.expected_version)
+        fields.update({
+            "transfer_id": str(as_uuid(body.transfer_id, "transfer_id")) if body.transfer_id else None,
+            "expected_version": body.expected_version, "partner": partner, "direction": body.direction,
+            "transferred_on": body.transferred_on, "amount_clp": body.amount_clp, "paid_to": body.paid_to,
+            "transfer_notes": (body.transfer_notes or "").strip() or None, "confirm_duplicate": body.confirm_duplicate, "before_start": body.before_start})
+
+    elif isinstance(body, (ConfirmPartnerTransferBody, RestorePartnerTransferBody, RemovePartnerTransferBody)):
+        fields.update({"transfer_id": str(as_uuid(body.transfer_id, "transfer_id")), "expected_version": body.expected_version})
+        if isinstance(body, RemovePartnerTransferBody):
+            fields["reason"] = body.reason
+
+    elif isinstance(body, AllocatePartnerTransferBody):
+        items = []
+        for a in body.allocations:
+            targets = {k: str(as_uuid(v, k)) for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id")
+                       if (v := getattr(a, k))}
+            if len(targets) + int(a.is_retiro) == 0:
+                raise CommandRefused(422, "allocation_target_required", "each part says what it paid for")
+            if len(targets) + int(a.is_retiro) > 1:
+                raise CommandRefused(422, "allocation_one_target", "each part pays for exactly one thing")
+            items.append({"amount_clp": a.amount_clp, "is_retiro": a.is_retiro, "note": (a.note or "").strip() or None,
+                          **{k: targets.get(k) for k in ("supplier_order_id", "purchase_document_id", "expense_id", "opportunity_id")}})
+        if sum(i["amount_clp"] for i in items) > 1_000_000_000_000:
+            raise CommandRefused(422, "allocation_over_transfer", "the parts add up to more than any transfer")
+        fields.update({"transfer_id": str(as_uuid(body.transfer_id, "transfer_id")),
+                       "expected_version": body.expected_version, "allocations": items})
+
+    elif isinstance(body, SetPaidByBody):
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
+        fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
+                       "expected_version": body.expected_version, "paid_by": paid_by})
+
+    elif isinstance(body, LinkOrderDocumentBody):
+        fields.update({"supplier_order_id": str(as_uuid(body.supplier_order_id, "supplier_order_id")),
+                       "purchase_document_id": str(as_uuid(body.purchase_document_id, "purchase_document_id")), "kind": body.kind,
+                       "partial": body.partial})
+
+    elif isinstance(body, UnlinkOrderDocumentBody):
+        fields.update({"link_id": str(as_uuid(body.link_id, "link_id")), "expected_version": body.expected_version, "reason": body.reason})
+
+    elif isinstance(body, (RemoveFinanceDocumentBody, RestoreFinanceDocumentBody)):
+        fields.update({"document_id": str(as_uuid(body.document_id, "document_id"))})
+
+    elif isinstance(body, RestoreExpenseBody):
+        fields.update({"expense_id": str(as_uuid(body.expense_id, "expense_id")), "expected_version": body.expected_version})
+
+    elif isinstance(body, RestorePurchaseAllocationBody):
+        fields.update({"allocation_id": str(as_uuid(body.allocation_id, "allocation_id"))})
+
+    elif isinstance(body, (RemoveSupplierOrderBody, RestoreSupplierOrderBody)):
+        fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version})
+
+    elif isinstance(body, AddRowPaymentBody):
+        paid_by = paid_by_from_json(body.paid_by) if body.paid_by else None
+        if body.paid_by and paid_by is None:
+            raise CommandRefused(422, "paid_by_invalid", PAID_BY_REFUSAL)
+        lines = [{"subject_kind": x.subject_kind, "subject_id": str(as_uuid(x.subject_id, "subject_id")), "amount_clp": x.amount_clp} for x in body.lines]
+        if len({(x["subject_kind"], x["subject_id"]) for x in lines}) != len(lines):
+            raise CommandRefused(422, "duplicate_payment_row", "a row appears twice in the same payment; add its amounts together")
+        fields.update({"paid_on": body.paid_on, "paid_by": paid_by, "lines": lines,
+                       "finance_document_id": str(as_uuid(body.finance_document_id, "finance_document_id")) if body.finance_document_id else None})
+
+    elif isinstance(body, RemoveRowPaymentBody):
+        fields.update({"payment_group": str(as_uuid(body.payment_group, "payment_group"))})
+
+    elif isinstance(body, CedeInvoiceBody):
+        fields.update({"invoice_id": str(as_uuid(body.invoice_id, "invoice_id")), "expected_version": body.expected_version, "ceded_on": body.ceded_on,
+                       "factor_name": body.factor_name.strip(), "factor_rut": (body.factor_rut or "").strip() or None, "amount_ceded": body.amount_ceded})
+        if not fields["factor_name"]:
+            raise CommandRefused(422, "factor_name_blank", "the factoring company needs a name")
+
+    elif isinstance(body, UndoInvoiceCessionBody):
+        fields.update({"cession_id": str(as_uuid(body.cession_id, "cession_id")), "expected_version": body.expected_version})
+
+    elif isinstance(body, (RecordCessionPayoutBody, RecordCessionReleaseBody)):
+        fields.update({"cession_id": str(as_uuid(body.cession_id, "cession_id")), "paid_on": body.paid_on, "amount_received": body.amount_received,
+                       "retained_amount": getattr(body, "retained_amount", 0),
+                       "finance_document_id": str(as_uuid(body.finance_document_id, "finance_document_id")) if body.finance_document_id else None,
+                       "kind": "payout" if isinstance(body, RecordCessionPayoutBody) else "release"})
+
+    elif isinstance(body, ConvertPaymentToPayoutBody):
+        fields.update({"payment_id": str(as_uuid(body.payment_id, "payment_id"))})
+
+    elif isinstance(body, RestoreRowPaymentBody):
+        fields.update({"payment_group": str(as_uuid(body.payment_group, "payment_group"))})
+
+    elif isinstance(body, RemoveCessionPayoutBody):
+        fields.update({"payout_id": str(as_uuid(body.payout_id, "payout_id"))})
+
+    elif isinstance(body, UpsertSupplierPayeeBody):
+        key, details = payee_key(body.supplier_key), body.details.strip()
+        if not key or not details:
+            raise CommandRefused(422, "supplier_payee_empty", "escribe el proveedor y sus datos para pagar")
+        fields.update({"supplier_key": key, "details": details, "expected_version": body.expected_version})
+
+    elif isinstance(body, PayOrdersByPartnerBody):
+        ids = [str(as_uuid(i, "order_id")) for i in body.order_ids]
+        if len(set(ids)) != len(ids):
+            raise CommandRefused(422, "order_repeated", "un pedido aparece dos veces")
+        fields.update({"order_ids": ids, "paid_to": body.paid_to, "transferred_on": body.transferred_on, "amount_clp": body.amount_clp,
+                       "transfer_notes": (body.transfer_notes or "").strip() or None})
+
+    elif isinstance(body, SetPaidOnBody):
+        fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
+                       "expected_version": body.expected_version, "paid_on": body.paid_on})
 
     return fields

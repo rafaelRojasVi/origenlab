@@ -7,9 +7,9 @@ import { Badge } from "../ui";
 type Navigate = (section: CrmSection, id?: string | null) => void;
 const SEVERITY = { grave: { tone: "bad", text: "Grave" }, alto: { tone: "warn", text: "Alto" }, medio: { tone: "info", text: "Medio" } } as const;
 const TARGET: Record<HoyFinding["route"], { section: CrmSection; button: string }> = {
-  ventas: { section: "fin-ventas", button: "Ver ventas" },
-  impuestos: { section: "fin-impuestos", button: "Ver impuestos" },
-  movimientos: { section: "fin-movimientos", button: "Ver movimientos" },
+  ventas: { section: "fin-casos", button: "Ver ventas" },
+  impuestos: { section: "fin-iva", button: "Ver impuestos" },
+  movimientos: { section: "fin-calendario", button: "Ver movimientos" },
 };
 
 export function ContadorPanel({ data, today, navigate }: { data: HoyData["contador"]; today: string; navigate: Navigate }) {

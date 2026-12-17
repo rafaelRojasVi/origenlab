@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AREA_HOME, crmHash, FINANZAS_LEGACY_PANE, FINANZAS_LEGACY_REDIRECT, isShellHash, legacyCrmTarget, matchSectionPath, parseCrmHash, type AreaKey, type CotizadorPane, type MovimientosPane, type CrmSection, type DatosTab } from "./crmRoute";
+import { AREA_HOME, crmHash, FINANZAS_LEGACY_REDIRECT, isShellHash, legacyCrmTarget, matchSectionPath, parseCrmHash, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab } from "./crmRoute";
 
 /**
  * One dashboard, one navigation, one sign-in: five areas, `#/hoy`, `#/ventas/…`, `#/finanzas/…`,
@@ -16,7 +16,7 @@ export interface ShellRoute {
   /** «Datos» opened through an old Proveedores / Archivo Drive link. */
   tab?: DatosTab;
   /** The Cotizador's fixed pane «Preferencias». */
-  pane?: CotizadorPane | MovimientosPane;
+  pane?: CotizadorPane;
 }
 
 /** Earlier-panel paths (without `#/` and query) → the page they now open («proveedores» and «drive» are «Datos» tabs).
@@ -87,10 +87,14 @@ export function redirectHash(hash: string): string | null {
     if (matched) {
       // A legacy finanzas section (fin-mes, pagos, fin-por-pagar, …) redirects to its v3 equivalent.
       const legacyTarget = FINANZAS_LEGACY_REDIRECT[matched.section];
-      return legacyTarget ? crmHash(legacyTarget, FINANZAS_LEGACY_PANE[matched.section]) : null;
+      // A sale keeps its id: #/finanzas/venta/<id> → #/finanzas/casos/<id>.
+      return legacyTarget ? crmHash(legacyTarget, matched.section === "fin-venta" ? parseCrmHash(hash).id : null) : null;
     }
     return crmHash(AREA_HOME[parts[0] as AreaKey]);
   }
+  // The old flat «#/fin-venta/<id>» goes to that sale's drawer, not to the start page.
+  const flatSale = /^fin-venta\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+  if (flatSale) return crmHash("fin-casos", flatSale[1].toLowerCase());
   const legacy = legacyCrmTarget(hash);
   if (legacy) return legacy;
   const section = LEGACY_REDIRECTS[path.trim().toLowerCase()] ?? "resumen";

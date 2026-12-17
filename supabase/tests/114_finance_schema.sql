@@ -42,24 +42,24 @@ select is(
 -- ── expense: api inserts ─────────────────────────────────────────────────────────────────────
 select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense
     (id, month, category, amount_clp, paid_by, created_by_operator_id)
-  values ('99000000-0000-4000-9900-000000001101', '2026-11-01', 'servidores', 38500, 'empresa',
+  values ('99000000-0000-4000-9900-000000001101', '2026-11-01', 'servidores', 38500, null,
           '99000000-0000-4000-9900-000000001001') $$), 'ok',
   'the API inserts a manual expense');
 select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense
     (id, month, category, amount_clp, paid_by, source, external_ref, supplier_rut)
-  values ('99000000-0000-4000-9900-000000001102', '2026-11-01', 'otros', 10000, 'empresa',
+  values ('99000000-0000-4000-9900-000000001102', '2026-11-01', 'otros', 10000, null,
           'sii_purchase', '76543210-9', '12345678-5') $$), 'ok',
   'the API inserts an sii_purchase expense with external_ref');
 
 -- ── expense: constraints ─────────────────────────────────────────────────────────────────────
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense
-    (month, category, amount_clp, paid_by) values ('2026-11-15', 'servidores', 100, 'empresa') $$), 5),
+    (month, category, amount_clp, paid_by) values ('2026-11-15', 'servidores', 100, null) $$), 5),
   '23514', 'month must be the first day of the month');
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense
-    (month, category, amount_clp, paid_by) values ('2026-11-01', 'banco', 100, 'empresa') $$), 5),
+    (month, category, amount_clp, paid_by) values ('2026-11-01', 'banco', 100, null) $$), 5),
   '23514', 'unknown category is rejected');
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense
-    (month, category, amount_clp, paid_by) values ('2026-11-01', 'servidores', 0, 'empresa') $$), 5),
+    (month, category, amount_clp, paid_by) values ('2026-11-01', 'servidores', 0, null) $$), 5),
   '23514', 'amount_clp = 0 is rejected');
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense
     (month, category, amount_clp, paid_by) values ('2026-11-01', 'servidores', 100, 'gerente') $$), 5),

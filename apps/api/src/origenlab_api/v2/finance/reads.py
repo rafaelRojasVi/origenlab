@@ -17,8 +17,8 @@ is the sum of crm.expense for the current month. «Margen del mes» is the engin
 (`quotes/economics.py`) of the month's won revisions, given only when every one of them has a cost
 on every line — a partial margin is never shown as if it were complete.
 
-"Today" is the Santiago day, read from the database clock unless the repository was given a
-`clock` (tests): every statement takes it as `%(today)s`.
+"Today" is the Santiago day by the API's clock unless the repository was given a `clock` (tests): it costs no
+database round trip, and every statement takes it as `%(today)s`.
 """
 
 from __future__ import annotations
@@ -27,11 +27,16 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
+from psycopg.pq import TransactionStatus
+
+from origenlab_api.v2.connection_pool import pipelined_read, read_only_batch, read_only_transaction
+from origenlab_api.v2.finance._util import _iso, order_paid_clp, order_paid_on
+from origenlab_api.v2.finance.sii_compras import classify
 from origenlab_api.v2.finance.partners import LEGACY_PARTNER_A_SALARY, LEGACY_PARTNER_B_RATE, paid_by_to_json
 from origenlab_api.v2.finance.won_amount import estimate_factor, estimate_factor_sql, won_net_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
@@ -130,7 +135,7 @@ with
     select coalesce(sum(so.amount_clp), 0) as total,
            count(*) as count
       from crm.supplier_order so
-     where so.received_on is null
+     where so.received_on is null and so.removed_at is null
   ),
   -- gastos mes: manual operating expenses for the current month
   gastos as (
@@ -198,16 +203,30 @@ select e.id::text as expense_id, e.version, e.month::text, e.category, e.amount_
  order by e.created_at desc
 """
 
-_SUPPLIER_ORDERS_SQL = """
+# Notas de crédito of a gasto supplier that no expense event names (`_apply_credit_notes`): the SII says money came back
+# and the app could not tell which gasto it cancels. The neto, as the importer reads a gasto.
+_CREDIT_NOTES_SIN_GASTO_SQL = """
+select d.id::text as document_id, d.folio, d.supplier_name, d.supplier_rut, d.issued_on::text,
+       (d.total_amount - d.vat_recoverable) as amount_clp
+  from crm.purchase_document d
+ where d.doc_type = 61 and d.total_amount - d.vat_recoverable > 0
+   and date_trunc('month', d.issued_on)::date = %(month)s::date
+   and not exists (select 1 from crm.domain_event e where e.aggregate_kind = 'expense'
+                    and e.payload->>'credit_note' = '61:' || d.supplier_rut || ':' || d.folio)
+ order by d.issued_on desc, d.folio
+"""
+
+_SUPPLIER_ORDERS_SQL = f"""
 select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on::text,
-       so.paid_on::text, so.amount_original, so.currency, so.amount_clp,
+       {order_paid_on()}::text as paid_on, so.amount_original, so.currency, so.amount_clp,
+       so.amount_clp - {order_paid_clp()} as owed_clp,
        so.expected_arrival_on::text, so.received_on::text, so.notes,
        so.created_at::text, so.updated_at::text,
        so.opportunity_id::text, so.quote_id::text,
        o.title as opportunity_title
   from crm.supplier_order so
   left join crm.opportunity o on o.id = so.opportunity_id
- where (%(opportunity_id)s::uuid is null or so.opportunity_id = %(opportunity_id)s::uuid)
+ where so.removed_at is null and (%(opportunity_id)s::uuid is null or so.opportunity_id = %(opportunity_id)s::uuid)
  order by so.ordered_on desc, so.created_at desc
  limit 500
 """
@@ -217,6 +236,7 @@ with active_rule as (
   select rule_name, arriendo_clp, partner_b_rate, partner_a_salary,
          arriendo_pct_empresa, split_pct, anticipo_min_net, valid_from::text, notes
     from crm.partner_rule
+   where valid_from <= (now() at time zone 'America/Santiago')::date
    order by valid_from desc
    limit 1
 ),
@@ -437,6 +457,15 @@ where b.balance > 0
 order by i.issued_on asc
 """
 
+# A won case `o` whose cost is already real: a supplier order, a goods or customs document linked to it, or allocated to it
+# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`). A freight, a nota
+# de crédito or a gasto document is not the goods: it does not hide the estimated supplier order.
+HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id and so.removed_at is null)
+        or exists (select 1 from crm.purchase_allocation a join crm.purchase_document pd on pd.id = a.purchase_document_id
+                    where a.opportunity_id = o.id and a.removed_at is null and pd.classification in ('mercaderia', 'importacion'))
+        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id
+                    and pd.classification in ('mercaderia', 'importacion')))"""
+
 _PEDIDOS_ESTIMADOS_SQL = f"""
 -- Won cases with no supplier order at all; estimated cost from principal item line
 select
@@ -461,7 +490,7 @@ left join lateral (
 ) first_line on true
 left join crm.organization sup on sup.id = first_line.supplier_organization_id
 where o.stage = 'won'
-  and not exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
+  and not {HAS_COST_SQL}
   -- exclude cases that already have a factura (doc_type 33/34): those have been invoiced
   -- and the supplier should have been paid already; they don't need an estimate here
   and not exists (select 1 from crm.invoice inv where inv.opportunity_id = o.id and inv.doc_type in (33, 34))
@@ -479,10 +508,6 @@ def _business_days_left(today: date, month_end: date) -> int:
             count += 1
         d += timedelta(days=1)
     return count
-
-
-def _iso(v: Any) -> str | None:
-    return v.isoformat() if v is not None else None
 
 
 def _margen_mes(revisions: list[dict[str, Any]], lines: list[dict[str, Any]],
@@ -541,9 +566,164 @@ def run_batch(cur: Any, queries: list[tuple[str, Any]]) -> list[list[dict[str, A
     return out
 
 
-_shared_cursor: ContextVar[Any] = ContextVar("finance_shared_cursor", default=None)
-# The database's day, asked once per `one_connection` (one request), not once per loader.
-_shared_today: ContextVar[list[date] | None] = ContextVar("finance_shared_today", default=None)
+def resumen_queries(today: date) -> list[tuple[str, Any]]:
+    """The statements of `resumen_from` (all known up front, so a caller may batch them with others), in its order."""
+    t = {"today": today}
+    return [(_RESUMEN_MES_SQL, {"default_target": _DEFAULT_TARGET_NET, **t}),  # vendido, meta, negociación
+            (_GANADO_MES_SQL, t),
+            (_INDICADORES_SQL, t),  # avg payment days, slow payers
+            (_WON_REVISIONS_SQL, t),  # «Margen del mes»: the month's won revisions, their lines, the parameters
+            (_WON_LINES_SQL, t),
+            (_OPEN_INVOICES_SQL, t),  # for the caja and cobrar_hoy
+            (_SUPPLIER_ORDERS_SQL, {"opportunity_id": None}),  # in-flight, for the caja sale side
+            (_PEDIDOS_ESTIMADOS_SQL, None),  # won cases without a supplier order
+            (_EXPENSES_SQL, {"month": today.replace(day=1).isoformat()})]  # the month's, for the caja sale side
+
+
+def resumen_from(today: date, results: list[list[dict[str, Any]]], param_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Resumen v3 over the results of `resumen_queries` and of `PARAMETERS_SQL`."""
+    mes_rows, ganado_mes, ind_rows, won_revisions, won_lines, open_invs, so_rows, ped_rows, exp_rows = results
+    mes_row, ind_row = mes_rows[0], ind_rows[0]
+    params = parameters_from([tuple(r.values()) for r in param_rows])
+    today_str = mes_row["today"]
+    today_d = date.fromisoformat(today_str)
+    month_end_d = date.fromisoformat(mes_row["month_end"])
+
+    # ── caja: 30 / 60 / 90 day horizons ─────────────────────────────────
+    IVA_RATE = Decimal("1.19")
+    # sale_confirmado: confirmed supplier orders still in transit and not yet paid (no arrival date →
+    # all horizons). A prepaid order's money has already left: it is capital atado, not outflow.
+    sale_confirmado = sum(int(so["owed_clp"] or 0) for so in so_rows
+                          if so["received_on"] is None and so["paid_on"] is None)
+    # sale_estimado: won cases whose supplier purchase hasn't been registered yet
+    #   + current-month operational expenses already committed
+    pedidos_est_total = sum(int(r["estimated_cost_clp"]) for r in ped_rows)
+    gastos_mes_total = sum(int(r["amount_clp"]) for r in exp_rows)
+    sale_estimado = pedidos_est_total + gastos_mes_total
+    # ganado_sin_facturar as a future invoice (IVA-inclusive at ~60d)
+    gsf_iva = int(Decimal(str(mes_row["ganado_sf_net"])) * IVA_RATE)
+
+    caja = []
+    for horizon in (30, 60, 90):
+        cutoff = today_d + timedelta(days=horizon)
+        until = cutoff.isoformat()
+        # entra: open invoices with expected pay date within horizon
+        entra_inv = sum(
+            int(inv["balance_iva"])
+            for inv in open_invs
+            if date.fromisoformat(inv["expected_pay_date"]) <= cutoff
+        )
+        # At 60+ d, add won-not-invoiced expected revenue (IVA-inclusive)
+        entra_gsf = gsf_iva if horizon >= 60 else 0
+        entra = entra_inv + entra_gsf
+        # sale = all known outflows: confirmed orders + estimated cost + monthly expenses
+        sale = sale_confirmado + sale_estimado
+        neto = entra - sale
+        caja.append({
+            "horizon": horizon,
+            "until": until,
+            "entra": entra,
+            "sale": sale,
+            "sale_confirmado": sale_confirmado,
+            "sale_estimado": sale_estimado,
+            "neto": neto,
+        })
+
+    # ── meta section ─────────────────────────────────────────────────────
+    vendido_net = int(mes_row["vendido_net"])
+    meta_net = int(mes_row["meta_net"])
+    gsf_net = int(mes_row["ganado_sf_net"])
+    neg_net = int(mes_row["neg_net"])
+    dias_habiles = _business_days_left(today_d, month_end_d)
+    faltan = meta_net - sum(int(g["net"]) for g in ganado_mes)
+    ritmo = int(faltan / dias_habiles) if dias_habiles > 0 else 0
+    meta = {
+        "facturado_net": vendido_net,
+        "ganado_mes_neto": sum(int(g["net"]) for g in ganado_mes),
+        "ganado_mes_count": len(ganado_mes),
+        "ganado_sin_facturar_net": gsf_net,
+        "ganado_sin_facturar_count": int(mes_row["ganado_sf_count"]),
+        "en_negociacion_net": neg_net,
+        "en_negociacion_count": int(mes_row["neg_count"]),
+        "meta_net": meta_net,
+        "dias_habiles_restantes": dias_habiles,
+        "ritmo_necesario": ritmo,
+        "mes": mes_row["mes"],
+    }
+
+    # ── indicadores ───────────────────────────────────────────────────────
+    dpc_avg = float(ind_row["dpc_avg"]) if ind_row["dpc_avg"] else 0.0
+    margen = _margen_mes(won_revisions, won_lines, params)
+    clientes_lentos_raw = ind_row["clientes_lentos"] or []
+    clientes_lentos = [
+        {
+            "org": r["org"],
+            "days": int(r["days"]),
+            "hint": "pedir 50 % de anticipo" if int(r["days"]) > 30 else None,
+        }
+        for r in clientes_lentos_raw
+    ]
+    indicadores = {
+        "dias_promedio_cobro": round(dpc_avg, 1),
+        "dias_promedio_cobro_count": int(ind_row["dpc_count"]),
+        # The dashboard shows «—» while the subtotal is 0: an unknown margin leaves it 0.
+        "margen_mes_pct": margen["pct"],
+        "margen_mes_costo": margen["costo"],
+        "margen_mes_subtotal": margen["subtotal"],
+        "margen_mes_known": margen["known"],
+        "margen_mes_revisions": margen["revisions"],
+        "margen_mes_incomplete": margen["incomplete"],
+        "clientes_lentos": clientes_lentos,
+    }
+
+    # ── ¿A quién cobrar hoy? ─────────────────────────────────────────────
+    # Prioritise oldest invoices (issued_on asc already, so oldest first)
+    cobrar_hoy = [
+        {
+            "invoice_id": inv["invoice_id"],
+            "folio": inv["folio"],
+            "issued_on": inv["issued_on"],
+            "client_name": inv["client_name"],
+            "balance_iva": int(inv["balance_iva"]),
+            "avg_days_client": int(inv["avg_days_client"]),
+            "expected_pay_date": inv["expected_pay_date"],
+            "age_days": (today_d - date.fromisoformat(inv["issued_on"])).days,
+            "opportunity_id": inv["opportunity_id"],
+            "opportunity_title": inv["opportunity_title"],
+        }
+        for inv in open_invs[:3]  # top 3 oldest
+    ]
+
+    # ── pedidos_estimados ─────────────────────────────────────────────────
+    pedidos_estimados = [
+        {
+            "opportunity_id": r["opportunity_id"],
+            "title": r["title"],
+            "supplier_name": r["supplier_name"],
+            "supplier_org_id": r["supplier_org_id"],
+            "estimated_cost_clp": int(r["estimated_cost_clp"]),
+        }
+        for r in ped_rows
+    ]
+
+    return {
+        "caja": caja,
+        "meta": meta,
+        "ganado_mes": [{**g, "net": int(g["net"])} for g in ganado_mes],
+        "indicadores": indicadores,
+        "cobrar_hoy": cobrar_hoy,
+        "pedidos_estimados": pedidos_estimados,
+    }
+
+
+class _Session:
+    """The one transaction of a request: `begun` once its first batch carried the `begin`, `ended` once the last carried the `rollback`."""
+    def __init__(self, conn: Any) -> None:
+        self.conn, self.begun, self.ended = conn, False, False
+
+
+_session: ContextVar[_Session | None] = ContextVar("finance_session", default=None)
+_SANTIAGO = ZoneInfo("America/Santiago")
 
 
 class FinanceReadRepository:
@@ -554,70 +734,77 @@ class FinanceReadRepository:
         self._statement_timeout_ms = statement_timeout_ms
         self._clock = clock
 
-    def _today(self, cur: Any) -> date:
-        """The Santiago day: the injected clock's, else the database's."""
-        if self._clock is not None:
-            return self._clock()
-        if (known := _shared_today.get()):
-            return known[0]
-        cur.execute("select (now() at time zone 'America/Santiago')::date")
-        day = cur.fetchone()[0]
-        if (box := _shared_today.get()) is not None:
-            box.append(day)
-        return day
+    def finance_document(self, document_id: str) -> dict[str, Any] | None:
+        """One live finance document (its storage path and name), or None for an unknown or removed one."""
+        rows = self._batch([("select storage_path, original_filename, content_type from crm.finance_document where id::text = %(id)s and removed_at is null",
+                             {"id": document_id})])[0]
+        return rows[0] if rows else None
+
+    def check_finance_subject(self, kind: str, subject_id: str) -> None:
+        """Raises `CommandRefused` (404 / 409) unless the row a document would attach to exists and is not removed."""
+        from origenlab_api.v2.finance.transfers import TransferCommands
+
+        with self._read() as cur:
+            TransferCommands.check_subject(cur, kind, subject_id)
+
+    def _today(self, cur: Any = None) -> date:
+        """The Santiago day: the injected clock's, else the API's own (no round trip to ask the database)."""
+        return self._clock() if self._clock is not None else datetime.now(_SANTIAGO).date()
 
     @contextmanager
     def one_connection(self) -> Iterator[None]:
-        """Inside it every `_read` of this request (this thread) reuses one connection: a read endpoint that
-        composes several loaders pays one connect, not one each."""
-        with self._read() as cur:
-            token, day_token = _shared_cursor.set(cur), _shared_today.set([])
+        """Inside it every `_batch` of this request (this thread) runs on one connection and ONE snapshot: the first sends
+        the `begin`, the one called `last=True` the `rollback`, so the transaction costs no round trip of its own."""
+        if _session.get() is not None:
+            yield
+            return
+        with self._connect(self._dsn, autocommit=False) as conn:
+            conn.autocommit = True  # the `begin` is sent by hand, inside the first batch
+            token = _session.set(_Session(conn))
             try:
                 yield
             finally:
-                _shared_cursor.reset(token)
-                _shared_today.reset(day_token)
+                _session.reset(token)
+                try:
+                    if not conn.closed and conn.info.transaction_status != TransactionStatus.IDLE:
+                        conn.rollback()  # the read never said `last=True`, or failed half way
+                finally:
+                    if not conn.closed:
+                        conn.autocommit = False
 
     @contextmanager
     def _read(self) -> Iterator[Any]:
-        if (shared := _shared_cursor.get()) is not None:
-            yield shared
-            return
+        """A cursor in its own read-only transaction, for a read that decides its next statement from the last result."""
         with self._connect(self._dsn, autocommit=False) as conn:
             with read_only_transaction(conn, self._statement_timeout_ms) as cur:
                 yield cur
 
-    def _batch(self, queries: list[tuple[str, Any]]) -> list[list[dict[str, Any]]]:
-        """Statements known up front, as dict rows, in ONE round trip for the whole transaction."""
-        if (shared := _shared_cursor.get()) is not None:
-            return run_batch(shared, queries)
-        with self._connect(self._dsn, autocommit=False) as conn:
-            results = read_only_batch(conn, self._statement_timeout_ms, queries)
+    def _batch(self, queries: list[tuple[str, Any]], last: bool = True) -> list[list[dict[str, Any]]]:
+        """Statements known up front, as dict rows, in ONE round trip. Alone it is the whole transaction; inside `one_connection`
+        the first batch carries the `begin` and the one with `last=True` the `rollback` (none may follow it)."""
+        if (s := _session.get()) is None:
+            with self._connect(self._dsn, autocommit=False) as conn:
+                results = read_only_batch(conn, self._statement_timeout_ms, queries)
+        else:
+            if s.ended:
+                raise RuntimeError("a finance read sent a batch after its last one")
+            results = pipelined_read(s.conn, self._statement_timeout_ms, queries, begin=not s.begun, end=last)
+            s.begun, s.ended = True, last
         return [[dict(zip(names, r, strict=True)) for r in rows] for names, rows in results]
 
     def mes(self) -> dict[str, Any]:
         """The 5 KPI cards for the Mes view plus pipeline ponderado by stage."""
-        with self._read() as cur:
-            today = {"today": self._today(cur)}
-            cur.execute(_MES_SQL, {"default_target": _DEFAULT_TARGET_NET, **today})
-            names = [d.name for d in cur.description]
-            row = dict(zip(names, cur.fetchone(), strict=True))
-
-            # pipeline ponderado: fetch open cases and apply stage weights
-            cur.execute(_PIPELINE_BY_STAGE_SQL)
-            pipe_rows = cur.fetchall()
-
-            # por_cobrar aging breakdown (IVA-inclusive)
-            cur.execute(_POR_COBRAR_AGING_SQL, today)
-            aging_rows = cur.fetchall()
-
-            # monthly history (last 6 months)
-            cur.execute(_MONTHLY_HISTORY_SQL, today)
-            history_rows = cur.fetchall()
+        today = {"today": self._today()}
+        mes_rows, pipe_rows, aging_rows, history_rows = self._batch([
+            (_MES_SQL, {"default_target": _DEFAULT_TARGET_NET, **today}),
+            (_PIPELINE_BY_STAGE_SQL, None),  # pipeline ponderado: open cases, the stage weights apply below
+            (_POR_COBRAR_AGING_SQL, today),  # por_cobrar aging breakdown (IVA-inclusive)
+            (_MONTHLY_HISTORY_SQL, today)])  # last 6 months
+        row = mes_rows[0]
 
         pipeline_net = 0
         pipeline_by_stage: dict[str, dict[str, Any]] = {}
-        for stage, amount_clp, opp_id, title in pipe_rows:
+        for stage, amount_clp, _opp_id, _title in (tuple(r.values()) for r in pipe_rows):
             w = _STAGE_WEIGHTS.get(stage, 0.0)
             # amount_clp is a numeric (Decimal) column and the weights are floats: Decimal * float raises.
             weighted = int(Decimal(amount_clp) * Decimal(str(w)))
@@ -629,11 +816,11 @@ class FinanceReadRepository:
             pipeline_by_stage[stage]["weighted_clp"] += weighted
 
         by_age: dict[str, int] = {"0-30": 0, "31-60": 0, "61-90": 0, "90+": 0}
-        for bucket, total_iva in aging_rows:
+        for bucket, total_iva in (tuple(r.values()) for r in aging_rows):
             if bucket in by_age:
                 by_age[bucket] = int(total_iva)
 
-        monthly_history = [{"month": r[0], "neto": int(r[1])} for r in history_rows]
+        monthly_history = [{"month": m, "neto": int(n)} for m, n in (tuple(r.values()) for r in history_rows)]
 
         # Sums over numeric/bigint come back as Decimal, which the JSON encoder writes as a string;
         # the dashboard does arithmetic on these (`pct.toFixed`), so every amount leaves as a number.
@@ -656,16 +843,14 @@ class FinanceReadRepository:
 
     def expenses(self, month: str | None = None) -> dict[str, Any]:
         """Expenses for a month (default: current Santiago month)."""
-        with self._read() as cur:
-            if month is None:
-                month = self._today(cur).replace(day=1).isoformat()
-            cur.execute(_EXPENSES_SQL, {"month": month})
-            names = [d.name for d in cur.description]
-            rows = [{**r, "paid_by": paid_by_to_json(r["paid_by"])}
-                    for r in (dict(zip(names, v, strict=True)) for v in cur.fetchall())]
+        month = date.fromisoformat(month or self._today().isoformat()).replace(day=1).isoformat()  # any day of a month is that month
+        expense_rows, credit_rows = self._batch([(_EXPENSES_SQL, {"month": month}), (_CREDIT_NOTES_SIN_GASTO_SQL, {"month": month})])
+        rows = [{**r, "paid_by": paid_by_to_json(r["paid_by"])} for r in expense_rows]
+        notes = [r for r in credit_rows if classify(r["supplier_name"]) is not None]  # a note of a goods supplier is not about a gasto
         return {
             "month": month,
             "items": rows,
+            "credit_notes_sin_gasto": notes,
             "total_clp": sum(r["amount_clp"] for r in rows),
         }
 
@@ -708,157 +893,9 @@ class FinanceReadRepository:
 
     def resumen(self) -> dict[str, Any]:
         """Resumen v3: caja 30/60/90, meta 3-layer, indicadores, cobrar_hoy, pedidos_estimados."""
-        with self._read() as cur:
-            today = {"today": self._today(cur)}
-            # Everything but the expenses needs only `today`: one round trip for all of it.
-            (mes_rows, ganado_mes, ind_rows, won_revisions, won_lines, param_rows, open_invs, so_rows,
-             ped_rows) = run_batch(cur, [
-                (_RESUMEN_MES_SQL, {"default_target": _DEFAULT_TARGET_NET, **today}),  # vendido, meta, negociación
-                (_GANADO_MES_SQL, today),
-                (_INDICADORES_SQL, today),  # avg payment days, slow payers
-                (_WON_REVISIONS_SQL, today),  # «Margen del mes»: the month's won revisions, their lines, the parameters
-                (_WON_LINES_SQL, today),
-                (PARAMETERS_SQL, None),
-                (_OPEN_INVOICES_SQL, today),  # for the caja and cobrar_hoy
-                (_SUPPLIER_ORDERS_SQL, {"opportunity_id": None}),  # in-flight, for the caja sale side
-                (_PEDIDOS_ESTIMADOS_SQL, None),  # won cases without a supplier order
-            ])
-            mes_row, ind_row = mes_rows[0], ind_rows[0]
-            params = parameters_from([tuple(r.values()) for r in param_rows])
-            # Current-month expenses (the caja sale side: committed operational spend); needs the month just read.
-            cur.execute(_EXPENSES_SQL, {"month": mes_row["mes"]})
-            exp_names = [d.name for d in cur.description]
-            exp_rows = [dict(zip(exp_names, r, strict=True)) for r in cur.fetchall()]
-
-        today_str = mes_row["today"]
-        today_d = date.fromisoformat(today_str)
-        month_end_d = date.fromisoformat(mes_row["month_end"])
-
-        # ── caja: 30 / 60 / 90 day horizons ─────────────────────────────────
-        IVA_RATE = Decimal("1.19")
-        # sale_confirmado: confirmed supplier orders still in transit and not yet paid (no arrival date →
-        # all horizons). A prepaid order's money has already left: it is capital atado, not outflow.
-        sale_confirmado = sum(int(so["amount_clp"] or 0) for so in so_rows
-                              if so["received_on"] is None and so["paid_on"] is None)
-        # sale_estimado: won cases whose supplier purchase hasn't been registered yet
-        #   + current-month operational expenses already committed
-        pedidos_est_total = sum(int(r["estimated_cost_clp"]) for r in ped_rows)
-        gastos_mes_total = sum(int(r["amount_clp"]) for r in exp_rows)
-        sale_estimado = pedidos_est_total + gastos_mes_total
-        # ganado_sin_facturar as a future invoice (IVA-inclusive at ~60d)
-        gsf_iva = int(Decimal(str(mes_row["ganado_sf_net"])) * IVA_RATE)
-
-        caja = []
-        for horizon in (30, 60, 90):
-            cutoff = today_d + timedelta(days=horizon)
-            until = cutoff.isoformat()
-            # entra: open invoices with expected pay date within horizon
-            entra_inv = sum(
-                int(inv["balance_iva"])
-                for inv in open_invs
-                if date.fromisoformat(inv["expected_pay_date"]) <= cutoff
-            )
-            # At 60+ d, add won-not-invoiced expected revenue (IVA-inclusive)
-            entra_gsf = gsf_iva if horizon >= 60 else 0
-            entra = entra_inv + entra_gsf
-            # sale = all known outflows: confirmed orders + estimated cost + monthly expenses
-            sale = sale_confirmado + sale_estimado
-            neto = entra - sale
-            caja.append({
-                "horizon": horizon,
-                "until": until,
-                "entra": entra,
-                "sale": sale,
-                "sale_confirmado": sale_confirmado,
-                "sale_estimado": sale_estimado,
-                "neto": neto,
-            })
-
-        # ── meta section ─────────────────────────────────────────────────────
-        vendido_net = int(mes_row["vendido_net"])
-        meta_net = int(mes_row["meta_net"])
-        gsf_net = int(mes_row["ganado_sf_net"])
-        neg_net = int(mes_row["neg_net"])
-        dias_habiles = _business_days_left(today_d, month_end_d)
-        faltan = meta_net - sum(int(g["net"]) for g in ganado_mes)
-        ritmo = int(faltan / dias_habiles) if dias_habiles > 0 else 0
-        meta = {
-            "facturado_net": vendido_net,
-            "ganado_mes_neto": sum(int(g["net"]) for g in ganado_mes),
-            "ganado_mes_count": len(ganado_mes),
-            "ganado_sin_facturar_net": gsf_net,
-            "ganado_sin_facturar_count": int(mes_row["ganado_sf_count"]),
-            "en_negociacion_net": neg_net,
-            "en_negociacion_count": int(mes_row["neg_count"]),
-            "meta_net": meta_net,
-            "dias_habiles_restantes": dias_habiles,
-            "ritmo_necesario": ritmo,
-            "mes": mes_row["mes"],
-        }
-
-        # ── indicadores ───────────────────────────────────────────────────────
-        dpc_avg = float(ind_row["dpc_avg"]) if ind_row["dpc_avg"] else 0.0
-        margen = _margen_mes(won_revisions, won_lines, params)
-        clientes_lentos_raw = ind_row["clientes_lentos"] or []
-        clientes_lentos = [
-            {
-                "org": r["org"],
-                "days": int(r["days"]),
-                "hint": "pedir 50 % de anticipo" if int(r["days"]) > 30 else None,
-            }
-            for r in clientes_lentos_raw
-        ]
-        indicadores = {
-            "dias_promedio_cobro": round(dpc_avg, 1),
-            "dias_promedio_cobro_count": int(ind_row["dpc_count"]),
-            # The dashboard shows «—» while the subtotal is 0: an unknown margin leaves it 0.
-            "margen_mes_pct": margen["pct"],
-            "margen_mes_costo": margen["costo"],
-            "margen_mes_subtotal": margen["subtotal"],
-            "margen_mes_known": margen["known"],
-            "margen_mes_revisions": margen["revisions"],
-            "margen_mes_incomplete": margen["incomplete"],
-            "clientes_lentos": clientes_lentos,
-        }
-
-        # ── ¿A quién cobrar hoy? ─────────────────────────────────────────────
-        # Prioritise oldest invoices (issued_on asc already, so oldest first)
-        cobrar_hoy = [
-            {
-                "invoice_id": inv["invoice_id"],
-                "folio": inv["folio"],
-                "issued_on": inv["issued_on"],
-                "client_name": inv["client_name"],
-                "balance_iva": int(inv["balance_iva"]),
-                "avg_days_client": int(inv["avg_days_client"]),
-                "expected_pay_date": inv["expected_pay_date"],
-                "age_days": (today_d - date.fromisoformat(inv["issued_on"])).days,
-                "opportunity_id": inv["opportunity_id"],
-                "opportunity_title": inv["opportunity_title"],
-            }
-            for inv in open_invs[:3]  # top 3 oldest
-        ]
-
-        # ── pedidos_estimados ─────────────────────────────────────────────────
-        pedidos_estimados = [
-            {
-                "opportunity_id": r["opportunity_id"],
-                "title": r["title"],
-                "supplier_name": r["supplier_name"],
-                "supplier_org_id": r["supplier_org_id"],
-                "estimated_cost_clp": int(r["estimated_cost_clp"]),
-            }
-            for r in ped_rows
-        ]
-
-        return {
-            "caja": caja,
-            "meta": meta,
-            "ganado_mes": [{**g, "net": int(g["net"])} for g in ganado_mes],
-            "indicadores": indicadores,
-            "cobrar_hoy": cobrar_hoy,
-            "pedidos_estimados": pedidos_estimados,
-        }
+        today = self._today()
+        *results, param_rows = self._batch([*resumen_queries(today), (PARAMETERS_SQL, None)])
+        return resumen_from(today, results, param_rows)
 
     def calendario(self) -> dict[str, Any]:
         """The finance calendar: dated expected cobros and pagos (`finance/calendario.py`)."""

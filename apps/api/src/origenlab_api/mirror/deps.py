@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 from typing import Annotated, Any
 
@@ -63,9 +64,11 @@ def get_mirror_db_conn(
     except PostgresUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
+        # The driver's text (SQL, columns, host) stays in the log; the screen gets a code and a plain message.
+        logging.getLogger(__name__).warning("mirror read failed: %s", exc)
         raise HTTPException(
             status_code=503,
-            detail=f"Postgres connection failed: {exc}",
+            detail={"code": "backend_unavailable", "message": "La base de datos no pudo responder esta lectura. Intenta de nuevo."},
         ) from exc
 
 

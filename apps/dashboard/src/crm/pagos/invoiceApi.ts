@@ -91,6 +91,25 @@ export interface InvoiceList {
   today: string;
 }
 
+/** The factura as the server will show it after a payment on `paidOn` of `amount` (all that is left when absent). */
+export function withPayment(i: Invoice, paidOn: string, amount?: number): Invoice {
+  const left = i.balance ?? i.total_amount;
+  const pay = amount !== undefined && amount < left ? amount : left;
+  const settled = pay >= left;
+  return { ...i, balance: left - pay, paid_amount: (i.paid_amount ?? 0) + pay, status: settled ? "paid" : i.status, paid_on: settled ? paidOn : i.paid_on };
+}
+
+/** The list with one factura changed, its «por cobrar» summary following (the ages wait for the reload). */
+export function withInvoice(list: InvoiceList, id: string, change: (i: Invoice) => Invoice): InvoiceList {
+  const old = list.items.find((x) => x.invoice_id === id);
+  if (!old) return list;
+  const now = change(old);
+  const owed = (x: Invoice) => (x.status === "unpaid" ? (x.balance ?? x.total_amount) : 0);
+  return { ...list, items: list.items.map((x) => (x === old ? now : x)),
+    summary: { ...list.summary, por_cobrar: list.summary.por_cobrar - owed(old) + owed(now),
+      unpaid_count: list.summary.unpaid_count - Number(old.status === "unpaid") + Number(now.status === "unpaid") } };
+}
+
 export interface ImportResult {
   imported: number;
   already_on_record: number;

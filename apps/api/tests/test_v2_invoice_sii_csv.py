@@ -81,3 +81,8 @@ def test_files_that_are_not_the_sales_detail_are_refused_in_spanish(data: bytes,
         parse_sales_register(data)
     assert refused.value.code == "sii_file_invalid"
     assert fragment in refused.value.message
+
+
+def test_an_amount_that_is_not_whole_pesos_in_a_chilean_format_is_refused() -> None:
+    with pytest.raises(CommandRefused):
+        parse_sales_register(_file(_row(1, 33, "76.111.111-1", "Cliente Ficticio", 10, "05/11/2026", 0, 1000, 190, "1250.5")))

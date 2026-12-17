@@ -43,6 +43,7 @@ export const SRC = {
   pedido: { tone: "info", text: "Pedido al proveedor (PDF)" },
   sii: { tone: "good", text: "SII" },
   mano: { tone: "neutral", text: "Anotado a mano" },
+  cot: { tone: "info", text: "Cotización" },
   est: { tone: "warn", text: "≈ Estimado" },
   falta: { tone: "bad", text: "Falta" },
 } satisfies Record<string, Source>;
@@ -55,6 +56,7 @@ export function costSplit(f: VentaFicha): { goods: number; freight: number; hasF
   let freight = 0;
   let hasFreight = false;
   for (const l of f.cost.lines) {
+    if (l.kind === "factoring") continue; // its own line: a discount, not goods or freight
     if (l.kind && FREIGHT.has(l.kind)) { freight += l.neto; hasFreight = true; } else goods += l.neto;
   }
   return { goods, freight, hasFreight };
@@ -63,7 +65,8 @@ export function costSplit(f: VentaFicha): { goods: number; freight: number; hasF
 /** Where the amount of the sale comes from: the SII once it is invoiced in full, else the client's OC PDF, else typed by hand. */
 export function saleSource(c: OcCase): Source {
   if (c.steps.find((s) => s.key === "facturado")?.state === "hecho") return SRC.sii;
-  return c.purchase_orders.length > 0 ? SRC.oc : SRC.mano;
+  if (c.purchase_orders.length > 0) return SRC.oc;
+  return c.won_amount?.oc_net != null ? SRC.mano : SRC.cot;  // no OC and no amount typed from one: the quote's total
 }
 
 /** Where the cost comes from, as one or two chips. */
@@ -77,4 +80,7 @@ export function costSources(f: VentaFicha, c: OcCase): Source[] {
 }
 
 /** The profit is final only when the cost is real and the client has paid it all; before that it is an estimate. */
-export const profitIsFinal = (f: VentaFicha, c: OcCase): boolean => f.cost.kind === "real" && c.terminada;
+export const profitIsFinal = (f: VentaFicha, c: OcCase): boolean => f.cost.kind === "real" && c.terminada && !freightMissing(f);
+
+/** An import whose freight and customs are in neither the quote nor a document: the profit leaves them out. */
+export const freightMissing = (f: VentaFicha): boolean => f.warnings.some((w) => w.startsWith("falta el flete y la aduana"));

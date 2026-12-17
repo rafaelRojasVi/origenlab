@@ -124,6 +124,19 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/ventas$/,
   // «Reparto del mes»: the month's cash split, read-only, `?month=YYYY-MM` the only query.
   /^\/v2\/workspace\/finance\/reparto$/,
+  // «Finanzas desde cero» (2026-12-15): five literal reads and the signed link of a finance document, GET-only.
+  /^\/v2\/workspace\/finance\/mi-plata$/,
+  /^\/v2\/workspace\/finance\/gastos$/,
+  /^\/v2\/workspace\/finance\/compras$/,
+  /^\/v2\/workspace\/finance\/registro$/,
+  /^\/v2\/workspace\/finance\/quitadas$/,
+  // «Caja»: the cash ledger since a day (`?desde=&saldo_inicial=`), GET-only.
+  /^\/v2\/workspace\/finance\/caja$/,
+  // Sales invoices by folio and where an entrega may be split to (2026-12-15), GET-only.
+  /^\/v2\/workspace\/finance\/facturas-venta$/,
+  /^\/v2\/workspace\/finance\/separar-candidatos$/,
+  /^\/v2\/workspace\/finance\/export\.xlsx$/,
+  /^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$/,
   /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).
   // Three exact paths: person detail, organization authoring detail, and merge preview (with
@@ -465,6 +478,39 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/upsert-supplier-order$/,
   /^\/v2\/commands\/set-monthly-target$/,
   /^\/v2\/commands\/set-partner-rule$/,
+  // «Finanzas desde cero» (2026-12-15): partner transfers and their split, who paid, and removing a document.
+  // The document upload is multipart and listed in CATALOG_UPLOAD_POST_PATHS.
+  /^\/v2\/commands\/upsert-partner-transfer$/,
+  /^\/v2\/commands\/confirm-partner-transfer$/,
+  /^\/v2\/commands\/remove-partner-transfer$/,
+  /^\/v2\/commands\/restore-partner-transfer$/,
+  /^\/v2\/commands\/allocate-partner-transfer$/,
+  /^\/v2\/commands\/set-paid-by$/,
+  /^\/v2\/commands\/remove-finance-document$/,
+  // The undo of every removal, and the day something was paid (2026-12-15).
+  /^\/v2\/commands\/restore-expense$/,
+  /^\/v2\/commands\/restore-finance-document$/,
+  /^\/v2\/commands\/restore-purchase-allocation$/,
+  /^\/v2\/commands\/set-paid-on$/,
+  // A supplier order can be removed and restored; a payment is recorded against one or several rows and removed (2026-12-15, round 6).
+  /^\/v2\/commands\/remove-supplier-order$/,
+  /^\/v2\/commands\/restore-supplier-order$/,
+  /^\/v2\/commands\/add-row-payment$/,
+  /^\/v2\/commands\/remove-row-payment$/,
+  // Factoring (2026-12-15, round 7): a sales invoice ceded to a factoring company, what the factor paid, a retention released.
+  /^\/v2\/commands\/cede-invoice$/,
+  /^\/v2\/commands\/undo-invoice-cession$/,
+  /^\/v2\/commands\/record-cession-payout$/,
+  /^\/v2\/commands\/record-cession-release$/,
+  /^\/v2\/commands\/remove-cession-payout$/,
+  /^\/v2\/commands\/convert-payment-to-payout$/,
+  /^\/v2\/commands\/restore-row-payment$/,
+  // «Es la misma compra» / «son compras distintas» (2026-12-15): the person's link between a supplier order and its document.
+  /^\/v2\/commands\/link-order-document$/,
+  /^\/v2\/commands\/unlink-order-document$/,
+  // «Hay que pagar ahora» (2026-12-16): where to pay a supplier, and Sebastián paying a group of orders (to us or to the supplier).
+  /^\/v2\/commands\/upsert-supplier-payee$/,
+  /^\/v2\/commands\/pay-orders-by-partner$/,
 ];
 
 /** A case command is UUIDs, a version, a stage, a revision or a quote number, and short texts. */
@@ -671,6 +717,9 @@ export const SII_SALES_UPLOAD_PATH_RE = /^\/v2\/commands\/import-invoices$/;
 /** «Gastos»: one month's SII «Registro de Compras» CSV (`import-sii-purchases`), at most 2 MiB. */
 export const SII_PURCHASES_UPLOAD_PATH_RE = /^\/v2\/commands\/import-sii-purchases$/;
 
+/** A PDF, JPEG or PNG on any finance row (`attach-finance-document`), the same 20 MiB cap as a case document. */
+export const FINANCE_DOCUMENT_UPLOAD_PATH_RE = /^\/v2\/commands\/attach-finance-document$/;
+
 export const CATALOG_UPLOAD_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/add-product-image$/,
   CASE_DOCUMENT_UPLOAD_PATH_RE,
@@ -678,6 +727,7 @@ export const CATALOG_UPLOAD_POST_PATHS: readonly RegExp[] = [
   TENDER_ANNEXES_UPLOAD_PATH_RE,
   SII_SALES_UPLOAD_PATH_RE,
   SII_PURCHASES_UPLOAD_PATH_RE,
+  FINANCE_DOCUMENT_UPLOAD_PATH_RE,
 ];
 
 export const CATALOG_UPLOAD_MAX_BYTES = 8_388_608 + 65_536;
@@ -690,7 +740,7 @@ export function catalogCommandMaxBytes(pathname: string): number {
   const pathOnly = pathname.split("?")[0];
   if (TENDER_ANNEXES_UPLOAD_PATH_RE.test(pathOnly)) return TENDER_ANNEXES_UPLOAD_MAX_BYTES;
   if (SII_SALES_UPLOAD_PATH_RE.test(pathOnly) || SII_PURCHASES_UPLOAD_PATH_RE.test(pathOnly)) return SII_SALES_UPLOAD_MAX_BYTES;
-  if (CASE_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly) || BIDDER_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly)) {
+  if (CASE_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly) || BIDDER_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly) || FINANCE_DOCUMENT_UPLOAD_PATH_RE.test(pathOnly)) {
     return CASE_DOCUMENT_UPLOAD_MAX_BYTES;
   }
   if (QUOTE_DRAFT_BODY_PATHS.some((pattern) => pattern.test(pathOnly))) return QUOTE_COMMAND_MAX_BYTES;

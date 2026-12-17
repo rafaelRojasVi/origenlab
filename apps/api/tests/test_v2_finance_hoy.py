@@ -17,11 +17,11 @@ def _mv(when, amount, direction="entra", kind="factura", estimated=False, **extr
             "case_id": None, "estimated": estimated, "overdue": date.fromisoformat(when) < TODAY, **extra}
 
 
-def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None):
+def _order(oid, supplier, ordered_on, amount, case="c1", pdf=True, paid=None, held=0):
     return {"order_id": oid, "version": 1, "supplier_name": supplier, "ordered_on": ordered_on, "paid_on": paid,
-            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "expected_arrival_on": None,
+            "currency": "CLP", "amount_original": float(amount), "amount_clp": amount, "owed_clp": amount, "owed_original": float(amount), "paid_clp": 0, "expected_arrival_on": None,
             "received_on": None, "notes": None, "case_id": case, "quote_id": None, "title": f"Caso {oid}",
-            "org_name": "Instituto Ficticio", "has_pdf": pdf}
+            "org_name": "Instituto Ficticio", "has_pdf": pdf, "held_clp": held}
 
 
 DATA = {"giros": [{"folio": 900301, "period": date(2026, 8, 1), "due_on": date(2026, 9, 20), "balance": 210_000},
@@ -67,13 +67,22 @@ def test_sebastian_groups_the_same_order_and_the_headline_is_the_sum_of_the_item
     assert seb["capital"]["estimated"] is True
 
 
-def test_a_giro_in_a_convenio_is_listed_but_not_owed_today() -> None:
+def test_an_order_sebastian_already_sent_money_for_stays_listed_but_he_is_not_asked_for_it_again() -> None:
+    orders = [_order("o1", "Proveedor Ficticio", date(2026, 12, 2), 300_000, held=300_000),
+              _order("o2", "Otro Proveedor Ficticio", date(2026, 12, 3), 100_000)]
+    seb = _compose(orders, MOVES)["sebastian"]
+    assert [(i["supplier"], i["held_clp"]) for i in seb["transferir"]] == [("Proveedor Ficticio", 300_000), ("Otro Proveedor Ficticio", 0)]
+    assert seb["transferir_total"] == 100_000  # what he still has to send
+
+
+def test_a_giro_with_a_convenio_typed_by_hand_is_listed_labelled_and_still_owed() -> None:
     giros = [*DATA["giros"], {"folio": 900303, "period": date(2026, 9, 1), "due_on": date(2026, 10, 20), "balance": 300_000,
                               "convenio": "300001, 300002"}]
     tat = tatiana(TODAY, giros, DATA["giro_cutoff"], MOVES, [])
     assert [g["folio"] for g in tat["giros"]] == [900301, 900303, 900302]
     assert [g["convenio"] for g in tat["giros"]] == [None, "300001, 300002", None]
-    assert (tat["giros_total"], tat["giros_convenio_total"]) == (750_000, 300_000)
+    assert [g["convenio_a_mano"] for g in tat["giros"]] == [False, True, False]
+    assert (tat["giros_total"], tat["giros_convenio_total"]) == (1_050_000, 300_000)
 
 
 def test_one_order_without_its_pdf_makes_the_group_hand_written() -> None:
@@ -316,3 +325,16 @@ def test_the_cash_line_says_when_the_balance_comes_back_to_zero() -> None:
     never = series_and_cells(TODAY, [_mv("2026-12-09", 700_000, "sale", "pedido_proveedor")])["low"]
     assert never["recovers_on"] is None and never["amount_clp"] == -700_000
     assert series_and_cells(TODAY, [_mv("2026-12-09", 5)])["low"]["recovers_on"] is None  # never below zero
+
+
+def test_each_order_to_pay_carries_its_suppliers_bank_data_and_its_papers_and_ours_comes_apart() -> None:
+    orders = [_order("o1", "Proveedor Ficticio — pedido 9", date(2026, 12, 2), 3_100_000), _order("o2", "Otro Proveedor", date(2026, 12, 3), 900_000)]
+    payees = {"proveedor ficticio": {"id": "p1", "details": "Banco Ficticio · cuenta 0000", "version": 2},
+              "nosotros": {"id": "p0", "details": "Cuenta de la empresa ···0000", "version": 1}}
+    doc = {"id": "d1", "kind": "oc", "filename": "pedido.pdf", "content_type": "application/pdf", "byte_size": 10, "attached_at": "2026-12-02T10:00:00", "attached_by": "Uno"}
+    seb = _compose(orders, MOVES, payees=payees, order_documents={"o1": [doc]})["sebastian"]
+    first, other = seb["transferir"]
+    assert (first["supplier_key"], first["payee"]) == ("proveedor ficticio", payees["proveedor ficticio"])
+    assert (other["supplier_key"], other["payee"]) == ("otro proveedor", None)
+    assert first["parts"][0]["documents"] == [doc] and other["parts"][0]["documents"] == []
+    assert seb["nosotros"] == payees["nosotros"]

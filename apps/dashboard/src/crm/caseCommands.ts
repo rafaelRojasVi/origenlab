@@ -165,6 +165,23 @@ export function refusedByApi(err: unknown): boolean {
   return err instanceof OperatorApiError && err.status < 500;
 }
 
+const intentKeys = new Map<string, string>();
+
+/**
+ * The Idempotency-Key of one user intent (what, on which record, with which values): the same on every try until
+ * `settleIntent` forgets it, even if the button that sent it was unmounted meanwhile.
+ */
+export function intentKey(intent: string): string {
+  let key = intentKeys.get(intent);
+  if (!key) intentKeys.set(intent, (key = newCaseCommandKey()));
+  return key;
+}
+
+/** After the command answered: the intent is done (recorded, or refused: a new decision needs a new key). A lost answer (`err` not refused) keeps it, so the retry replays. */
+export function settleIntent(intents: string[], err?: unknown): void {
+  if (err === undefined || refusedByApi(err)) intents.forEach((i) => intentKeys.delete(i));
+}
+
 const TERMINAL_RECEIPT_STAGES: ReadonlySet<string> = new Set(["won", "lost", "abandoned"]);
 
 /**

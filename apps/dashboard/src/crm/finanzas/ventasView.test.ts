@@ -8,8 +8,8 @@ const sale = (over: Partial<OcCase>): OcCase => ({
   opportunity_id: "c", title: "Balanza Ficticia", org_name: "Instituto Ficticio", closed_on: null, purchase_orders: [], supplier_orders: [],
   steps: [], falta: null, terminada: false, total_con_iva: 119000, ganancia_real: null, cost_kind: null, ...over,
 });
-const ficha = (lines: Array<{ kind: string; neto: number }>, kind: "real" | "estimado" | "sin_costo" = "real"): VentaFicha => ({
-  cost: { kind, neto: 0, iva: 0, total: 0, lines: lines.map((l) => ({ supplier: "P", currency: "CLP", total: l.neto, neto: l.neto, iva: 0, paid_on: null, received_on: null, kind: l.kind as never })) },
+const ficha = (lines: Array<{ kind: string; neto: number }>, kind: "real" | "estimado" | "sin_costo" = "real", warnings: string[] = []): VentaFicha => ({
+  warnings, cost: { kind, neto: 0, iva: 0, total: 0, lines: lines.map((l) => ({ supplier: "P", currency: "CLP", total: l.neto, neto: l.neto, iva: 0, paid_on: null, received_on: null, kind: l.kind as never })) },
 } as unknown as VentaFicha);
 
 describe("ventasView", () => {
@@ -34,7 +34,8 @@ describe("ventasView", () => {
   it("names the source of each figure", () => {
     expect(saleSource(sale({ steps: [step("facturado", "hecho")] })).text).toBe("SII");
     expect(saleSource(sale({ purchase_orders: [{} as never] })).text).toBe("OC del cliente (PDF)");
-    expect(saleSource(sale({})).text).toBe("Anotado a mano");
+    expect(saleSource(sale({ won_amount: { quoted_net: 100000, oc_net: 98000, case_version: 1 } })).text).toBe("Anotado a mano");
+    expect(saleSource(sale({})).text).toBe("Cotización");  // no OC, no amount typed from one: the quote's total
     expect(costSources(ficha([{ kind: "pedido", neto: 1 }]), sale({ supplier_orders: [{} as never] })).map((s) => s.text)).toEqual(["Pedido al proveedor (PDF)"]);
     expect(costSources(ficha([{ kind: "pedido", neto: 1 }, { kind: "flete", neto: 1 }]), sale({})).map((s) => s.text)).toEqual(["Anotado a mano", "SII"]);
     expect(costSources(ficha([], "estimado"), sale({}))[0].text).toBe("≈ Estimado");
@@ -44,6 +45,7 @@ describe("ventasView", () => {
     expect(profitIsFinal(ficha([]), sale({ terminada: true }))).toBe(true);
     expect(profitIsFinal(ficha([]), sale({ terminada: false }))).toBe(false);
     expect(profitIsFinal(ficha([], "estimado"), sale({ terminada: true }))).toBe(false);
+    expect(profitIsFinal(ficha([], "real", ["falta el flete y la aduana: la ganancia no los descuenta"]), sale({ terminada: true }))).toBe(false);
   });
 });
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -73,6 +74,16 @@ def _decode(data: bytes) -> str:
         return data.decode("latin-1")
 
 
+_PESOS = re.compile(r"-?(\d+|\d{1,3}(\.\d{3})+)")
+
+
+def whole_pesos(value: str) -> int:
+    """A whole-peso amount, plain or with Chilean thousands dots; "1250.5" is refused, never read as 12505."""
+    if not _PESOS.fullmatch(value):
+        raise ValueError(value)
+    return int(value.replace(".", ""))
+
+
 def _int(value: str, *, line: int, column: str, required: bool = True) -> int | None:
     value = (value or "").strip()
     if value in ("", "-"):
@@ -80,7 +91,7 @@ def _int(value: str, *, line: int, column: str, required: bool = True) -> int | 
             raise _refuse(f"línea {line}: falta «{column}»")
         return None
     try:
-        return int(value.replace(".", ""))
+        return whole_pesos(value)
     except ValueError:
         raise _refuse(f"línea {line}: «{column}» no es un número ({value!r})") from None
 

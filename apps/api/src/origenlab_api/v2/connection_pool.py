@@ -168,7 +168,7 @@ def read_only_transaction(conn: Any, statement_timeout_ms: int) -> Iterator[Any]
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
-            cur.execute(f"begin read only; set local statement_timeout = {int(statement_timeout_ms)}")
+            cur.execute(f"begin isolation level repeatable read read only; set local statement_timeout = {int(statement_timeout_ms)}")
             try:
                 yield cur
             finally:
@@ -179,25 +179,37 @@ def read_only_transaction(conn: Any, statement_timeout_ms: int) -> Iterator[Any]
 
 
 def read_only_batch(conn: Any, statement_timeout_ms: int, queries: list[tuple[str, Any]]) -> list[tuple[list[str], list[Any]]]:
-    """`begin read only`, the timeout, every query and `rollback`, sent as one pipeline: ONE round trip in all.
+    """`begin` (repeatable read, read only: ONE snapshot for every statement), the timeout, every query and `rollback`, sent as one pipeline: ONE round trip in all.
 
     Returns `(column names, rows)` per query. Use it for a read whose statements are known up front;
     `read_only_transaction` is the one for a read that decides its next statement from the last result.
     """
     conn.autocommit = True
     try:
-        cursors = []
-        try:
-            with conn.pipeline():
-                conn.execute("begin read only")
-                conn.execute(f"set local statement_timeout = {int(statement_timeout_ms)}")
-                cursors = [conn.execute(sql, params) for sql, params in queries]
-                conn.execute("rollback")
-        except BaseException:
-            if not conn.closed and conn.info.transaction_status != TransactionStatus.IDLE:
-                conn.rollback()
-            raise
-        return [([d.name for d in c.description], c.fetchall()) for c in cursors]
+        return pipelined_read(conn, statement_timeout_ms, queries)
     finally:
         if not conn.closed:
             conn.autocommit = False
+
+
+def pipelined_read(conn: Any, statement_timeout_ms: int, queries: list[tuple[str, Any]], *, begin: bool = True,
+                   end: bool = True) -> list[tuple[list[str], list[Any]]]:
+    """One pipeline (one round trip) of `queries`, with the `begin` + timeout in front when `begin` and the `rollback` behind when `end`.
+
+    For a connection already in autocommit mode: a read in several batches sends `begin` with the first and
+    `rollback` with the last, so all of them see one snapshot and the transaction costs no round trip of its own.
+    A failed statement rolls the transaction back and re-raises."""
+    cursors = []
+    try:
+        with conn.pipeline():
+            if begin:
+                conn.execute("begin isolation level repeatable read read only")
+                conn.execute(f"set local statement_timeout = {int(statement_timeout_ms)}")
+            cursors = [conn.execute(sql, params) for sql, params in queries]
+            if end:
+                conn.execute("rollback")
+    except BaseException:
+        if not conn.closed and conn.info.transaction_status != TransactionStatus.IDLE:
+            conn.rollback()
+        raise
+    return [([d.name for d in c.description], c.fetchall()) for c in cursors]

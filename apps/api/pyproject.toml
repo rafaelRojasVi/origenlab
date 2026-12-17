@@ -19,6 +19,8 @@ dependencies = [
     # Validates a model sheet against apps/web/src/content/modelos.schema.json before «Publicar web»
     # commits it (v2/web_publish.py).
     "jsonschema>=4.23,<5",
+    # The «Descargar Excel» workbook of Finanzas (v2/finance/export.py); also pulled in by origenlab-email-pipeline.
+    "openpyxl>=3.1",
 ]
 
 [dependency-groups]

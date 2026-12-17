@@ -573,8 +573,35 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/upsert-supplier-order",
       "/v2/commands/set-monthly-target",
       "/v2/commands/set-partner-rule",
+      // «Finanzas desde cero» (2026-12-15).
+      "/v2/commands/upsert-partner-transfer",
+      "/v2/commands/confirm-partner-transfer",
+      "/v2/commands/remove-partner-transfer",
+      "/v2/commands/restore-partner-transfer",
+      "/v2/commands/allocate-partner-transfer",
+      "/v2/commands/set-paid-by",
+      "/v2/commands/remove-finance-document",
+      "/v2/commands/restore-expense",
+      "/v2/commands/restore-finance-document",
+      "/v2/commands/restore-purchase-allocation",
+      "/v2/commands/set-paid-on",
+      "/v2/commands/remove-supplier-order",
+      "/v2/commands/restore-supplier-order",
+      "/v2/commands/add-row-payment",
+      "/v2/commands/remove-row-payment",
+      "/v2/commands/cede-invoice",
+      "/v2/commands/undo-invoice-cession",
+      "/v2/commands/record-cession-payout",
+      "/v2/commands/record-cession-release",
+      "/v2/commands/remove-cession-payout",
+      "/v2/commands/convert-payment-to-payout",
+      "/v2/commands/restore-row-payment",
+      "/v2/commands/link-order-document",
+      "/v2/commands/unlink-order-document",
+      "/v2/commands/upsert-supplier-payee",
+      "/v2/commands/pay-orders-by-partner",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(43);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(69);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
@@ -798,9 +825,19 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/iva",
       "/v2/workspace/finance/importaciones",
       "/v2/workspace/finance/ocs",
+      "/v2/workspace/finance/quitadas",
+      "/v2/workspace/finance/caja?desde=2026-12-01&saldo_inicial=0",
       "/v2/workspace/finance/hoy",
       "/v2/workspace/finance/ventas",
       "/v2/workspace/finance/reparto",
+      "/v2/workspace/finance/mi-plata",
+      "/v2/workspace/finance/gastos?period=2026-11",
+      "/v2/workspace/finance/compras",
+      "/v2/workspace/finance/facturas-venta?period=2026-11",
+      "/v2/workspace/finance/separar-candidatos",
+      "/v2/workspace/finance/registro?subject_kind=expense&subject_id=6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
+      "/v2/workspace/finance/export.xlsx?period=2026",
+      "/v2/workspace/finance/finance-documents/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/url",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(true);
@@ -816,7 +853,13 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/resumen/",
       "/v2/workspace/finance/resumen/extra",
       "/v2/workspace/finance/por-cobrar",
-      "/v2/workspace/finance/gastos",
+      "/v2/workspace/finance/gastos/",
+      "/v2/workspace/finance/gastos/extra",
+      "/v2/workspace/finance/mi-plata/extra",
+      "/v2/workspace/finance/export",
+      "/v2/workspace/finance/finance-documents",
+      "/v2/workspace/finance/finance-documents/not-a-uuid/url",
+      "/v2/workspace/finance/finance-documents/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
       "/v2/workspace/financex",
       "/v2/workspace/finance/venta",
       "/v2/workspace/finance/reparto/",
@@ -826,6 +869,21 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/extra",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(false);
+    }
+  });
+});
+
+describe("«Finanzas desde cero» document upload allowlist", () => {
+  it("allows attach-finance-document as one exact multipart POST with the 20 MiB cap, never as a GET, and no neighbour", async () => {
+    const { isAllowedPostPath, isAllowedUpstreamPath, isAllowedCatalogUploadPostPath, catalogCommandMaxBytes, CASE_DOCUMENT_UPLOAD_MAX_BYTES } =
+      await import("./allowlist");
+    const path = "/v2/commands/attach-finance-document";
+    expect(isAllowedPostPath(path)).toBe(true);
+    expect(isAllowedCatalogUploadPostPath(path)).toBe(true);
+    expect(isAllowedUpstreamPath(path)).toBe(false);
+    expect(catalogCommandMaxBytes(path)).toBe(CASE_DOCUMENT_UPLOAD_MAX_BYTES);
+    for (const bad of [`${path}/`, `${path}/extra`, "/v2/commands/attach-finance-documents", "/v2/commands/attach-finance"]) {
+      expect(isAllowedPostPath(bad), bad).toBe(false);
     }
   });
 });

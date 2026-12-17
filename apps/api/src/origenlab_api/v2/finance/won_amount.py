@@ -27,7 +27,8 @@ def won_total_sql(o: str = "o", qr: str = "qr") -> str:
 
 def estimate_factor_sql(o: str = "o", qr: str = "qr") -> str:
     """SQL: how many times the quote's per-quoted-quantity cost estimate must be multiplied (>= 1)."""
-    return f"greatest(1, {o}.won_net_override::numeric / nullif({qr}.tax_base, 0))"
+    # A USD quote's `tax_base` is dollars: the OC's pesos over it is no quantity ratio, so only a CLP quote scales.
+    return f"(case when {qr}.quote_currency = 'CLP' then greatest(1, {o}.won_net_override::numeric / nullif({qr}.tax_base, 0)) else 1 end)"
 
 
 def estimate_factor(override: int | None, quoted_net: int | Decimal | None) -> Decimal:

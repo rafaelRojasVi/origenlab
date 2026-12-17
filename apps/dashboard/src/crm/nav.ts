@@ -38,10 +38,12 @@ export const AREAS: Area[] = [
     key: "finanzas",
     label: "Finanzas",
     tabs: [
-      { label: "Hoy", sections: ["fin-hoy"] },
-      { label: "Ventas", sections: ["fin-ventas"] },
-      { label: "Impuestos", sections: ["fin-impuestos"] },
-      { label: "Movimientos", sections: ["fin-movimientos"] },
+      { label: "Mi plata", sections: ["fin-plata"] },
+      { label: "Gastos", sections: ["fin-gastos"] },
+      { label: "Ventas", sections: ["fin-casos"] },
+      { label: "Facturas", sections: ["fin-facturas"] },
+      { label: "Impuestos", sections: ["fin-iva"] },
+      { label: "Calendario", sections: ["fin-calendario"] },
     ],
   },
   {

@@ -18,12 +18,13 @@ today is `overdue`. Supplier orders are paid up front: they leave on `ordered_on
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_inputs, iva_inputs_from, iva_months, read_giros
-from origenlab_api.v2.finance.reads import run_batch
+from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_owed_original, order_paid_clp, order_paid_on
+from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, read_giros
+from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
 from origenlab_api.v2.invoices.balance import INVOICE_BALANCE_SQL
 from origenlab_api.v2.quotes.economics import frozen_economics
@@ -59,7 +60,7 @@ select i.id::text as invoice_id, i.version as invoice_version, i.folio, i.issued
 _WON_SQL = f"""
 select o.id::text as case_id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
-       o.payment_terms, o.expected_delivery_on, o.advance_received_on, o.advance_received_clp,
+       o.payment_terms, o.expected_delivery_on, o.advance_received_on, o.advance_received_clp, qr.tax_rate,
        {won_total_sql()} - coalesce(inv.invoiced, 0) as amount,
        coalesce(inv.invoiced, 0) as invoiced
   from crm.opportunity o
@@ -72,10 +73,10 @@ select o.id::text as case_id, o.title, org.name as org_name,
    and {won_total_sql()} - coalesce(inv.invoiced, 0) > {INVOICE_TOLERANCE}
 """
 
-_ORDERS_SQL = """
-select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, so.opportunity_id::text as case_id
+_ORDERS_SQL = f"""
+select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp - {order_paid_clp()} as amount_clp, {order_owed_original()} as amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
- where so.paid_on is null and so.amount_clp is not null and so.amount_clp > 0
+ where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0 and {order_paid_on()} is null
 """
 
 
@@ -83,37 +84,35 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp, 
 # the line starts with, so recording a payment never makes Sebastián's figure worse.
 # shortcut: only recorded advances count as cash; paid facturas do not (no sale is marked «repartida» yet and there is
 # no bank balance). Replace with the bank balance once «Movimientos» reads the bank.
-_EN_CUENTA_SQL = """
-select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp
+_EN_CUENTA_SQL = f"""
+with invoice_balance as ({INVOICE_BALANCE_SQL})
+select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp,
+       coalesce((select sum(b.paid) from crm.invoice i join invoice_balance b on b.invoice_id = i.id
+                  where i.opportunity_id = o.id), 0) as invoice_paid
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won' and o.advance_received_clp is not null and o.distributed_on is null
 """
 
 
-# A won case `o` whose cost is already real: a supplier order, a purchase document linked to it, or one allocated to it
-# (a document shared between cases is linked through `crm.purchase_allocation`, not `opportunity_id`).
-HAS_COST_SQL = """(exists (select 1 from crm.supplier_order so where so.opportunity_id = o.id)
-        or exists (select 1 from crm.purchase_allocation a where a.opportunity_id = o.id and a.removed_at is null)
-        or exists (select 1 from crm.purchase_document pd where pd.opportunity_id = o.id))"""
-
 # Won cases whose supplier is not on record yet: no supplier order, no linked or allocated purchase document.
 _COST_CASES_SQL = f"""
 select o.id::text as id, o.title, org.name as org_name,
        (o.closed_at at time zone 'America/Santiago')::date as won_on,
-       qr.id::text as revision_id, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
+       qr.id::text as revision_id, qr.quote_currency, qr.quote_fx_rate, qr.quote_fx_as_of, qr.quote_fx_source, qr.tax_rate, qr.expense_allocation_mode, qr.tax_base, o.won_net_override
   from crm.opportunity o
   join crm.quote_revision qr on qr.quote_id = o.won_quote_id and qr.revision_no = o.won_revision_no
   left join crm.organization org on org.id = o.organization_id
- where o.stage = 'won' and qr.quote_currency = 'CLP'
+ where o.stage = 'won' and (qr.quote_currency = 'CLP' or o.won_net_override is not null)  -- a USD quote has a sale only through its OC
    and (o.closed_at at time zone 'America/Santiago')::date >= %(since)s::date
    and not {HAS_COST_SQL}
 """
-_LINES_SQL = "select l.* from crm.quote_line l where l.quote_revision_id::text = any(%(ids)s) order by l.quote_revision_id, l.line_no"
-
-
-def _r(x: Decimal | int) -> int:
-    return int(Decimal(x).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+# The lines of those cases' revisions, read in the same round trip as the cases themselves.
+_LINES_SQL = f"""
+with cases as ({_COST_CASES_SQL})
+select l.* from crm.quote_line l where l.quote_revision_id::text in (select revision_id from cases)
+ order by l.quote_revision_id, l.line_no
+"""
 
 
 def _move(when: date, amount: int, direction: str, kind: str, label: str, case_id: str | None,
@@ -145,6 +144,7 @@ def expected_movements(
         if w.get("invoiced"):
             # Something is already invoiced (the advance): only the remainder is left, all of it «saldo».
             rest_kind = "saldo" if terms.startswith("anticipo_50") else "factura"
+            rest = max(total - int(w.get("advance_unused", 0)), 0)  # advance beyond the open facturas pays the remainder
         elif w.get("advance_received_clp"):
             # The advance is already in the bank: no «Anticipo 50 %» inflow, only what is left of the sale.
             rest, rest_kind = max(total - int(w["advance_received_clp"]), 0), "saldo"
@@ -157,8 +157,10 @@ def expected_movements(
         if rest > INVOICE_TOLERANCE:
             out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
     for o in orders:
-        out.append(_move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
-                         f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today))
+        foreign = o.get("currency", "CLP") != "CLP"  # the peso amount of a foreign order is an estimate at some day's rate
+        m = _move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
+                  f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today)
+        out.append({**m, "estimado": True, "original": {"amount": float(o["amount_original"]), "currency": o["currency"]}} if foreign else m)
     horizon = today + timedelta(days=horizon_days)
     kept = [m for m in out if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]
     return sorted(kept, key=lambda m: (m["date"], m["direction"], m["label"]))
@@ -190,10 +192,6 @@ def _month(d: date) -> date:
     return d.replace(day=1)
 
 
-def _next_month(d: date) -> date:
-    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
-
-
 def iva_movements(
     today: date, iva_rows: list[dict[str, Any]], won: list[dict[str, Any]], costs: list[dict[str, Any]],
     paid_months: set[date], horizon_days: int,
@@ -218,19 +216,20 @@ def iva_movements(
     for w in won:
         delivery = w["expected_delivery_on"] or w["won_on"] + timedelta(days=DEFAULT_DELIVERY_GAP_DAYS)
         month = max(_month(delivery), current)
-        debit[month] = debit.get(month, 0) + _r(Decimal(int(w["amount"])) * IVA_RATE / (1 + IVA_RATE))
+        rate = Decimal(str(w["tax_rate"])) if w.get("tax_rate") is not None else IVA_RATE  # 0 for an exempt quote
+        debit[month] = debit.get(month, 0) + _r(Decimal(int(w["amount"])) * rate / (1 + rate))
     for c in costs:
         month = max(_month(date.fromisoformat(c["date"])), current)
         credit[month] = credit.get(month, 0) + c["iva_credit"]
     out: list[dict[str, Any]] = [
         {**_move(g["due_on"], int(g["balance"]), "sale", "iva",
                  f"Giro SII folio {g['folio']} · período {g['period'].strftime('%Y-%m')}", None, False, today),
-         "folio": g["folio"]} for g in giros or [] if not g.get("convenio")]  # a plan's instalments are unknown: no pay-today
+         "folio": g["folio"]} for g in giros or []]  # a convenio typed by hand does not change the SII's saldo: every giro vigente is owed
     carry = 0
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
         if month < current:
-            amount, estimated = row["to_pay"], False
+            amount, estimated = row["to_pay"] - iva_paid_part(row.get("recorded")), False  # a part-payment came off, net of the PPM it carries
         elif month == current:
             net = row["vat_debit"] + debit.get(month, 0) - row["vat_credit"] - credit.get(month, 0) - row["carried_credit"]
             amount, estimated, carry = max(0, net), True, max(0, -net)
@@ -247,7 +246,7 @@ def iva_movements(
         net = debit.get(month, 0) - credit.get(month, 0) - carry
         carry = max(0, -net)
         if month not in paid_months and net > 0 and not (giro_cutoff is not None and month <= giro_cutoff):
-            out.append(_move(_next_month(month).replace(day=20), net, "sale", "iva",
+            out.append(_move(iva_due_on(month), net, "sale", "iva",
                              f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today))
         month = _next_month(month)
     return out
@@ -317,42 +316,42 @@ def pronostico(today: date, movements: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _rows(cur: Any) -> list[dict[str, Any]]:
-    names = [d.name for d in cur.description]
-    return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+def load_queries(today: date) -> list[tuple[str, Any]]:
+    """The statements of `load_from`: all known up front, so a caller may batch them with others."""
+    since = {"since": today - timedelta(days=COST_LOOKBACK_DAYS)}
+    return [(_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_EN_CUENTA_SQL, None), (_COST_CASES_SQL, since),
+            (_LINES_SQL, since), (PARAMETERS_SQL, None), *IVA_QUERIES, *GIROS_QUERIES]
+
+
+def load_from(today: date, results: list[list[dict[str, Any]]]) -> dict[str, Any]:
+    """The calendar's inputs over the results of `load_queries`."""
+    (invoices, won, orders, en_cuenta, cases, line_rows, param_rows, *iva_giros) = results
+    data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders, "en_cuenta": en_cuenta, "param_rows": param_rows}
+    lines: dict[str, list[dict[str, Any]]] = {}
+    for r in line_rows:
+        lines.setdefault(str(r["quote_revision_id"]), []).append(r)
+    params = parameters_from([tuple(r.values()) for r in param_rows])
+    data["cost_cases"] = []
+    for c in cases:
+        e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
+            c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
+        # The estimate is per the quoted quantity: an OC that sold more scales it (`won_amount.py`).
+        k = estimate_factor(c["won_net_override"], c["tax_base"] if c["quote_currency"] == "CLP" else None)
+        data["cost_cases"].append({
+            "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
+            "coverage": e["cost_coverage"]["state"] if e else "none",
+            "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
+            "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
+    debit, credit, periods = iva_inputs_from(*iva_giros[:3])
+    data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
+    data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
+    data["giros"], data["giro_cutoff"] = giros_from(*iva_giros[3:])
+    return data
 
 
 def _load(repo: Any) -> tuple[date, dict[str, Any]]:
-    with repo._read() as cur:
-        today = repo._today(cur)
-        # The statements below need only `today`: one round trip for all of them (the lines wait for the cases).
-        since = {"since": today - timedelta(days=COST_LOOKBACK_DAYS)}
-        (invoices, won, orders, en_cuenta, cases, param_rows, *iva_giros) = run_batch(cur, [
-            (_INVOICES_SQL, None), (_WON_SQL, None), (_ORDERS_SQL, None), (_EN_CUENTA_SQL, None), (_COST_CASES_SQL, since),
-            (PARAMETERS_SQL, None), *IVA_QUERIES, *GIROS_QUERIES])
-        data: dict[str, Any] = {"invoices": invoices, "won": won, "orders": orders, "en_cuenta": en_cuenta}
-        lines: dict[str, list[dict[str, Any]]] = {}
-        if cases:
-            cur.execute(_LINES_SQL, {"ids": [c["revision_id"] for c in cases]})
-            for r in _rows(cur):
-                lines.setdefault(str(r["quote_revision_id"]), []).append(r)
-        params = parameters_from([tuple(r.values()) for r in param_rows])
-        data["cost_cases"] = []
-        for c in cases:
-            e = frozen_economics(c, lines.get(c["revision_id"], []), params) if (
-                c["tax_rate"] is not None and c["expense_allocation_mode"] is not None) else None
-            # The estimate is per the quoted quantity: an OC that sold more scales it (`won_amount.py`).
-            k = estimate_factor(c["won_net_override"], c["tax_base"])
-            data["cost_cases"].append({
-                "case_id": c["id"], "title": c["title"], "org_name": c["org_name"], "won_on": c["won_on"],
-                "coverage": e["cost_coverage"]["state"] if e else "none",
-                "product_cost": _r(e["product_cost_clp"] * k) if e else 0,
-                "import_costs": _r(e["import_costs_clp"] * k) if e else 0})
-        debit, credit, periods = iva_inputs_from(*iva_giros[:3])
-        data["iva_rows"] = iva_months(today, debit, credit, periods, from_year=today.year - 1)
-        data["paid_months"] = {m for m, p in periods.items() if p.get("paid_on")}
-        data["giros"], data["giro_cutoff"] = giros_from(*iva_giros[3:])
-    return today, data
+    today = repo._today()
+    return today, load_from(today, repo._batch(load_queries(today)))
 
 
 def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -363,10 +362,34 @@ def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[st
             for r in rows if int(r["advance_received_clp"]) > 0]
 
 
+def _net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    left = {r["case_id"]: max(int(r["advance_received_clp"]) - int(r.get("invoice_paid", 0)), 0) for r in en_cuenta}
+    out = []
+    for inv in invoices:
+        take = min(left.get(inv["case_id"], 0), int(inv["balance"]))
+        if inv["case_id"] in left:
+            left[inv["case_id"]] -= take
+        if int(inv["balance"]) - take > 0:
+            out.append({**inv, "balance": int(inv["balance"]) - take})
+    return out, left
+
+
+def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The open facturas less the advance of their own case that is already in the account (`en_cuenta` counts it as cash).
+
+    Only the part of the advance that no paid factura already accounts for is taken off, oldest factura first; a
+    factura left with nothing to collect is dropped. Without this, advance + factura of one sale count twice.
+    What the facturas did not use comes off the not-yet-invoiced remainder (`advance_unused` on the won row)."""
+    return _net_of_advances(invoices, en_cuenta)[0]
+
+
 def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple[list[dict[str, Any]], int]:
     """The three sources plus the estimated costs and the IVA, by date, and the cases skipped for no full cost."""
-    base = expected_movements(today, data["invoices"], data["won"], data["orders"], horizon_days)
-    base += en_cuenta_movements(today, data.get("en_cuenta", []))
+    en_cuenta = data.get("en_cuenta", [])
+    invoices, unused = _net_of_advances(data["invoices"], en_cuenta)
+    won = [{**w, "advance_unused": unused.get(w["case_id"], 0)} for w in data["won"]]
+    base = expected_movements(today, invoices, won, data["orders"], horizon_days)
+    base += en_cuenta_movements(today, en_cuenta)
     costs, skipped = estimated_costs(today, data["cost_cases"])
     iva = iva_movements(today, data["iva_rows"], data["won"], costs, data["paid_months"], horizon_days,
                         data["giros"], data["giro_cutoff"])
@@ -378,7 +401,11 @@ def all_movements(today: date, data: dict[str, Any], horizon_days: int) -> tuple
 
 def read_calendario(repo: Any) -> dict[str, Any]:
     """`GET /v2/workspace/finance/calendario`: the sources through `all_movements`, with the window's totals."""
-    today, data = _load(repo)
+    return calendario_report(*_load(repo))
+
+
+def calendario_report(today: date, data: dict[str, Any]) -> dict[str, Any]:
+    """`read_calendario` over `load_from`'s inputs."""
     moves, skipped = all_movements(today, data, HORIZON_DAYS)
     return {"today": today.isoformat(), "horizon_days": HORIZON_DAYS, "movements": moves, "totals": totals(moves),
             # The month rows of «Pronóstico» (overdue counted on today): the month header reads the same numbers.

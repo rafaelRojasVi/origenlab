@@ -1411,6 +1411,44 @@ def test_r5_wins_the_open_case_when_its_thread_also_holds_an_abandoned_duplicate
     assert (action.rule_id, action.mode, action.case_id) == ("R5", "auto", "c-1")
 
 
+def test_r1_links_a_reply_to_the_open_case_when_its_thread_also_holds_a_lost_one() -> None:
+    # Production 2026-12-09: a quote re-sent on the thread of the client's lost case; the reply became a
+    # «2 casos» proposal, R17 never read it and the case sat in «Enviada» (Hoy: «atascado»).
+    action = only(Snapshot(
+        evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización", documents=()),),
+        cases=(case(thread_ids=("t-1",)), case(id="c-lost", stage="lost", closed=True, thread_ids=("t-1",))),
+        organizations=(org(),),
+    ))
+    assert (action.rule_id, action.mode, action.case_id) == ("R1", "auto", "c-1")
+
+
+def test_a_purchase_order_naming_the_lost_case_quote_on_that_thread_asks_a_human() -> None:
+    # The lost case yields its thread only when the email does not name one of its quotes: an order
+    # for the old quote must never win the open case (CodeRabbit, 2026-12-16).
+    action = only(Snapshot(
+        evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización",
+                       body_quote_tokens=("01100-26",),
+                       documents=(MailDocument(filename="OC 4500123.pdf", sha256=OTHER_SHA, cn_tokens=()),)),),
+        cases=(case(thread_ids=("t-1",), quotes=(quote("01200-26"),)),
+               case(id="c-lost", stage="lost", closed=True, thread_ids=("t-1",), quotes=(quote("01100-26"),))),
+        organizations=(org(),),
+    ))
+    assert (action.rule_id, action.mode) == ("R5", "proposal")
+    assert set(action.candidates) == {"c-1", "c-lost"}
+
+
+def test_a_reply_whose_pdf_names_the_lost_case_quote_still_asks_a_human() -> None:
+    action = only(Snapshot(
+        evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización",
+                       documents=(MailDocument(filename="CN01100-26.pdf", sha256=OTHER_SHA, cn_tokens=("01100",)),)),),
+        cases=(case(thread_ids=("t-1",), quotes=(quote("01200-26"),)),
+               case(id="c-lost", stage="lost", closed=True, thread_ids=("t-1",), quotes=(quote("01100-26"),))),
+        organizations=(org(),),
+    ))
+    assert action.mode == "proposal"
+    assert "c-1" in action.candidates and "c-lost" in action.candidates
+
+
 def test_a_thread_with_an_open_and_a_won_case_still_asks_a_human() -> None:
     action = only(Snapshot(
         evidence=(mail(direction="inbound", sender="compras@cliente.test", subject="Re: cotización", documents=()),),

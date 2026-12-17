@@ -382,6 +382,9 @@ class V2InvoiceCommandRepository(CommandTransaction):
         invoice = self._lock_invoice(cur, fields)
         if invoice["doc_type"] not in (33, 34):
             raise CommandRefused(409, "invoice_not_collectable", "only a factura is paid; a nota adjusts one")
+        cur.execute("select 1 from crm.invoice_cession where invoice_id = %s and removed_at is null", (invoice["id"],))
+        if cur.fetchone() is not None:
+            raise CommandRefused(409, "invoice_ceded", "this invoice was ceded to a factoring company: the client pays the factor; record what the factor paid instead")
         # Not `paid_on`: a nota de débito after «Pagada» leaves something to pay. The balance decides.
         billed, paid = self._owed(cur, invoice)
         left = billed - paid

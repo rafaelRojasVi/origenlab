@@ -101,6 +101,19 @@ EXPECTED_EXTRA_TABLES = {
     "purchase_allocation",
     # 20261208100000_slice9_tax_giro.sql — DOMAIN.md §8 #80.
     "tax_giro",
+    # 20261215100000_slice9_finance_transfers.sql — DOMAIN.md §8 #81–#83.
+    "partner_transfer",
+    "partner_transfer_allocation",
+    "finance_document",
+    # 20261215100000_slice9_finance_transfers.sql — DOMAIN.md §8 #84.
+    "supplier_order_document",
+    # 20261215140000_slice9_finance_payments.sql — DOMAIN.md §8 #85.
+    "row_payment",
+    # 20261215150000_slice9_invoice_cession.sql — DOMAIN.md §8 #86–#87.
+    "invoice_cession",
+    "invoice_cession_payout",
+    # 20261216100000_slice9_supplier_payee.sql — DOMAIN.md §8 #88.
+    "supplier_payee",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -199,6 +212,12 @@ POST_SLICE0_FUNCTIONS = {
     # being retired once (pgTAP: 099_tender_bid_preparation.sql).
     "crm.opportunity_kind_fixed",
     "crm.bidder_document_retire_once",
+    # 20261215100000_slice9_finance_transfers.sql — the INVOKER guard that keeps an entrega's live allocations within
+    # its amount and a transfer from shrinking below, or being removed while it holds, them (pgTAP 129).
+    "crm.partner_transfer_allocation_guard",
+    # 20261215100000_slice9_finance_transfers.sql — the INVOKER guard on crm.partner_transfer itself: every change bumps the
+    # version, confirmed_at is the database's now() and an edit clears the confirmation (pgTAP 131).
+    "crm.partner_transfer_guard",
 }
 
 # The closed SECURITY DEFINER list of ARCHITECTURE.md §6.2, as built so far: its
@@ -419,6 +438,46 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.purchase_allocation.purchase_allocation_opportunity_id_fkey",
     "crm.purchase_allocation.purchase_allocation_allocated_by_operator_id_fkey",
     "crm.purchase_allocation.purchase_allocation_removed_by_operator_id_fkey",
+    # 20261215100000_slice9_finance_transfers.sql — twelve, all covered by plain unconditional indexes: the three operators
+    # of a transfer, the seven keys of an allocation and the two operators of a finance document.
+    "crm.partner_transfer.partner_transfer_registered_by_operator_id_fkey",
+    "crm.partner_transfer.partner_transfer_confirmed_by_operator_id_fkey",
+    "crm.partner_transfer.partner_transfer_removed_by_operator_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_transfer_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_supplier_order_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_purchase_document_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_expense_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_opportunity_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_created_by_operator_id_fkey",
+    "crm.partner_transfer_allocation.partner_transfer_allocation_removed_by_operator_id_fkey",
+    "crm.finance_document.finance_document_attached_by_operator_id_fkey",
+    "crm.finance_document.finance_document_removed_by_operator_id_fkey",
+    # 20261215100000_slice9_finance_transfers.sql — four, all covered by plain unconditional indexes: the order, the
+    # document and the two operators of a link.
+    "crm.supplier_order_document.supplier_order_document_supplier_order_id_fkey",
+    "crm.supplier_order_document.supplier_order_document_purchase_document_id_fkey",
+    "crm.supplier_order_document.supplier_order_document_linked_by_operator_id_fkey",
+    "crm.supplier_order_document.supplier_order_document_removed_by_operator_id_fkey",
+    # 20261215100000_slice9_finance_transfers.sql — one, covered by a plain unconditional index: the last editor.
+    "crm.partner_transfer.partner_transfer_updated_by_operator_id_fkey",
+    # 20261215140000_slice9_finance_payments.sql — four: who removed a supplier order; the file, the recorder and the
+    # remover of a row payment.
+    "crm.supplier_order.supplier_order_removed_by_operator_id_fkey",
+    "crm.row_payment.row_payment_finance_document_id_fkey",
+    "crm.row_payment.row_payment_recorded_by_operator_id_fkey",
+    "crm.row_payment.row_payment_removed_by_operator_id_fkey",
+    # 20261215150000_slice9_invoice_cession.sql — seven, all plain unconditional indexes: the invoice, its two operators; the cession,
+    # the file and the two operators of a payout.
+    "crm.invoice_cession.invoice_cession_invoice_id_fkey",
+    "crm.invoice_cession.invoice_cession_created_by_operator_id_fkey",
+    "crm.invoice_cession.invoice_cession_removed_by_operator_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_cession_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_finance_document_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_recorded_by_operator_id_fkey",
+    "crm.invoice_cession_payout.invoice_cession_payout_removed_by_operator_id_fkey",
+    # 20261216100000_slice9_supplier_payee.sql — two, both plain unconditional indexes: who saved and who last edited.
+    "crm.supplier_payee.supplier_payee_created_by_operator_id_fkey",
+    "crm.supplier_payee.supplier_payee_updated_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -431,7 +490,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 79
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 109
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
@@ -439,18 +498,18 @@ EXPECTED_COVERED_UNCONDITIONALLY = (
 
 EXPECTED_SUMMARIES = {
     "a04": {
-        "relation_count": 78,
+        "relation_count": 86,
     },
     "a05": {
         "function_count": EXPECTED_FUNCTION_COUNT,
         "security_definer_count": len(EXPECTED_SECURITY_DEFINERS),
     },
     "a08": {
-        "table_count": 76,
+        "table_count": 84,
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 261,
+        "policy_count": 285,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,
@@ -565,8 +624,8 @@ def main() -> int:
     if unreviewed_tables:
         refuse(f"a08 names unreviewed tables: {unreviewed_tables!r}")
 
-    if "43 entr(y|ies) are present here and not in the baseline" not in a08_text:
-        refuse("a08 does not report exactly forty-three extra tables")
+    if "51 entr(y|ies) are present here and not in the baseline" not in a08_text:
+        refuse("a08 does not report exactly fifty-one extra tables")
 
     # The 93 policy additions must belong to those same twenty-nine reviewed tables, plus one each on
     # two existing tables (crm.quote_line and procurement.notice, below):
@@ -621,8 +680,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "136 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and thirty-six extra policies")
+    if "160 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and sixty extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must
@@ -646,7 +705,7 @@ def main() -> int:
     # reviewed one would each add or change an a05 finding, and an uncovered
     # foreign key an a10 finding.
     expected_findings = {
-        "a04": ["relations in scope: observed 78, expected 34"],
+        "a04": ["relations in scope: observed 86, expected 34"],
         "a05": [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             f"{len(EXPECTED_SECURITY_DEFINERS)} entr(y|ies) are present here and not in the baseline: "

@@ -372,7 +372,10 @@ _ECONOMICS_BASE_SQL = """
 with cur as (
   select distinct on (r.quote_id) r.*
     from crm.quote_revision r
-   order by r.quote_id, (r.status in ('draft', 'in_review')) desc, (r.status <> 'void') desc, r.revision_no desc
+    join crm.quote q0 on q0.id = r.quote_id
+    left join crm.opportunity o0 on o0.won_quote_id = r.quote_id
+   -- the won revision first: a draft started after the win is not the sale
+   order by r.quote_id, (r.revision_no = o0.won_revision_no) desc nulls last, (r.status in ('draft', 'in_review')) desc, (r.status <> 'void') desc, r.revision_no desc
 ), authored as (
   select c.id as revision_id, c.quote_id, c.revision_no, c.status, c.quote_currency, c.tax_rate,
          c.expense_allocation_mode, c.quote_fx_rate, c.quote_fx_as_of, c.quote_fx_source, q.opportunity_id, o.won_quote_id,

@@ -5,7 +5,7 @@ import type { AuthSessionState } from "../../api/authClient";
 import { AuthSessionContext } from "../../context/AuthSessionContext";
 import { clearResourceCache } from "../useResource";
 import type { VentaFicha } from "./financeApi";
-import { FinanzasVentaPage } from "./FinanzasVentaPage";
+import { VentaFichaDrawer } from "./nueva/VentaFicha";
 import { wonAmountLine } from "./WonAmount";
 
 // Every value below is invented; the repository is public.
@@ -45,7 +45,7 @@ const session = {
 } as AuthSessionState;
 
 const page = () => render(<AuthSessionContext.Provider value={{ session, signOut: async () => true }}>
-  <FinanzasVentaPage id="0b6c1e2a-0000-4000-8000-00000000000a" navigate={() => undefined} /></AuthSessionContext.Provider>);
+  <VentaFichaDrawer id="0b6c1e2a-0000-4000-8000-00000000000a" navigate={() => undefined} onClose={() => undefined} /></AuthSessionContext.Provider>);
 
 afterEach(() => { vi.unstubAllGlobals(); clearResourceCache(); });
 
@@ -67,6 +67,26 @@ describe("«Monto según la OC»", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ path: "/v2/commands/set-won-amount", body: {
       opportunity_id: "0b6c1e2a-0000-4000-8000-00000000000a", opportunity_version: 7, won_net: 3_000_000, note: "la OC pide 3 equipos" } });
+  });
+
+  it.each([["$ 1.250.000", 1_250_000], ["1250000", 1_250_000]])("reads %j as %i pesos", async (typed, want) => {
+    const posts = stub(null);
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    fireEvent.change(screen.getByLabelText(/Monto neto de la OC/), { target: { value: typed } });
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]?.body).toMatchObject({ won_net: want });
+  });
+
+  it.each(["1250000.50", "1.250.000,50", "1250000,5"])("refuses %j: pesos have no decimals", async (typed) => {
+    stub(null);
+    page();
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    fireEvent.change(screen.getByLabelText(/Monto neto de la OC/), { target: { value: typed } });
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "x" } });
+    expect(screen.getByRole("button", { name: "Guardar" })).toBeDisabled();
   });
 
   it("clears the amount with a reason and refuses a zero", async () => {

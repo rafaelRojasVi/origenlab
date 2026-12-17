@@ -310,7 +310,7 @@ function CaseDrawerBody({
       ) : null}
       {stepper}
       {card.stage === "won" ? (
-        <a href={crmHash("fin-venta", card.opportunity_id)} className="inline-block text-[12.5px] font-medium text-accent hover:underline" data-testid="case-venta-link">
+        <a href={crmHash("fin-casos", card.opportunity_id)} className="inline-block text-[12.5px] font-medium text-accent hover:underline" data-testid="case-venta-link">
           Ver ficha de la venta
         </a>
       ) : null}

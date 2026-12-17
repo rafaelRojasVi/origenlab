@@ -307,10 +307,10 @@ export function dismissToast(id: number): void {
 }
 
 /** A short line saying what just happened. It disappears on its own after a few seconds (longer with an action). */
-export function toast(text: string, tone: ToastItem["tone"] = "good", options: { action?: ToastItem["action"] } = {}): void {
+export function toast(text: string, tone: ToastItem["tone"] = "good", options: { action?: ToastItem["action"]; sticky?: boolean } = {}): void {
   const id = ++toastSeq;
   emitToasts([...toastItems.slice(-3), { id, tone, text, action: options.action }]);
-  setTimeout(() => dismissToast(id), tone === "bad" || options.action ? 8000 : 4000);
+  if (!options.sticky) setTimeout(() => dismissToast(id), tone === "bad" || options.action ? 8000 : 4000);
 }
 
 function subscribeToasts(listener: () => void) {
@@ -521,7 +521,7 @@ export function ResourceGate<T>({
   return (
     <div role="alert" className="rounded-lg border border-bad/30 bg-bad-bg px-4 py-4">
       <p className="text-[13px] font-semibold text-bad">{errorTitle}</p>
-      <p className="mt-1 break-words text-xs text-ink-muted">{state.message}</p>
+      <p className="mt-1 break-words text-xs text-ink-muted">{/failed to fetch|networkerror|load failed/i.test(state.message) ? "No hay conexión con el servidor. Revisa tu internet y toca Reintentar." : /^\s*[{[]|traceback|psycopg|internal server error/i.test(state.message) ? "El servidor tuvo un problema al leer esto. Toca Reintentar; si sigue igual, avísale a Rafael." : state.message}</p>
       <button
         type="button"
         onClick={reload}
@@ -944,6 +944,7 @@ export function ConfirmDialog({
   lines,
   requireReason = false,
   reasonLabel = "Motivo",
+  reasonMax = 2000,
   confirmLabel = "Confirmar",
   cancelLabel = "Cancelar",
   busy = false,
@@ -955,6 +956,8 @@ export function ConfirmDialog({
   lines: string[];
   requireReason?: boolean;
   reasonLabel?: string;
+  /** The longest reason the command takes (the finance commands take 500). */
+  reasonMax?: number;
   confirmLabel?: string;
   cancelLabel?: string;
   busy?: boolean;
@@ -964,6 +967,12 @@ export function ConfirmDialog({
 }) {
   const [checked, setChecked] = useState(false);
   const [reason, setReason] = useState("");
+  // Esc cancels, like every other sheet (not while the command is running).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onCancel(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
   const canSubmit = checked && (!requireReason || reason.trim().length > 0) && !busy;
 
   return (
@@ -974,7 +983,7 @@ export function ConfirmDialog({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <div className="absolute inset-0 bg-scrim" onClick={busy ? undefined : onCancel} aria-hidden="true" />
-      <div className="relative w-full max-w-md min-w-0 rounded-xl border border-line bg-canvas-raised p-5 shadow-xl">
+      <div className="relative max-h-[90dvh] w-full max-w-md min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-canvas-raised p-5 shadow-xl">
         <h2 id="confirm-dialog-title" className="text-base font-semibold text-ink">
           {title}
         </h2>
@@ -996,7 +1005,7 @@ export function ConfirmDialog({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               rows={3}
-              maxLength={2000}
+              maxLength={reasonMax}
               placeholder="Escribe el motivo…"
               className="w-full min-w-0 resize-y rounded-md border border-line bg-canvas-raised px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600"
             />
