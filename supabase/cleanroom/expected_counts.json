@@ -37,12 +37,12 @@
   ],
   "probes": {
     "migrations.count": {
-      "expect": 106,
+      "expect": 107,
       "why": "every file in supabase/migrations/, applied and recorded in the ledger. This baseline was left at 21 when the 22nd migration landed and at 25 when the 26th did, so the first rebuild after each would have failed here rather than silently: that is the check working. Since 2026-09-30 cleanroom_verify_tests.sh also proves this number equals the files on disk without a database, so the staleness is caught in CI and not at the next rebuild. origenlab_dev carries 20 recorded with the 21st's DDL already present, which is exactly the drift a clean room exists to avoid."
     },
     "migrations.head": {
-      "expect": "20261215170000",
-      "why": "slice9_purchase_personal (2026-12-15): crm.purchase_document.classification also allows personal, a partner's own purchase (a credit note from a retail shop): in the SII register and IVA, never in Gastos."
+      "expect": "20261216100000",
+      "why": "slice9_supplier_payee (2026-12-16): crm.supplier_payee (#88), the bank data to pay one supplier (and «nosotros», the company's own account), and the domain_event kind supplier_payee / event supplier_payee.saved."
     },
     "source_record.total": {
       "expect": 35,
@@ -371,6 +371,10 @@
     "crm.invoice_cession_payout": {
       "expect": 0,
       "why": "Finanzas desde cero: no cession payout exists in a fresh build."
+    },
+    "crm.supplier_payee": {
+      "expect": 0,
+      "why": "Hay que pagar ahora: no bank data exists in a fresh build; an operator types a supplier's data from Mi plata."
     },
     "crm.row_payment": {
       "expect": 0,

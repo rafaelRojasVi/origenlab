@@ -29,6 +29,8 @@ from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance._util import order_owed_original, order_paid_clp, order_paid_on
+from origenlab_api.v2.finance.commands import payee_key
+from origenlab_api.v2.finance.mi_plata import DOCUMENTS_SQL, document_item
 from origenlab_api.v2.finance.calendario import HAS_COST_SQL, all_movements, load_from, load_queries, pronostico
 from origenlab_api.v2.finance.contador import ANTICIPO_MIN_NET, contador
 from origenlab_api.v2.finance.reads import resumen_from, resumen_queries
@@ -49,12 +51,16 @@ select so.id::text as order_id, so.version, so.supplier_name, so.ordered_on, {or
        so.amount_clp - {order_paid_clp()} as owed_clp, {order_paid_clp()} as paid_clp, so.expected_arrival_on, so.received_on, so.notes,
        so.opportunity_id::text as case_id, so.quote_id::text as quote_id, o.title, org.name as org_name,
        exists (select 1 from crm.opportunity_document d where d.opportunity_id = so.opportunity_id
-                and d.kind = 'supplier_order' and d.removed_at is null) as has_pdf
+                and d.kind = 'supplier_order' and d.removed_at is null) as has_pdf,
+       (select coalesce(sum(a.amount_clp), 0) from crm.partner_transfer_allocation a
+         where a.supplier_order_id = so.id and a.removed_at is null)::bigint as held_clp
   from crm.supplier_order so
   left join crm.opportunity o on o.id = so.opportunity_id
   left join crm.organization org on org.id = o.organization_id
  where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0
 """
+_PAYEES_SQL = "select id::text as id, supplier_key, details, version from crm.supplier_payee"
+_ORDER_DOCUMENTS_SQL = f"select * from ({DOCUMENTS_SQL}) d where d.subject_kind = 'supplier_order'"
 _WON_FACTS_SQL = f"""
 select o.id::text as case_id, coalesce(org.name || ' · ', '') || o.title as label, {won_net_sql()} as won_net,
        (o.closed_at at time zone 'America/Santiago')::date as won_on, o.payment_terms, o.distributed_on,
@@ -165,7 +171,10 @@ def ganancia_mes(ganado_mes: list[dict[str, Any]], fichas: list[dict[str, Any]])
             "rows": rows, "sin_costo": sin_costo}
 
 
-def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]) -> dict[str, Any]:
+def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any], payees: dict[str, dict[str, Any]] | None = None,
+              order_documents: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    """`payees`: where to pay each supplier, by `payee_key` («nosotros»: our own account); `order_documents`: each order's papers."""
+    payees, order_documents = payees or {}, order_documents or {}
     groups: dict[tuple[str, date], list[dict[str, Any]]] = defaultdict(list)
     for o in orders:
         if o["paid_on"] is None:
@@ -174,17 +183,20 @@ def sebastian(today: date, orders: list[dict[str, Any]], capital: dict[str, Any]
     for (supplier, ordered_on), parts in groups.items():
         items.append({
             "id": parts[0]["order_id"], "supplier": supplier, "ordered_on": ordered_on.isoformat(),
+            "supplier_key": payee_key(supplier), "payee": payees.get(payee_key(supplier)),
             "amount_clp": sum(int(p["owed_clp"]) for p in parts), "overdue_days": _days_over(today, ordered_on),
             "source": "pedido_pdf" if all(p["has_pdf"] for p in parts) else "anotado_a_mano",
             "sin_venta": any(not p["case_id"] for p in parts),
+            "held_clp": sum(int(p["held_clp"]) for p in parts),  # Sebastián's money already split to these orders: not asked again
             "parts": [{"order_id": p["order_id"], "version": p["version"], "label": _label(p["org_name"], p["title"]),
                        "case_id": p["case_id"], "quote_id": p["quote_id"], "amount_clp": int(p["owed_clp"]), "total_clp": int(p["amount_clp"]), "paid_clp": int(p["paid_clp"]),
                        "currency": p["currency"], "amount_original": p["owed_original"], "ordered_on": ordered_on.isoformat(),
                        "supplier_name": supplier, "expected_arrival_on": p["expected_arrival_on"] and p["expected_arrival_on"].isoformat(),
-                       "received_on": p["received_on"] and p["received_on"].isoformat(), "notes": p["notes"]} for p in parts]})
+                       "received_on": p["received_on"] and p["received_on"].isoformat(), "notes": p["notes"],
+                       "documents": order_documents.get(p["order_id"], [])} for p in parts]})
     items.sort(key=lambda i: (i["ordered_on"], -i["amount_clp"], i["supplier"]))
-    return {"transferir": items, "transferir_total": sum(i["amount_clp"] for i in items),
-            "capital": {**capital, "estimated": True}}
+    return {"transferir": items, "transferir_total": sum(i["amount_clp"] - min(i["held_clp"], i["amount_clp"]) for i in items),
+            "capital": {**capital, "estimated": True}, "nosotros": payees.get("nosotros")}
 
 
 def apartar_iva(amount: int, f: dict[str, Any] | None) -> int | None:
@@ -240,11 +252,12 @@ def compose_hoy(today: date, *, data: dict[str, Any], moves: list[dict[str, Any]
                 meta: dict[str, Any], ganado_mes: list[dict[str, Any]], facturado: dict[str, int],
                 sii_read_at: datetime | None, facts: dict[str, list[dict[str, Any]]],
                 fichas: list[dict[str, Any]] | None = None, iva_fichas: list[dict[str, Any]] | None = None,
-                anticipo_min_net: int = ANTICIPO_MIN_NET) -> dict[str, Any]:
+                anticipo_min_net: int = ANTICIPO_MIN_NET, payees: dict[str, dict[str, Any]] | None = None,
+                order_documents: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     """`fichas` are the sales of the last 90 days (ganancia del mes); `iva_fichas` add the older sales that still
     have something to collect, only for «aparta para el IVA» (default: `fichas`)."""
     capital = pronostico(today, moves)["capital"]
-    seb = sebastian(today, orders, capital)
+    seb = sebastian(today, orders, capital, payees, order_documents)
     tat = tatiana(today, data["giros"], data["giro_cutoff"], moves, data["won"], iva_fichas if iva_fichas is not None else fichas)
     read_at = sii_read_at.isoformat() if sii_read_at else None
     return {
@@ -274,10 +287,14 @@ def _read_hoy(repo: Any) -> dict[str, Any]:
     loaded, resumed = load_queries(today), resumen_queries(today)
     results = repo._batch([*loaded, *resumed, (_ORDERS_SQL, None), (_WON_FACTS_SQL, None), (_PURCHASES_SQL, None),
                            (_INVOICES_FACTS_SQL, None), (_FACTURADO_SQL, None), (_SII_READ_SQL, {"names": list(SII_COMMANDS)}),
-                           (_ANTICIPO_SQL, None)], last=False)
+                           (_ANTICIPO_SQL, None), (_PAYEES_SQL, None), (_ORDER_DOCUMENTS_SQL, None)], last=False)
     data = load_from(today, results[:len(loaded)])
     resumen = resumen_from(today, results[len(loaded):len(loaded) + len(resumed)], data["param_rows"])
-    orders, won, purchases, invoices, facturado_rows, sii_rows, anticipo_rows = results[len(loaded) + len(resumed):]
+    orders, won, purchases, invoices, facturado_rows, sii_rows, anticipo_rows, payee_rows, doc_rows = results[len(loaded) + len(resumed):]
+    payees = {r["supplier_key"]: {"id": r["id"], "details": r["details"], "version": int(r["version"])} for r in payee_rows}
+    order_documents: dict[str, list[dict[str, Any]]] = {}
+    for d in doc_rows:
+        order_documents.setdefault(d["subject_id"], []).append(document_item(d))
     facturado = {r["case_id"]: int(r["net"]) for r in facturado_rows}
     for w in won:
         w["invoiced_net"] = facturado.get(w["case_id"], 0)
@@ -297,4 +314,4 @@ def _read_hoy(repo: Any) -> dict[str, Any]:
                         for f in fichas]}
     return compose_hoy(today, data=data, moves=moves, orders=orders, meta=resumen["meta"], ganado_mes=resumen["ganado_mes"],
                        facturado=facturado, sii_read_at=sii_read_at, facts=facts, fichas=fichas, iva_fichas=iva_fichas,
-                       anticipo_min_net=anticipo_min_net)
+                       anticipo_min_net=anticipo_min_net, payees=payees, order_documents=order_documents)

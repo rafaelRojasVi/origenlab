@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { intentKey, settleIntent } from "../caseCommands";
 import { crmHash, type CrmSection } from "../crmRoute";
 import { Button, toast } from "../ui";
-import type { HoyData, HoyDeben, HoyGiro, HoyTransfer } from "./financeApi";
+import type { HoyData, HoyDeben, HoyGiro, HoyPart, HoyTransfer, Payee } from "./financeApi";
 import { collectInvoice, undoCollect, withDeben, withoutDeben } from "./hoyCommands";
 import { clp, dueChip, plural, readLabel, shortDate } from "./hoyFormat";
 import { ActRow, PayForm, refusalText, type ActChip } from "./HoyPay";
@@ -53,23 +53,40 @@ export const partNote = (p: { total_clp?: number; paid_clp?: number }): string =
 const money2 = (n: number) => n.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** The message for whoever pays the suppliers: each unpaid order in the currency it is paid in, then the totals. */
-export function payText(orders: HoyTransfer[], total: number): string {
+/** What is left of some orders in their own currencies (a partly paid one: in the same proportion as the pesos); empty when all in pesos. */
+export function owedForeign(parts: HoyPart[]): Array<[string, number]> {
+  const own = new Map<string, number>();
+  for (const p of parts) {
+    if (p.currency === "CLP") continue;
+    own.set(p.currency, (own.get(p.currency) ?? 0) + (p.total_clp ? (p.amount_original * p.amount_clp) / p.total_clp : p.amount_original));
+  }
+  return [...own];
+}
+export const foreignText = (f: Array<[string, number]>) => f.map(([c, a]) => `${c} ${money2(a)}`).join(" + ");
+/** «Proveedor — pedido 9» → «Proveedor»: who is paid, without the order note. */
+export const supplierOf = (supplier: string) => supplier.split(" — ")[0];
+const oneLine = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean).join(" · ");
+
+/** The WhatsApp message for Sebastián; with `options`, also where to send the money (to us, or to each supplier directly) and what comes back. */
+export function payText(orders: HoyTransfer[], total: number, options?: { nosotros: Payee | null; vuelve?: { total: number; cobrado: number } }): string {
   const all = new Map<string, number>();
   let pesos = 0;
   const lines = orders.map((o) => {
-    const own = new Map<string, number>();
-    for (const p of o.parts) {
-      if (p.currency === "CLP") { pesos += p.amount_clp; continue; }
-      // a partly paid foreign order: what is left, in the same proportion as the pesos
-      const left = p.total_clp ? (p.amount_original * p.amount_clp) / p.total_clp : p.amount_original;
-      own.set(p.currency, (own.get(p.currency) ?? 0) + left);
-      all.set(p.currency, (all.get(p.currency) ?? 0) + left);
-    }
-    const foreign = [...own].map(([c, a]) => `${c} ${money2(a)}`).join(" + ");
+    const own = owedForeign(o.parts);
+    for (const [c, a] of own) all.set(c, (all.get(c) ?? 0) + a);
+    pesos += o.parts.reduce((a, p) => a + (p.currency === "CLP" ? p.amount_clp : 0), 0);
+    const foreign = foreignText(own);
     return `• ${o.supplier}: ${foreign ? `${foreign} (≈ ${clp(o.amount_clp)})` : clp(o.amount_clp)}`;
   });
   const split = [...[...all].map(([c, a]) => `${c} ${money2(a)}`), ...(pesos ? [`${clp(pesos)} en pesos`] : [])].join(" + ");
-  return ["Pedidos a proveedores por pagar:", ...lines, `Total: ${split} (≈ ${clp(total)} con IVA; los pesos de moneda extranjera son estimados)`].join("\n");
+  const text = ["Pedidos a proveedores por pagar:", ...lines, `Total: ${split} (≈ ${clp(total)} con IVA; los pesos de moneda extranjera son estimados)`];
+  if (!options) return text.join("\n");
+  const suppliers = [...new Map(orders.map((o) => [o.supplier_key, o])).values()];
+  return [...text, "",
+    "Opción 1: nos transfieres y pagamos nosotros.", `  ${options.nosotros ? oneLine(options.nosotros.details) : "faltan nuestros datos"}`, "",
+    "Opción 2: pagas directo al proveedor (Wise).", ...suppliers.map((o) => `  ${supplierOf(o.supplier)}: ${o.payee ? oneLine(o.payee.details) : "faltan los datos (se los pedimos)"}`),
+    ...(options.vuelve ? ["", `Vuelve de estas ventas: ${clp(options.vuelve.total)} con IVA (ya cobrado ${clp(options.vuelve.cobrado)}).`] : []),
+  ].join("\n");
 }
 
 export function SebastianColumn({ data, today, navigate }: { data: HoyData["sebastian"]; today: string; navigate: Navigate; reload?: () => void; patch?: Patch }) {
@@ -79,7 +96,7 @@ export function SebastianColumn({ data, today, navigate }: { data: HoyData["seba
       big={t.length ? clp(data.transferir_total) : "Nada pendiente"} dim={t.length === 0}
       note={t.length ? `${plural(t.length, "pedido", "pedidos")} sin pagar, con IVA. Quién puso la plata se elige al registrar el pago.` : "Ningún pedido al proveedor está sin pagar."}
       extra={t.length ? (
-        <Button className="mt-3" onClick={() => { void navigator.clipboard?.writeText(payText(t, data.transferir_total)).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>
+        <Button className="mt-3" onClick={() => { const ask = t.filter((i) => !i.held_clp); void navigator.clipboard?.writeText(payText(ask, ask.reduce((a, o) => a + o.amount_clp, 0), { nosotros: data.nosotros ?? null })).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>
           Copiar para Sebastián
         </Button>
       ) : undefined}>

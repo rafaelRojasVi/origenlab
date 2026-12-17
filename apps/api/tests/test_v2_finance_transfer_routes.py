@@ -172,6 +172,21 @@ def test_link_and_unlink_reach_the_repository_with_the_operator_and_validate_the
     assert client.post("/v2/commands/link-order-document", headers=HEADERS, json=link).status_code in (400, 422)
 
 
+
+def test_payee_and_pay_orders_reach_the_repository_and_validate_their_body() -> None:
+    app, client = _client()
+    assert client.post("/v2/commands/upsert-supplier-payee", headers=_ikey(),
+                       json={"supplier_key": "  Proveedor   Ficticio ", "details": "Banco Ficticio · cuenta 0000", "note": "datos"}).status_code == 200
+    call = app.state.v2_finance_command_repository.calls[-1]
+    assert call["command_name"] == "upsert_supplier_payee" and call["fields"]["supplier_key"] == "proveedor ficticio"
+    pay = {"order_ids": [ROW], "paid_to": "proveedor", "transferred_on": "2026-12-10", "amount_clp": 601000, "note": "pago"}
+    assert client.post("/v2/commands/pay-orders-by-partner", headers=_ikey(), json=pay).status_code == 200
+    call = app.state.v2_finance_command_repository.calls[-1]
+    assert call["command_name"] == "pay_orders_by_partner" and call["fields"]["order_ids"] == [ROW]
+    assert client.post("/v2/commands/pay-orders-by-partner", headers=_ikey(), json={**pay, "order_ids": [ROW, ROW]}).status_code == 422
+    assert client.post("/v2/commands/pay-orders-by-partner", headers=_ikey(), json={**pay, "paid_to": "tatiana"}).status_code == 422
+    assert client.post("/v2/commands/upsert-supplier-payee", headers=_ikey(), json={"supplier_key": "x", "details": "   ", "note": "d"}).status_code == 422
+
 def test_an_upload_to_a_row_that_is_not_there_stores_no_object() -> None:
     app, client = _client()
     r = _upload(client, subject_id=GONE)

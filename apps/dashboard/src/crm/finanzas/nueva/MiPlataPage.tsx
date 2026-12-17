@@ -174,7 +174,7 @@ function Body({ data, navigate, patch, reload, refreshing }: { data: MiPlata; na
         <Button variant="primary" onClick={() => { setSheetError(null); setSheet({ mode: "entrega" }); }}>+ Registrar entrega</Button>
       </div>
       <CajaBlock inicio={data.desde} />
-      <MiPlataArriba data={data} />
+      <MiPlataArriba data={data} onChanged={reload} />
       {data.alerts.length ? (
         <div role="status" className="mt-3 rounded-lg border border-warn/30 bg-warn-bg px-4 py-2 text-[13px] text-warn">
           Plata de Sebastián en un gasto de la empresa (debería pagar un caso): {data.alerts.map((a) => `${a.label} ${clp(a.amount_clp)}`).join(" · ")}

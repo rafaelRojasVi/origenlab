@@ -84,6 +84,8 @@ RECORD_CESSION_RELEASE = "record_cession_release"
 REMOVE_CESSION_PAYOUT = "remove_cession_payout"
 CONVERT_PAYMENT_TO_PAYOUT = "convert_payment_to_payout"
 RESTORE_ROW_PAYMENT = "restore_row_payment"
+UPSERT_SUPPLIER_PAYEE = "upsert_supplier_payee"
+PAY_ORDERS_BY_PARTNER = "pay_orders_by_partner"
 
 
 def _since_2020(d: date) -> date:
@@ -139,6 +141,8 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     REMOVE_CESSION_PAYOUT,
     CONVERT_PAYMENT_TO_PAYOUT,
     RESTORE_ROW_PAYMENT,
+    UPSERT_SUPPLIER_PAYEE,
+    PAY_ORDERS_BY_PARTNER,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -549,6 +553,29 @@ class RestoreRowPaymentBody(DecisionBody):
     payment_group: str
 
 
+class UpsertSupplierPayeeBody(DecisionBody):
+    """Where to pay one supplier («Datos para pagar»), typed once. `supplier_key` is the supplier part of an order's name (the text before
+    « — »), any case; `nosotros` is the company's own account. A key already stored is edited at `expected_version` (the version read)."""
+
+    supplier_key: Annotated[str, Field(min_length=1, max_length=120)]
+    details: Annotated[str, Field(min_length=1, max_length=2000)]
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None = None
+
+
+class PayOrdersByPartnerBody(DecisionBody):
+    """Sebastián pays a group of unpaid supplier orders, in one transaction: his entrega, split over the orders. `paid_to` `empresa`: he
+    transferred to us (each order gets what it owes; less money is split by what each owes; the orders stay owed until we pay them).
+    `proveedor`: he paid the supplier himself (e.g. by Wise): a peso order gets exactly what it owes, the foreign ones share the rest by
+    what each owes and take it as their real cost, and every order is marked paid by him that day. The entrega stays por confirmar."""
+
+    order_ids: Annotated[list[str], Field(min_length=1, max_length=20)]
+    paid_to: Literal["empresa", "proveedor"]
+    transferred_on: PastDate
+    #: The pesos that left his account (with Wise: what Wise charged him).
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    transfer_notes: Annotated[str, Field(max_length=500)] | None = None
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -560,6 +587,11 @@ def _require_version(row_id: str | None, expected_version: int | None) -> None:
     if row_id and expected_version is None:
         raise CommandRefused(422, "expected_version_required",
                              "an update names the expected_version of the row it was read at")
+
+
+def payee_key(supplier_name: str | None) -> str:
+    """The `crm.supplier_payee` key of an order's supplier: the text before « — », case and spaces folded («Proveedor Ficticio — pedido 9» → «proveedor ficticio»)."""
+    return " ".join((supplier_name or "").split()).split(" — ")[0].casefold().strip()  # spaces folded first: the same key twice over
 
 
 def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
@@ -802,6 +834,19 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, RemoveCessionPayoutBody):
         fields.update({"payout_id": str(as_uuid(body.payout_id, "payout_id"))})
+
+    elif isinstance(body, UpsertSupplierPayeeBody):
+        key, details = payee_key(body.supplier_key), body.details.strip()
+        if not key or not details:
+            raise CommandRefused(422, "supplier_payee_empty", "escribe el proveedor y sus datos para pagar")
+        fields.update({"supplier_key": key, "details": details, "expected_version": body.expected_version})
+
+    elif isinstance(body, PayOrdersByPartnerBody):
+        ids = [str(as_uuid(i, "order_id")) for i in body.order_ids]
+        if len(set(ids)) != len(ids):
+            raise CommandRefused(422, "order_repeated", "un pedido aparece dos veces")
+        fields.update({"order_ids": ids, "paid_to": body.paid_to, "transferred_on": body.transferred_on, "amount_clp": body.amount_clp,
+                       "transfer_notes": (body.transfer_notes or "").strip() or None})
 
     elif isinstance(body, SetPaidOnBody):
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),

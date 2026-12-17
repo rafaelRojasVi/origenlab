@@ -10,6 +10,7 @@
 import { OperatorApiError, fetchJsonGet, notifyIfSessionRefused, operatorApiUrl } from "../../api/operatorClient";
 import { refusalOfError } from "../../api/refusalEnvelope";
 import { newCaseCommandKey } from "../caseCommands";
+import type { FinDocument } from "./nueva/plataApi";
 
 export const FINANCE_NOTE = "Desde «Finanzas».";
 
@@ -262,10 +263,18 @@ export interface HoyPart {
   expected_arrival_on: string | null;
   received_on: string | null;
   notes: string | null;
+  /** The order's papers (proforma, OC, factura); absent from an older API. */
+  documents?: FinDocument[];
 }
+/** Where to pay one supplier (or «nosotros»: the company's own account), as typed once in «Hay que pagar». */
+export interface Payee { id: string; details: string; version: number }
 export interface HoyTransfer {
   id: string;
   supplier: string;
+  /** The supplier without the order note, folded: the key its bank data is saved under. */
+  supplier_key: string;
+  payee: Payee | null;
+  held_clp?: number;  // Sebastián's money already split to these orders: he is not asked for it again
   ordered_on: string;
   amount_clp: number;
   overdue_days: number;
@@ -349,6 +358,8 @@ export interface HoyData {
     transferir: HoyTransfer[];
     transferir_total: number;
     capital: PronosticoData["capital"] & { estimated: true };
+    /** The company's own account, for «Sebastián nos transfiere». */
+    nosotros?: Payee | null;
   };
   tatiana: {
     giros: HoyGiro[];
@@ -422,7 +433,7 @@ export interface VentaCostLine {
   supplier: string; currency: string; total: number; neto: number; iva: number; paid_on: string | null; received_on: string | null;
   /** What the line is: pedido, compra, flete, din (customs), est_producto / est_import (the quote's estimate); absent from an older API. */
   kind?: "pedido" | "compra" | "flete" | "din" | "est_producto" | "est_import" | "factoring";
-  /** What the line is, in words («pedido OHAUS 002-26 · US$ 4.022,99 × $1.024,61»); absent from an older API. */
+  /** What the line is, in words («pedido Proveedor Ficticio 9 · US$ 1.000,00 × $950,00»); absent from an older API. */
   source?: string;
   /** The dólar used for a foreign order the operator typed no pesos for. */
   fx?: { currency: string; rate: number; as_of: string; kind: "dolar_del_dia" | "estimado" } | null;

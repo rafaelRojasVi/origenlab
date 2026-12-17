@@ -112,6 +112,8 @@ EXPECTED_EXTRA_TABLES = {
     # 20261215150000_slice9_invoice_cession.sql — DOMAIN.md §8 #86–#87.
     "invoice_cession",
     "invoice_cession_payout",
+    # 20261216100000_slice9_supplier_payee.sql — DOMAIN.md §8 #88.
+    "supplier_payee",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -473,6 +475,9 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.invoice_cession_payout.invoice_cession_payout_finance_document_id_fkey",
     "crm.invoice_cession_payout.invoice_cession_payout_recorded_by_operator_id_fkey",
     "crm.invoice_cession_payout.invoice_cession_payout_removed_by_operator_id_fkey",
+    # 20261216100000_slice9_supplier_payee.sql — two, both plain unconditional indexes: who saved and who last edited.
+    "crm.supplier_payee.supplier_payee_created_by_operator_id_fkey",
+    "crm.supplier_payee.supplier_payee_updated_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -485,7 +490,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 107
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 109
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
@@ -500,11 +505,11 @@ EXPECTED_SUMMARIES = {
         "security_definer_count": len(EXPECTED_SECURITY_DEFINERS),
     },
     "a08": {
-        "table_count": 83,
+        "table_count": 84,
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 282,
+        "policy_count": 285,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,

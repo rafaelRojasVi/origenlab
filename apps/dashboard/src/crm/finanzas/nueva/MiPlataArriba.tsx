@@ -1,11 +1,13 @@
 /** The top of «Mi plata», in the order of the owner's own sheet: what must be paid now, what is coming in, what Sebastián is owed (a number only once every purchase says who paid it). */
-import type { ReactNode } from "react";
-import { Button, toast } from "../../ui";
+import { useState, type ReactNode } from "react";
+import { Badge, Button, toast } from "../../ui";
 import { useResource } from "../../useResource";
 import { fetchFinanceHoy, fetchFinanceVentas } from "../financeApi";
-import { payText } from "../HoyColumns";
+import type { HoyTransfer } from "../financeApi";
+import { foreignText, owedForeign, payText } from "../HoyColumns";
 import { shortDate } from "../hoyFormat";
 import { deudaOf } from "./deudaCalc";
+import { casosDe, PagarSheet } from "./PagarSheet";
 import type { MiPlata } from "./plataApi";
 import { clp } from "./plataCalc";
 
@@ -22,13 +24,35 @@ function Block({ title, big, tone, children }: { title: string; big: string; ton
   );
 }
 
-export function MiPlataArriba({ data }: { data: MiPlata }) {
-  const [hoy] = useResource(fetchFinanceHoy);
+/** One order to pay, as a line that opens its sheet: supplier, for whom, the amount in its own currency. */
+function OrderLine({ o, onOpen }: { o: HoyTransfer; onOpen: () => void }) {
+  const f = owedForeign(o.parts);
+  const cases = new Set(o.parts.map((p) => p.case_id ?? p.order_id)).size;
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-canvas-sunken active:scale-[0.99] motion-reduce:transition-none">
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5"><b className="truncate font-semibold text-ink">{o.supplier}</b>{o.source === "anotado_a_mano" ? <Badge tone="warn" glyph={false}>Estimado</Badge> : null}{o.held_clp ? <Badge tone="info" glyph={false}>Ya transfirió</Badge> : null}</span>
+          <span className="block truncate text-[12px]">{cases > 1 ? `${cases} casos` : o.parts[0]?.label} · pedido el {shortDate(o.ordered_on, 0)}</span>
+        </span>
+        <span className="shrink-0 text-right tabular-nums text-ink">{f.length ? foreignText(f) : clp(o.amount_clp)}{f.length ? <span className="block text-[12px] text-ink-muted">≈ {clp(o.amount_clp)}</span> : null}</span>
+        <span aria-hidden="true" className="text-[16px] text-ink-faint">›</span>
+      </button>
+    </li>
+  );
+}
+
+export function MiPlataArriba({ data, onChanged }: { data: MiPlata; onChanged?: () => void }) {
+  const [hoy, reloadHoy] = useResource(fetchFinanceHoy);
   const h = hoy.kind === "ready" ? hoy.data : null;
   const [ventas] = useResource(fetchFinanceVentas);
-  const porCobrar = ventas.kind === "ready" ? ventas.data.items.reduce((a, v) => a + (v.por_cobrar ?? 0), 0) : null;
+  const fichas = ventas.kind === "ready" ? ventas.data.items : null;
+  const porCobrar = fichas ? fichas.reduce((a, v) => a + (v.por_cobrar ?? 0), 0) : null;
   const orders = h?.sebastian.transferir ?? [];
-  const lines = h && orders.length ? payText(orders, h.sebastian.transferir_total).split("\n").slice(1, -1) : [];
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = orders.find((o) => o.id === openId) ?? null;  // paid and gone after a reload: the sheet closes by itself
+  const ask = orders.filter((o) => !o.held_clp);  // what he already sent is not asked for again
+  const vuelve = fichas ? casosDe(ask.flatMap((o) => o.parts), fichas).total : null;
   const facturas = h?.tatiana.le_deben.filter((x) => x.kind === "factura") ?? [];  // anticipos esperados no son facturas
   const d = deudaOf(data.falta_entregar);
   // A few pesos between an order and its invoice are not «falta decir quién pagó»: under $1.000 the figure is shown.
@@ -42,9 +66,10 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
       <Block title="Hay que pagar ahora" big={h ? (orders.length ? `≈ ${clp(h.sebastian.transferir_total)}` : "Nada") : "…"}>
         {orders.length ? (
           <>
-            <p>Pedidos a proveedores sin pagar, con IVA. Los pesos de moneda extranjera son estimados.</p>
-            <ul className="tabular-nums text-ink">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
-            <Button onClick={() => { void navigator.clipboard?.writeText(payText(orders, h!.sebastian.transferir_total)).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>Copiar para Sebastián</Button>
+            <p>Pedidos a proveedores sin pagar, con IVA. Los pesos de moneda extranjera son estimados. Toca uno para ver sus papeles, a quién pagar y cuánto vuelve.</p>
+            <ul className="-mx-2">{orders.map((o) => <OrderLine key={o.id} o={o} onOpen={() => setOpenId(o.id)} />)}</ul>
+            <Button disabled={!ask.length} onClick={() => { void navigator.clipboard?.writeText(payText(ask, ask.reduce((a, o) => a + o.amount_clp, 0),  // the sum of the lines listed, never more
+              { nosotros: h!.sebastian.nosotros ?? null, ...(vuelve ? { vuelve: { total: vuelve.venta, cobrado: vuelve.cobrado } } : {}) })).then(() => toast("Copiado: pégalo en WhatsApp", "good"), () => toast("No se pudo copiar", "bad")); }}>Copiar para Sebastián</Button>
           </>
         ) : <p>{h ? "Ningún pedido al proveedor está sin pagar." : "Cargando…"}</p>}
       </Block>
@@ -63,6 +88,8 @@ export function MiPlataArriba({ data }: { data: MiPlata }) {
         </Block>
       )}
     </div>
+    {open && h ? <PagarSheet item={open} ventas={fichas} nosotros={h.sebastian.nosotros ?? null} today={h.today} onClose={() => setOpenId(null)}
+      onDone={() => { reloadHoy(); onChanged?.(); }} /> : null}
     </>
   );
 }

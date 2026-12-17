@@ -88,6 +88,8 @@ from origenlab_api.v2.finance.commands import (
     RESTORE_ROW_PAYMENT,
     SET_PAID_BY,
     UPSERT_PARTNER_TRANSFER,
+    UPSERT_SUPPLIER_PAYEE,
+    PAY_ORDERS_BY_PARTNER,
     AllocatePartnerTransferBody,
     ConfirmPartnerTransferBody,
     RemoveFinanceDocumentBody,
@@ -110,6 +112,8 @@ from origenlab_api.v2.finance.commands import (
     RestoreRowPaymentBody,
     SetPaidByBody,
     UpsertPartnerTransferBody,
+    UpsertSupplierPayeeBody,
+    PayOrdersByPartnerBody,
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
     RECLASSIFY_PURCHASE,
@@ -547,6 +551,18 @@ def set_partner_rule(
 def upsert_partner_transfer(body: UpsertPartnerTransferBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """Register a transfer, or edit it at the version read."""
     return _run(command_name=UPSERT_PARTNER_TRANSFER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/upsert-supplier-payee")
+def upsert_supplier_payee(body: UpsertSupplierPayeeBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Save where to pay one supplier («Datos para pagar»), or edit it at the version read."""
+    return _run(command_name=UPSERT_SUPPLIER_PAYEE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/pay-orders-by-partner")
+def pay_orders_by_partner(body: PayOrdersByPartnerBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Sebastián paid a group of supplier orders (to us or to the supplier): his entrega, its split, and the orders paid, in one transaction."""
+    return _run(command_name=PAY_ORDERS_BY_PARTNER, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
 
 
 @finance_command_router.post("/confirm-partner-transfer")
