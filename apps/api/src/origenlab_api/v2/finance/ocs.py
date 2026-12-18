@@ -66,7 +66,8 @@ def _short(iso: str) -> str:
 
 def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], orders: list[dict[str, Any]],
              invoices: list[dict[str, Any]], sale_total: int | None, cobrado: int,
-             purchases: list[dict[str, Any]] | None = None, distributed_on: Any = None, cost_real: bool = True) -> dict[str, Any]:
+             purchases: list[dict[str, Any]] | None = None, distributed_on: Any = None, cost_real: bool = True,
+             factoring: int = 0) -> dict[str, Any]:
     """The seven step states of one won sale, from plain inputs (no database, no clock). Each state is `hecho`,
     `parcial`, `siguiente` or `pendiente`; `falta` is the one next thing, `terminada` says the sale is fully collected.
 
@@ -80,8 +81,9 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
       completo» (inferred, said so in the note); with no order rows and not fully invoiced it is «sin dato».
     5 Facturado: hecho when the facturas add up to the sale total (within `INVOICE_TOLERANCE`; with no known total, any factura),
       parcial when they add up to less (an advance), else pendiente.
-    6 Cobrado: hecho when what was collected reaches the sale total (the invoiced total when the sale has none), parcial
-      when something was collected, else pendiente.
+    6 Cobrado: hecho when what was collected reaches the sale total (the invoiced total when the sale has none) less
+      `factoring`, the discount a factor kept of its ceded facturas (that money never arrives); parcial when something was
+      collected, else pendiente.
     7 Repartido: hecho, dated, when the sale has `distributed_on` («Marcar repartida», `case_distributed.py`); else pendiente.
 
     A step flagged `sin_dato` is never `siguiente` nor the `falta`, and never keeps a sale out of terminada. The first other
@@ -94,7 +96,7 @@ def pipeline(oc_docs: list[dict[str, Any]], so_docs: list[dict[str, Any]], order
     paid = [o for o in orders if o.get("paid_on")]
     got = [o for o in orders if o.get("received_on")]
     invoiced = sum(int(i["total_amount"]) for i in invoices)
-    target = sale_total if sale_total else invoiced
+    target = (sale_total if sale_total else invoiced) - factoring
     first = lambda xs, k: min((x[k] for x in xs), default=None)  # noqa: E731
     last = lambda xs, k: max((x[k] for x in xs), default=None)  # noqa: E731
 
@@ -177,7 +179,7 @@ def _read_ocs(repo: Any) -> dict[str, Any]:
         cobrado = f["cobrado"] if f else paid  # the ficha's: an advance counts as collected, exactly as the sale drawer says
         c.update(pipeline(c["purchase_orders"], c["supplier_orders"], orders.get(cid, []), invoices.get(cid, []), total, cobrado,
                          [l for l in (f["cost"]["lines"] if f else []) if l.get("kind") in ("compra", "flete", "din")],
-                         c["distributed_on"], bool(f) and f["cost"]["kind"] == "real"))
+                         c["distributed_on"], bool(f) and f["cost"]["kind"] == "real", f.get("factoring_clp", 0) if f else 0))
         c["distributed_on"] = _day(c["distributed_on"])
         c.update({"total_con_iva": total, "ganancia_real": f["ganancia_real"] if f else None, "cost_kind": f["cost"]["kind"] if f else None,
                   "won_amount": f["won_amount"] if f else None,

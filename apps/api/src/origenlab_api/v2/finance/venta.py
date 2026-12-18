@@ -163,13 +163,14 @@ def _drop(line: dict[str, Any]) -> None:
     line.update(total=0, neto=0, iva=0, incluido_en="pedido", source=line["source"] + " · factura del pedido: ya cuenta en el pedido")
 
 
-def pair_invoices(clp_orders: list[tuple[dict[str, Any], int]], open_orders: list[tuple[dict[str, Any], int]],
+def pair_invoices(open_orders: list[tuple[dict[str, Any], int]],
                   docs: list[tuple[dict[str, Any], int]], distinta: set[tuple[Any, Any]]
                   ) -> tuple[list[tuple[dict[str, Any], list[dict[str, Any]]]], list[tuple[dict[str, Any], int]], list[tuple[dict[str, Any], int]]]:
     """THE rule that says which local purchase invoices restate which CLP orders of one case (`_cost` here, «Gastos» and
-    «Facturas de compra» in `gastos.py`). `clp_orders`: every CLP order of the case with its total with IVA; `open_orders`: the
-    ones no person has linked yet; `docs`: (document, neto + IVA of the case's share) of the unlinked mercadería. Returns
-    (the (order, invoices) pairs that are certain, the invoices left, the orders left).
+    «Facturas de compra» in `gastos.py`). `open_orders`: the CLP orders of the case no person has linked yet, with their total
+    with IVA (an order a person linked to its invoice is settled: the supplier's other invoices are other purchases);
+    `docs`: (document, neto + IVA of the case's share) of the unlinked mercadería. Returns (the (order, invoices) pairs
+    that are certain, the invoices left, the orders left).
 
     An invoice replaces an order (the order, taken with IVA, already holds its neto and IVA) only when it is certainly that
     order: its folio (5+ digits, a whole number) in the order's note, or the same supplier and the EXACT same total; several
@@ -177,11 +178,12 @@ def pair_invoices(clp_orders: list[tuple[dict[str, Any], int]], open_orders: lis
     counts both: a heuristic may warn, only certainty changes a number. One order per invoice, one invoice per order.
     shortcut: orders carry no supplier RUT, so the name (spelling-tolerant: case and spaces) stands in for it."""
     open_orders = list(open_orders)
+    asking = {_supplier_key(o["supplier_name"]) for o, _ in open_orders}
     hits: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     pending: list[tuple[dict[str, Any], int]] = []
     for d, total in docs:
         same = lambda o: _supplier_key(o["supplier_name"]) == _supplier_key(d.get("supplier_name"))  # noqa: E731
-        if not any(same(o) for o, _ in clp_orders):
+        if _supplier_key(d.get("supplier_name")) not in asking:
             continue
         mine = [(o, ot) for o, ot in open_orders if same(o) and (o.get("id"), d.get("id")) not in distinta]
         if not mine and any(same(o) for o, _ in open_orders):
@@ -272,7 +274,7 @@ def _cost(inp: dict[str, Any], warnings: list[str], reviews: list[dict[str, Any]
     line_of = {id(d): line for d, line in doc_lines}
     candidates = [(d, line["neto"] + line["iva"]) for d, line in doc_lines
                   if d.get("classification") in (None, "mercaderia") and line["neto"] + line["iva"] != 0 and d.get("id") not in settled_docs]
-    hits, pending, open_orders = pair_invoices(clp_orders, open_orders, candidates, distinta)
+    hits, pending, open_orders = pair_invoices(open_orders, candidates, distinta)
     for _, ds in hits:
         for d in ds:
             _drop(line_of[id(d)])
@@ -410,7 +412,8 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     # What the screen needs to word the state without guessing (L6): a cost line that is only «in» another document, and whether the
     # profit is final (a real cost, every line paid, everything collected) or still an estimate.
     pending_cost = [x for x in cost["lines"] if x.get("kind") in ("est_producto", "est_import") or (x.get("kind") == "pedido" and x["total"] and not x.get("paid_on"))]
-    fully_collected = sale is not None and collected >= sale["total"] - INVOICE_TOLERANCE
+    # The discount a factor kept never arrives (it is already a cost line): the same rule as `reparto._collectable`.
+    fully_collected = sale is not None and collected >= sale["total"] - factoring - INVOICE_TOLERANCE
     out.update({
         "sale": sale, "cost": cost,
         "ganancia_final": ganancia is not None and cost["kind"] == "real" and not pending_cost and fully_collected,
