@@ -163,6 +163,16 @@ def test_with_no_known_sale_total_a_sale_is_terminada_only_when_every_factura_is
     assert pipeline(OC, [], [], [paid], None, 119000)["terminada"] is True
 
 
+def test_a_sale_the_factor_has_settled_is_collected_and_terminada_the_discount_never_arrives() -> None:
+    done = _order(paid_on=date(2026, 12, 3), received_on=date(2026, 12, 9))
+    inv = {**_inv(paid=115000, paid_on=date(2026, 12, 20)), "balance": 0}  # ceded: the factor paid 115.000 and kept 4.000
+    p = pipeline(OC, [], [done], [inv], 119000, 115000, factoring=4000)
+    assert _states(p) == ["hecho"] * 6 + ["siguiente"] and p["terminada"] is True
+    assert p["falta"] == {"step": "repartido", "text": "Marcar la venta repartida", "action": "mark_distributed"}
+    # The same money with no factoring discount is a sale still owed 4.000.
+    assert pipeline(OC, [], [done], [_inv(paid=115000)], 119000, 115000)["steps"][5]["state"] == "parcial"
+
+
 def test_a_ceded_sale_waiting_for_the_factor_says_register_the_settlement_never_collect_the_sale() -> None:
     from datetime import date
 

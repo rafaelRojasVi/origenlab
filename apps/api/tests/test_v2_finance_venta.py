@@ -85,6 +85,23 @@ def test_cobrado_por_cobrar_and_missing_facturas() -> None:
     assert f["facturado"] == 595_000  # the screen says «facturado X de Y»
 
 
+def test_a_sale_a_factor_has_settled_is_fully_collected_the_discount_is_a_cost_and_never_arrives() -> None:
+    # Sale 1.190.000 with IVA, ceded in full: the factor paid 1.150.000 and kept 40.000. Nothing is left to collect.
+    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 11, 25), "paid_on": date(2026, 11, 27), "total_amount": 1_190_000,
+           "paid": 1_150_000, "balance": 0}
+    kept = [{"folio": 77, "factor_name": "Factoring Ficticio", "paid_on": date(2026, 11, 27), "discount": 40_000}]
+    order = _order("P", 119_000, paid_on=date(2026, 11, 20))
+    f = ficha(_inp(orders=[order], invoices=[inv], factoring=kept))
+    assert (f["cobrado"], f["por_cobrar"], f["factoring_clp"]) == (1_150_000, 0, 40_000)
+    assert f["estado_cobro"] == "completo" and f["ganancia_final"] is True
+    # The factor still retains 100.000 of it: that part is not collected yet.
+    f = ficha(_inp(orders=[order], invoices=[{**inv, "paid": 1_050_000, "balance": 100_000}], factoring=kept))
+    assert f["estado_cobro"] == "parcial" and f["ganancia_final"] is False
+    # With no supplier cost on record the discount still never arrives: collected in full, the profit not final.
+    f = ficha(_inp(invoices=[inv], factoring=kept))
+    assert (f["cost"]["kind"], f["factoring_clp"], f["estado_cobro"], f["ganancia_final"]) == ("sin_costo", 40_000, "completo", False)
+
+
 def test_a_received_advance_counts_as_cobrado_once_even_when_its_factura_is_paid_later() -> None:
     case = {"id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio",
             "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}
@@ -375,6 +392,16 @@ def test_a_linked_invoice_replaces_its_orders_goods_with_its_own_amounts_and_the
     assert f["cost"]["lines"][0]["neto"] == 0 and "enlazada" in f["cost"]["lines"][0]["source"]
     assert f["sebastian"]["capital_puesto"] == 1_190_000  # what was paid to the supplier stays put
     assert f["reviews"] == [] and not any("revisar" in w for w in f["warnings"])
+
+
+def test_an_order_a_person_linked_to_its_invoice_asks_nothing_about_the_suppliers_other_invoices() -> None:
+    # The order already has its own invoice, linked by a person: another purchase from that supplier cannot restate it.
+    order = _order("Proveedor Uno S.A.", 1_190_000, id="o1")
+    own = _doc("mercaderia", 1_000_000, 190_000, folio=111, supplier="Proveedor Uno S.A.", id="d1")
+    other = _doc("mercaderia", 160_000, 30_400, folio=222, supplier="Proveedor Uno S.A.", id="d2")
+    f = ficha(_inp(sale_net=3_000_000, orders=[order], allocations=[own, other], links=[_link("o1", "d1", "factura")]))
+    assert (f["cost"]["neto"], f["cost"]["iva"]) == (1_000_000 + 160_000, 190_000 + 30_400)  # both count, once each
+    assert f["reviews"] == [] and not any("mismo pedido" in w for w in f["warnings"])
 
 
 def test_one_invoice_linked_to_two_orders_replaces_both_and_counts_once() -> None:

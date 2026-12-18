@@ -156,7 +156,7 @@ def _assign(orders: list[dict[str, Any]], vdocs: list[dict[str, Any]], links: li
         docs = [(v, _amounts(v)["neto"] + _amounts(v)["iva"]) for v in vdocs
                 if v["opportunity_id"] == case and id(v) not in out and v["id"] not in settled_docs and v["id"] not in expense_docs
                 and v["doc_type"] != 61 and v.get("classification") in (None, "mercaderia")]
-        hits, _, _ = pair_invoices(clp, [(o, t) for o, t in clp if o["id"] not in settled_orders], [(v, t) for v, t in docs if t], distinta)
+        hits, _, _ = pair_invoices([(o, t) for o, t in clp if o["id"] not in settled_orders], [(v, t) for v, t in docs if t], distinta)
         for o, ds in hits:
             out.update({id(v): (o, "supuesto") for v in ds})
     return out
