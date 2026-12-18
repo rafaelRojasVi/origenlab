@@ -77,7 +77,7 @@ from origenlab_api.v2.finance.commands import (
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
 )
-from origenlab_api.v2.finance.sii_compras import classify
+from origenlab_api.v2.finance.sii_compras import CREDIT_NOTE, classify
 from origenlab_api.v2.finance.transfers import TransferCommands
 from origenlab_api.v2.identity import OperatorIdentity
 
@@ -372,7 +372,17 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         new document of any kind; a ref already on record (removed or not) adds nothing."""
         added = already = 0
         event_ids: list[str] = []
+        # A supplier whose every factura on record a person marked «personal» (rent of the house, the supermarket)
+        # stays personal: no gasto for the new one. One document set back to another class ends it.
+        cur.execute("select supplier_rut from crm.purchase_document where classification <> 'importacion' and doc_type <> %s "
+                    "group by 1 having bool_and(classification = 'personal')", (CREDIT_NOTE,))
+        personal = {r[0] for r in cur.fetchall()}
+        # A document already stored as personal stays out of Gastos on a new upload, whatever its supplier is now.
+        cur.execute("select doc_type || ':' || supplier_rut || ':' || folio from crm.purchase_document where classification = 'personal'")
+        personal_refs = {r[0] for r in cur.fetchall()}
         for doc in fields["expenses"]:
+            if doc["supplier_rut"] in personal or doc["external_ref"] in personal_refs:
+                continue
             cur.execute("select 1 from crm.expense where source = 'sii_purchase' and external_ref = %s",
                         (doc["external_ref"],))
             if cur.fetchone() is not None:
@@ -401,6 +411,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         stored = stored_already = 0
         for d in fields["documents"]:
             expense_id = None
+            if d["supplier_rut"] in personal and d["classification"] in ("gasto", "mercaderia", "flete"):
+                d = {**d, "classification": "personal"}
             if d["classification"] == "gasto":  # the expense is new, or on record from an earlier upload (maybe removed)
                 cur.execute("select id from crm.expense where source = 'sii_purchase' and external_ref = %s",
                             (d["external_ref"],))
@@ -669,7 +681,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
     ) -> dict[str, Any]:
         """Correct a purchase document's class. Leaving `gasto` removes its expense (soft, with the note); becoming
-        `gasto` restores that expense, or creates it as the import does: the document is counted once."""
+        `gasto` restores that expense, or creates it as the import does: the document is counted once. A factura may
+        become `personal` (a partner's own purchase) and come back; a nota de crédito only becomes personal and back."""
         doc_id, new, note = fields["purchase_document_id"], fields["classification"], fields["note"]
         cur.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", ("purchase_allocation:" + doc_id,))
         cur.execute(
@@ -681,7 +694,8 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         old, expense_id, doc_type, rut, name, folio, issued_on, total, has_case = doc
         if old == new:
             raise CommandRefused(409, "purchase_classification_unchanged", f"this document is already «{new}»")
-        if {old, new} != {"nota_credito", "personal"} and (old in ("importacion", "nota_credito", "personal") or new in ("personal", "nota_credito")):
+        allowed = {"nota_credito", "personal"} if doc_type == CREDIT_NOTE else {"gasto", "mercaderia", "flete", "personal"}
+        if old == "importacion" or new not in allowed:
             raise CommandRefused(409, "purchase_document_not_reclassifiable",
                                  "a customs declaration keeps its class; a nota de crédito only becomes personal and back")
         event_ids: list[str] = []
@@ -727,7 +741,7 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
                     event_ids.append(self._append_event(
                         cur, aggregate_kind="expense", aggregate_id=expense_id, event_type="expense.updated",
                         payload={"restored": True, "note": note}, operator=operator, receipt_id=receipt_id))
-        elif old == "gasto":
+        if old == "gasto":  # also on the way to `personal`
             if expense_id is None:  # an expense of the same SII document that was never linked
                 cur.execute("select id::text from crm.expense where source = 'sii_purchase' and external_ref = %s",
                             (f"{doc_type}:{rut}:{folio}",))

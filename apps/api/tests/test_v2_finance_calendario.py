@@ -257,6 +257,26 @@ def test_iva_leaves_on_the_20th_of_next_month_and_a_paid_month_is_not_repeated()
     assert iva_movements(TODAY, _iva_rows(debit=300_000, status="pagado"), [], [], set(), 120) == []
 
 
+def test_a_month_with_sales_and_no_iva_to_pay_still_shows_its_f29() -> None:
+    [m] = iva_movements(TODAY, _iva_rows(debit=100_000, credit=300_000, status="a_favor"), [], [], set(), 120)
+    assert (m["date"], m["amount_clp"], m["kind"], m["label"]) == (
+        "2027-01-20", 0, "iva", "F29 · período 2026-12 · sin IVA a pagar, lleva el PPM")
+    assert iva_movements(TODAY, _iva_rows(credit=300_000, status="a_favor"), [], [], set(), 120) == []  # no sales that month: no PPM either
+
+
+def test_a_month_with_a_payment_larger_than_its_iva_shows_no_negative_row() -> None:
+    row = {**_iva_rows(debit=100, period="2026-10", status="vencido")[0], "due_on": "2026-11-20",
+           "recorded": {"paid_on": "2026-11-20", "paid_amount": 150}}
+    assert iva_movements(TODAY, [row], [], [], set(), 120) == []
+
+
+def test_the_f29_row_reminds_of_the_personal_purchases_to_take_out_of_the_register() -> None:
+    rows = _iva_rows(debit=300_000, credit=100_000)
+    rows[0]["personales"] = 2
+    [m] = iva_movements(TODAY, rows, [], [], set(), 120)
+    assert m["label"] == "IVA al SII · período 2026-12 · antes: «No incluir» en 2 compras personales"
+
+
 def test_iva_projects_future_months_from_expected_sales_less_estimated_import_iva() -> None:
     # Won case, 1 190 000 with IVA, delivered 2027-01-10: débito 190 000 in January, due 2027-02-20 (a Saturday: Monday 22nd).
     won = [_won(delivery=date(2027, 1, 10))]
