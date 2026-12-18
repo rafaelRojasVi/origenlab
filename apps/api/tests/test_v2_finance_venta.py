@@ -97,6 +97,9 @@ def test_a_sale_a_factor_has_settled_is_fully_collected_the_discount_is_a_cost_a
     # The factor still retains 100.000 of it: that part is not collected yet.
     f = ficha(_inp(orders=[order], invoices=[{**inv, "paid": 1_050_000, "balance": 100_000}], factoring=kept))
     assert f["estado_cobro"] == "parcial" and f["ganancia_final"] is False
+    # With no supplier cost on record the discount still never arrives: collected in full, the profit not final.
+    f = ficha(_inp(invoices=[inv], factoring=kept))
+    assert (f["cost"]["kind"], f["factoring_clp"], f["estado_cobro"], f["ganancia_final"]) == ("sin_costo", 40_000, "completo", False)
 
 
 def test_a_received_advance_counts_as_cobrado_once_even_when_its_factura_is_paid_later() -> None:

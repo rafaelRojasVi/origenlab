@@ -384,7 +384,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         warnings.append("sin tasa PPM registrada: la reserva de renta es 0")
     reserva = _r(sale_net * ppm) if (sale_net is not None and ppm is not None) else 0
     ganancia = split = None
-    factoring = sum(x["total"] for x in cost["lines"] if x.get("kind") == "factoring")
+    factoring = sum(int(f["discount"]) for f in inp.get("factoring") or [])  # not from the cost lines: a sale with no cost has none
     out["factoring_clp"] = factoring
     if sale is not None and cost["neto"] is not None:
         ganancia = sale["neto"] - cost["neto"] - reserva
