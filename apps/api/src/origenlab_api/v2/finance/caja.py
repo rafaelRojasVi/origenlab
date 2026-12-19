@@ -32,10 +32,14 @@ select 'transfer_in', t.id::text, t.transferred_on, t.amount_clp::bigint, 'Entre
 union all
 select 'order', so.id::text, so.paid_on, so.amount_clp::bigint, 'Pago a ' || so.supplier_name, 'supplier_order', so.id::text, false, null
   from crm.supplier_order so where so.removed_at is null and so.paid_on >= %(desde)s::date
+   and not exists (select 1 from crm.partner_transfer_allocation a join crm.partner_transfer t on t.id = a.transfer_id  -- a partner paid the supplier himself: never our cash
+                    where a.supplier_order_id = so.id and a.removed_at is null and t.removed_at is null and t.paid_to = 'proveedor')
 union all
 select 'order', rp.id::text, rp.paid_on, rp.amount::bigint, 'Pago a ' || so.supplier_name, 'supplier_order', so.id::text, false, null
   from crm.row_payment rp join crm.supplier_order so on so.id = rp.subject_id
  where rp.subject_kind = 'supplier_order' and rp.removed_at is null and so.removed_at is null and so.paid_on is null and rp.paid_on >= %(desde)s::date
+   and not exists (select 1 from crm.partner_transfer_allocation a join crm.partner_transfer t on t.id = a.transfer_id  -- a partner paid the supplier himself: never our cash
+                    where a.supplier_order_id = so.id and a.removed_at is null and t.removed_at is null and t.paid_to = 'proveedor')
 union all
 select 'purchase', d.id::text, coalesce(d.paid_on, d.issued_on), d.total_amount::bigint,
        case d.classification when 'flete' then 'Flete · ' else 'Gasto · ' end || coalesce(d.supplier_name, ''), 'purchase_document', d.id::text, d.paid_on is null, null
