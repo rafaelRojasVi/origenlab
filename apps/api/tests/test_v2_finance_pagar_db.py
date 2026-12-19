@@ -127,3 +127,18 @@ def test_a_suppliers_bank_data_is_kept_once_per_supplier_and_edited_at_the_versi
         (f"proveedor {world['tag']}", "Banco Ficticio · cuenta 1111")]
     stale = UpsertSupplierPayeeBody(supplier_key=key, details="otra", expected_version=1, note="datos")
     assert _refused(world, UPSERT_SUPPLIER_PAYEE, stale)[0] == 409
+
+
+@needs_db
+def test_orders_sebastian_paid_the_supplier_directly_never_leave_the_company_cash(world) -> None:
+    import psycopg
+
+    from origenlab_api.v2.finance.caja import read_caja
+    from origenlab_api.v2.finance.reads import FinanceReadRepository
+
+    direct = [_usd_order(world, p, u) for p, u in ((100_000, 100.0), (200_000, 200.0))]
+    _run(world, PAY_ORDERS_BY_PARTNER, _pay(world, direct, 301_000, "proveedor"))  # his money went to the supplier, not through our accounts
+    from test_v2_finance_links_db import runtime_dsn
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: date(2026, 12, 20))
+    linked = {i["link"]["id"] for i in read_caja(repo, date(2026, 12, 1))["items"] if i["link"]}
+    assert not linked & set(direct)
