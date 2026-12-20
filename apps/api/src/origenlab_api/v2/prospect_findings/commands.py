@@ -52,7 +52,9 @@ A reached outcome confirms the phone («confirmado por llamada <fecha>»); `nume
 its open sale case if it has one (`linked_existing_case`), else a new one at `lead`, origin `llamada`,
 opened from the finding with the institution as requester; the person joins as a participant in their
 `buyer_role` and the qualification is written on the case as a note. Refusals: 404
-`prospect_not_found`, 409 `prospect_blocked`, 409 `organization_ambiguous`.
+`prospect_not_found`, 409 `prospect_blocked`, 409 `organization_ambiguous` (candidates
+`[{organization_id, name}]`; resend with `organization_id`), 422 `organization_not_candidate`,
+409 `contact_blocked` (the «Interesado» email or its domain is in Bajas).
 """
 
 from __future__ import annotations
@@ -433,6 +435,8 @@ class CallContact(BaseModel):
 class LogCallBody(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     finding_id: str
+    #: The CRM institution the caller chose when two or more match (one of the 409's candidates).
+    organization_id: str | None = None
     #: Accepted for the dashboard's sake; a finding carries no version, the receipt guards a double tap.
     expected_version: int | None = None
     outcome: CallOutcome
@@ -459,7 +463,9 @@ def prepare_log_call(body: LogCallBody) -> dict[str, Any]:
             contact["phone"] = normalize_phone(contact["phone"])
         if contact["email"]:
             contact["email"] = validate_email_shape(normalize_email(contact["email"]))
-    return {"finding_id": as_uuid(body.finding_id, "finding_id"), "outcome": body.outcome, "body": body.body,
+    return {"finding_id": as_uuid(body.finding_id, "finding_id"),
+            "organization_id": as_uuid(body.organization_id, "organization_id") if body.organization_id else None,
+            "outcome": body.outcome, "body": body.body,
             "occurred_at": body.occurred_at, "call_next_at": body.call_next_at, "call_reason": body.call_reason,
             "qualification": body.qualification, "contact": contact}
 
@@ -601,11 +607,24 @@ def log_call(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[str, 
     # the queue's Bajas rule: the email, its domain or the website's domain (`calls._not_blocked`)
     if c["state"] == "blocked" or not _not_blocked(cur, [{"email": payload.get("email"), "p": payload}]):
         raise CommandRefused(409, "prospect_blocked", "Esta institución está en Bajas; no se llama.")
+    contact_email = (fields["contact"] or {}).get("email")
+    if contact_email and not _not_blocked(cur, [{"email": contact_email, "p": {}}]):
+        raise CommandRefused(409, "contact_blocked", "Ese correo está en Bajas; no se registra.")
     org_id = _finding_organization(cur, finding["id"])
     if org_id is None:
-        org_id, created = _organization(repo, cur, operator, receipt_id,
-                                        {"organization_id": None, "create_new_organization": False},
-                                        payload, c["organization_candidates"])
+        candidates = c["organization_candidates"]
+        chosen = fields.get("organization_id")
+        if chosen and all(x["id"] != chosen for x in candidates):
+            raise CommandRefused(422, "organization_not_candidate", "Esa institución no corresponde a este prospecto.")
+        try:
+            org_id, created = _organization(repo, cur, operator, receipt_id,
+                                            {"organization_id": chosen, "create_new_organization": False},
+                                            payload, candidates)
+        except CommandRefused as exc:
+            if exc.code != "organization_ambiguous":
+                raise
+            raise CommandRefused(409, "organization_ambiguous", "¿Cuál de estas instituciones es?", details={
+                "candidates": [{"organization_id": x["id"], "name": x["name"]} for x in candidates]}) from exc
         if not created:
             _ensure_prospect_role(repo, cur, operator, receipt_id, org_id)
         _resolve_assertions(cur, operator, finding["id"], {"organization_name": ("organization", org_id, created)})

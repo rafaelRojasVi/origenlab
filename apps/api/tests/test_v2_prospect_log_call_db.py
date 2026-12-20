@@ -245,3 +245,50 @@ def test_blocked_finding_refused(client, db, operators):
 def test_viewer_cannot_log(client, db, operators):
     rid = org_finding(db, phone="+56900000114")
     assert _log(client, operators, rid, "no_contesto", role="viewer").status_code == 403
+
+
+def _two_same_name_orgs(db, name: str) -> list[str]:
+    with _owner(db) as conn:
+        return [conn.execute("insert into crm.organization (kind, name, confirmation) values ('laboratory', %s, "
+                             "'confirmed') returning id::text", (name,)).fetchone()[0] for _ in range(2)]
+
+
+def test_ambiguous_org_lists_candidates_and_can_be_chosen(client, db, operators):
+    rid = org_finding(db, phone="+56900000115")
+    name = _one(db, "select payload->>'organization_name' from evidence.source_record where id = %s", (rid,))[0]
+    a, b = _two_same_name_orgs(db, name)
+    before = _counts(db)
+    r = _log(client, operators, rid, "no_contesto")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "organization_ambiguous"
+    assert sorted(c["organization_id"] for c in r.json()["detail"]["candidates"]) == sorted([a, b])
+    assert all(c["name"] == name for c in r.json()["detail"]["candidates"])
+    assert _counts(db) == before
+    ok = _log(client, operators, rid, "no_contesto", organization_id=b)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["organization_id"] == b
+
+
+def test_chosen_org_must_be_a_candidate(client, db, operators):
+    rid = org_finding(db, phone="+56900000116")
+    with _owner(db) as conn:
+        other = conn.execute("insert into crm.organization (kind, name, confirmation) values ('laboratory', "
+                             "'Otra Institución Ficticia', 'confirmed') returning id::text").fetchone()[0]
+    before = _counts(db)
+    r = _log(client, operators, rid, "no_contesto", organization_id=other)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "organization_not_candidate"
+    assert _counts(db) == before
+
+
+@pytest.mark.parametrize("scope, value", [("address", "jefa@ficticio-optout.invalid"),
+                                          ("domain", "ficticio-optout.invalid")])
+def test_interesado_contact_blocked(client, db, operators, scope, value):
+    rid = org_finding(db, phone="+56900000117" if scope == "address" else "+56900000118")
+    with _owner(db) as conn:
+        conn.execute("insert into outbound.contact_control (scope, value_norm, kind, purpose, reason, source) "
+                     "values (%s, %s, 'block', 'all', 'Se dio de baja', 'operator_command') on conflict do nothing",
+                     (scope, value))
+    before = _counts(db)
+    r = _log(client, operators, rid, "interesado", qualification=_Q,
+             contact={**_CONTACT, "email": "jefa@ficticio-optout.invalid"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "contact_blocked"
+    assert _counts(db) == before

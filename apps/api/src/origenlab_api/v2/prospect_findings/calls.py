@@ -17,7 +17,7 @@ from origenlab_api.v2.prospect_findings.classify import _MANY_BLOCKS, domain_of
 SEGMENTS = ("clinico", "agua_ambiente", "alimentos_agro", "pesca_acuicultura", "mineria",
             "investigacion_universidad", "industria_quimica_farma", "apr_cooperativa", "otro")
 #: Outcomes where somebody answered (the funnel's «reached»).
-REACHED = ("contesto", "volver_llamar", "no_interesa", "interesado")
+REACHED = ("contesto", "volver_llamar", "no_interesa", "interesado", "reunion")
 _SIGNALS = (("iso17025", "ISO 17025"), ("reg_sag", "Registro SAG"), ("reg_etfa", "ETFA"),
             ("reg_supersalud", "SuperSalud"), ("compras_publicas", "Compras públicas"),
             ("anid_projects", "Proyectos ANID"), ("fondequip", "Fondequip"))

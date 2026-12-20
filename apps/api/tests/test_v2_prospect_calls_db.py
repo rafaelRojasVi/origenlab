@@ -336,14 +336,14 @@ def test_funnel_counts(db, operators, client):
     before = read()
     qual = {"necesidad": {"valor": "si", "nota": ""}, "quien_decide": {"valor": "si", "nota": ""}}
     now = datetime.now(SANTIAGO) - timedelta(minutes=1)
-    for outcome, q in (("no_contesto", None), ("contesto", qual), ("interesado", qual)):
+    for outcome, q in (("no_contesto", None), ("contesto", qual), ("interesado", qual), ("reunion", None)):
         call(db, op, promote(db, operators, org_finding(db)), outcome, now, qualification=q)
     sent_quote(db, case(db, operators, None, origin="llamada"))
     after = read()
     keys = ("calls", "reached", "conversations", "interested", "quotes", "won")
     assert {k: after[k] - before[k] for k in keys} == {
-        "calls": 3, "reached": 2, "conversations": 2, "interested": 1, "quotes": 1, "won": 0}
-    assert {"operator": "Operadora Embudo", "calls": 3} in after["per_operator"]
+        "calls": 4, "reached": 3, "conversations": 2, "interested": 1, "quotes": 1, "won": 0}
+    assert {"operator": "Operadora Embudo", "calls": 4} in after["per_operator"]
     assert sum(d["calls"] for d in after["per_day"]) == after["calls"]
     call(db, op, promote(db, operators, org_finding(db)), "no_interesa", now, reason="sin_presupuesto")
     reasons = read()["no_interesa_reasons"]
