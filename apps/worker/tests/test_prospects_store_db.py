@@ -104,8 +104,8 @@ def test_cli_parses_and_refuses_without_settings(capsys, tmp_path):
 
     path = tmp_path / "lote.jsonl"
     path.write_text(json.dumps(_line(30)) + "\n", encoding="utf-8")
-    args = build_parser().parse_args(["prospects-load", "--file", str(path), "--apply", "--no-logos"])
-    assert (args.command, args.file, args.apply, args.no_logos) == ("prospects-load", str(path), True, True)
+    args = build_parser().parse_args(["prospects-load", "--file", str(path), "--apply", "--logos"])
+    assert (args.command, args.file, args.apply, args.logos) == ("prospects-load", str(path), True, True)
     code = run_prospects_load(args, {}, time.monotonic())
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == 3 and line["event"] == "prospects_load" and line["mode"] == "config_refused"
@@ -119,8 +119,112 @@ def test_cli_dry_run_reports_counts(capsys, dsn, tmp_path):
 
     path = tmp_path / "lote.jsonl"
     path.write_text(json.dumps(_line(40)) + "\n", encoding="utf-8")
-    args = SimpleNamespace(file=str(path), apply=False, no_logos=True)
+    args = SimpleNamespace(file=str(path), apply=False, logos=False)
     code = run_prospects_load(args, {}, time.monotonic(), target=local_test_target(worker_dsn(dsn)))
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == 0 and line["mode"] == "dry_run"
     assert (line["valid"], line["would_insert"], line["refused"]) == (1, 1, [])
+
+
+def _org(n, **over):
+    base = {"source": "registro_publico", "kind": "organizacion", "external_id": f"org-{n}",
+            "organization_name": f"Instituto Ficticio {n}", "why_now": "ISO 17025", "segment": "agua_ambiente",
+            "fit": "alta", "is_lab": True, "phone": "+56900000000", "phone_source_url": "https://example.test/c"}
+    base.update(over)
+    return base
+
+
+def _write(tmp_path, lines, name="org.jsonl"):
+    path = tmp_path / name
+    path.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    return path
+
+
+class _Counting:
+    """Counts transactions and statements issued through a connection."""
+
+    def __init__(self, conn):
+        self.conn, self.transactions, self.statements = conn, 0, 0
+
+    def transaction(self):
+        self.transactions += 1
+        return self.conn.transaction()
+
+    def cursor(self):
+        return _CountingCursor(self, self.conn.cursor())
+
+
+class _CountingCursor:
+    def __init__(self, outer, cur):
+        self.outer, self.cur = outer, cur
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return self.cur.__exit__(*exc)
+
+    def execute(self, *a, **k):
+        self.outer.statements += 1
+        return self.cur.execute(*a, **k)
+
+    def executemany(self, *a, **k):
+        self.outer.statements += 1
+        return self.cur.executemany(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self.cur, name)
+
+
+def test_batch_apply_inserts_all(dsn, tmp_path):
+    path = _write(tmp_path, [_org(n, external_id=f"bulk-{n}") for n in range(1200)])
+    with _conn(dsn) as conn:
+        counting = _Counting(conn)
+        report = load_findings(counting, path, apply=True)
+    assert report["inserted"] == 1200 and counting.transactions <= 3
+    payload = owner_rows(dsn, "select payload from evidence.source_record"
+                              " where dedupe_key = 'prospect:registro_publico:bulk-7:instituto ficticio 7'")[0][0]
+    payload = payload if isinstance(payload, dict) else json.loads(payload)
+    assert (payload["kind"], payload["is_lab"], payload["phone"], payload["phone_source"]) == (
+        "organizacion", True, "+56900000000", "https://example.test/c")
+    assert owner_rows(dsn, "select count(*) from evidence.source_record where payload->>'is_lab' = 'true'"
+                           " and dedupe_key like 'prospect:registro_publico:bulk-%%'")[0][0] == 1200
+
+
+def test_reload_is_noop(dsn, tmp_path):
+    path = _write(tmp_path, [_org(n, external_id=f"re-{n}") for n in range(3)])
+    with _conn(dsn) as conn:
+        load_findings(conn, path, apply=True)
+    with _conn(dsn) as conn:
+        dry = load_findings(conn, path, apply=False)
+        again = load_findings(conn, path, apply=True)
+    assert (dry["would_insert"], dry["would_update_contact"]) == (0, 0)
+    assert (again["inserted"], again["updated_contact"], again["unchanged"]) == (0, 0, 3)
+
+
+def test_refresh_adds_contact_assertion(dsn, tmp_path):
+    key = "prospect:registro_publico:fresh-1:instituto ficticio 1"
+    with _conn(dsn) as conn:
+        load_findings(conn, _write(tmp_path, [_org(1, external_id="fresh-1")]), apply=True)
+    newer = _write(tmp_path, [_org(1, external_id="fresh-1", phone="+56900000001",
+                                   phone_source_url="https://example.test/nuevo")], "new.jsonl")
+    with _conn(dsn) as conn:
+        assert load_findings(conn, newer, apply=False)["would_update_contact"] == 1
+        report = load_findings(conn, newer, apply=True)
+    assert (report["inserted"], report["updated_contact"]) == (0, 1)
+    assert owner_rows(dsn, f"select count(*) from evidence.source_record where dedupe_key = '{key}'")[0][0] == 1
+    rows = owner_rows(dsn, "select a.value from evidence.assertion a join evidence.source_record s"
+                           f" on s.id = a.source_record_id where s.dedupe_key = '{key}'"
+                           " and a.kind = 'contact_address' order by a.created_at, a.value_norm")
+    values = [r[0] if isinstance(r[0], dict) else json.loads(r[0]) for r in rows]
+    assert [v["value"] for v in values] == ["+56900000000", "+56900000001"]
+    assert values[1] == {"kind": "phone", "value": "+56900000001", "source_url": "https://example.test/nuevo",
+                         "confirmation": "machine_proposed"}
+
+
+def test_dry_run_is_set_based(dsn, tmp_path):
+    path = _write(tmp_path, [_org(n, external_id=f"dry-{n}") for n in range(1200)])
+    with _conn(dsn) as conn:
+        counting = _Counting(conn)
+        report = load_findings(counting, path, apply=False)
+    assert report["would_insert"] == 1200 and counting.statements <= 5

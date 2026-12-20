@@ -2770,8 +2770,8 @@ JSON-lines file with the worker's one-off command, on the Render worker shell (t
    The file holds personal contact data: never commit it.
 2. Dry run: `origenlab-worker prospects-load --file <file>` → one JSON line with `valid`,
    `would_insert` and every `refused` line and its reason. Fix or drop refused lines.
-3. Apply: `origenlab-worker prospects-load --file <file> --apply` (add `--no-logos` to skip fetching
-   organization logos) → `inserted`, `unchanged`. Rerunning the same file inserts nothing.
+3. Apply: `origenlab-worker prospects-load --file <file> --apply` (logos are off by default; add `--logos` to fetch
+   organization logos; loads in batches of 500) → `inserted`, `unchanged`. Rerunning the same file inserts nothing.
 4. Open «Prospectos» in the dashboard: new people under «Nuevos», contacts we already have under
    «Ya conocidos con motivo nuevo», anyone in Bajas omitted and counted.
 

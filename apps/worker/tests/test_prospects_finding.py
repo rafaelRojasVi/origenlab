@@ -67,3 +67,50 @@ def test_dedupe_key_folds_accents():
 
 def test_dedupe_key_prefers_person():
     assert dedupe_key(parse_finding(_raw())) == "prospect:fondequip:EQM-0000:ana prueba"
+
+
+def _org(**over):
+    base = {"source": "registro_publico", "kind": "organizacion", "external_id": "abc123",
+            "organization_name": "Instituto Ficticio", "why_now": "ISO 17025", "segment": "agua_ambiente",
+            "fit": "alta"}
+    base.update(over)
+    return base
+
+
+def test_org_finding_minimal():
+    f = parse_finding(_org())
+    assert dedupe_key(f) == "prospect:registro_publico:abc123:instituto ficticio"
+    assert (f.kind, f.segment, f.fit, f.person_name) == ("organizacion", "agua_ambiente", "alta", None)
+
+
+def test_org_phone_normalised():
+    f = parse_finding(_org(phone="(41) 222 3333", phone_source_registry="Directorio INN"))
+    assert (f.phone, f.phone_source, f.phone_source_url) == ("+56412223333", "Directorio INN", None)
+
+
+def test_org_phone_with_url_source():
+    f = parse_finding(_org(phone="+56 9 0000 0000", phone_source_url="https://example.test/contacto"))
+    assert (f.phone, f.phone_source, f.phone_source_url) == (
+        "+56900000000", "https://example.test/contacto", "https://example.test/contacto")
+
+
+def test_org_phone_without_source_is_sin_fuente():
+    assert parse_finding(_org(phone="412223333")).phone_source == "sin_fuente"
+
+
+def test_org_bad_segment_refused():
+    with pytest.raises(ValueError, match="bad_segment"):
+        parse_finding(_org(segment="x"))
+
+
+def test_org_email_still_needs_source():
+    with pytest.raises(FindingRefused) as exc:
+        parse_finding(_org(email="info@example.invalid"))
+    assert exc.value.reason == "email_without_source"
+
+
+def test_org_rut_validated():
+    assert parse_finding(_org(rut="12.345.678-5")).rut == "12345678-5"
+    with pytest.raises(FindingRefused) as exc:
+        parse_finding(_org(rut="12.345.678-4"))
+    assert exc.value.reason == "bad_rut"

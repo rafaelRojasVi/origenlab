@@ -38,8 +38,7 @@ def run_prospects_load(args: Any, env: Mapping[str, str], started: float, *,
         with open_verified_connection(target, application_name="origenlab-worker-prospects",
                                       privileges=PROSPECTS_REQUIRED_PRIVILEGES,
                                       policies=PROSPECTS_REQUIRED_POLICIES) as conn:
-            fetch = (lambda url: None) if args.no_logos else fetch_logo
-            report = load_findings(conn, path, apply=bool(args.apply), fetch=fetch)
+            report = load_findings(conn, path, apply=bool(args.apply), fetch=fetch_logo, logos=bool(args.logos))
         line.update(report)
     except ConfigRefused as exc:
         line.update(mode="config_refused", exit=EXIT_CONFIG, error=exc.code)

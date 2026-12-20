@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-Source = Literal["fondequip", "fondecyt", "fondef", "industria_sag", "industria_inn", "manual"]
-SOURCES: frozenset[str] = frozenset({"fondequip", "fondecyt", "fondef", "industria_sag", "industria_inn", "manual"})
+Source = Literal["fondequip", "fondecyt", "fondef", "industria_sag", "industria_inn", "manual", "registro_publico"]
+SOURCES: frozenset[str] = frozenset(
+    {"fondequip", "fondecyt", "fondef", "industria_sag", "industria_inn", "manual", "registro_publico"})
+SEGMENTS: frozenset[str] = frozenset({"clinico", "agua_ambiente", "alimentos_agro", "pesca_acuicultura", "mineria",
+                                      "investigacion_universidad", "industria_quimica_farma", "apr_cooperativa", "otro"})
+_E164 = re.compile(r"\+[1-9][0-9]{6,14}")
 SALUTATIONS: frozenset[str] = frozenset({"HOMBRE", "MUJER", ""})
 CONFIDENCES: frozenset[str] = frozenset({"alta", "media", "baja"})
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -58,6 +62,21 @@ class ProspectFinding:
     program: str | None = None             # PROGRAMA (fondecyt/fondef/fondequip)
     keywords: tuple[str, ...] = ()          # PALABRAS_CLAVES (|'-separated)
     hidden_reason: str | None = None        # 'no_calza' when fit < threshold
+    # Organisation findings (source registro_publico): the phone-prospecting queue reads these
+    kind: str | None = None                 # "organizacion"
+    rut: str | None = None                  # digits-DV, check digit validated
+    segment: str | None = None
+    is_lab: bool | None = None
+    region: str | None = None
+    comuna: str | None = None
+    signals: dict[str, Any] | None = None
+    fit: str | None = None                  # alta | media | baja
+    fit_why: str | None = None
+    prior_status: str | None = None
+    prior_detail: str | None = None
+    phone_source: str | None = None         # URL, registry name, or "sin_fuente"
+    phone_source_url: str | None = None     # only when phone_source is a URL
+    phone_alt: str | None = None
 
 
 def _text(raw: dict[str, Any], key: str) -> str | None:
@@ -82,6 +101,54 @@ def _email(raw: str | None) -> str | None:
     if not _EMAIL.fullmatch(value):
         raise FindingRefused("email_malformed")
     return value
+
+
+def _rut(raw: str | None) -> str | None:
+    """`12.345.678-5` → `12345678-5`; the módulo-11 check digit must be right."""
+    if raw is None:
+        return None
+    s = re.sub(r"[^0-9kK]", "", raw).upper()
+    body, check = s[:-1].lstrip("0"), s[-1:]
+    total = sum(int(d) * (2 + i % 6) for i, d in enumerate(reversed(body)))
+    expected = 11 - total % 11
+    if not body.isdigit() or check != {11: "0", 10: "K"}.get(expected, str(expected)):
+        raise FindingRefused("bad_rut")
+    return f"{body}-{check}"
+
+
+def _phone(raw: str | None) -> str | None:
+    """Chilean number to E.164: `(41) 222 3333` → `+56412223333`."""
+    if raw is None:
+        return None
+    digits = re.sub(r"\D", "", raw)
+    if not raw.strip().startswith("+"):
+        digits = digits if digits.startswith("56") and len(digits) >= 11 else "56" + digits
+    value = "+" + digits
+    if not _E164.fullmatch(value):
+        raise FindingRefused("bad_phone")
+    return value
+
+
+def _organisation_fields(raw: dict[str, Any]) -> dict[str, Any]:
+    segment, fit = _text(raw, "segment"), _text(raw, "fit")
+    if segment not in SEGMENTS:
+        raise FindingRefused("bad_segment")
+    if fit not in CONFIDENCES:
+        raise FindingRefused("bad_fit")
+    phone, url, registry = _phone(_text(raw, "phone")), _text(raw, "phone_source_url"), _text(raw, "phone_source_registry")
+    if url is not None and not _is_http(url):
+        raise FindingRefused("link_not_http")
+    signals = raw.get("signals") or {}
+    if not isinstance(signals, dict):
+        raise FindingRefused("bad_signals")
+    return dict(
+        kind="organizacion", rut=_rut(_text(raw, "rut")), segment=segment, is_lab=bool(raw.get("is_lab")),
+        region=_text(raw, "region"), comuna=_text(raw, "comuna"), signals=signals, fit=fit,
+        fit_why=_text(raw, "fit_why"), prior_status=_text(raw, "prior_status"),
+        prior_detail=_text(raw, "prior_detail"), phone=phone, phone_alt=_phone(_text(raw, "phone_alt")),
+        phone_source=(url or registry or "sin_fuente") if phone else None,
+        phone_source_url=url if phone else None,
+    )
 
 
 def parse_finding(raw: dict[str, Any]) -> ProspectFinding:
@@ -116,7 +183,8 @@ def parse_finding(raw: dict[str, Any]) -> ProspectFinding:
     if salutation and salutation not in SALUTATIONS:
         salutation = None  # ignore unknown values
     hidden_reason = _text(raw, "hidden_reason")
-    return ProspectFinding(
+    org = _organisation_fields(raw) if source == "registro_publico" else {}
+    finding = ProspectFinding(
         source=source, external_id=external_id, person_name=_text(raw, "person_name"), role=_text(raw, "role"),
         organization_name=organization_name, unit=_text(raw, "unit"), email=email,
         email_source_url=links["email_source_url"], email_source_year=int(year) if year else None,
@@ -131,6 +199,7 @@ def parse_finding(raw: dict[str, Any]) -> ProspectFinding:
         keywords=tuple(str(k).strip() for k in raw.get("keywords") or () if str(k).strip()),
         hidden_reason=hidden_reason,
     )
+    return replace(finding, **org)
 
 
 def fold(text: str) -> str:
