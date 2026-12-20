@@ -205,6 +205,11 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/prospect-findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/logo$/,
   // «Preparar correo» email preview: read-only, any signed-in operator.
   /^\/v2\/prospect-findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/email-preview$/,
+  // «Llamadas» (spec 2026-12-20): the call queue, «Buscar teléfono» and «Embudo». GET-only, exact
+  // paths, any signed-in operator (phones masked upstream for a `viewer`).
+  /^\/v2\/prospect-calls\/queue$/,
+  /^\/v2\/prospect-calls\/no-phone$/,
+  /^\/v2\/prospect-calls\/funnel$/,
   // The bidder's data (spec §6.2-§6.3): the profile with its history and live documents, and one
   // document's signed link. GET-only; a `viewer` is 403 `role_may_not_view_bidder` upstream.
   /^\/v2\/bidder$/,

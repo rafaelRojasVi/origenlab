@@ -48,7 +48,7 @@ PHONE_MASK = "***"
 #: Contact-point kinds whose value is a phone number (`crm.contact_point.kind`).
 PHONE_KINDS: frozenset[str] = frozenset({"phone", "whatsapp", "mobile"})
 #: Fields that hold a phone number whatever their parent says.
-PHONE_FIELDS: frozenset[str] = frozenset({"phone", "phone_norm", "phone_number", "telefono"})
+PHONE_FIELDS: frozenset[str] = frozenset({"phone", "phone_norm", "phone_number", "telefono", "proposed_phone"})
 #: Fields of a phone-kind object that hold its number.
 PHONE_VALUE_FIELDS: frozenset[str] = frozenset(
     {"address", "address_norm", "value", "value_norm", "value_display"}

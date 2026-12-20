@@ -1594,6 +1594,18 @@ describe("«Prospectos» (spec 2026-10-23)", () => {
     expect(isAllowedPostPath("/v2/prospect-findings")).toBe(false);
   });
 
+  it("reads «Llamadas», «Buscar teléfono» and «Embudo» — GET only, exact paths", async () => {
+    const { isAllowedPostPath, isAllowedUpstreamPath } = await import("./allowlist");
+    for (const path of ["/v2/prospect-calls/queue", "/v2/prospect-calls/no-phone", "/v2/prospect-calls/funnel"]) {
+      expect(isAllowedUpstreamPath(path), path).toBe(true);
+      expect(isAllowedPostPath(path), path).toBe(false);
+      expect(isAllowedUpstreamPath(`${path}/`), path).toBe(false);
+      expect(isAllowedUpstreamPath(`${path}/x`), path).toBe(false);
+    }
+    expect(isAllowedUpstreamPath("/v2/prospect-calls")).toBe(false);
+    expect(isAllowedUpstreamPath("/v2/prospect-calls/")).toBe(false);
+  });
+
   it("forwards GET of «¿Ya lo tenemos?» by its exact path, never as a POST", async () => {
     const { isAllowedPostPath, isAllowedUpstreamPath } = await import("./allowlist");
     expect(isAllowedUpstreamPath("/v2/workspace/lookup")).toBe(true);

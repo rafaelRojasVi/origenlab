@@ -1,0 +1,347 @@
+"""«Llamadas», «Buscar teléfono» and «Embudo» (`/v2/prospect-calls/*`) against a disposable database.
+
+Organisation findings are seeded as the worker's batch load leaves them (payload `kind: organizacion`, a
+phone `contact_address` assertion); a finding reaches its CRM organisation through its resolved
+`organization_name` assertion (ruling R3), and calls are `crm.note` llamada rows on that organisation.
+Every value is invented (public repository): «Instituto Ficticio …», `.invalid` domains, +569000000xx.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
+
+from origenlab_api.commercial_operator_identity import OPERATOR_EMAIL_HEADER
+from origenlab_api.v2.identity import LocalDevIdentity, OperatorIdentity, OperatorLookup
+from origenlab_api.v2.prospect_findings.calls import funnel, list_call_queue, list_no_phone
+from origenlab_api.v2.prospect_findings.reads import ProspectFindingReadRepository
+from origenlab_api.v2.prospect_findings.routes import prospect_calls_router
+
+pytestmark = needs_db
+LOOPBACK = "postgresql://origenlab_api:pw@127.0.0.1:54332/origenlab_dev"
+SANTIAGO = ZoneInfo("America/Santiago")
+_N = itertools.count(1)
+
+
+@pytest.fixture(scope="module")
+def db():
+    yield from build_disposable_database()
+
+
+def _owner(db):
+    conn = psycopg.connect(db, autocommit=True)
+    conn.execute("set role origenlab_owner")
+    return conn
+
+
+@pytest.fixture(scope="module")
+def operators(db):
+    out = {}
+    with _owner(db) as conn:
+        for role in ("sales", "viewer"):
+            out[role] = OperatorIdentity(
+                operator_id=conn.execute(
+                    "insert into platform.operator (auth_user_id, email_norm, display_name, role, status) "
+                    "values (gen_random_uuid(), %s, %s, %s, 'active') returning id::text",
+                    (f"{role}-llamadas@example.invalid", f"Operador {role}", role)).fetchone()[0],
+                email_norm=f"{role}-llamadas@example.invalid", display_name=f"Operador {role}", role=role,
+                status="active")
+    return out
+
+
+class _Lookup(OperatorLookup):
+    def __init__(self, operators) -> None:
+        self._by_email = {o.email_norm: o for o in operators.values()}
+
+    def by_email(self, email_norm: str):
+        return self._by_email.get(email_norm)
+
+
+@pytest.fixture
+def client(db, operators) -> TestClient:
+    app = FastAPI()
+    app.include_router(prospect_calls_router)
+    app.state.v2_prospect_read_repository = ProspectFindingReadRepository(psycopg.connect, runtime_dsn(db))
+    app.state.v2_identity = LocalDevIdentity(LOOPBACK, _Lookup(operators))
+    return TestClient(app)
+
+
+def _today() -> date:
+    return datetime.now(SANTIAGO).date()
+
+
+def _at(day: date, hour: int = 11) -> datetime:
+    return datetime.combine(day, time(hour), SANTIAGO)
+
+
+def org_finding(db, *, segment: str = "agua_ambiente", fit: str = "alta", is_lab: bool = True,
+                phone: str | None = "+56900000001", phone_source: str | None = "Registro Ficticio",
+                phone_source_url: str | None = None, signals: dict | None = None,
+                prior_status: str = "nunca_contactado", website: str | None = None, email: str | None = None) -> str:
+    """One organisation finding as `prospects-load` stores it. Returns its id."""
+    n = next(_N)
+    name = f"Instituto Ficticio Llamadas {n}"
+    payload = {"source": "registro_publico", "kind": "organizacion", "external_id": f"o-{n}",
+               "organization_name": name, "person_name": None, "email": email, "website": website,
+               "segment": segment, "is_lab": is_lab, "region": "Región Ficticia", "comuna": "Comuna Ficticia",
+               "signals": signals or {}, "fit": fit, "fit_why": "Encaje ficticio", "prior_status": prior_status,
+               "phone": phone, "rut": "12345678-5", "equipment": [], "sources": [], "score": 0}
+    if phone:
+        payload["phone_source"] = phone_source
+        if phone_source_url:
+            payload["phone_source_url"] = phone_source_url
+    with _owner(db) as conn:
+        rid = conn.execute(
+            "insert into evidence.source_record (kind, dedupe_key, payload, source_uri, review_status) "
+            "values ('prospect_finding', %s, %s::jsonb, null, 'pending') returning id::text",
+            (f"prospect:registro_publico:o-{n}:{name.lower()}", json.dumps(payload))).fetchone()[0]
+        conn.execute("insert into evidence.assertion (source_record_id, kind, value_norm, value) "
+                     "values (%s, 'organization_name', %s, %s::jsonb)",
+                     (rid, name.lower(), json.dumps({"organization_name": name})))
+        if phone:
+            contact_assertion(db, rid, "phone", phone, phone_source_url, conn=conn)
+    return rid
+
+
+def contact_assertion(db, rid: str, kind: str, value: str, source_url: str | None, *, conn=None,
+                      at: datetime | None = None) -> None:
+    sql = ("insert into evidence.assertion (source_record_id, kind, value_norm, value, created_at) "
+           "values (%s, 'contact_address', %s, %s::jsonb, coalesce(%s, now()))")
+    args = (rid, f"{value}#{next(_N)}", json.dumps({"kind": kind, "value": value, "source_url": source_url,
+                                                     "confirmation": "machine_proposed"}), at)
+    if conn is not None:
+        conn.execute(sql, args)
+    else:
+        with _owner(db) as c:
+            c.execute(sql, args)
+
+
+def promote(db, operators, rid: str) -> str:
+    """The Contactar link (R3): a CRM organisation and the finding's resolved name assertion."""
+    with _owner(db) as conn:
+        oid = conn.execute("insert into crm.organization (kind, name, confirmation) values ('unknown', "
+                           "'Instituto Ficticio Promovido', 'machine_proposed') returning id::text").fetchone()[0]
+        conn.execute("update evidence.assertion set resolution = 'linked', resolved_kind = 'organization', "
+                     "resolved_id = %s, resolved_at = now(), resolved_by_operator_id = %s "
+                     "where source_record_id = %s and kind = 'organization_name'",
+                     (oid, operators["sales"].operator_id, rid))
+    return oid
+
+
+def call(db, operator_id: str, org: str, outcome: str, at: datetime, *, next_at: datetime | None = None,
+         reason: str | None = None, qualification: dict | None = None) -> None:
+    with _owner(db) as conn:
+        conn.execute(
+            "insert into crm.note (subject_kind, subject_id, body, author_operator_id, note_kind, call_outcome, "
+            "occurred_at, created_at, call_next_at, call_reason, qualification) "
+            "values ('organization', %s, 'Llamada ficticia', %s, 'llamada', %s, %s, %s, %s, %s, %s::jsonb)",
+            (org, operator_id, outcome, at, at, next_at, reason, json.dumps(qualification) if qualification else None))
+
+
+def case(db, operators, org: str | None, *, origin: str | None = None, stage: str = "lead") -> str:
+    op = operators["sales"].operator_id
+    with _owner(db) as conn, conn.transaction():  # the requesting institution agrees at commit
+        opp = conn.execute(
+            "insert into crm.opportunity (title, stage, owner_operator_id, organization_id, origin) "
+            "values ('Equipo ficticio', %s, %s, %s, %s) returning id::text", (stage, op, org, origin)).fetchone()[0]
+        if org:
+            conn.execute("insert into crm.opportunity_organization (opportunity_id, organization_id, role, valid_from, "
+                         "confirmation, confirmed_by_operator_id) values (%s, %s, 'requesting_institution', "
+                         "current_date, 'confirmed', %s)", (opp, org, op))
+    return opp
+
+
+def sent_quote(db, opp: str) -> None:
+    n = next(_N)
+    with _owner(db) as conn:
+        mail = conn.execute("insert into evidence.source_record (kind, dedupe_key, payload, review_status) values "
+                            "('gmail_message', %s, '{}'::jsonb, 'pending') returning id::text",
+                            (f"gmail_message:llamadas-{n}",)).fetchone()[0]
+        quote = conn.execute("insert into crm.quote (opportunity_id, quote_number) values (%s, %s) returning id::text",
+                             (opp, f"Q-LL{n:04d}")).fetchone()[0]
+        conn.execute("insert into crm.quote_revision (quote_id, revision_no, status, origin, pdf_sha256, sent_at, "
+                     "origin_source_record_id, quote_currency, tax_rate, tax_base) values (%s, 1, 'sent', "
+                     "'historical_import', %s, now(), %s, 'CLP', 0.19, 1000000)", (quote, "c" * 64, mail))
+
+
+def blocked_domain(db, domain: str) -> None:
+    with _owner(db) as conn:
+        conn.execute("insert into outbound.contact_control (scope, value_norm, kind, purpose, reason, source) "
+                     "values ('domain', %s, 'block', 'all', 'Se dio de baja', 'operator_command')", (domain,))
+
+
+def _queue(db, **kw) -> dict:
+    with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+        return list_call_queue(cur, today=kw.pop("today", _today()), segment=kw.pop("segment", None),
+                               fit=kw.pop("fit", None), limit=kw.pop("limit", 500), offset=kw.pop("offset", 0))
+
+
+def _ids(body: dict) -> list[str]:
+    return [i["finding_id"] for i in body["items"]]
+
+
+def test_queue_order(db, operators):
+    today, op = _today(), operators["sales"].operator_id
+    overdue, due = org_finding(db), org_finding(db, is_lab=False, fit="baja")
+    call(db, op, promote(db, operators, overdue), "volver_llamar", _at(today - timedelta(days=3)),
+         next_at=_at(today - timedelta(days=1)))
+    call(db, op, promote(db, operators, due), "volver_llamar", _at(today - timedelta(days=2)), next_at=_at(today, 16))
+    lab_alta = org_finding(db, phone_source="https://example.invalid/contacto",
+                           phone_source_url="https://example.invalid/contacto")
+    non_lab_alta = org_finding(db, is_lab=False)
+    lab_baja = org_finding(db, fit="baja")
+    lab_alta_unsourced = org_finding(db, phone_source="sin_fuente")
+    later = org_finding(db)
+    call(db, op, promote(db, operators, later), "volver_llamar", _at(today - timedelta(days=1)),
+         next_at=_at(today + timedelta(days=2)))
+    ids = _ids(_queue(db))
+    expected = [overdue, due, lab_alta, lab_alta_unsourced, lab_baja, non_lab_alta]
+    assert [i for i in ids if i in expected] == expected
+    assert later not in ids  # a future «volver a llamar» waits for its day
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == overdue)
+    assert item["last_call"]["outcome"] == "volver_llamar" and item["next_at"] is not None
+    assert item["organization_id"] is not None
+    unsourced = next(i for i in _queue(db)["items"] if i["finding_id"] == lab_alta_unsourced)
+    assert unsourced["phone_source"] == "sin_fuente" and unsourced["phone_verified"] is False
+    sourced = next(i for i in _queue(db)["items"] if i["finding_id"] == lab_alta)
+    assert sourced["phone_source"] == "https://example.invalid/contacto" and sourced["phone_verified"] is True
+
+
+def test_queue_latest_phone_assertion_wins(db):
+    rid = org_finding(db, phone="+56900000002")
+    contact_assertion(db, rid, "phone", "+56900000003", "https://example.invalid/nuevo",
+                      at=datetime.now(SANTIAGO) + timedelta(seconds=1))
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
+    assert item["phone"] == "+56900000003" and item["phone_source"] == "https://example.invalid/nuevo"
+    rid2 = org_finding(db, phone="+56900000004", phone_source="Registro Ficticio")
+    contact_assertion(db, rid2, "phone", "+56900000005", None, at=datetime.now(SANTIAGO) + timedelta(seconds=1))
+    item2 = next(i for i in _queue(db)["items"] if i["finding_id"] == rid2)
+    assert item2["phone"] == "+56900000005" and item2["phone_source"] == "Registro Ficticio"
+
+
+def test_queue_excludes(db, operators):
+    today, op = _today(), operators["sales"].operator_id
+    with_case = org_finding(db)
+    case(db, operators, promote(db, operators, with_case))
+    not_interested = org_finding(db)
+    call(db, op, promote(db, operators, not_interested), "no_interesa", _at(today - timedelta(days=1)),
+         reason="ya_tiene_proveedor")
+    bad_number = org_finding(db)
+    call(db, op, promote(db, operators, bad_number), "numero_malo", datetime.now(SANTIAGO))  # after the load
+    no_phone = org_finding(db, phone=None)
+    excluded = org_finding(db, prior_status="excluido_proveedor")
+    bad_then_new = org_finding(db)
+    call(db, op, promote(db, operators, bad_then_new), "numero_malo", datetime.now(SANTIAGO))
+    contact_assertion(db, bad_then_new, "phone", "+56900000009", "https://example.invalid/otro")
+    ids = _ids(_queue(db))
+    assert not {with_case, not_interested, bad_number, no_phone, excluded} & set(ids)
+    assert bad_then_new in ids  # a newer phone puts it back
+
+
+def test_queue_hides_domain_blocked_after_load(db):
+    rid = org_finding(db, website="https://www.bloqueado-llamadas.invalid/")
+    assert rid in _ids(_queue(db))
+    blocked_domain(db, "bloqueado-llamadas.invalid")
+    assert rid not in _ids(_queue(db))
+
+
+def test_queue_reason_text(db):
+    rid = org_finding(db, signals={"iso17025": True, "compras_publicas": 3})
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
+    assert "ISO 17025" in item["reason"]
+    assert item["place"] == "Comuna Ficticia, Región Ficticia"
+    assert item["is_lab"] is True and item["fit"] == "alta" and item["segment"] == "agua_ambiente"
+
+
+def test_queue_filters(db):
+    rid = org_finding(db, segment="mineria", fit="media")
+    assert rid in _ids(_queue(db, segment="mineria", fit="media"))
+    assert rid not in _ids(_queue(db, segment="clinico"))
+    assert all(i["segment"] == "mineria" for i in _queue(db, segment="mineria")["items"])
+
+
+def test_counts(db, operators):
+    today, op = _today(), operators["sales"].operator_id
+    before = _queue(db)["counts"]
+    org_finding(db, fit="alta")
+    org_finding(db, fit="baja")
+    org_finding(db, phone=None, fit="alta")
+    org_finding(db, phone=None, fit="media")
+    overdue = org_finding(db, fit="media")
+    call(db, op, promote(db, operators, overdue), "volver_llamar", _at(today - timedelta(days=4)),
+         next_at=_at(today - timedelta(days=2)))
+    due = org_finding(db, fit="baja")
+    call(db, op, promote(db, operators, due), "volver_llamar", _at(today - timedelta(days=1)), next_at=_at(today, 9))
+    after = _queue(db)["counts"]
+    assert {k: after[k] - before[k] for k in after} == {
+        "vencidas": 1, "hoy": 1, "llamables": 4, "llamables_alta": 1, "sin_telefono": 2, "sin_telefono_alta": 1}
+
+
+def test_queue_route(client, operators, db):
+    rid = org_finding(db)
+    r = client.get("/v2/prospect-calls/queue", params={"limit": 200, "segment": "agua_ambiente"},
+                   headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm})
+    assert r.status_code == 200, r.text
+    assert rid in _ids(r.json())
+    assert client.get("/v2/prospect-calls/queue", params={"fit": "x"},
+                      headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm}).status_code == 422
+    assert client.get("/v2/prospect-calls/queue").status_code in {401, 403}
+
+
+def test_no_phone_lists_proposed_assertion(db, client, operators):
+    rid = org_finding(db, phone=None, website="https://lab.example.invalid")
+    contact_assertion(db, rid, "phone", "+56900000007", "https://example.invalid/serper")
+    with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+        body = list_no_phone(cur, limit=500, offset=0)
+    item = next(i for i in body["items"] if i["finding_id"] == rid)
+    assert item["proposed_phone"] == "+56900000007"
+    assert item["proposed_source"] == "https://example.invalid/serper"
+    assert item["website"] == "https://lab.example.invalid"
+    assert body["total"] >= len(body["items"])
+    plain = org_finding(db, phone=None)
+    with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+        assert next(i for i in list_no_phone(cur, limit=500, offset=0)["items"]
+                    if i["finding_id"] == plain)["proposed_phone"] is None
+    r = client.get("/v2/prospect-calls/no-phone", headers={OPERATOR_EMAIL_HEADER: operators["viewer"].email_norm})
+    assert r.status_code == 200, r.text
+    masked = next(i for i in r.json()["items"] if i["finding_id"] == rid)
+    assert masked["proposed_phone"] != "+56900000007"  # a viewer never reads a phone
+
+
+def test_funnel_counts(db, operators, client):
+    since = _today() - timedelta(days=30)
+    with _owner(db) as conn:
+        op = conn.execute("insert into platform.operator (auth_user_id, email_norm, display_name, role, status) "
+                          "values (gen_random_uuid(), 'embudo@example.invalid', 'Operadora Embudo', 'sales', "
+                          "'active') returning id::text").fetchone()[0]
+
+    def read() -> dict:
+        with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+            return funnel(cur, since=since)
+
+    before = read()
+    qual = {"necesidad": {"valor": "si", "nota": ""}, "quien_decide": {"valor": "si", "nota": ""}}
+    now = datetime.now(SANTIAGO) - timedelta(minutes=1)
+    for outcome, q in (("no_contesto", None), ("contesto", qual), ("interesado", qual)):
+        call(db, op, promote(db, operators, org_finding(db)), outcome, now, qualification=q)
+    sent_quote(db, case(db, operators, None, origin="llamada"))
+    after = read()
+    keys = ("calls", "reached", "conversations", "interested", "quotes", "won")
+    assert {k: after[k] - before[k] for k in keys} == {
+        "calls": 3, "reached": 2, "conversations": 2, "interested": 1, "quotes": 1, "won": 0}
+    assert {"operator": "Operadora Embudo", "calls": 3} in after["per_operator"]
+    assert sum(d["calls"] for d in after["per_day"]) == after["calls"]
+    call(db, op, promote(db, operators, org_finding(db)), "no_interesa", now, reason="sin_presupuesto")
+    reasons = read()["no_interesa_reasons"]
+    assert reasons["sin_presupuesto"] == after["no_interesa_reasons"].get("sin_presupuesto", 0) + 1
+    r =client.get("/v2/prospect-calls/funnel", params={"days": 30},
+                   headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm})
+    assert r.status_code == 200 and r.json()["calls"] == after["calls"] + 1
