@@ -1509,6 +1509,11 @@ event changes. Counts are unchanged. Migration `20261110100000_slice8_note_kind.
 `crm.prospect_edit.changes` carry `phone_source_url`, adds the `prospectar` home filter, and indexes
 prospect findings by payload `kind`, `is_lab`, `fit`, `segment` and has-phone. Migration
 `20261221100000_slice9_prospeccion_telefono.sql`; pgTAP `135_prospeccion_telefono.sql`.
+The caller's writer is `POST /v2/prospect-findings/log-call` (one transaction, one receipt): the first
+call on an organisation finding promotes it as «Contactar» does (§5) and stores its phone as the
+institution's `individual_owner_unknown` contact point, `machine_proposed` until a call reaches someone;
+`numero_malo` deactivates it; `interesado` (contact, `necesidad` and `quien_decide` required) links the
+institution's open case, or opens one at `lead` with origin `llamada`, the person as a participant.
 
 ### 7.18 «En pausa hasta…» as a state of the case — `crm.opportunity.paused_until`, built 2026-11-13
 

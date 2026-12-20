@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from origenlab_api.v2.call_outcome import (
     CALL_NEXT_STEP_MAX,
     CallOutcome,
+    CallReason,
     NoteKind,
     check_call_shape,
     check_call_time,
@@ -333,6 +334,10 @@ class AddNoteBody(BaseModel):
     call_next_step: Annotated[str | None, Field(max_length=CALL_NEXT_STEP_MAX)] = None
     # A call logged after the fact: when it happened (null = now). Only on a «Llamada».
     occurred_at: datetime | None = None
+    # Phone prospecting (`call_outcome.py`): only on a «Llamada», written once.
+    call_next_at: datetime | None = None
+    call_reason: CallReason | None = None
+    qualification: dict[str, Any] | None = None
 
     @field_validator("call_next_step")
     @classmethod
@@ -341,7 +346,8 @@ class AddNoteBody(BaseModel):
 
     @model_validator(mode="after")
     def _llamada_shape(self) -> "AddNoteBody":
-        check_call_shape(self.note_kind, self.call_outcome, self.call_next_step)
+        check_call_shape(self.note_kind, self.call_outcome, self.call_next_step, self.call_next_at,
+                         self.call_reason, self.qualification)
         check_call_time(self.note_kind, self.occurred_at)
         return self
 

@@ -33,8 +33,8 @@ The roster is a JSON file **outside the repository** (the repository is public):
 * `plan` reads only. `apply` recomputes the plan in one transaction and refuses unless the
   caller states the exact number of changes and the exact database name — a roster, PIN file
   or database that changed since the plan was reviewed cannot slip anything through.
-* `home_filter` (optional) is the «Hoy» view the profile opens on: `todo`, `llamadas` or
-  `cotizar`. Omitted means none (null, the dashboard's default) — the roster states the whole
+* `home_filter` (optional) is the view the profile opens on: `todo`, `llamadas` or `cotizar`
+  («Hoy»), or `prospectar` («Llamadas», the phone-prospecting queue). Omitted means none (null, the dashboard's default) — the roster states the whole
   profile, so dropping the field clears it. It is not a security field: changing it never ends
   the profile's session. This tool is its only writer.
 * Profiles of the principal that the roster does not name are reported and left alone: this
@@ -61,7 +61,7 @@ from origenlab_api.v2.profile_pin import PinHasher, PinPolicyRefused, validate_n
 
 ROLES = ("admin", "sales", "viewer")
 STATUSES = ("active", "disabled")
-HOME_FILTERS = ("todo", "llamadas", "cotizar")
+HOME_FILTERS = ("todo", "llamadas", "cotizar", "prospectar")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _KEY = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
 _PRINCIPAL_KEYS = {"email", "status", "provider_subject"}

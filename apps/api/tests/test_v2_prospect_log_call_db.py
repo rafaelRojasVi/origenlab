@@ -1,0 +1,247 @@
+"""`POST /v2/prospect-findings/log-call` («Llamadas»): log a call on an organisation finding, promoting
+it into the CRM on the first call, and hand an «Interesado» to a case — one transaction, one receipt.
+
+Organisation findings are seeded as the worker's batch load leaves them (`test_v2_prospect_calls_db`).
+Every value is invented (public repository): «Instituto Ficticio …», `.invalid` domains, +569000000xx.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from test_v2_prospect_calls_db import _Lookup, _owner, blocked_domain, case, org_finding, promote
+from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
+
+from origenlab_api.commercial_operator_identity import OPERATOR_EMAIL_HEADER
+from origenlab_api.v2.identity import LocalDevIdentity, OperatorIdentity
+from origenlab_api.v2.prospect_findings.commands import V2ProspectCommandRepository
+from origenlab_api.v2.prospect_findings.routes import prospect_read_router
+
+pytestmark = needs_db
+LOOPBACK = "postgresql://origenlab_api:pw@127.0.0.1:54332/origenlab_dev"
+_Q = {"necesidad": {"valor": "si", "nota": "Una balanza analítica"},
+      "quien_decide": {"valor": "si", "nota": "La jefa del laboratorio"}}
+_CONTACT = {"person_name": "Persona Ficticia Interesada", "role_title": "Jefa de laboratorio",
+            "buyer_role": "technical", "email": "jefa@ficticio-interesado.invalid",
+            "source_note": "Lo dio por teléfono"}
+
+
+@pytest.fixture(scope="module")
+def db():
+    yield from build_disposable_database()
+
+
+@pytest.fixture(scope="module")
+def operators(db):
+    out = {}
+    with _owner(db) as conn:
+        for role in ("sales", "viewer"):
+            out[role] = OperatorIdentity(
+                operator_id=conn.execute(
+                    "insert into platform.operator (auth_user_id, email_norm, display_name, role, status) "
+                    "values (gen_random_uuid(), %s, %s, %s, 'active') returning id::text",
+                    (f"{role}-logcall@example.invalid", f"Operador {role}", role)).fetchone()[0],
+                email_norm=f"{role}-logcall@example.invalid", display_name=f"Operador {role}", role=role,
+                status="active")
+    return out
+
+
+@pytest.fixture
+def client(db, operators) -> TestClient:
+    app = FastAPI()
+    app.include_router(prospect_read_router)
+    app.state.v2_prospect_command_repository = V2ProspectCommandRepository(psycopg.connect, runtime_dsn(db))
+    app.state.v2_identity = LocalDevIdentity(LOOPBACK, _Lookup(operators))
+    return TestClient(app)
+
+
+def _log(client, operators, finding_id, outcome, *, role="sales", key=None, **extra):
+    body = {"finding_id": finding_id, "outcome": outcome, "body": f"Llamada: {outcome}", **extra}
+    return client.post("/v2/prospect-findings/log-call", json=body,
+                       headers={OPERATOR_EMAIL_HEADER: operators[role].email_norm,
+                                "Idempotency-Key": key or str(uuid.uuid4())})
+
+
+def _one(db, sql, params=()):
+    with _owner(db) as conn:
+        return conn.execute(sql, params).fetchone()
+
+
+def _counts(db) -> tuple:
+    return _one(db, "select (select count(*) from crm.organization), (select count(*) from crm.person), "
+                    "(select count(*) from crm.contact_point), (select count(*) from crm.note), "
+                    "(select count(*) from crm.opportunity), (select count(*) from crm.opportunity_participant), "
+                    "(select count(*) from crm.prospect_review)")
+
+
+def _phone(db, value: str) -> tuple:
+    return _one(db, "select usage, organization_id::text, person_id, origin_source_record_id::text, confirmation, "
+                    "status, note from crm.contact_point where kind = 'phone' and value_norm = %s", (value,))
+
+
+def test_first_call_promotes_and_logs(client, db, operators):
+    rid = org_finding(db, phone="+56900000101")
+    r = _log(client, operators, rid, "no_contesto")
+    assert r.status_code == 200, r.text
+    out = r.json()
+    org = out["organization_id"]
+    assert out["opportunity_id"] is None and out["linked_existing_case"] is False
+    assert _one(db, "select count(*) from crm.organization_relationship where organization_id = %s "
+                    "and role = 'prospect'", (org,)) == (1,)
+    usage, owner, person, origin, confirmation, status, _ = _phone(db, "+56900000101")
+    assert (usage, owner, person, origin, confirmation, status) == (
+        "individual_owner_unknown", org, None, rid, "machine_proposed", "active")
+    assert _one(db, "select subject_kind, subject_id::text, note_kind, call_outcome from crm.note where id = %s",
+                (out["note_id"],)) == ("organization", org, "llamada", "no_contesto")
+    assert _one(db, "select review_status from evidence.source_record where id = %s", (rid,)) == ("promoted",)
+    assert _one(db, "select resolved_id::text from evidence.assertion where source_record_id = %s "
+                    "and kind = 'organization_name'", (rid,)) == (org,)
+    assert _one(db, "select verdict from crm.prospect_review where source_record_id = %s", (rid,)) == ("contactar",)
+    # a second call reuses the organisation and the phone
+    again = _log(client, operators, rid, "buzon")
+    assert again.status_code == 200, again.text
+    assert again.json()["organization_id"] == org
+    assert _one(db, "select count(*) from crm.contact_point where value_norm = '+56900000101'") == (1,)
+    assert _one(db, "select count(*) from crm.prospect_review where source_record_id = %s", (rid,)) == (1,)
+
+
+def test_call_links_existing_org(client, db, operators):
+    with _owner(db) as conn:
+        oid = conn.execute("insert into crm.organization (kind, name, confirmation) values ('laboratory', "
+                           "'Laboratorio Ficticio Ya Cliente', 'confirmed') returning id::text").fetchone()[0]
+        conn.execute("insert into crm.organization_domain (organization_id, domain_norm, scope) "
+                     "values (%s, 'ficticio-existente.invalid', 'exclusive')", (oid,))
+    rid = org_finding(db, phone="+56900000102", website="https://www.ficticio-existente.invalid")
+    before = _one(db, "select count(*) from crm.organization")
+    r = _log(client, operators, rid, "no_contesto")
+    assert r.status_code == 200, r.text
+    assert r.json()["organization_id"] == oid
+    assert _one(db, "select count(*) from crm.organization") == before
+
+
+def test_already_promoted_finding_uses_its_organisation(client, db, operators):
+    rid = org_finding(db, phone="+56900000103")
+    oid = promote(db, operators, rid)
+    r = _log(client, operators, rid, "buzon")
+    assert r.status_code == 200, r.text
+    assert r.json()["organization_id"] == oid
+
+
+def test_reached_call_confirms_phone(client, db, operators):
+    rid = org_finding(db, phone="+56900000104")
+    r = _log(client, operators, rid, "contesto")
+    assert r.status_code == 200, r.text
+    *_, confirmation, status, note = _phone(db, "+56900000104")
+    assert (confirmation, status) == ("confirmed", "active")
+    assert note.startswith("confirmado por llamada ")
+
+
+def test_numero_malo_deactivates_phone(client, db, operators):
+    rid = org_finding(db, phone="+56900000105")
+    r = _log(client, operators, rid, "numero_malo")
+    assert r.status_code == 200, r.text
+    assert _phone(db, "+56900000105")[5] == "inactive"
+
+
+def test_volver_llamar_requires_date(client, db, operators):
+    rid = org_finding(db, phone="+56900000106")
+    before = _counts(db)
+    assert _log(client, operators, rid, "volver_llamar").status_code == 422
+    assert _counts(db) == before
+    ok = _log(client, operators, rid, "volver_llamar", call_next_at="2030-01-15T10:00:00-03:00")
+    assert ok.status_code == 200, ok.text
+    assert _one(db, "select call_next_at is not null from crm.note where id = %s", (ok.json()["note_id"],)) == (True,)
+
+
+def test_no_interesa_requires_reason(client, db, operators):
+    rid = org_finding(db, phone="+56900000107")
+    assert _log(client, operators, rid, "no_interesa").status_code == 422
+    ok = _log(client, operators, rid, "no_interesa", call_reason="no_compra_equipos")
+    assert ok.status_code == 200, ok.text
+
+
+@pytest.mark.parametrize("extra", [
+    {"contact": _CONTACT, "qualification": {"necesidad": _Q["necesidad"]}},  # no quien_decide
+    {"qualification": _Q},  # no contact
+    {"contact": {k: v for k, v in _CONTACT.items() if k != "buyer_role"}, "qualification": _Q},
+])
+def test_interesado_requires_contact_need_decider(client, db, operators, extra):
+    rid = org_finding(db, phone="+56900000108")
+    before = _counts(db)
+    r = _log(client, operators, rid, "interesado", **extra)
+    assert r.status_code == 422, r.text
+    assert _counts(db) == before
+
+
+def test_interesado_opens_case(client, db, operators):
+    rid = org_finding(db, phone="+56900000109")
+    r = _log(client, operators, rid, "interesado", qualification=_Q,
+             contact={**_CONTACT, "phone": "+56 9 0000 0110"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    org, opp = out["organization_id"], out["opportunity_id"]
+    assert opp and out["linked_existing_case"] is False
+    assert _one(db, "select stage, origin, origin_source_record_id::text, organization_id::text "
+                    "from crm.opportunity where id = %s", (opp,)) == ("lead", "llamada", rid, org)
+    assert _one(db, "select count(*) from crm.quote where opportunity_id = %s", (opp,)) == (0,)  # Hoy «Cotizar»
+    assert _one(db, "select role from crm.opportunity_organization where opportunity_id = %s and valid_to is null",
+                (opp,)) == ("requesting_institution",)
+    person = _one(db, "select id::text from crm.person where display_name = %s", (_CONTACT["person_name"],))[0]
+    assert _one(db, "select role_title from crm.affiliation where person_id = %s and organization_id = %s",
+                (person, org)) == ("Jefa de laboratorio",)
+    assert _one(db, "select person_id::text from crm.contact_point where kind = 'email' and value_norm = %s",
+                (_CONTACT["email"],)) == (person,)
+    assert _one(db, "select person_id::text from crm.contact_point where kind = 'phone' and value_norm = %s",
+                ("+56900000110",)) == (person,)
+    assert _one(db, "select role, person_id::text, confirmation from crm.opportunity_participant "
+                    "where opportunity_id = %s", (opp,)) == ("technical", person, "confirmed")
+    assert _one(db, "select qualification from crm.note where id = %s", (out["note_id"],)) == (_Q,)
+    assert _one(db, "select count(*) from crm.note where subject_kind = 'opportunity' and subject_id = %s "
+                    "and note_kind is null", (opp,)) == (1,)
+
+
+def test_interesado_links_open_case(client, db, operators):
+    rid = org_finding(db, phone="+56900000111")
+    oid = promote(db, operators, rid)
+    opp = case(db, operators, oid)
+    opportunities = _one(db, "select count(*) from crm.opportunity")
+    contact = {**_CONTACT, "person_name": "Persona Ficticia Caso Abierto", "email": "caso@ficticio-abierto.invalid",
+               "buyer_role": "purchasing"}
+    r = _log(client, operators, rid, "interesado", qualification=_Q, contact=contact)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert (out["opportunity_id"], out["linked_existing_case"]) == (opp, True)
+    assert _one(db, "select count(*) from crm.opportunity") == opportunities
+    assert _one(db, "select role from crm.opportunity_participant where opportunity_id = %s", (opp,)) == (
+        "purchasing",)
+    assert _one(db, "select count(*) from crm.note where subject_kind = 'opportunity' and subject_id = %s",
+                (opp,)) == (1,)
+
+
+def test_idempotent_double_submit(client, db, operators):
+    rid = org_finding(db, phone="+56900000112")
+    key = str(uuid.uuid4())
+    first = _log(client, operators, rid, "no_contesto", key=key)
+    before = _counts(db)
+    second = _log(client, operators, rid, "no_contesto", key=key)
+    assert first.status_code == second.status_code == 200, second.text
+    assert second.json()["note_id"] == first.json()["note_id"] and second.json()["replayed"] is True
+    assert _counts(db) == before
+
+
+def test_blocked_finding_refused(client, db, operators):
+    rid = org_finding(db, phone="+56900000113", website="https://ficticio-bloqueado.invalid")
+    blocked_domain(db, "ficticio-bloqueado.invalid")
+    before = _counts(db)
+    r = _log(client, operators, rid, "no_contesto")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "prospect_blocked"
+    assert _counts(db) == before
+
+
+def test_viewer_cannot_log(client, db, operators):
+    rid = org_finding(db, phone="+56900000114")
+    assert _log(client, operators, rid, "no_contesto", role="viewer").status_code == 403

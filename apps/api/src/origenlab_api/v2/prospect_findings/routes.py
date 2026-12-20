@@ -15,6 +15,7 @@
 | `POST /v2/commands/edit-prospect` | «Editar»: a person's correction to the card (`crm.prospect_edit`) |
 | `POST /v2/commands/request-prospect-search` | «Buscar ahora»: enqueue a manual prospect search run |
 | `POST /v2/commands/prepare-prospect-email` | «Preparar correo»: create a Gmail draft, never send it |
+| `POST /v2/prospect-findings/log-call` | «Llamadas»: log a call, promote on the first, «Interesado» → a case |
 
 Any signed-in operator reads; the commands are behind `Deciding` (a `viewer` is 403), an
 `Idempotency-Key` and one `CommandTransaction`. A blocked finding is never listed and its page is 404. Not to be
@@ -36,15 +37,18 @@ from origenlab_api.v2.commands import CommandRefused, request_digest, require_id
 from origenlab_api.v2.prospect_findings.commands import (
     CONTACT_PROSPECT,
     EDIT_PROSPECT,
+    LOG_PROSPECT_CALL,
     PREPARE_PROSPECT_EMAIL,
     REVIEW_PROSPECT,
     ContactProspectBody,
     EditProspectBody,
+    LogCallBody,
     PrepareProspectEmailBody,
     ReviewProspectBody,
     V2ProspectCommandRepository,
     prepare_contact_prospect,
     prepare_edit_prospect,
+    prepare_log_call,
     prepare_prepare_prospect_email,
     prepare_review_prospect,
 )
@@ -173,6 +177,13 @@ def contact_prospect_route(body: ContactProspectBody, operator: Deciding, repo: 
 def edit_prospect_route(body: EditProspectBody, operator: Deciding, repo: CommandRepo,
                         idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     return _run(EDIT_PROSPECT, prepare_edit_prospect, body, operator, repo, idempotency_key)
+
+
+@prospect_read_router.post("/log-call")
+def log_call_route(body: LogCallBody, operator: Deciding, repo: CommandRepo,
+                   idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«Llamadas»: one call on an organisation finding (`commands.log_call`), in one transaction."""
+    return _run(LOG_PROSPECT_CALL, prepare_log_call, body, operator, repo, idempotency_key)
 
 
 @prospect_command_router.post("/request-prospect-search")

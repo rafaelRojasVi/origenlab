@@ -40,6 +40,19 @@ the corrections in order over its payload (`apply_edits`). A new email needs whe
 verdict. Refused on a contacted finding (its data is in the CRM now): `prospect_already_contacted`;
 with nothing changed: 422 `no_changes`. Event `source_record.prospect_edited`, payload `{fields}` —
 the names of the changed fields, never their values.
+
+`log-prospect-call` («Llamadas», phone prospecting 2026-12-21) logs one call on an organisation
+finding, in one transaction: the first call promotes it like «Contactar» without an email (the
+institution — the finding's resolved `organization_name` assertion, else one linked by domain or
+name, else registered — its `prospect` role, the `contactar` verdict naming the phone's source)
+and records the loaded phone as the institution's `individual_owner_unknown` contact point
+(`machine_proposed`, its origin the finding). Every call is a `crm.note` llamada on the institution.
+A reached outcome confirms the phone («confirmado por llamada <fecha>»); `numero_malo` deactivates it.
+`interesado` also records the person (affiliation, email, phone) and hands the institution to a case:
+its open sale case if it has one (`linked_existing_case`), else a new one at `lead`, origin `llamada`,
+opened from the finding with the institution as requester; the person joins as a participant in their
+`buyer_role` and the qualification is written on the case as a note. Refusals: 404
+`prospect_not_found`, 409 `prospect_blocked`, 409 `organization_ambiguous`.
 """
 
 from __future__ import annotations
@@ -51,17 +64,21 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from origenlab_api.v2 import crm_authoring as authoring
+from origenlab_api.v2.call_outcome import CallOutcome, CallReason, check_call_shape, check_call_time
+from origenlab_api.v2.case_command_repository import V2CaseCommandRepository
 from origenlab_api.v2.commands import CommandRefused, as_uuid, normalize_email, validate_email_shape
-from origenlab_api.v2.crm_authoring import V2CrmAuthoringRepository
+from origenlab_api.v2.crm_authoring import V2CrmAuthoringRepository, normalize_phone
 from origenlab_api.v2.identity import OperatorIdentity
+from origenlab_api.v2.prospect_findings.calls import _not_blocked
 from origenlab_api.v2.prospect_findings.classify import classify, institution_domains
 
 REVIEW_PROSPECT = "review-prospect"
 CONTACT_PROSPECT = "contact-prospect"
 EDIT_PROSPECT = "edit-prospect"
+LOG_PROSPECT_CALL = "log-prospect-call"
 
 #: The finding fields a person may correct (the `prospect_edit_changes_keys` CHECK), with their limits.
 TEXT_FIELDS: dict[str, int] = {
@@ -394,6 +411,223 @@ def contact_prospect(repo: Any, cur: Any, operator: OperatorIdentity, fields: di
             + ["prospect_review"], "event_ids": [event_id]}
 
 
+#: Outcomes where somebody answered on that number: the phone is confirmed.
+_REACHED = ("contesto", "volver_llamar", "no_interesa", "interesado", "reunion")
+_QUALIFICATION_LABEL = {"necesidad": "Necesidad", "presupuesto_ciclo": "Presupuesto / ciclo", "plazo": "Plazo",
+                        "quien_decide": "Quién decide"}
+_ANSWER_LABEL = {"si": "Sí", "parcial": "Parcial", "no": "No", "nose": "No sabe"}
+
+
+class CallContact(BaseModel):
+    """The person an «Interesado» call reached, and where their data came from (the legal trail)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    person_name: Annotated[str, Field(min_length=1, max_length=200)]
+    role_title: Annotated[str, Field(min_length=1, max_length=200)]
+    buyer_role: Literal["end_user", "technical", "purchasing", "finance", "approver"]
+    phone: Annotated[str, Field(max_length=60)] | None = None
+    email: Annotated[str, Field(max_length=320)] | None = None
+    source_note: Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class LogCallBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    finding_id: str
+    #: Accepted for the dashboard's sake; a finding carries no version, the receipt guards a double tap.
+    expected_version: int | None = None
+    outcome: CallOutcome
+    occurred_at: datetime | None = None
+    call_next_at: datetime | None = None
+    call_reason: CallReason | None = None
+    body: Annotated[str, Field(min_length=1, max_length=8000)]
+    qualification: dict[str, Any] | None = None
+    contact: CallContact | None = None
+
+    @model_validator(mode="after")
+    def _shape(self) -> LogCallBody:
+        check_call_shape("llamada", self.outcome, None, self.call_next_at, self.call_reason, self.qualification)
+        check_call_time("llamada", self.occurred_at)
+        if (self.outcome == "interesado") != (self.contact is not None):
+            raise ValueError("contact goes with interesado, and interesado needs it")
+        return self
+
+
+def prepare_log_call(body: LogCallBody) -> dict[str, Any]:
+    contact = body.contact.model_dump() if body.contact else None
+    if contact:
+        if contact["phone"]:
+            contact["phone"] = normalize_phone(contact["phone"])
+        if contact["email"]:
+            contact["email"] = validate_email_shape(normalize_email(contact["email"]))
+    return {"finding_id": as_uuid(body.finding_id, "finding_id"), "outcome": body.outcome, "body": body.body,
+            "occurred_at": body.occurred_at, "call_next_at": body.call_next_at, "call_reason": body.call_reason,
+            "qualification": body.qualification, "contact": contact}
+
+
+def _finding_organization(cur: Any, finding_id: str) -> str | None:
+    """The institution an earlier promotion resolved the finding to (ruling R3), as the queue reads it."""
+    cur.execute("select resolved_id::text from evidence.assertion where source_record_id = %s::uuid "
+                "and kind = 'organization_name' and resolved_kind = 'organization' limit 1", (finding_id,))
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def _organization_phone(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, finding_id: str,
+                        payload: dict[str, Any], org_id: str) -> dict[str, Any] | None:
+    """The finding's phone as a CRM contact point, locked: the one the CRM holds, else a new
+    `individual_owner_unknown` one of the institution, `machine_proposed`, its origin the finding."""
+    try:
+        value = normalize_phone(payload.get("phone") or "")
+    except CommandRefused:
+        return None  # no phone, or one the load could not normalise: the call is logged all the same
+    cur.execute("select id::text as id, confirmation, status, version from crm.contact_point "
+                "where kind = 'phone' and value_norm = %s for update", (value,))
+    row = repo._row(cur)
+    if row is not None:
+        return row
+    cur.execute("insert into crm.contact_point (kind, value_norm, value_display, organization_id, usage, confirmation, "
+                "origin_source_record_id) values ('phone', %s, %s, %s::uuid, 'individual_owner_unknown', "
+                "'machine_proposed', %s::uuid) returning id::text as id, confirmation, status, version",
+                (value, value, org_id, finding_id))
+    row = repo._row(cur)
+    repo._append_event(cur, aggregate_kind="contact_point", aggregate_id=row["id"], event_type="contact_point.created",
+                       payload={"kind": "phone", "contact_point_id": row["id"], "usage": "individual_owner_unknown",
+                                "origin_source_record_id": finding_id},
+                       operator=operator, receipt_id=receipt_id)
+    return row
+
+
+def _phone_after_call(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, phone: dict[str, Any] | None,
+                      outcome: str, finding_id: str) -> None:
+    if phone is None or phone["status"] != "active":
+        return
+    today = datetime.now(SANTIAGO).strftime("%d-%m-%Y")
+    if outcome in _REACHED and phone["confirmation"] != "confirmed":
+        note = f"confirmado por llamada {today}"
+        cur.execute("update crm.contact_point set confirmation = 'confirmed', note = %s, version = version + 1, "
+                    "updated_at = now() where id = %s::uuid", (note, phone["id"]))
+        repo._append_event(cur, aggregate_kind="contact_point", aggregate_id=phone["id"],
+                           event_type="contact_point.confirmed",
+                           payload={"contact_point_id": phone["id"], "note": note, "source_record_id": finding_id},
+                           operator=operator, receipt_id=receipt_id)
+    elif outcome == "numero_malo":
+        authoring._handle_deactivate_contact_point(repo, cur, operator, {
+            "contact_point_id": phone["id"], "expected_version": phone["version"],
+            "note": f"número malo, llamada {today}"}, receipt_id)
+
+
+def _open_case_of(cur: Any, org_id: str) -> str | None:
+    """The institution's most recent open sale case (as the queue reads «has an open case»)."""
+    cur.execute("""
+        select o.id::text from crm.opportunity o
+         where o.closed_at is null and o.kind = 'sale'
+           and (o.organization_id = %(org)s::uuid or exists (
+                select 1 from crm.opportunity_organization oo
+                 where oo.opportunity_id = o.id and oo.organization_id = %(org)s::uuid and oo.valid_to is null
+                   and oo.role in ('requesting_institution', 'end_user_institution')))
+         order by o.updated_at desc, o.id limit 1 for update""", {"org": org_id})
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def _hand_to_case(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, finding_id: str,
+                  payload: dict[str, Any], org_id: str, fields: dict[str, Any]) -> tuple[str, bool]:
+    """«Interesado»: the person, then the institution's open case or a new one, the person on it in
+    their buyer role, and the call's qualification as a note on the case. Returns (case, linked)."""
+    contact = fields["contact"]
+    person_id, email_point, _ = _person(repo, cur, operator, receipt_id, {
+        "person_name": contact["person_name"], "email": contact["email"], "role": contact["role_title"],
+        "organization_name": payload["organization_name"]}, org_id)
+    if contact["phone"]:
+        cur.execute("select 1 from crm.contact_point where kind = 'phone' and value_norm = %s", (contact["phone"],))
+        if cur.fetchone() is None:  # a number the CRM holds (the switchboard) stays whose it is
+            cur.execute("select version from crm.person where id = %s::uuid", (person_id,))
+            authoring._handle_add_contact_point(repo, cur, operator, {
+                "person_id": person_id, "organization_id": org_id, "expected_version": cur.fetchone()[0],
+                "kind": "phone", "value": contact["phone"], "usage": "work", "note": contact["source_note"]},
+                receipt_id)
+    why = f"Interesado por teléfono: {contact['person_name']} ({contact['role_title']}). Fuente: {contact['source_note']}"[:500]
+    case_id = _open_case_of(cur, org_id)
+    linked = case_id is not None
+    if case_id is None:
+        opened = repo._open_commercial_case(cur, operator, {
+            "title": f"{payload['organization_name']} — interesado por teléfono"[:400],
+            "origin_source_record_id": finding_id, "origin": "llamada", "note": why}, receipt_id)
+        cur.execute("select version from crm.organization where id = %s::uuid", (org_id,))
+        repo._add_case_organization(cur, operator, {
+            "opportunity_id": opened["opportunity_id"], "opportunity_version": opened["opportunity_version"],
+            "organization_id": org_id, "organization_version": cur.fetchone()[0], "role": "requesting_institution",
+            "supplier_exception_reason": None, "note": why}, receipt_id)
+        case_id = opened["opportunity_id"]
+    _add_participant(repo, cur, operator, receipt_id, case_id, person_id, email_point, contact["buyer_role"], finding_id)
+    lines = [why, fields["body"]] + [
+        f"{_QUALIFICATION_LABEL[k]}: {_ANSWER_LABEL[a['valor']]}" + (f" — {a['nota']}" if a.get("nota") else "")
+        for k, a in (fields["qualification"] or {}).items()]
+    authoring._handle_add_note(repo, cur, operator, {"subject_kind": "opportunity", "subject_id": case_id,
+                                                     "body": "\n".join(lines)[:8000]}, receipt_id)
+    return case_id, linked
+
+
+def _add_participant(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, case_id: str, person_id: str,
+                     contact_point_id: str | None, role: str, finding_id: str) -> None:
+    cur.execute("select exists (select 1 from crm.opportunity_participant where opportunity_id = %(c)s::uuid "
+                "and person_id = %(p)s::uuid and role = %(r)s and valid_to is null), "
+                "exists (select 1 from crm.opportunity_participant where opportunity_id = %(c)s::uuid "
+                "and role = %(r)s and is_primary and valid_to is null)", {"c": case_id, "p": person_id, "r": role})
+    present, primary_taken = cur.fetchone()
+    if present:
+        return
+    cur.execute("insert into crm.opportunity_participant (opportunity_id, person_id, contact_point_id, role, is_primary, "
+                "valid_from, confirmation, confirmed_by_operator_id, origin_source_record_id) "
+                "values (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, 'confirmed', %s::uuid, %s::uuid) returning id::text",
+                (case_id, person_id, contact_point_id, role, not primary_taken, datetime.now(SANTIAGO).date(),
+                 operator.operator_id, finding_id))
+    (participant_id,) = cur.fetchone()
+    repo._append_event(cur, aggregate_kind="opportunity_participant", aggregate_id=participant_id,
+                       event_type="participant.added",
+                       payload={"opportunity_id": case_id, "role": role, "person_id": person_id,
+                                "contact_point_id": contact_point_id, "is_primary": not primary_taken},
+                       operator=operator, receipt_id=receipt_id)
+
+
+def log_call(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[str, Any],
+             receipt_id: str) -> dict[str, Any]:
+    finding = _lock_finding(cur, fields["finding_id"])
+    payload = finding["payload"]
+    if payload.get("hidden_reason"):
+        raise CommandRefused(404, "prospect_not_found", "Ese prospecto no existe.")
+    c = classify(cur, email=payload.get("email"), organization_name=payload.get("organization_name") or "",
+                 website=payload.get("website"))
+    # the queue's Bajas rule: the email, its domain or the website's domain (`calls._not_blocked`)
+    if c["state"] == "blocked" or not _not_blocked(cur, [{"email": payload.get("email"), "p": payload}]):
+        raise CommandRefused(409, "prospect_blocked", "Esta institución está en Bajas; no se llama.")
+    org_id = _finding_organization(cur, finding["id"])
+    if org_id is None:
+        org_id, created = _organization(repo, cur, operator, receipt_id,
+                                        {"organization_id": None, "create_new_organization": False},
+                                        payload, c["organization_candidates"])
+        if not created:
+            _ensure_prospect_role(repo, cur, operator, receipt_id, org_id)
+        _resolve_assertions(cur, operator, finding["id"], {"organization_name": ("organization", org_id, created)})
+    previous = _latest_verdict(cur, finding["id"])
+    if previous != "contactar":
+        source = payload.get("phone_source_url") or payload.get("phone_source")
+        _record_verdict(repo, cur, operator, receipt_id, finding_id=finding["id"], verdict="contactar",
+                        previous=previous, reason=f"fuente: {source}"[:500] if source else None, remind_on=None)
+    phone = _organization_phone(repo, cur, operator, receipt_id, finding["id"], payload, org_id)
+    _phone_after_call(repo, cur, operator, receipt_id, phone, fields["outcome"], finding["id"])
+    note = authoring._handle_add_note(repo, cur, operator, {
+        "subject_kind": "organization", "subject_id": org_id, "body": fields["body"], "note_kind": "llamada",
+        "call_outcome": fields["outcome"], "occurred_at": fields["occurred_at"],
+        "call_next_at": fields["call_next_at"], "call_reason": fields["call_reason"],
+        "qualification": fields["qualification"]}, receipt_id)
+    case_id, linked = None, False
+    if fields["outcome"] == "interesado":
+        case_id, linked = _hand_to_case(repo, cur, operator, receipt_id, finding["id"], payload, org_id, fields)
+    return {"command": LOG_PROSPECT_CALL, "finding_id": finding["id"], "organization_id": org_id,
+            "note_id": note["note_id"], "opportunity_id": case_id, "linked_existing_case": linked}
+
+
 PREPARE_PROSPECT_EMAIL = "prepare-prospect-email"
 
 #: Labels applied to the drafted message (gmail.modify scope required).
@@ -424,14 +658,16 @@ def prepare_prepare_prospect_email(body: PrepareProspectEmailBody) -> dict[str, 
     return {"finding_id": body.finding_uuid}
 
 
-class V2ProspectCommandRepository(V2CrmAuthoringRepository):
-    """The «Prospectos» commands, with their own dispatch: the CRM authoring handlers are reached only
-    inside `contact-prospect`'s transaction, never through this repository's routes."""
+class V2ProspectCommandRepository(V2CaseCommandRepository, V2CrmAuthoringRepository):
+    """The «Prospectos» commands, with their own dispatch: the CRM authoring and case handlers are
+    reached only inside `contact-prospect`'s and `log-prospect-call`'s transactions, never through this
+    repository's routes."""
 
     _HANDLERS = {
         REVIEW_PROSPECT: review_prospect,
         CONTACT_PROSPECT: contact_prospect,
         EDIT_PROSPECT: edit_prospect,
+        LOG_PROSPECT_CALL: log_call,
     }
 
     def __init__(self, connect: Any, dsn: str, *,
@@ -570,9 +806,9 @@ def _finish_receipt(repo: V2ProspectCommandRepository, receipt_id: str, status_c
 
 
 __all__ = [
-    "CONTACT_PROSPECT", "EDIT_PROSPECT", "PREPARE_PROSPECT_EMAIL", "REVIEW_PROSPECT",
-    "ContactProspectBody", "EditProspectBody", "PrepareProspectEmailBody", "ReviewProspectBody",
-    "V2ProspectCommandRepository", "apply_edits", "contact_prospect", "edit_prospect",
-    "prepare_contact_prospect", "prepare_edit_prospect", "prepare_prepare_prospect_email",
+    "CONTACT_PROSPECT", "EDIT_PROSPECT", "LOG_PROSPECT_CALL", "PREPARE_PROSPECT_EMAIL", "REVIEW_PROSPECT",
+    "ContactProspectBody", "EditProspectBody", "LogCallBody", "PrepareProspectEmailBody", "ReviewProspectBody",
+    "V2ProspectCommandRepository", "apply_edits", "contact_prospect", "edit_prospect", "log_call",
+    "prepare_contact_prospect", "prepare_edit_prospect", "prepare_log_call", "prepare_prepare_prospect_email",
     "prepare_review_prospect", "review_prospect",
 ]

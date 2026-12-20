@@ -561,6 +561,9 @@ export const TENDER_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/request-prospect-search$/,
   // «Preparar correo» (phase 2 2026-10-26): create a Gmail draft for a prospect, never send it.
   /^\/v2\/commands\/prepare-prospect-email$/,
+  // «Llamadas» (phone prospecting 2026-12-21): log a call on an organisation finding — the first call
+  // promotes it, «Interesado» hands it to a case. Same guard.
+  /^\/v2\/prospect-findings\/log-call$/,
 ];
 
 /** A tender command is a code or a link, a typed buyer, UUIDs and short texts. */

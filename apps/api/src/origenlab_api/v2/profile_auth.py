@@ -391,7 +391,7 @@ class ProfileAuthRepository:
             return [ProfileCard(*row) for row in cur.fetchall()]
 
     def home_filter(self, operator_id: str) -> str | None:
-        """The «Hoy» view a profile opens on (`todo`, `llamadas`, `cotizar`), or None.
+        """The view a profile opens on (`todo`, `llamadas`, `cotizar`, `prospectar`), or None.
 
         Set only by the roster tool (`profile_roster.py`); not a security field.
         """

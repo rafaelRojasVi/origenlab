@@ -646,7 +646,7 @@ describe("V2 durable read boundary allowlist", () => {
       isAllowedUpstreamPath,
       marketingCommandMaxBytes,
     } = await import("./allowlist");
-    expect(TENDER_COMMAND_POST_PATHS).toHaveLength(13);
+    expect(TENDER_COMMAND_POST_PATHS).toHaveLength(14);
     expect(isAllowedTenderCommandPostPath("/v2/commands/review-notice")).toBe(true);
     expect(isAllowedTenderCommandPostPath("/v2/commands/review-notice/")).toBe(false);
     expect(isAllowedPostPath("/v2/commands/review-notice")).toBe(true);
@@ -1584,7 +1584,7 @@ describe("«Prospectos» (spec 2026-10-23)", () => {
       await import("./allowlist");
     for (const path of ["/v2/commands/review-prospect", "/v2/commands/contact-prospect",
       "/v2/commands/edit-prospect", "/v2/commands/request-prospect-search",
-      "/v2/commands/prepare-prospect-email"]) {
+      "/v2/commands/prepare-prospect-email", "/v2/prospect-findings/log-call"]) {
       expect(isAllowedTenderCommandPostPath(path)).toBe(true);
       expect(isAllowedPostPath(path)).toBe(true);
       expect(isAllowedUpstreamPath(path)).toBe(false);
@@ -1592,6 +1592,7 @@ describe("«Prospectos» (spec 2026-10-23)", () => {
       expect(isAllowedPostPath(`${path}/`)).toBe(false);
     }
     expect(isAllowedPostPath("/v2/prospect-findings")).toBe(false);
+    expect(isAllowedPostPath("/v2/prospect-findings/log-call/x")).toBe(false);
   });
 
   it("reads «Llamadas», «Buscar teléfono» and «Embudo» — GET only, exact paths", async () => {
