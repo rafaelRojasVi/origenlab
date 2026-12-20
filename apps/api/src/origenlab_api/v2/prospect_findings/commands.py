@@ -536,14 +536,50 @@ def _open_case_of(cur: Any, org_id: str) -> str | None:
     return row[0] if row else None
 
 
+def _known_person(cur: Any, contact: dict[str, Any], org_id: str) -> str | None:
+    """A contact given without an email: the owner of their phone, else the person of the same name
+    (case and spacing aside) currently at the institution — so a repeat «Interesado» is not a second person."""
+    if contact["phone"]:
+        cur.execute("select person_id::text from crm.contact_point where kind = 'phone' and value_norm = %s "
+                    "and person_id is not null", (contact["phone"],))
+        row = cur.fetchone()
+        if row:
+            return row[0]
+    cur.execute("select p.id::text from crm.person p join crm.affiliation a on a.person_id = p.id "
+                "where a.organization_id = %s::uuid and a.valid_to is null and p.status = 'active' "
+                "and p.merged_into_person_id is null "
+                "and lower(regexp_replace(btrim(p.display_name), '\\s+', ' ', 'g')) = lower(%s) "
+                "order by p.created_at limit 1",
+                (org_id, re.sub(r"\s+", " ", contact["person_name"].strip())))
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def _ensure_affiliation(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, person_id: str,
+                        org_id: str, role_title: str) -> None:
+    cur.execute("select 1 from crm.affiliation where person_id = %s::uuid and organization_id = %s::uuid "
+                "and valid_to is null limit 1", (person_id, org_id))
+    if cur.fetchone() is not None:
+        return
+    cur.execute("select version from crm.person where id = %s::uuid", (person_id,))
+    authoring._handle_link_person_organization(repo, cur, operator, {
+        "person_id": person_id, "expected_version": cur.fetchone()[0], "organization_id": org_id,
+        "role_title": role_title, "unit_label": None, "note": _NOTE}, receipt_id)
+
+
 def _hand_to_case(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, finding_id: str,
                   payload: dict[str, Any], org_id: str, fields: dict[str, Any]) -> tuple[str, bool]:
     """«Interesado»: the person, then the institution's open case or a new one, the person on it in
     their buyer role, and the call's qualification as a note on the case. Returns (case, linked)."""
     contact = fields["contact"]
-    person_id, email_point, _ = _person(repo, cur, operator, receipt_id, {
-        "person_name": contact["person_name"], "email": contact["email"], "role": contact["role_title"],
-        "organization_name": payload["organization_name"]}, org_id)
+    person_id = None if contact["email"] else _known_person(cur, contact, org_id)
+    if person_id is not None:
+        email_point = None
+        _ensure_affiliation(repo, cur, operator, receipt_id, person_id, org_id, contact["role_title"])
+    else:
+        person_id, email_point, _ = _person(repo, cur, operator, receipt_id, {
+            "person_name": contact["person_name"], "email": contact["email"], "role": contact["role_title"],
+            "organization_name": payload["organization_name"]}, org_id)
     if contact["phone"]:
         cur.execute("select 1 from crm.contact_point where kind = 'phone' and value_norm = %s", (contact["phone"],))
         if cur.fetchone() is None:  # a number the CRM holds (the switchboard) stays whose it is

@@ -292,3 +292,22 @@ def test_interesado_contact_blocked(client, db, operators, scope, value):
              contact={**_CONTACT, "email": "jefa@ficticio-optout.invalid"})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "contact_blocked"
     assert _counts(db) == before
+
+
+@pytest.mark.parametrize("phone", [None, "+56900000120"])
+def test_repeat_interesado_without_email_reuses_the_person(client, db, operators, phone):
+    rid = org_finding(db, phone="+56900000119" if phone is None else "+56900000121")
+    name = f"Persona Ficticia Sin Correo {phone or 'sin fono'}"
+    contact = {k: v for k, v in _CONTACT.items() if k != "email"} | {"person_name": name}
+    if phone:
+        contact["phone"] = phone
+    first = _log(client, operators, rid, "interesado", qualification=_Q, contact=contact)
+    assert first.status_code == 200, first.text
+    # the second call writes the name with other spacing/case: still the same person
+    second = _log(client, operators, rid, "interesado", qualification=_Q,
+                  contact={**contact, "person_name": f"  {name.upper()} "})
+    assert second.status_code == 200, second.text
+    opp = first.json()["opportunity_id"]
+    assert second.json()["opportunity_id"] == opp and second.json()["linked_existing_case"] is True
+    assert _one(db, "select count(*) from crm.person where lower(btrim(display_name)) = lower(%s)", (name,)) == (1,)
+    assert _one(db, "select count(*) from crm.opportunity_participant where opportunity_id = %s", (opp,)) == (1,)
