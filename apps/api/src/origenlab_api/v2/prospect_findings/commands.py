@@ -355,7 +355,8 @@ def edit_prospect(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[
     finding = _lock_finding(cur, fields["finding_id"])
     current = finding["payload"]
     # An institution's phone may be found after a call promoted it (e.g. after «Número malo»).
-    phone_only = current.get("kind") == "organizacion" and set(fields["changes"]) <= {"phone", "phone_source_url"}
+    phone_only = (current.get("kind") == "organizacion" and set(fields["changes"]) == {"phone", "phone_source_url"}
+                  and bool(fields["changes"]["phone"]) and bool(fields["changes"]["phone_source_url"]))
     if _latest_verdict(cur, finding["id"]) == "contactar" and not phone_only:
         raise CommandRefused(409, "prospect_already_contacted",
                              "Este prospecto ya está en el CRM: edítalo allí.")

@@ -471,6 +471,26 @@ def test_a_phone_found_after_a_call_joins_the_institution(client, db, operators)
         "individual_owner_unknown", "confirmed", "fuente: https://example.invalid/prop", rid)
 
 
+def test_the_relaxed_lock_covers_only_phone_edits_on_org_prospects(client, db, operators):
+    from test_v2_prospect_calls_db import org_finding, promote
+    person = finding(db)
+    verdict(db, operators, person, "contactar", reason="fuente: x")
+    org = org_finding(db)
+    promote(db, operators, org)
+    verdict(db, operators, org, "contactar", reason="fuente: x")
+    url = "https://example.invalid/tel"
+    for rid, changes in (
+        (person, {"phone": "+56900000030", "phone_source_url": url}),  # a person finding stays locked
+        (org, {"role": "x"}),  # so does any other field
+        (org, {"phone_source_url": url}),  # a page without a number
+        (org, {"phone": None, "phone_source_url": url}),
+    ):
+        r = _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": changes})
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "prospect_already_contacted", (changes, r.text)
+    assert _post(client, operators, "edit-prospect", {"finding_id": org, "changes": {
+        "phone": "+56900000031", "phone_source_url": url}}).status_code == 200
+
+
 # ──────────────────────────────────────────────────────────── «¿Ya lo tenemos?» ──
 
 
