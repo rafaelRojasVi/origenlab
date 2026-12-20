@@ -55,7 +55,10 @@ export function BuscarTelefonoPage() {
 
 function Rows({ total, first }: { total: number; first: NoPhoneItem[] }) {
   const [more, setMore] = useState<NoPhoneItem[]>([]);
+  // Where the next page starts in the server's list, and how many rows it still holds: a saved row
+  // leaves that list, so both move back by one (else «Ver más» would skip a row per save).
   const [offset, setOffset] = useState(QUEUE_PAGE);
+  const [left, setLeft] = useState(total);
   const [done, setDone] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const items = useMemo(() => [...first, ...more].filter((i) => !done.has(i.finding_id)), [first, more, done]);
@@ -74,7 +77,7 @@ function Rows({ total, first }: { total: number; first: NoPhoneItem[] }) {
     }
   }
 
-  if (rows.length === 0 && offset >= total) return <EmptyState title="Todas tienen teléfono">Las nuevas aparecerán aquí al cargarse.</EmptyState>;
+  if (rows.length === 0 && offset >= left) return <EmptyState title="Todas tienen teléfono">Las nuevas aparecerán aquí al cargarse.</EmptyState>;
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-canvas-raised">
       <table className="w-full min-w-[60rem] text-left text-xs">
@@ -103,13 +106,17 @@ function Rows({ total, first }: { total: number; first: NoPhoneItem[] }) {
                 </span>
               </td>
               <td className="px-3 py-2.5 align-top">
-                <PhoneForm item={item} onSaved={() => setDone((d) => new Set(d).add(item.finding_id))} />
+                <PhoneForm item={item} onSaved={() => {
+                  setDone((d) => new Set(d).add(item.finding_id));
+                  setOffset((o) => o - 1);
+                  setLeft((n) => n - 1);
+                }} />
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      {offset < total ? (
+      {offset < left ? (
         <div className="border-t border-line p-2">
           <Button className="min-h-11 w-full" busy={loading} busyLabel="Leyendo…" onClick={() => void loadMore()}>Ver más</Button>
         </div>

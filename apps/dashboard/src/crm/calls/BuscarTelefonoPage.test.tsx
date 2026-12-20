@@ -16,6 +16,8 @@ const row = (over: Record<string, unknown> = {}) => ({
 const LIST = { total: 2, items: [row(), row({ finding_id: F2, name: "Laboratorio Propuesto Ficticio", proposed_phone: "+56900000009",
                                                proposed_source: "https://ficticio.invalid/contacto" })] };
 
+const LIST_60 = { ...LIST, total: 60 };
+
 beforeEach(() => clearResourceCache());
 afterEach(() => vi.unstubAllGlobals());
 
@@ -93,5 +95,19 @@ describe("BuscarTelefonoPage", () => {
     await waitFor(() => expect(screen.queryByTestId(`no-phone-${F1}`)).toBeNull());
     expect(screen.getByRole("button", { name: "Ver más" })).toBeInTheDocument();
     expect(screen.queryByText("Todas tienen teléfono")).toBeNull();
+  });
+
+  it("«Ver más» pide desde donde quedó la lista, descontando las ya guardadas", async () => {
+    const calls = stubApi({ "/v2/prospect-calls/no-phone": (u: URL) => u.searchParams.get("offset") === "0" ? LIST_60 : { total: 59, items: [] },
+                            "/v2/prospect-calls/queue": { counts: COUNTS, items: [] } }, () => json({ ok: true }));
+    renderAs(<BuscarTelefonoPage />);
+    const first = await screen.findByTestId(`no-phone-${F1}`);
+    fireEvent.change(within(first).getByLabelText("Teléfono"), { target: { value: "+56900000003" } });
+    fireEvent.change(within(first).getByLabelText("¿Dónde lo leíste? (enlace)"), { target: { value: "https://ficticio.invalid/c" } });
+    fireEvent.click(within(first).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByTestId(`no-phone-${F1}`)).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Ver más" }));
+    // the saved row left the server's list: the next page starts one row earlier
+    await waitFor(() => expect(calls.some((c) => c.path.includes("/no-phone") && c.path.includes("offset=49"))).toBe(true));
   });
 });

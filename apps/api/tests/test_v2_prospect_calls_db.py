@@ -453,17 +453,6 @@ def test_no_phone_total_survives_a_page_past_the_end(db):
     assert past == {"total": total, "items": []}
 
 
-def test_restored_phone_is_no_proposal(db, operators):
-    """A→B→A: the latest asserted phone is the loaded one again, so B is no longer proposed."""
-    rid = org_finding(db, phone="+56900000021")
-    call(db, operators["sales"].operator_id, promote(db, operators, rid), "numero_malo", datetime.now(SANTIAGO))
-    now = datetime.now(SANTIAGO)
-    contact_assertion(db, rid, "phone", "+56900000022", None, at=now + timedelta(seconds=1))
-    assert next(i for i in _no_phone(db)["items"] if i["finding_id"] == rid)["proposed_phone"] == "+56900000022"
-    contact_assertion(db, rid, "phone", "+56900000021", None, at=now + timedelta(seconds=2))
-    assert next(i for i in _no_phone(db)["items"] if i["finding_id"] == rid)["proposed_phone"] is None
-
-
 def test_queue_has_more_counts_rows_before_bajas(db):
     """A page whose every row is in Bajas comes back empty but not finished."""
     rid = org_finding(db, segment="otro", website="https://www.todo-bloq-llamadas.invalid/")

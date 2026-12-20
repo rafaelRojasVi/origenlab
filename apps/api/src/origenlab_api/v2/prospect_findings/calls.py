@@ -40,9 +40,7 @@ with f as (
            where a.source_record_id = s.id and a.kind = 'organization_name'
              and a.resolved_kind = 'organization' limit 1) as org_id,
          cp.phone as cp_phone, ed.phone as ed_phone, ed.url as ed_url, ed.at as ed_at,
-         case when pr.value->>'value' is distinct from s.payload->>'phone' and pr.value->>'value' is distinct from ed.phone
-                and pr.value->>'value' is distinct from cp.phone then pr.value->>'value' end as proposed_phone,
-         pr.value->>'source_url' as proposed_source, e.edits
+         pr.value->>'value' as proposed_phone, pr.value->>'source_url' as proposed_source, e.edits
     from evidence.source_record s
     -- (1) the institution's confirmed phone, once promoted: the latest
     left join lateral (
@@ -59,10 +57,11 @@ with f as (
            where e.source_record_id = s.id and nullif(e.changes->>'phone', '') is not null
            order by e.edited_at desc, e.id desc limit 1) ed on true
     left join lateral (
-          -- the latest phone asserted; a proposal only when it is none of the above (a refresh may
-          -- bring the loaded phone back, A→B→A, and then B is no longer proposed)
+          -- the load's own assertion carries the payload phone; any other value came later
           select a.value from evidence.assertion a
            where a.source_record_id = s.id and a.kind = 'contact_address' and a.value->>'kind' = 'phone'
+             and a.value->>'value' is distinct from s.payload->>'phone'
+             and a.value->>'value' is distinct from ed.phone and a.value->>'value' is distinct from cp.phone
            order by a.created_at desc, a.id desc limit 1) pr on true
     -- a person's corrections, oldest first (`apply_edits` reads them over the payload)
     left join lateral (
