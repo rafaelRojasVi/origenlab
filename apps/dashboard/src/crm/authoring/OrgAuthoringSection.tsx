@@ -38,6 +38,7 @@ import {
 } from "./crmAuthoringApi";
 import { ContactPointList } from "./ContactPointList";
 import { NoteList } from "./NoteList";
+import { AccountSections } from "../calls/AccountSections";
 import { PersonSuggestionsCardSection } from "./PersonSuggestionList";
 import { WebSuggestionsSection } from "./WebSuggestionsSection";
 import { refusalText } from "./webSuggestions";
@@ -212,6 +213,9 @@ function OrgAuthoringBody({
         mayAuthor={mayAuthor && organization.status === "active"}
         onRefresh={onRefresh}
       />
+
+      {/* «Cuenta»: buying roles and the latest call's qualification (Llamadas) */}
+      <AccountSections people={people} notes={notes} />
 
       {/* People (affiliations) */}
       <Section title={`Personas (${people.filter((p) => !p.valid_to).length})`}>

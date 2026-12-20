@@ -328,3 +328,26 @@ def test_interesado_new_email_lands_on_the_known_person(client, db, operators):
                 ("despues@ficticio-correo.invalid",)) == (person,)
     assert _one(db, "select count(*) from crm.opportunity_participant where opportunity_id = %s",
                 (first.json()["opportunity_id"],)) == (1,)
+
+
+def test_account_view_reads_the_call(client, db, operators):
+    """«Cuenta»: the org page shows each person's buying role, the call's qualification and next date,
+    and «¿Ya lo tenemos?» names an organisation finding as such, with its CRM institution."""
+    from origenlab_api.v2.crm_workspace import CrmWorkspaceRepository
+
+    rid = org_finding(db, phone="+56900000124")
+    name = "Persona Ficticia Cuenta"
+    r = _log(client, operators, rid, "interesado", qualification=_Q,
+             contact={**_CONTACT, "person_name": name, "email": "cuenta@ficticio-cuenta.invalid"})
+    assert r.status_code == 200, r.text
+    org = r.json()["organization_id"]
+    repo = CrmWorkspaceRepository(psycopg.connect, runtime_dsn(db))
+    card = repo.organization_authoring(org)
+    person = next(p for p in card["people"] if p["display_name"] == name)
+    assert person["buyer_roles"] == ["technical"]
+    call = next(n for n in card["notes"] if n["note_kind"] == "llamada")
+    assert call["qualification"] == _Q and call["call_reason"] is None and call["call_next_at"] is None
+
+    (org_name,) = _one(db, "select payload->>'organization_name' from evidence.source_record where id = %s", (rid,))
+    hit = next(p for p in repo.lookup(org_name)["prospects"] if p["finding_id"] == rid)
+    assert hit["kind"] == "organizacion" and hit["organization_id"] == org

@@ -120,7 +120,12 @@ export function LookupResults({
         <Group title="Prospectos">
           {result.prospects.map((p) => (
             <Row key={p.finding_id}>
-              {onOpenProspect ? (
+              {p.kind === "organizacion" ? (
+                // An organisation finding lives in «Llamadas», or in «Cuenta» once it is in the CRM.
+                <a href={p.organization_id ? crmHash("organizaciones", p.organization_id) : crmHash("llamadas", p.finding_id)} className={LINK}>
+                  {p.organization_name ?? "Institución"}
+                </a>
+              ) : onOpenProspect ? (
                 <button type="button" onClick={() => onOpenProspect(p.finding_id)} className={`${LINK} text-left`}>
                   {p.person_name ?? p.organization_name ?? "Prospecto"}
                 </button>

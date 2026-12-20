@@ -97,6 +97,10 @@ export interface NoteRow {
   call_next_step?: string | null;
   /** A call logged after the fact: when it happened; null when it was logged as it happened. */
   occurred_at?: string | null;
+  /** «Volver a llamar»: when; «No interesa»: why; and what the call learned («Llamadas»). */
+  call_next_at?: string | null;
+  call_reason?: string | null;
+  qualification?: Record<string, { valor: string; nota: string }> | null;
 }
 
 export interface ContactPointRow {
@@ -220,6 +224,8 @@ export interface OrgPersonRow {
   valid_from: string | null;
   valid_to: string | null;
   affiliation_id: string;
+  /** The buying roles (`opportunity_participant.role`) this person holds on the institution's cases. */
+  buyer_roles?: string[];
 }
 
 export interface OrgReferences {

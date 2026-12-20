@@ -82,6 +82,7 @@ describe("parseAuthSessionResponse", () => {
     const filter = (s: ReturnType<typeof parseAuthSessionResponse>) => (s.kind === "signed_in" ? s.profile?.homeFilter : "x");
     expect(filter(withProfile({ home_filter: "llamadas" }))).toBe("llamadas");
     expect(filter(withProfile({ home_filter: "cotizar" }))).toBe("cotizar");
+    expect(filter(withProfile({ home_filter: "prospectar" }))).toBe("prospectar");
     expect(filter(withProfile({ home_filter: "zzz" }))).toBeNull();
     expect(filter(withProfile({ home_filter: 7 }))).toBeNull();
     expect(filter(withProfile({}))).toBeNull();

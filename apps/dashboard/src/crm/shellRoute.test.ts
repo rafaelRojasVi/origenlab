@@ -96,7 +96,7 @@ describe("Cotizador route", () => {
 
   it("is Ventas' second tab, «Cotizaciones», for sales and admin", () => {
     const ventas = AREAS.find((a) => a.key === "ventas")!;
-    expect(ventas.tabs.map((t) => t.label)).toEqual(["Pipeline", "Seguimiento", "Cotizaciones", "Clientes", "Listas y llamadas", "Licitaciones"]);
+    expect(ventas.tabs.map((t) => t.label)).toEqual(["Pipeline", "Seguimiento", "Cotizaciones", "Clientes", "Llamadas", "Listas y campañas", "Licitaciones"]);
     expect(ventas.tabs[1]).toMatchObject({ sections: ["seguimiento"] });
     expect(ventas.tabs[2]).toMatchObject({ sections: ["cotizador"], quoting: true });
     expect(sectionTitle("cotizador")).toBe("Cotizaciones");

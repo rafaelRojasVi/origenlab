@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { SHARED_ACCOUNT, asShared } from "./sharedAccount";
 import { MailSyncBanner } from "./MailSyncBanner";
 import { KeepStaleReads } from "./staleReads";
@@ -6,7 +6,7 @@ import { Skeleton, Toaster } from "./ui";
 import { googleLoginUrl } from "../api/authClient";
 import { useAuthSession } from "../context/AuthSessionContext";
 import { REDACTION_NOTICE, contactAddressesRedacted } from "./redaction";
-import { AREA_HOME, FINANZAS_LEGACY_REDIRECT, areaOf, crmHash, sectionTitle, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab } from "./crmRoute";
+import { AREA_HOME, FINANZAS_LEGACY_REDIRECT, PROFILE_LANDING, areaOf, crmHash, sectionTitle, type AreaKey, type CotizadorPane, type CrmSection, type DatosTab } from "./crmRoute";
 import { AREAS, visibleTabs, type AreaTab, type NavAccess } from "./nav";
 import type { ShellRoute } from "./shellRoute";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -27,6 +27,9 @@ const ModelSheetPage = lazyPage(() => import("./pages/ModelSheetPage").then((m) 
 const CotizadorModulePage = lazyPage(() => import("./pages/CotizadorModulePage").then((m) => m.CotizadorModulePage));
 const LicitacionesPage = lazyPage(() => import("./tenders/LicitacionesPage").then((m) => m.LicitacionesPage));
 const ProspectosPage = lazyPage(() => import("./prospects/ProspectosPage").then((m) => m.ProspectosPage));
+const LlamadasPage = lazyPage(() => import("./calls/LlamadasPage").then((m) => m.LlamadasPage));
+const BuscarTelefonoPage = lazyPage(() => import("./calls/BuscarTelefonoPage").then((m) => m.BuscarTelefonoPage));
+const EmbudoPage = lazyPage(() => import("./calls/EmbudoPage").then((m) => m.EmbudoPage));
 // Finanzas: Mi plata · Gastos · Ventas · Facturas · Impuestos · Calendario
 const MiPlataPage = lazyPage(() => import("./finanzas/nueva/MiPlataPage").then((m) => m.MiPlataPage));
 const GastosPage = lazyPage(() => import("./finanzas/nueva/GastosPage").then((m) => m.GastosPage));
@@ -74,9 +77,19 @@ export function CrmApp({ route }: { route: ShellRoute }) {
   }, []);
   const title = sectionTitle(route.section);
   // The Tablero, Cotizador, and Hoy use the whole screen; reading pages keep a comfortable line length.
-  const wide = route.section === "oportunidades" || route.section === "seguimiento" || route.section === "cotizador" || route.section === "resumen";
+  const wide = ["oportunidades", "seguimiento", "cotizador", "resumen", "llamadas", "buscar-telefono", "embudo"].includes(route.section);
   // A «Datos» tab is part of the address: a link to another tab remounts the page on it.
   const routeKey = route.tab ? `${route.section}/${route.tab}` : route.section;
+
+  // A profile with its own start page (the caller → «Llamadas») lands there instead of on Hoy, once.
+  const { session } = useAuthSession();
+  const landing = session.kind === "signed_in" && session.profile?.homeFilter ? PROFILE_LANDING[session.profile.homeFilter] : undefined;
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !landing) return;
+    landed.current = true;
+    if (route.section === "resumen") window.location.replace(crmHash(landing));
+  }, [landing, route.section]);
 
   useEffect(() => {
     document.title = `${title} · OrigenLab`;
@@ -149,6 +162,12 @@ function Section({
       return <LicitacionesPage key={id ?? "all"} id={id} navigate={navigate} />;
     case "prospectos":
       return <ProspectosPage key={id ?? "all"} id={id} navigate={navigate} />;
+    case "llamadas":
+      return <LlamadasPage key={id ?? "all"} id={id} />;
+    case "buscar-telefono":
+      return <BuscarTelefonoPage />;
+    case "embudo":
+      return <EmbudoPage />;
     case "fin-plata":
       return <KeepStaleReads><MiPlataPage navigate={navigate} /></KeepStaleReads>;
     case "fin-gastos":

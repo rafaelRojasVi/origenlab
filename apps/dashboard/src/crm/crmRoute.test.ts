@@ -1,6 +1,6 @@
 /** The five-area hashes (`#/hoy`, `#/ventas/…`, `#/finanzas/…`, `#/catalogo`, `#/ajustes/…`). Invented ids only. */
 import { describe, expect, it } from "vitest";
-import { areaOf, CRM_NAV, crmHash, isShellHash, legacyCrmTarget, parseCrmHash, SECTION_PATH, type CrmSection } from "./crmRoute";
+import { areaOf, CRM_NAV, PROFILE_LANDING, crmHash, isShellHash, legacyCrmTarget, parseCrmHash, SECTION_PATH, type CrmSection } from "./crmRoute";
 
 const ID = "0b6c1e2a-0000-4000-8000-000000000001";
 
@@ -16,6 +16,9 @@ describe("section paths", () => {
       prospectos: "ventas/listas",
       marketing: "ventas/listas/campanas",
       licitaciones: "ventas/licitaciones",
+      llamadas: "ventas/llamadas",
+      "buscar-telefono": "ventas/llamadas/buscar-telefono",
+      embudo: "ventas/llamadas/embudo",
       "fin-plata": "finanzas/mi-plata",
       "fin-casos": "finanzas/casos",
       "fin-facturas": "finanzas/facturas",
@@ -43,6 +46,11 @@ describe("section paths", () => {
       historial: "ajustes/historial",
       "ajustes-meta": "ajustes/meta",
     } satisfies Record<CrmSection, string>);
+  });
+
+  it("lands the «prospectar» profile on «Llamadas»; the others keep Hoy", () => {
+    expect(PROFILE_LANDING).toEqual({ prospectar: "llamadas" });
+    expect(parseCrmHash(`${crmHash("llamadas")}/${ID}`)).toEqual({ section: "llamadas", id: ID });
   });
 
   it("names the area of each section", () => {

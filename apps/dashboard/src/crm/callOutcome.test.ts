@@ -26,6 +26,8 @@ describe("call outcomes", () => {
     });
     for (const key of CALL_OUTCOMES) expect(callOutcomeLabel(key)).not.toBe(key);
     expect(callOutcomeLabel("telepatia")).toBe("Otro resultado");
+    expect(callOutcomeLabel("volver_llamar")).toBe("Volver a llamar");
+    expect(callOutcomeLabel("interesado")).toBe("Interesado");
   });
 
   it("writes a default body when the operator wrote nothing", () => {

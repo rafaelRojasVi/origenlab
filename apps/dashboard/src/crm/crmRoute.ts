@@ -1,3 +1,5 @@
+import type { HomeFilter } from "../api/authClient";
+
 /** The CRM lives under five areas, `#/<area>/<page>[/<id>]` (`SECTION_PATH`); `shellRoute.ts` owns the hash listener. */
 export type CrmSection =
   | "resumen"
@@ -13,6 +15,10 @@ export type CrmSection =
   | "cotizador"
   | "licitaciones"
   | "prospectos"
+  // ── «Llamadas»: the call queue, organisations without a phone, the call funnel ─
+  | "llamadas"
+  | "buscar-telefono"
+  | "embudo"
   // ── Finanzas: Hoy · Ventas · Impuestos · Movimientos (+ the ficha of one sale) ─
   | "fin-plata"
   | "fin-casos"
@@ -64,6 +70,9 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "prospectos", label: "Prospectos" },
   { id: "marketing", label: "Campañas" },
   { id: "licitaciones", label: "Licitaciones" },
+  { id: "llamadas", label: "Llamadas" },
+  { id: "buscar-telefono", label: "Buscar teléfono" },
+  { id: "embudo", label: "Embudo" },
   { id: "fin-plata", label: "Mi plata" },
   { id: "fin-casos", label: "Ventas" },
   { id: "fin-facturas", label: "Facturas" },
@@ -114,6 +123,9 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   prospectos: "ventas/listas",
   marketing: "ventas/listas/campanas",
   licitaciones: "ventas/licitaciones",
+  llamadas: "ventas/llamadas",
+  "buscar-telefono": "ventas/llamadas/buscar-telefono",
+  embudo: "ventas/llamadas/embudo",
   "fin-plata": "finanzas/mi-plata",
   "fin-casos": "finanzas/casos",
   "fin-facturas": "finanzas/facturas",
@@ -153,6 +165,8 @@ export const AREA_HOME: Record<AreaKey, CrmSection> = {
   ajustes: "datos",
 };
 
+/** A profile that does not start on «Hoy»: the caller (`home_filter: prospectar`) opens «Llamadas». */
+export const PROFILE_LANDING: Partial<Record<HomeFilter, CrmSection>> = { prospectar: "llamadas" };
 
 /** Old Finanzas pages and the tab each one lives in now (the «Vista anterior» screens were retired): every old hash lands on its new tab. `fin-venta/<id>` keeps its id in `redirectHash`. */
 export const FINANZAS_LEGACY_REDIRECT: Partial<Record<CrmSection, CrmSection>> = {

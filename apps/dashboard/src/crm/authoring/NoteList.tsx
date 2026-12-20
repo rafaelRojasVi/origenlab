@@ -24,6 +24,7 @@ import {
 } from "./crmAuthoringApi";
 import { isAdmin } from "./authoring";
 import { callOutcomeLabel } from "../callOutcome";
+import { CALL_REASONS } from "../calls/callsApi";
 
 interface NoteListProps {
   notes: NoteRow[];
@@ -142,6 +143,12 @@ export function NoteList({ notes, subjectKind, subjectId, mayAuthor, onRefresh }
                       <p className="mt-1 whitespace-pre-wrap break-words text-ink-muted">
                         <span className="font-medium">Siguiente paso:</span> {n.call_next_step}
                       </p>
+                    ) : null}
+                    {n.note_kind === "llamada" && n.call_next_at ? (
+                      <p className="mt-1 text-ink-muted"><span className="font-medium">Volver a llamar:</span> {fmtDateTime(n.call_next_at)}</p>
+                    ) : null}
+                    {n.note_kind === "llamada" && n.call_reason ? (
+                      <p className="mt-1 text-ink-muted"><span className="font-medium">Motivo:</span> {CALL_REASONS.find(([k]) => k === n.call_reason)?.[1] ?? "Otro"}</p>
                     ) : null}
                   </>
                 )}

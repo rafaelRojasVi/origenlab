@@ -38,6 +38,10 @@ export interface LookupProspect {
   finding_id: string;
   person_name: string | null;
   organization_name: string | null;
+  /** `organizacion` for an organisation finding («Llamadas»); absent from an older API. */
+  kind?: string | null;
+  /** The CRM institution an organisation finding was promoted to, if any. */
+  organization_id?: string | null;
 }
 
 export interface LookupResult {

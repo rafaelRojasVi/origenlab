@@ -595,6 +595,8 @@ export const HOME_FILTER_KINDS: Record<HomeFilter, ReadonlySet<QueueItem["kind"]
   todo: new Set(["cotizar", "reply", "followup", "task", "decidir", "licitacion"]),
   llamadas: new Set(["followup", "task"]),
   cotizar: new Set(["cotizar", "reply", "task", "decidir", "licitacion"]),
+  // The caller's profile lands on «Llamadas» (`PROFILE_LANDING`); its Hoy is the calls one.
+  prospectar: new Set(["followup", "task"]),
 };
 
 /** The queue as a profile's view shows it: only the sections that view holds, order kept. */

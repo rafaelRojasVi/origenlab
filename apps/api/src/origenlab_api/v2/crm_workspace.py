@@ -2828,7 +2828,13 @@ class CrmWorkspaceRepository:
             cur.execute(
                 """
                 select a.person_id::text, pe.display_name, a.role_title,
-                       a.valid_from::text, a.valid_to::text, a.id::text as affiliation_id
+                       a.valid_from::text, a.valid_to::text, a.id::text as affiliation_id,
+                       -- «Cuenta»: the buying roles this person holds on the institution's cases
+                       array(select distinct op.role from crm.opportunity_participant op
+                               join crm.opportunity o on o.id = op.opportunity_id
+                              where op.person_id = a.person_id and op.valid_to is null
+                                and o.organization_id = a.organization_id
+                              order by op.role) as buyer_roles
                   from crm.affiliation a
                   join crm.person pe on pe.id = a.person_id
                  where a.organization_id = %s::uuid
@@ -2844,6 +2850,7 @@ class CrmWorkspaceRepository:
                        n.author_operator_id::text, op.display_name as author_name,
                        n.created_at::text, n.status, n.archived_at::text, n.archive_reason,
                        n.version, n.note_kind, n.call_outcome, n.call_next_step, n.occurred_at::text,
+                       n.call_next_at::text, n.call_reason, n.qualification,
                        not exists (
                          select 1 from crm.note n2 where n2.revision_of_note_id = n.id
                        ) as is_latest

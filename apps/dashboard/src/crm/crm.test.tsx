@@ -11,7 +11,8 @@ import { AuthSessionContext } from "../context/AuthSessionContext";
 import { byLatestActivity, matchesQuery } from "./stage";
 import { classifyError } from "./useResource";
 import { DashboardApp } from "../pages/DashboardApp";
-import { stubSignedInAuthSession } from "../test/mockAuthSession";
+import { SIGNED_IN_SESSION_BODY, stubSignedInAuthSession } from "../test/mockAuthSession";
+import { AUTH_SESSION_PATH } from "../api/authClient";
 
 // Every value below is invented; the repository is public.
 const SHA = "a".repeat(64);
@@ -366,13 +367,13 @@ describe("dashboard shell", () => {
     expect(within(nav).getByRole("link", { name: "Hoy" })).not.toHaveAttribute("aria-current");
   });
 
-  it("Ventas shows its six tabs and marks Pipeline current", async () => {
+  it("Ventas shows its seven tabs and marks Pipeline current", async () => {
     signedInAt(`#/ventas/pipeline`);
     const tabs = within(await screen.findByRole("navigation", { name: "Pestañas de Ventas" }));
     const links = tabs.getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Pipeline", "Seguimiento", "Cotizaciones", "Clientes", "Listas y llamadas", "Licitaciones"]);
+    expect(links.map((a) => a.textContent)).toEqual(["Pipeline", "Seguimiento", "Cotizaciones", "Clientes", "Llamadas", "Listas y campañas", "Licitaciones"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
-      "#/ventas/pipeline", "#/ventas/seguimiento", "#/ventas/cotizaciones", "#/ventas/clientes", "#/ventas/listas", "#/ventas/licitaciones",
+      "#/ventas/pipeline", "#/ventas/seguimiento", "#/ventas/cotizaciones", "#/ventas/clientes", "#/ventas/llamadas", "#/ventas/listas", "#/ventas/licitaciones",
     ]);
     expect(links.filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent)).toEqual(["Pipeline"]);
     // The side nav lists the same tabs under the open area.
@@ -385,7 +386,7 @@ describe("dashboard shell", () => {
   it("viewer sees no Cotizaciones tab", async () => {
     signedInAt(`#/ventas/pipeline`, "viewer");
     const tabs = within(await screen.findByRole("navigation", { name: "Pestañas de Ventas" }));
-    expect(tabs.getAllByRole("link").map((a) => a.textContent)).toEqual(["Pipeline", "Seguimiento", "Clientes", "Listas y llamadas", "Licitaciones"]);
+    expect(tabs.getAllByRole("link").map((a) => a.textContent)).toEqual(["Pipeline", "Seguimiento", "Clientes", "Llamadas", "Listas y campañas", "Licitaciones"]);
     expect(within(await sideNav()).queryByRole("link", { name: "Cotizaciones" })).not.toBeInTheDocument();
   });
 
@@ -430,17 +431,32 @@ describe("dashboard shell", () => {
     expect(within(screen.getByRole("navigation", { name: "Pestañas de Ventas" })).getByRole("link", { name: "Clientes" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("Listas y llamadas shows Prospectos · Campañas", async () => {
+  it("Listas y campañas shows Prospectos · Campañas", async () => {
     signedInAt(`#/ventas/listas`);
-    const pair = within(await screen.findByRole("group", { name: "Listas y llamadas" }));
+    const pair = within(await screen.findByRole("group", { name: "Listas y campañas" }));
     expect(pair.getAllByRole("link").map((a) => a.textContent)).toEqual(["Prospectos", "Campañas"]);
     expect(pair.getByRole("link", { name: "Prospectos" })).toHaveAttribute("aria-current", "page");
   });
 
   it("lights Prospectos on #/ventas/listas/prospectos too", async () => {
     signedInAt(`#/ventas/listas/prospectos`);
-    const pair = within(await screen.findByRole("group", { name: "Listas y llamadas" }));
+    const pair = within(await screen.findByRole("group", { name: "Listas y campañas" }));
     expect(pair.getByRole("link", { name: "Prospectos" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("Llamadas shows Llamadas · Buscar teléfono · Embudo", async () => {
+    signedInAt(`#/ventas/llamadas/embudo`);
+    const group = within(await screen.findByRole("group", { name: "Llamadas" }));
+    expect(group.getAllByRole("link").map((a) => a.textContent)).toEqual(["Llamadas", "Buscar teléfono", "Embudo"]);
+    expect(group.getByRole("link", { name: "Embudo" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("the «prospectar» profile lands on Llamadas instead of Hoy", async () => {
+    window.location.hash = "#/hoy";
+    respond({ [AUTH_SESSION_PATH]: { ...SIGNED_IN_SESSION_BODY, operator: { ...SIGNED_IN_SESSION_BODY.operator, role: "sales" },
+                                    profile: { id: "p-1", display_name: "Llamadas", role_label: "Ventas", home_filter: "prospectar" } } });
+    render(<DashboardApp />);
+    await waitFor(() => expect(window.location.hash).toBe("#/ventas/llamadas"));
   });
 
   it("Hoy has no tabs", async () => {
