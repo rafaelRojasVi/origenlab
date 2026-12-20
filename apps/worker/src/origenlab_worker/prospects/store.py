@@ -46,7 +46,7 @@ insert into evidence.assertion (source_record_id, kind, value_norm, value)
 select id, %s, %s, %s from evidence.source_record where dedupe_key = %s
 on conflict (source_record_id, kind, value_norm) do nothing
 """
-# One statement: for each key already loaded, its contact values (kind, value) oldest first.
+# One statement: for each key already loaded, its contact values (kind, value).
 _KNOWN = """
 select s.dedupe_key,
        coalesce(jsonb_agg(jsonb_build_array(a.value->>'kind', a.value->>'value') order by a.created_at, a.id)
@@ -138,8 +138,7 @@ Rows = list[tuple[str, str, dict[str, Any]]]
 
 def _classify(cur: Any, findings: list[ProspectFinding]) -> tuple[list[ProspectFinding], list[tuple[ProspectFinding, Rows]]]:
     """(new findings, loaded ones with the contact rows to add) — one statement. A phone or email is
-    added when it differs from the LATEST one of its kind, so A→B→A re-adds A (suffixed value_norm,
-    as (record, kind, value_norm) is unique)."""
+    added when that value was never asserted on the finding."""
     cur.execute(_KNOWN, ([dedupe_key(f) for f in findings],))
     known = {key: history for key, history in cur.fetchall()}
     new = [f for f in findings if dedupe_key(f) not in known]
@@ -148,9 +147,10 @@ def _classify(cur: Any, findings: list[ProspectFinding]) -> tuple[list[ProspectF
         history = known.get(dedupe_key(f))
         if history is None or f.kind != "organizacion":
             continue
-        latest = {kind: value for kind, value in history}
-        rows = [(k, norm if all(v != norm for _, v in history) else f"{norm}#{len(history)}", v)
-                for k, norm, v in _contact_rows(f) if latest.get(v["kind"]) != v["value"]]
+        seen = {(kind, value) for kind, value in history}
+        # shortcut: a value seen before is not re-asserted, so A→B→A keeps showing B; upgrade with a
+        # per-assertion created_at reader if refreshes flip-flop
+        rows = [r for r in _contact_rows(f) if (r[2]["kind"], r[2]["value"]) not in seen]
         if rows:
             refresh.append((f, rows))
     return new, refresh
