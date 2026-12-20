@@ -2775,6 +2775,24 @@ JSON-lines file with the worker's one-off command, on the Render worker shell (t
 4. Open «Prospectos» in the dashboard: new people under «Nuevos», contacts we already have under
    «Ya conocidos con motivo nuevo», anyone in Bajas omitted and counted.
 
+**Organizations for phone calls** (source `registro_publico`, `kind` organizacion). Same command, same
+file rules; each line is an organization, not a person (no `person_name`). Fields beyond the basics:
+`rut` (check digit validated), `segment` (clinico, agua_ambiente, alimentos_agro, pesca_acuicultura,
+mineria, investigacion_universidad, industria_quimica_farma, apr_cooperativa, otro), `fit` (alta, media,
+baja), `fit_why`, `is_lab`, `region`, `comuna`, `phone`, `phone_alt`, `phone_source_url` (the page the number
+came from), `phone_source_registry`, `signals` (object), `prior_status`, `prior_detail`. A bad number is
+dropped (counted in `phones_dropped`), the organization still loads and goes to «Buscar teléfono».
+
+    {"source":"registro_publico","external_id":"ficticio-1","organization_name":"Instituto Ficticio","rut":"12.345.678-5","segment":"otro","fit":"media","fit_why":"ejemplo","why_now":"ejemplo","is_lab":true,"region":"Biobío","comuna":"Concepción","phone":"+56900000000","phone_source_url":"https://ejemplo.invalid/contacto"}
+
+Loads go in batches of 500. Rerunning a file with a changed phone or email updates the contact data
+(the dry run prints `would_update_contact`; apply prints `updated_contact`); nothing else is rewritten.
+
+Caller profile: add it to the roster with `role` `sales` and `home_filter` `prospectar`, then run
+`apps/api/scripts/profile_roster.py --roster <file> --pin-file <file>` (plan), and again with
+`--apply --confirm-changes <N> --confirm-database <name>`. The daily ANID search needs
+`ORIGENLAB_WORKER_BID_ENABLED=true` and `ORIGENLAB_WORKER_PROSPECTS_ENABLED=true` on the worker.
+
 Before contacting anyone at scale: the legitimate-interest basis and the first email's wording are
 an owner/lawyer item (Ley 21.719 in full force 2026-12-01); every commercial email identifies
 OrigenLab and offers the opt-out (Ley 19.496 art. 28 B).
