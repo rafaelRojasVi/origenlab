@@ -140,16 +140,18 @@ select is(
 -- (g) No redundant index: two indexes on one table with the same access method may not have
 --     identical key columns, predicate and uniqueness. Access method is included in the grouping
 --     key because a B-tree and a GIN index on the same column are not redundant — they serve
---     different query shapes (equality/range vs. trigram pattern matching).
+--     different query shapes (equality/range vs. trigram pattern matching). Expression keys are
+--     compared too: indkey is 0 for every expression column, so it alone cannot tell them apart.
 select is(
   (select count(*)::int from (
-     select i.indrelid, ic.relam, i.indkey::text, coalesce(pg_get_expr(i.indpred, i.indrelid), ''), i.indisunique
+     select i.indrelid, ic.relam, i.indkey::text, coalesce(pg_get_expr(i.indexprs, i.indrelid), ''),
+            coalesce(pg_get_expr(i.indpred, i.indrelid), ''), i.indisunique
        from pg_index i
        join pg_class c  on c.oid  = i.indrelid
        join pg_class ic on ic.oid = i.indexrelid
        join pg_namespace n on n.oid = c.relnamespace
       where n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
-      group by 1, 2, 3, 4, 5 having count(*) > 1) d),
+      group by 1, 2, 3, 4, 5, 6 having count(*) > 1) d),
   0, 'no two indexes with the same access method on one table share key columns, predicate and uniqueness');
 
 select * from finish();
