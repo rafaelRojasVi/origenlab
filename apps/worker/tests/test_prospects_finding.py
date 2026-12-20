@@ -132,6 +132,12 @@ def test_org_is_lab_only_boolean():
         assert exc.value.reason == "bad_is_lab"
 
 
+def test_org_incomplete_chilean_phone_is_dropped():
+    f = parse_finding(_org(phone="12345", phone_alt="+56 41 200", phone_source_url="https://example.test/c"))
+    assert (f.phone, f.phone_alt, f.phones_dropped) == (None, None, 2)
+    assert parse_finding(_org(phone="412000000")).phone == "+56412000000"
+
+
 def test_org_bad_phone_is_dropped_not_refused():
     f = parse_finding(_org(phone="no es un fono", phone_alt="+56900000000", phone_source_url="https://example.test/c"))
     assert (f.phone, f.phone_source, f.phone_source_url, f.phone_alt, f.phones_dropped) == (

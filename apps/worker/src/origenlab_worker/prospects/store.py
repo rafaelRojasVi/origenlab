@@ -138,7 +138,7 @@ Rows = list[tuple[str, str, dict[str, Any]]]
 
 def _classify(cur: Any, findings: list[ProspectFinding]) -> tuple[list[ProspectFinding], list[tuple[ProspectFinding, Rows]]]:
     """(new findings, loaded ones with the contact rows to add) — one statement. A phone or email is
-    added when that value was never asserted on the finding."""
+    added when it differs from the latest value of its kind asserted on the finding."""
     cur.execute(_KNOWN, ([dedupe_key(f) for f in findings],))
     known = {key: history for key, history in cur.fetchall()}
     new = [f for f in findings if dedupe_key(f) not in known]
@@ -147,10 +147,14 @@ def _classify(cur: Any, findings: list[ProspectFinding]) -> tuple[list[ProspectF
         history = known.get(dedupe_key(f))
         if history is None or f.kind != "organizacion":
             continue
-        seen = {(kind, value) for kind, value in history}
-        # shortcut: a value seen before is not re-asserted, so A→B→A keeps showing B; upgrade with a
-        # per-assertion created_at reader if refreshes flip-flop
-        rows = [r for r in _contact_rows(f) if (r[2]["kind"], r[2]["value"]) not in seen]
+        latest = dict(history)  # oldest first, so each kind keeps its latest value
+        rows = []
+        for kind, norm, value in _contact_rows(f):
+            if latest.get(value["kind"]) == value["value"]:
+                continue
+            # a value asserted before comes back (A→B→A) as one more row: (record, kind, value_norm) is unique
+            times = history.count([value["kind"], value["value"]])
+            rows.append((kind, f"{norm} #{times + 1}" if times else norm, value))
         if rows:
             refresh.append((f, rows))
     return new, refresh

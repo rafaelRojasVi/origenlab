@@ -3,15 +3,17 @@
  * the selected organisation's card (phone as `tel:`, its source or «verificar»). Invented data only.
  */
 import "@testing-library/jest-dom";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COUNTS, F2, FUNNEL, VIEWER, queueItem, renderAs, stubApi } from "../../test/callsApiStub";
+import { COUNTS, F2, FUNNEL, VIEWER, json, queueItem, renderAs, stubApi } from "../../test/callsApiStub";
 import { clearResourceCache } from "../useResource";
 import { LlamadasPage } from "./LlamadasPage";
 
 const NOW = new Date("2026-12-20T14:00:00Z");
+const F3 = "33333333-3333-4333-8333-333333333333";
 const QUEUE = {
   counts: COUNTS,
+  has_more: false,
   items: [
     queueItem(),
     queueItem({ finding_id: F2, name: "Laboratorio Clínico Ficticio", segment: "clinico", phone: "+56900000002",
@@ -72,5 +74,55 @@ describe("LlamadasPage", () => {
     renderAs(<LlamadasPage now={NOW} />);
     fireEvent.click(await screen.findByRole("button", { name: "Clínico" }));
     await vi.waitFor(() => expect(calls.some((c) => c.path.includes("segment=clinico"))).toBe(true));
+  });
+
+  it("una página vacía (todas en Bajas) no es el final: «Ver más» sigue hasta que la API dice que no hay más", async () => {
+    const page = (u: URL) => ({
+      "0": { counts: COUNTS, items: [queueItem()], has_more: true },
+      "50": { counts: COUNTS, items: [], has_more: true },
+      "100": { counts: COUNTS, items: [queueItem({ finding_id: F3, name: "Laboratorio Lejano Ficticio" })], has_more: false },
+    })[u.searchParams.get("offset") ?? "0"];
+    stubApi({ "/v2/prospect-calls/queue": page, "/v2/prospect-calls/funnel": FUNNEL });
+    renderAs(<LlamadasPage now={NOW} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ver más" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ver más" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Ver más" }));
+    expect(await screen.findByRole("button", { name: /Laboratorio Lejano Ficticio/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver más" })).toBeNull();
+  });
+
+  it("«Llamadas hoy» se vuelve a leer después de guardar, sin sumar encima", async () => {
+    let reads = 0;
+    const funnel = () => {
+      reads += 1;
+      return { ...FUNNEL, per_operator: [{ operator: "Ventas", operator_id: "op-sales", calls: reads === 1 ? 3 : 5 }] };
+    };
+    stubApi({ "/v2/prospect-calls/queue": QUEUE, "/v2/prospect-calls/funnel": funnel });
+    renderAs(<LlamadasPage now={NOW} />);
+    expect(await screen.findByTestId("kpi-hoy")).toHaveTextContent(/3\s*\/\s*30/);
+    fireEvent.click(screen.getByRole("button", { name: "No contesta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y siguiente" }));
+    await waitFor(() => expect(screen.getByTestId("kpi-hoy")).toHaveTextContent(/5\s*\/\s*30/));
+  });
+
+  it("si eliges otra mientras se guarda, no te mueve ni borra lo que escribes", async () => {
+    stubApi({ "/v2/prospect-calls/queue": { ...QUEUE, items: [...QUEUE.items, queueItem({ finding_id: F3, name: "Laboratorio Tercero Ficticio" })] },
+              "/v2/prospect-calls/funnel": FUNNEL });
+    const fetchMock = vi.mocked(fetch);
+    const base = fetchMock.getMockImplementation()!;
+    let release = () => {};
+    fetchMock.mockImplementation((input, init) => init?.method === "POST"
+      ? new Promise<Response>((r) => { release = () => r(json({ ok: true })); })
+      : base(input, init));
+    renderAs(<LlamadasPage now={NOW} />);
+    fireEvent.click(await screen.findByRole("button", { name: "No contesta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y siguiente" }));
+    fireEvent.click(screen.getByRole("button", { name: /Laboratorio Tercero Ficticio/ }));
+    fireEvent.click(screen.getByRole("button", { name: "No contesta" }));
+    fireEvent.change(screen.getByLabelText("Nota de la llamada"), { target: { value: "Borrador ficticio" } });
+    release();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Instituto Ficticio de Aguas/ })).toBeNull());
+    expect(within(screen.getByTestId("call-card")).getByRole("heading", { name: "Laboratorio Tercero Ficticio" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Nota de la llamada")).toHaveValue("Borrador ficticio");
   });
 });

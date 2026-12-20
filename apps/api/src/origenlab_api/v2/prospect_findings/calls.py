@@ -8,12 +8,14 @@ Paging, filtering and ordering run in SQL; only the page shown is checked agains
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from origenlab_api.v2.commands import normalize_email
 from origenlab_api.v2.prospect_findings.classify import _MANY_BLOCKS, domain_of
 
+SANTIAGO = ZoneInfo("America/Santiago")
 SEGMENTS = ("clinico", "agua_ambiente", "alimentos_agro", "pesca_acuicultura", "mineria",
             "investigacion_universidad", "industria_quimica_farma", "apr_cooperativa", "otro")
 #: Outcomes where somebody answered (the funnel's «reached»).
@@ -38,7 +40,9 @@ with f as (
            where a.source_record_id = s.id and a.kind = 'organization_name'
              and a.resolved_kind = 'organization' limit 1) as org_id,
          cp.phone as cp_phone, ed.phone as ed_phone, ed.url as ed_url, ed.at as ed_at,
-         pr.value->>'value' as proposed_phone, pr.value->>'source_url' as proposed_source
+         case when pr.value->>'value' is distinct from s.payload->>'phone' and pr.value->>'value' is distinct from ed.phone
+                and pr.value->>'value' is distinct from cp.phone then pr.value->>'value' end as proposed_phone,
+         pr.value->>'source_url' as proposed_source, e.edits
     from evidence.source_record s
     -- (1) the institution's confirmed phone, once promoted: the latest
     left join lateral (
@@ -55,16 +59,25 @@ with f as (
            where e.source_record_id = s.id and nullif(e.changes->>'phone', '') is not null
            order by e.edited_at desc, e.id desc limit 1) ed on true
     left join lateral (
-          -- the load's own assertion carries the payload phone; any other value came later
+          -- the latest phone asserted; a proposal only when it is none of the above (a refresh may
+          -- bring the loaded phone back, A→B→A, and then B is no longer proposed)
           select a.value from evidence.assertion a
            where a.source_record_id = s.id and a.kind = 'contact_address' and a.value->>'kind' = 'phone'
-             and a.value->>'value' is distinct from s.payload->>'phone'
-             and a.value->>'value' is distinct from ed.phone and a.value->>'value' is distinct from cp.phone
            order by a.created_at desc, a.id desc limit 1) pr on true
+    -- a person's corrections, oldest first (`apply_edits` reads them over the payload)
+    left join lateral (
+          select jsonb_agg(x.changes order by x.edited_at, x.id) as edits
+            from crm.prospect_edit x where x.source_record_id = s.id) e on true
+    -- the latest «Prospectos» verdict (`reads.view_of`): descartar is never listed, mas_tarde not before its day
+    left join lateral (
+          select x.verdict, x.remind_on from crm.prospect_review x
+           where x.source_record_id = s.id order by x.reviewed_at desc, x.id desc limit 1) rv on true
    where s.kind = 'prospect_finding' and s.payload->>'kind' = 'organizacion'
      and not s.is_quarantined and s.superseded_by_source_record_id is null
      and s.payload->>'hidden_reason' is null
      and coalesce(s.payload->>'prior_status', '') not like 'excluido%%'
+     and rv.verdict is distinct from 'descartar'
+     and (rv.verdict = 'mas_tarde' and (rv.remind_on is null or rv.remind_on > %(today)s)) is not true
 ), c as (
   select distinct on (n.subject_id) n.subject_id, n.call_outcome, coalesce(n.occurred_at, n.created_at) as at,
          n.call_next_at, (n.call_next_at at time zone 'America/Santiago')::date as next_day
@@ -72,7 +85,7 @@ with f as (
    where n.note_kind = 'llamada' and n.status = 'active' and n.subject_kind = 'organization'
    order by n.subject_id, coalesce(n.occurred_at, n.created_at) desc, n.revision_no desc, n.created_at desc
 ), q as (
-  select f.id, f.p, f.org_id, c.call_outcome, c.at as call_at, c.call_next_at,
+  select f.id, f.p, f.edits, f.org_id, c.call_outcome, c.at as call_at, c.call_next_at,
          ph.phone, f.proposed_phone, f.proposed_source,
          case when ph.phone = f.ed_phone then coalesce(f.ed_url, 'sin_fuente')
               when ph.phone = f.p->>'phone' then coalesce(f.p->>'phone_source', 'sin_fuente')
@@ -112,7 +125,7 @@ _EMAIL = """coalesce((select a.value->>'value' from evidence.assertion a
                        where a.source_record_id = q.id and a.kind = 'contact_address' and a.value->>'kind' = 'email'
                        order by a.created_at desc, a.id desc limit 1), q.p->>'email') as email"""
 _QUEUE_PAGE = _BASE + f"""
-select q.id::text as finding_id, q.org_id::text as organization_id, q.p, q.phone, q.phone_source,
+select q.id::text as finding_id, q.org_id::text as organization_id, q.p, q.edits, q.phone, q.phone_source,
        q.call_outcome, q.call_at, q.call_next_at, q.bucket, q.is_lab, {_EMAIL},
        q.phone_verified
   from q
@@ -132,12 +145,13 @@ select count(*) filter (where callable and bucket = 0) as vencidas,
   from q
 """
 _NO_PHONE_PAGE = _BASE + f"""
-select q.id::text as finding_id, q.p, {_EMAIL}, q.proposed_phone, q.proposed_source, count(*) over () as total
+select q.id::text as finding_id, q.p, q.edits, {_EMAIL}, q.proposed_phone, q.proposed_source
   from q
  where q.needs_phone
  order by q.is_lab desc, q.fit_rank, q.signal_score desc, q.p->>'organization_name', q.id
  limit %(limit)s offset %(offset)s
 """
+_NO_PHONE_COUNT = _BASE + "select count(*) from q where q.needs_phone"
 _FUNNEL = """
 with c as (
   select n.author_operator_id, n.call_outcome, n.call_reason, n.qualification,
@@ -184,6 +198,17 @@ def _why(p: dict[str, Any]) -> str:
     return " · ".join(parts) or p.get("fit_why") or ""
 
 
+def _effective(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each row as a person last left it (`apply_edits`): an edited email is the one checked against
+    Bajas — the address `log_call` checks — and corrected names and websites are the ones shown."""
+    from origenlab_api.v2.prospect_findings.commands import apply_edits  # commands imports this module
+
+    for r in rows:
+        r["p"] = apply_edits({**r["p"], "email": r["email"]}, r.pop("edits"))
+        r["email"] = r["p"].get("email")
+    return rows
+
+
 def _not_blocked(cur: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Bajas after the load: a block on the row's email, its domain or its website's hides it (one
     statement, the page only). `classify_many` reads only the email's domain, so not reused here."""
@@ -213,7 +238,7 @@ def list_call_queue(cur: Any, *, today: date, segment: str | None, fit: str | No
         rows = _rows(cur)
         counts = dict(zip([d.name for d in counts_cur.description], counts_cur.fetchone(), strict=True))
     items = []
-    for r in _not_blocked(cur, rows):
+    for r in _not_blocked(cur, _effective(rows)):
         p = r["p"]
         reason = _why(p)
         if r["bucket"] == 0:
@@ -229,16 +254,18 @@ def list_call_queue(cur: Any, *, today: date, segment: str | None, fit: str | No
                 "outcome": r["call_outcome"], "at": r["call_at"].isoformat()},
             "next_at": r["call_next_at"].isoformat() if r["call_outcome"] == "volver_llamar" else None,
         })
-    return {"items": items, "counts": {k: int(v) for k, v in counts.items()}}
+    # a full page before Bajas may have more after it, even when every row on it was blocked
+    return {"items": items, "counts": {k: int(v) for k, v in counts.items()}, "has_more": len(rows) == limit}
 
 
 def list_no_phone(cur: Any, *, limit: int, offset: int) -> dict[str, Any]:
     """«Buscar teléfono»: organisations loaded without a phone or whose last call was «Número malo»;
     labs and best fit first, with the latest proposed phone (refresh or search) if any."""
-    # `today` only sorts call buckets, which this list does not read.
-    cur.execute(_NO_PHONE_PAGE, {"today": date.today(), "limit": limit, "offset": offset})
-    rows = _rows(cur)
-    total = int(rows[0]["total"]) if rows else 0
+    params = {"today": datetime.now(SANTIAGO).date(), "limit": limit, "offset": offset}
+    cur.execute(_NO_PHONE_COUNT, params)  # apart from the page: a page past the end keeps the total
+    total = int(cur.fetchone()[0])
+    cur.execute(_NO_PHONE_PAGE, params)
+    rows = _effective(_rows(cur))
     return {"total": total, "items": [{
         "finding_id": r["finding_id"], "name": r["p"].get("organization_name"), "segment": r["p"].get("segment"),
         "place": _place(r["p"]), "why": _why(r["p"]), "website": r["p"].get("website"),

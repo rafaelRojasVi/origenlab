@@ -26,11 +26,11 @@ export function LlamadasPage({ id = null, now = new Date() }: { id?: string | nu
   const [queue, reload] = useResource(() => fetchCallQueue(segment), [segment]);
   // «Llamadas hoy» is your own calls today: the funnel of today, the entry whose author is you
   // (a PIN profile writes its own operator id as the note's author).
-  const [funnel] = useResource(() => fetchFunnel(0), []);
+  const [funnel, reloadFunnel] = useResource(() => fetchFunnel(0), []);
   const { session } = useAuthSession();
   const me = session.kind === "signed_in" ? session.operator.operatorId : null;
-  const [saved, setSaved] = useState(0);
-  const doneToday = (funnel.kind === "ready" ? funnel.data.per_operator.find((o) => o.operator_id === me)?.calls ?? 0 : 0) + saved;
+  // re-read after each save rather than adding to a snapshot that may already hold the call
+  const doneToday = funnel.kind === "ready" ? funnel.data.per_operator.find((o) => o.operator_id === me)?.calls ?? 0 : 0;
   const mayWrite = useMayRunCaseCommands();
 
   return (
@@ -56,7 +56,7 @@ export function LlamadasPage({ id = null, now = new Date() }: { id?: string | nu
             doneToday={doneToday}
             now={now}
             mayWrite={mayWrite}
-            onSaved={() => setSaved((n) => n + 1)}
+            onSaved={reloadFunnel}
           />
         )}
       </ResourceGate>
@@ -87,7 +87,7 @@ function Body({ data, segment, onSegment, focusId, doneToday, now, mayWrite, onS
   const { counts } = data;
   const [more, setMore] = useState<QueueItem[]>([]);
   const [nextOffset, setNextOffset] = useState(QUEUE_PAGE);
-  const [exhausted, setExhausted] = useState(false);
+  const [hasMore, setHasMore] = useState(data.has_more);
   const [loadingMore, setLoadingMore] = useState(false);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(focusId);
@@ -98,8 +98,6 @@ function Body({ data, segment, onSegment, focusId, doneToday, now, mayWrite, onS
   }, [data.items, more, removed]);
   const rows = usePresence(items, (i) => i.finding_id);
   const selected = items.find((i) => i.finding_id === selectedId) ?? (focusId && selectedId === focusId ? null : items[0] ?? null);
-  // Rows a filter hides still count; a short page is not the end (blocked rows leave after the LIMIT).
-  const hasMore = !exhausted && (segment !== null || nextOffset < counts.llamables);
 
   async function loadMore() {
     setLoadingMore(true);
@@ -107,7 +105,8 @@ function Body({ data, segment, onSegment, focusId, doneToday, now, mayWrite, onS
       const page = await fetchCallQueue(segment, nextOffset);
       setMore((m) => [...m, ...page.items]);
       setNextOffset((o) => o + QUEUE_PAGE);
-      if (page.items.length === 0) setExhausted(true);
+      // an empty page is not the end (blocked rows leave after the LIMIT): the API says when it is
+      setHasMore(page.has_more);
     } catch {
       toast("No se pudo leer más de la cola. Intenta de nuevo.", "bad");
     } finally {
@@ -119,7 +118,8 @@ function Body({ data, segment, onSegment, focusId, doneToday, now, mayWrite, onS
     const at = items.findIndex((i) => i.finding_id === item.finding_id);
     const next = items[at + 1] ?? items[at - 1] ?? null;
     setRemoved((r) => new Set(r).add(item.finding_id));
-    setSelectedId(next?.finding_id ?? null);
+    // advance only if it is still the one on screen: another card may hold a draft by now
+    setSelectedId((cur) => (cur === item.finding_id ? next?.finding_id ?? null : cur));
     onSaved();
     toast(outcome === "interesado" ? `${item.name} pasó a Hoy → «Cotizar».` : `Llamada guardada: ${item.name}.`);
   }

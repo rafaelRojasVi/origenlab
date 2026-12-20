@@ -94,8 +94,9 @@ select is(left(pg_temp.run_as('origenlab_api', format($$ insert into crm.note
   from (values ('call_next_at', 'now()'), ('call_reason', $$'otro'$$), ('qualification', $$'{}'$$)) t(c, v);
 
 -- ── frozen after insert ──────────────────────────────────────────────────────────────────────
-select is(left(pg_temp.run_as('origenlab_owner', format($$ update crm.note set %s = %s
-  where id = '99000000-0000-4000-9900-000000003520' $$, c, v)), 5), 'P0001',
+-- the version advances, so only the written-once rule can refuse it
+select matches(pg_temp.run_as('origenlab_owner', format($$ update crm.note set %s = %s, version = version + 1
+  where id = '99000000-0000-4000-9900-000000003520' $$, c, v)), '^P0001: .*is written once',
   format('the guard refuses a changed %s, even for the owner', c))
   from (values ('call_next_at', 'now()'), ('call_reason', $$'sin_presupuesto'$$),
                ('qualification', $$'{"plazo": {"valor": "no", "nota": ""}}'$$)) t(c, v);

@@ -81,4 +81,17 @@ describe("BuscarTelefonoPage", () => {
       finding_id: F2, changes: { phone: "+56900000009", phone_source_url: "https://ficticio.invalid/contacto" } });
     expect(within(screen.getByTestId(`no-phone-${F1}`)).queryByRole("button", { name: "Confirmar" })).toBeNull();
   });
+
+  it("al guardar todas las cargadas sigue «Ver más» si quedan más", async () => {
+    stubApi({ "/v2/prospect-calls/no-phone": { total: 60, items: [row()] }, "/v2/prospect-calls/queue": { counts: COUNTS, items: [] } },
+            () => json({ ok: true }));
+    renderAs(<BuscarTelefonoPage />);
+    const first = await screen.findByTestId(`no-phone-${F1}`);
+    fireEvent.change(within(first).getByLabelText("Teléfono"), { target: { value: "+56900000003" } });
+    fireEvent.change(within(first).getByLabelText("¿Dónde lo leíste? (enlace)"), { target: { value: "https://ficticio.invalid/c" } });
+    fireEvent.click(within(first).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(screen.queryByTestId(`no-phone-${F1}`)).toBeNull());
+    expect(screen.getByRole("button", { name: "Ver más" })).toBeInTheDocument();
+    expect(screen.queryByText("Todas tienen teléfono")).toBeNull();
+  });
 });

@@ -74,7 +74,7 @@ function Rows({ total, first }: { total: number; first: NoPhoneItem[] }) {
     }
   }
 
-  if (rows.length === 0) return <EmptyState title="Todas tienen teléfono">Las nuevas aparecerán aquí al cargarse.</EmptyState>;
+  if (rows.length === 0 && offset >= total) return <EmptyState title="Todas tienen teléfono">Las nuevas aparecerán aquí al cargarse.</EmptyState>;
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-canvas-raised">
       <table className="w-full min-w-[60rem] text-left text-xs">

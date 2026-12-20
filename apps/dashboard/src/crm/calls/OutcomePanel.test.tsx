@@ -33,6 +33,23 @@ describe("OutcomePanel", () => {
     expect(save()).toBeDisabled();
   });
 
+  it("marca como obligatorio lo que el resultado exige, y nada más", () => {
+    stubApi({});
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Interesado" }));
+    for (const label of ["Nombre", "Cargo", "Rol en la compra", "¿De dónde salió el dato?"]) expect(screen.getByLabelText(label)).toBeRequired();
+    expect(screen.getByLabelText("Correo")).not.toBeRequired();  // correo o teléfono: al menos uno
+    expect(screen.getByLabelText("Teléfono")).not.toBeRequired();
+    expect(screen.getByRole("radiogroup", { name: "Necesidad" })).toHaveAttribute("aria-required", "true");
+    expect(screen.getByRole("radiogroup", { name: "Quién decide" })).toHaveAttribute("aria-required", "true");
+    expect(screen.getByRole("radiogroup", { name: "Plazo" })).not.toHaveAttribute("aria-required");
+    fireEvent.click(screen.getByRole("button", { name: "Volver a llamar" }));
+    expect(screen.getByLabelText("¿Cuándo?")).toBeRequired();
+    expect(screen.getByRole("radiogroup", { name: "Necesidad" })).not.toHaveAttribute("aria-required");
+    fireEvent.click(screen.getByRole("button", { name: "No interesa" }));
+    expect(screen.getByRole("radiogroup", { name: "Motivo" })).toHaveAttribute("aria-required", "true");
+  });
+
   it("«Volver a llamar» pide fecha", () => {
     stubApi({});
     renderPanel();
@@ -138,6 +155,7 @@ describe("Guardar y siguiente en la página", () => {
     // the number dialled travels with the call: only it is confirmed or marked bad
     expect(post.body).toMatchObject({ finding_id: F1, outcome: "no_contesto", phone: "+56900000001" });
     expect(post.key).toBeTruthy();
-    expect(screen.getByTestId("kpi-hoy")).toHaveTextContent(/4\s*\/\s*30/);
+    // «Llamadas hoy» is read again from the API, not counted locally
+    await waitFor(() => expect(calls.filter((c) => c.path.startsWith("/v2/prospect-calls/funnel"))).toHaveLength(2));
   });
 });

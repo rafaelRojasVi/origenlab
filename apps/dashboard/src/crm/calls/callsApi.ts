@@ -36,6 +36,8 @@ export interface QueueCounts {
 export interface CallQueue {
   items: QueueItem[];
   counts: QueueCounts;
+  /** The page was full before Bajas: there may be more, even when `items` came back empty. */
+  has_more: boolean;
 }
 
 export interface NoPhoneItem {

@@ -339,7 +339,7 @@ def test_funnel_counts(db, operators, client):
 
     before = read()
     qual = {"necesidad": {"valor": "si", "nota": ""}, "quien_decide": {"valor": "si", "nota": ""}}
-    now = datetime.now(SANTIAGO) - timedelta(minutes=1)
+    now = datetime.now(SANTIAGO)  # no minute back: at 00:00 it would land on yesterday
     for outcome, q in (("no_contesto", None), ("contesto", qual), ("interesado", qual), ("reunion", None)):
         call(db, op, promote(db, operators, org_finding(db)), outcome, now, qualification=q)
     sent_quote(db, case(db, operators, None, origin="llamada"))
@@ -396,3 +396,79 @@ def test_bad_number_returns_with_a_phone_found_after_it(client, db, operators):
     with _owner(db) as conn:  # the confirmed contact point of the institution is the callable phone too
         assert conn.execute("select count(*) from crm.contact_point where organization_id = %s and kind = 'phone' "
                             "and value_norm = '+56900000023' and confirmation = 'confirmed'", (org,)).fetchone()[0] == 1
+
+
+def _review(db, operators, rid: str, verdict: str, remind_on: date | None = None) -> None:
+    with _owner(db) as conn:
+        conn.execute("insert into crm.prospect_review (source_record_id, verdict, reason, remind_on, "
+                     "reviewed_by_operator_id) values (%s, %s, %s, %s, %s)",
+                     (rid, verdict, "Motivo ficticio" if verdict == "descartar" else None, remind_on,
+                      operators["sales"].operator_id))
+
+
+def _no_phone(db, **kw) -> dict:
+    with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+        return list_no_phone(cur, limit=kw.get("limit", 500), offset=kw.get("offset", 0))
+
+
+def test_queue_honours_the_latest_review(db, operators):
+    """`view_of`: descartar is never listed, mas_tarde waits for its day; reabrir and a due reminder are back."""
+    today = _today()
+    discarded, later, due, reopened = (org_finding(db) for _ in range(4))
+    discarded_no_phone = org_finding(db, phone=None)
+    _review(db, operators, discarded, "descartar")
+    _review(db, operators, discarded_no_phone, "descartar")
+    _review(db, operators, later, "mas_tarde", today + timedelta(days=1))
+    _review(db, operators, due, "mas_tarde", today)
+    _review(db, operators, reopened, "descartar")
+    _review(db, operators, reopened, "reabrir")
+    ids = set(_ids(_queue(db)))
+    assert due in ids and reopened in ids
+    assert not {discarded, later} & ids
+    assert discarded_no_phone not in {i["finding_id"] for i in _no_phone(db)["items"]}
+
+
+def test_edited_email_and_name_are_the_ones_used(db, operators):
+    """An edited email is the one checked against Bajas — the address log-call checks."""
+    def edit(rid, changes):
+        with _owner(db) as conn:
+            conn.execute("insert into crm.prospect_edit (source_record_id, changes, edited_by_operator_id) "
+                         "values (%s, %s::jsonb, %s)", (rid, json.dumps(changes), operators["sales"].operator_id))
+
+    moved_away = org_finding(db, email="info@viejo-bloq-llamadas.invalid")
+    edit(moved_away, {"email": "info@nuevo-libre-llamadas.invalid", "organization_name": "Instituto Corregido"})
+    moved_into = org_finding(db, email="info@viejo-libre-llamadas.invalid")
+    edit(moved_into, {"email": "info@nuevo-bloq-llamadas.invalid"})
+    blocked_domain(db, "viejo-bloq-llamadas.invalid")
+    blocked_domain(db, "nuevo-bloq-llamadas.invalid")
+    items = {i["finding_id"]: i for i in _queue(db)["items"]}
+    assert moved_into not in items
+    assert items[moved_away]["name"] == "Instituto Corregido"
+
+
+def test_no_phone_total_survives_a_page_past_the_end(db):
+    org_finding(db, phone=None)
+    total = _no_phone(db)["total"]
+    past = _no_phone(db, limit=5, offset=total)
+    assert past == {"total": total, "items": []}
+
+
+def test_restored_phone_is_no_proposal(db, operators):
+    """A→B→A: the latest asserted phone is the loaded one again, so B is no longer proposed."""
+    rid = org_finding(db, phone="+56900000021")
+    call(db, operators["sales"].operator_id, promote(db, operators, rid), "numero_malo", datetime.now(SANTIAGO))
+    now = datetime.now(SANTIAGO)
+    contact_assertion(db, rid, "phone", "+56900000022", None, at=now + timedelta(seconds=1))
+    assert next(i for i in _no_phone(db)["items"] if i["finding_id"] == rid)["proposed_phone"] == "+56900000022"
+    contact_assertion(db, rid, "phone", "+56900000021", None, at=now + timedelta(seconds=2))
+    assert next(i for i in _no_phone(db)["items"] if i["finding_id"] == rid)["proposed_phone"] is None
+
+
+def test_queue_has_more_counts_rows_before_bajas(db):
+    """A page whose every row is in Bajas comes back empty but not finished."""
+    rid = org_finding(db, segment="otro", website="https://www.todo-bloq-llamadas.invalid/")
+    org_finding(db, segment="otro")
+    blocked_domain(db, "todo-bloq-llamadas.invalid")
+    first = _queue(db, segment="otro", limit=1)
+    assert first["has_more"] is True and rid not in _ids(first)
+    assert _queue(db, segment="otro", limit=1, offset=10_000)["has_more"] is False

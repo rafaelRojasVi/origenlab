@@ -41,12 +41,12 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 /** A row of radio chips (≥44 px tall): native radios, so arrows and screen readers work. */
-function RadioChips({ label, options, value, onChange }: {
-  label: string; options: [string, string][]; value: string; onChange: (v: string) => void;
+function RadioChips({ label, options, value, onChange, required = false }: {
+  label: string; options: [string, string][]; value: string; onChange: (v: string) => void; required?: boolean;
 }) {
   const name = useId();
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
+    <div role="radiogroup" aria-label={label} aria-required={required || undefined} className="flex flex-wrap gap-1.5">
       {options.map(([key, text]) => (
         <label key={key} className={`inline-flex min-h-11 cursor-pointer items-center rounded-full border px-3 text-xs transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-600 ${
           value === key ? "border-brand-700 bg-brand-700 text-white" : "border-line-strong bg-canvas-raised text-ink hover:border-brand-600"}`}>
@@ -168,7 +168,7 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
             <div className="flex flex-wrap items-end gap-2">
               <div className="w-full sm:w-64">
                 <Field label="¿Cuándo?">
-                  <input type="datetime-local" value={nextAt} min={minLocal} onChange={(e) => setNextAt(e.target.value)} className={INPUT} />
+                  <input type="datetime-local" required value={nextAt} min={minLocal} onChange={(e) => setNextAt(e.target.value)} className={INPUT} />
                 </Field>
               </div>
               <Button className="min-h-11" onClick={() => setNextAt(`${addDays(today, 1)}T10:00`)}>Mañana 10:00</Button>
@@ -176,18 +176,18 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
               {pastNextAt ? <p role="alert" className="w-full text-xs text-bad">Esa hora ya pasó: elige una fecha futura.</p> : null}
             </div>
           ) : null}
-          {outcome === "no_interesa" ? <RadioChips label="Motivo" options={CALL_REASONS} value={reason} onChange={setReason} /> : null}
+          {outcome === "no_interesa" ? <RadioChips label="Motivo" required options={CALL_REASONS} value={reason} onChange={setReason} /> : null}
           {outcome === "interesado" ? (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Nombre"><input className={INPUT} value={c.name} maxLength={200} autoComplete="off" onChange={(e) => setContact({ ...c, name: e.target.value })} /></Field>
-              <Field label="Cargo"><input className={INPUT} value={c.role} maxLength={200} autoComplete="off" onChange={(e) => setContact({ ...c, role: e.target.value })} /></Field>
+              <Field label="Nombre"><input required className={INPUT} value={c.name} maxLength={200} autoComplete="off" onChange={(e) => setContact({ ...c, name: e.target.value })} /></Field>
+              <Field label="Cargo"><input required className={INPUT} value={c.role} maxLength={200} autoComplete="off" onChange={(e) => setContact({ ...c, role: e.target.value })} /></Field>
               <Field label="Rol en la compra">
-                <select className={INPUT} value={c.buyer} onChange={(e) => setContact({ ...c, buyer: e.target.value })}>
+                <select required className={INPUT} value={c.buyer} onChange={(e) => setContact({ ...c, buyer: e.target.value })}>
                   <option value="">Elige…</option>
                   {BUYER_ROLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                 </select>
               </Field>
-              <Field label="¿De dónde salió el dato?"><input className={INPUT} value={c.source} maxLength={300} onChange={(e) => setContact({ ...c, source: e.target.value })} /></Field>
+              <Field label="¿De dónde salió el dato?"><input required className={INPUT} value={c.source} maxLength={300} onChange={(e) => setContact({ ...c, source: e.target.value })} /></Field>
               <Field label="Correo" hint="Correo o teléfono: al menos uno."><input type="email" spellCheck={false} className={INPUT} value={c.email} maxLength={320} autoComplete="off" onChange={(e) => setContact({ ...c, email: e.target.value })} /></Field>
               <Field label="Teléfono"><input type="tel" className={INPUT} value={c.phone} maxLength={60} autoComplete="off" placeholder="+56 9…" onChange={(e) => setContact({ ...c, phone: e.target.value })} /></Field>
             </div>
@@ -200,7 +200,8 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
               {QUALIFICATION_KEYS.map(([key, label]) => (
                 <div key={key} className="grid gap-2 lg:grid-cols-[10rem_auto_minmax(0,1fr)] lg:items-center">
                   <span className="text-xs text-ink-muted">{label}</span>
-                  <RadioChips label={label} options={QUALIFICATION_VALUES} value={qual[key]?.valor ?? ""} onChange={(v) => setQ(key, "valor", v)} />
+                  <RadioChips label={label} options={QUALIFICATION_VALUES}
+                    required={outcome === "interesado" && (key === "necesidad" || key === "quien_decide")} value={qual[key]?.valor ?? ""} onChange={(v) => setQ(key, "valor", v)} />
                   <input aria-label={`${label}: nota`} placeholder="Nota (opcional)" maxLength={300} className={INPUT}
                     value={qual[key]?.nota ?? ""} onChange={(e) => setQ(key, "nota", e.target.value)} />
                 </div>

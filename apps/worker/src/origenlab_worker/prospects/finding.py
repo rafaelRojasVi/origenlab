@@ -127,7 +127,8 @@ def _phone(raw: str | None) -> str | None:
     if not raw.strip().startswith("+"):
         digits = digits if digits.startswith("56") and len(digits) >= 11 else "56" + digits
     value = "+" + digits
-    if not _E164.fullmatch(value):
+    # a Chilean number has exactly nine national digits (fixed and mobile alike)
+    if not _E164.fullmatch(value) or (value.startswith("+56") and len(value) != 12):
         raise FindingRefused("bad_phone")
     return value
 
