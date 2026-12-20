@@ -537,14 +537,16 @@ def _open_case_of(cur: Any, org_id: str) -> str | None:
 
 
 def _known_person(cur: Any, contact: dict[str, Any], org_id: str) -> str | None:
-    """A contact given without an email: the owner of their phone, else the person of the same name
-    (case and spacing aside) currently at the institution — so a repeat «Interesado» is not a second person."""
-    if contact["phone"]:
-        cur.execute("select person_id::text from crm.contact_point where kind = 'phone' and value_norm = %s "
-                    "and person_id is not null", (contact["phone"],))
-        row = cur.fetchone()
-        if row:
-            return row[0]
+    """The person an «Interesado» contact already is: the owner of their email, else of their phone, else
+    the active person of the same name (case and spacing aside) at the institution. One person per contact,
+    whatever was given first."""
+    for kind in ("email", "phone"):
+        if contact[kind]:
+            cur.execute("select person_id::text from crm.contact_point where kind = %s and value_norm = %s "
+                        "and person_id is not null", (kind, contact[kind]))
+            row = cur.fetchone()
+            if row:
+                return row[0]
     cur.execute("select p.id::text from crm.person p join crm.affiliation a on a.person_id = p.id "
                 "where a.organization_id = %s::uuid and a.valid_to is null and p.status = 'active' "
                 "and p.merged_into_person_id is null "
@@ -572,22 +574,26 @@ def _hand_to_case(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: s
     """«Interesado»: the person, then the institution's open case or a new one, the person on it in
     their buyer role, and the call's qualification as a note on the case. Returns (case, linked)."""
     contact = fields["contact"]
-    person_id = None if contact["email"] else _known_person(cur, contact, org_id)
+    person_id = _known_person(cur, contact, org_id)
     if person_id is not None:
-        email_point = None
         _ensure_affiliation(repo, cur, operator, receipt_id, person_id, org_id, contact["role_title"])
     else:
-        person_id, email_point, _ = _person(repo, cur, operator, receipt_id, {
+        person_id, _, _ = _person(repo, cur, operator, receipt_id, {
             "person_name": contact["person_name"], "email": contact["email"], "role": contact["role_title"],
             "organization_name": payload["organization_name"]}, org_id)
-    if contact["phone"]:
-        cur.execute("select 1 from crm.contact_point where kind = 'phone' and value_norm = %s", (contact["phone"],))
-        if cur.fetchone() is None:  # a number the CRM holds (the switchboard) stays whose it is
-            cur.execute("select version from crm.person where id = %s::uuid", (person_id,))
-            authoring._handle_add_contact_point(repo, cur, operator, {
-                "person_id": person_id, "organization_id": org_id, "expected_version": cur.fetchone()[0],
-                "kind": "phone", "value": contact["phone"], "usage": "work", "note": contact["source_note"]},
-                receipt_id)
+    for kind in ("email", "phone"):  # a new address or number given now joins the person
+        if contact[kind]:
+            cur.execute("select 1 from crm.contact_point where kind = %s and value_norm = %s", (kind, contact[kind]))
+            if cur.fetchone() is None:  # one the CRM holds (the switchboard) stays whose it is
+                cur.execute("select version from crm.person where id = %s::uuid", (person_id,))
+                authoring._handle_add_contact_point(repo, cur, operator, {
+                    "person_id": person_id, "organization_id": org_id, "expected_version": cur.fetchone()[0],
+                    "kind": kind, "value": contact[kind], "usage": "work", "note": contact["source_note"]},
+                    receipt_id)
+    cur.execute("select id::text from crm.contact_point where kind = 'email' and value_norm = %s and person_id = %s::uuid",
+                (contact["email"], person_id))
+    row = cur.fetchone()
+    email_point = row[0] if row else None
     why = f"Interesado por teléfono: {contact['person_name']} ({contact['role_title']}). Fuente: {contact['source_note']}"[:500]
     case_id = _open_case_of(cur, org_id)
     linked = case_id is not None

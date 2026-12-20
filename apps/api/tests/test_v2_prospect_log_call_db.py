@@ -311,3 +311,20 @@ def test_repeat_interesado_without_email_reuses_the_person(client, db, operators
     assert second.json()["opportunity_id"] == opp and second.json()["linked_existing_case"] is True
     assert _one(db, "select count(*) from crm.person where lower(btrim(display_name)) = lower(%s)", (name,)) == (1,)
     assert _one(db, "select count(*) from crm.opportunity_participant where opportunity_id = %s", (opp,)) == (1,)
+
+
+def test_interesado_new_email_lands_on_the_known_person(client, db, operators):
+    rid = org_finding(db, phone="+56900000122")
+    name = "Persona Ficticia Correo Después"
+    contact = {k: v for k, v in _CONTACT.items() if k != "email"} | {"person_name": name}
+    first = _log(client, operators, rid, "interesado", qualification=_Q, contact=contact)
+    assert first.status_code == 200, first.text
+    second = _log(client, operators, rid, "interesado", qualification=_Q,
+                  contact={**contact, "email": "despues@ficticio-correo.invalid"})
+    assert second.status_code == 200, second.text
+    (person,) = _one(db, "select id::text from crm.person where display_name = %s", (name,))
+    assert _one(db, "select count(*) from crm.person where display_name = %s", (name,)) == (1,)
+    assert _one(db, "select person_id::text from crm.contact_point where kind = 'email' and value_norm = %s",
+                ("despues@ficticio-correo.invalid",)) == (person,)
+    assert _one(db, "select count(*) from crm.opportunity_participant where opportunity_id = %s",
+                (first.json()["opportunity_id"],)) == (1,)
