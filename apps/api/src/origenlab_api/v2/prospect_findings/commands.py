@@ -74,7 +74,7 @@ from origenlab_api.v2.case_command_repository import V2CaseCommandRepository
 from origenlab_api.v2.commands import CommandRefused, as_uuid, normalize_email, validate_email_shape
 from origenlab_api.v2.crm_authoring import V2CrmAuthoringRepository, normalize_phone
 from origenlab_api.v2.identity import OperatorIdentity
-from origenlab_api.v2.prospect_findings.calls import _not_blocked
+from origenlab_api.v2.prospect_findings.calls import REACHED, _not_blocked
 from origenlab_api.v2.prospect_findings.classify import classify, institution_domains
 
 REVIEW_PROSPECT = "review-prospect"
@@ -431,7 +431,7 @@ def contact_prospect(repo: Any, cur: Any, operator: OperatorIdentity, fields: di
 
 
 #: Outcomes where somebody answered on that number: the phone is confirmed.
-_REACHED = ("contesto", "volver_llamar", "no_interesa", "interesado", "reunion")
+_REACHED = REACHED  # the funnel's «reached»: somebody answered on that number
 _QUALIFICATION_LABEL = {"necesidad": "Necesidad", "presupuesto_ciclo": "Presupuesto / ciclo", "plazo": "Plazo",
                         "quien_decide": "Quién decide"}
 _ANSWER_LABEL = {"si": "Sí", "parcial": "Parcial", "no": "No", "nose": "No sabe"}
@@ -457,6 +457,8 @@ class LogCallBody(BaseModel):
     #: Accepted for the dashboard's sake; a finding carries no version, the receipt guards a double tap.
     expected_version: int | None = None
     outcome: CallOutcome
+    #: The number dialled (the card's phone): only it is confirmed or marked bad.
+    phone: Annotated[str, Field(max_length=60)] | None = None
     occurred_at: datetime | None = None
     call_next_at: datetime | None = None
     call_reason: CallReason | None = None
@@ -482,6 +484,7 @@ def prepare_log_call(body: LogCallBody) -> dict[str, Any]:
             contact["email"] = validate_email_shape(normalize_email(contact["email"]))
     return {"finding_id": as_uuid(body.finding_id, "finding_id"),
             "organization_id": as_uuid(body.organization_id, "organization_id") if body.organization_id else None,
+            "phone": normalize_phone(body.phone) if body.phone else None,
             "outcome": body.outcome, "body": body.body,
             "occurred_at": body.occurred_at, "call_next_at": body.call_next_at, "call_reason": body.call_reason,
             "qualification": body.qualification, "contact": contact}
@@ -524,12 +527,14 @@ def _found_phone(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: st
                  phone: str, url: str) -> None:
     """A phone a person read on a page, as the promoted institution's confirmed contact point. One the CRM
     holds for another subject stays theirs (the edit still stands); an unconfirmed one of ours is confirmed."""
-    cur.execute("select id::text, organization_id::text, status, confirmation from crm.contact_point "
+    cur.execute("select id::text, organization_id::text, status, confirmation, person_id, note from crm.contact_point "
                 "where kind = 'phone' and value_norm = %s for update", (phone,))
     row = cur.fetchone()
     note = f"fuente: {url}"
-    if row and row[1] != org_id:
+    if row and (row[1] != org_id or row[4] is not None):
         return
+    if row:
+        note = _appended(row[5], note)
     if row and row[2] == "active":
         if row[3] != "confirmed":
             cur.execute("update crm.contact_point set confirmation = 'confirmed', note = %s, version = version + 1, "
@@ -543,27 +548,52 @@ def _found_phone(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: st
     authoring._handle_add_contact_point(repo, cur, operator, {
         "organization_id": org_id, "expected_version": cur.fetchone()[0], "kind": "phone", "value": phone,
         "usage": "individual_owner_unknown", "note": note}, receipt_id)
-    cur.execute("update crm.contact_point set origin_source_record_id = %s::uuid where kind = 'phone' and value_norm = %s",
-                (finding_id, phone))
+    cur.execute("update crm.contact_point set origin_source_record_id = %s::uuid where kind = 'phone' and value_norm = %s "
+                "and origin_source_record_id is null", (finding_id, phone))
 
 
-def _phone_after_call(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, phone: dict[str, Any] | None,
-                      outcome: str, finding_id: str) -> None:
-    if phone is None or phone["status"] != "active":
+def _appended(old: str | None, new: str) -> str:
+    """A contact point's note grows; an earlier one is never overwritten (`contact_point_note_shape`: 2000)."""
+    return (f"{old} · {new}" if old else new)[-2000:]
+
+
+def _phone_after_call(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, dialled: str | None,
+                      outcome: str, finding_id: str, org_id: str) -> None:
+    """The number dialled, and only it: confirmed when somebody answered, inactive after «Número malo».
+    Only this institution's ownerless row is touched; a number no row holds becomes one; a number another
+    institution or a person holds stays as it is."""
+    if dialled is None or (outcome not in _REACHED and outcome != "numero_malo"):
+        return
+    select = ("select id::text as id, organization_id::text as organization_id, person_id, confirmation, status, "
+              "version, note from crm.contact_point where kind = 'phone' and value_norm = %s for update")
+    cur.execute(select, (dialled,))
+    row = repo._row(cur)
+    if row is None:
+        cur.execute("insert into crm.contact_point (kind, value_norm, value_display, organization_id, usage, "
+                    "confirmation, origin_source_record_id) values ('phone', %s, %s, %s::uuid, "
+                    "'individual_owner_unknown', 'machine_proposed', %s::uuid) returning id::text",
+                    (dialled, dialled, org_id, finding_id))
+        (cp_id,) = cur.fetchone()
+        repo._append_event(cur, aggregate_kind="contact_point", aggregate_id=cp_id, event_type="contact_point.created",
+                           payload={"kind": "phone", "contact_point_id": cp_id, "usage": "individual_owner_unknown",
+                                    "origin_source_record_id": finding_id}, operator=operator, receipt_id=receipt_id)
+        cur.execute(select, (dialled,))
+        row = repo._row(cur)
+    if row["organization_id"] != org_id or row["person_id"] is not None or row["status"] != "active":
         return
     today = datetime.now(SANTIAGO).strftime("%d-%m-%Y")
-    if outcome in _REACHED and phone["confirmation"] != "confirmed":
-        note = f"confirmado por llamada {today}"
+    if outcome in _REACHED and row["confirmation"] != "confirmed":
+        note = _appended(row["note"], f"confirmado por llamada {today}")
         cur.execute("update crm.contact_point set confirmation = 'confirmed', note = %s, version = version + 1, "
-                    "updated_at = now() where id = %s::uuid", (note, phone["id"]))
-        repo._append_event(cur, aggregate_kind="contact_point", aggregate_id=phone["id"],
+                    "updated_at = now() where id = %s::uuid", (note, row["id"]))
+        repo._append_event(cur, aggregate_kind="contact_point", aggregate_id=row["id"],
                            event_type="contact_point.confirmed",
-                           payload={"contact_point_id": phone["id"], "note": note, "source_record_id": finding_id},
+                           payload={"contact_point_id": row["id"], "note": note, "source_record_id": finding_id},
                            operator=operator, receipt_id=receipt_id)
     elif outcome == "numero_malo":
         authoring._handle_deactivate_contact_point(repo, cur, operator, {
-            "contact_point_id": phone["id"], "expected_version": phone["version"],
-            "note": f"número malo, llamada {today}"}, receipt_id)
+            "contact_point_id": row["id"], "expected_version": row["version"],
+            "note": _appended(row["note"], f"número malo, llamada {today}")}, receipt_id)
 
 
 def _open_case_of(cur: Any, org_id: str) -> str | None:
@@ -688,6 +718,8 @@ def log_call(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[str, 
     payload = finding["payload"]
     if payload.get("hidden_reason"):
         raise CommandRefused(404, "prospect_not_found", "Ese prospecto no existe.")
+    if payload.get("kind") != "organizacion":
+        raise CommandRefused(422, "not_an_organization", "Solo se llama a instituciones de «Llamadas».")
     c = classify(cur, email=payload.get("email"), organization_name=payload.get("organization_name") or "",
                  website=payload.get("website"))
     # the queue's Bajas rule: the email, its domain or the website's domain (`calls._not_blocked`)
@@ -719,8 +751,8 @@ def log_call(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[str, 
         source = payload.get("phone_source_url") or payload.get("phone_source")
         _record_verdict(repo, cur, operator, receipt_id, finding_id=finding["id"], verdict="contactar",
                         previous=previous, reason=f"fuente: {source}"[:500] if source else None, remind_on=None)
-    phone = _organization_phone(repo, cur, operator, receipt_id, finding["id"], payload, org_id)
-    _phone_after_call(repo, cur, operator, receipt_id, phone, fields["outcome"], finding["id"])
+    _organization_phone(repo, cur, operator, receipt_id, finding["id"], payload, org_id)
+    _phone_after_call(repo, cur, operator, receipt_id, fields["phone"], fields["outcome"], finding["id"], org_id)
     note = authoring._handle_add_note(repo, cur, operator, {
         "subject_kind": "organization", "subject_id": org_id, "body": fields["body"], "note_kind": "llamada",
         "call_outcome": fields["outcome"], "occurred_at": fields["occurred_at"],

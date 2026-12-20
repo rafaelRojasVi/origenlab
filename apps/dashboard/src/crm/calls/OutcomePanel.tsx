@@ -96,6 +96,8 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
       finding_id: item.finding_id,
       outcome: o.key,
       body: note.trim() || `Llamada: ${o.label}`,
+      // the number dialled: the API confirms or marks bad only this one
+      ...(item.phone ? { phone: item.phone } : {}),
       ...(organizationId ? { organization_id: organizationId } : {}),
       ...(o.key === "volver_llamar" ? { call_next_at: new Date(nextAt).toISOString() } : {}),
       ...(o.key === "no_interesa" ? { call_reason: reason } : {}),

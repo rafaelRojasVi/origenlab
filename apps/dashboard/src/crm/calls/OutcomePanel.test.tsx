@@ -135,7 +135,8 @@ describe("Guardar y siguiente en la página", () => {
     fireEvent.click(save());
     await waitFor(() => expect(within(screen.getByTestId("call-card")).getByRole("heading", { name: "Laboratorio Siguiente Ficticio" })).toBeInTheDocument());
     const post = calls.find((c) => c.method === "POST")!;
-    expect(post.body).toMatchObject({ finding_id: F1, outcome: "no_contesto" });
+    // the number dialled travels with the call: only it is confirmed or marked bad
+    expect(post.body).toMatchObject({ finding_id: F1, outcome: "no_contesto", phone: "+56900000001" });
     expect(post.key).toBeTruthy();
     expect(screen.getByTestId("kpi-hoy")).toHaveTextContent(/4\s*\/\s*30/);
   });

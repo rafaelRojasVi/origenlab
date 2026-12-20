@@ -84,8 +84,8 @@ def test_org_finding_minimal():
 
 
 def test_org_phone_normalised():
-    f = parse_finding(_org(phone="(41) 222 3333", phone_source_registry="Directorio INN"))
-    assert (f.phone, f.phone_source, f.phone_source_url) == ("+56412223333", "Directorio INN", None)
+    f = parse_finding(_org(phone="(41) 200 0000", phone_source_registry="Directorio INN"))
+    assert (f.phone, f.phone_source, f.phone_source_url) == ("+56412000000", "Directorio INN", None)
 
 
 def test_org_phone_with_url_source():
@@ -95,7 +95,7 @@ def test_org_phone_with_url_source():
 
 
 def test_org_phone_without_source_is_sin_fuente():
-    assert parse_finding(_org(phone="412223333")).phone_source == "sin_fuente"
+    assert parse_finding(_org(phone="412000000")).phone_source == "sin_fuente"
 
 
 def test_org_bad_segment_refused():

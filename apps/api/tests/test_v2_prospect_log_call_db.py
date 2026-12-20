@@ -13,13 +13,14 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from test_v2_prospect_calls_db import _Lookup, _owner, blocked_domain, case, org_finding, promote
+from test_v2_prospect_calls_db import _ids, _Lookup, _owner, _queue, blocked_domain, case, org_finding, promote
+from test_v2_prospect_findings_reads_db import finding
 from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
 
 from origenlab_api.commercial_operator_identity import OPERATOR_EMAIL_HEADER
 from origenlab_api.v2.identity import LocalDevIdentity, OperatorIdentity
 from origenlab_api.v2.prospect_findings.commands import V2ProspectCommandRepository
-from origenlab_api.v2.prospect_findings.routes import prospect_read_router
+from origenlab_api.v2.prospect_findings.routes import prospect_command_router, prospect_read_router
 
 pytestmark = needs_db
 LOOPBACK = "postgresql://origenlab_api:pw@127.0.0.1:54332/origenlab_dev"
@@ -54,6 +55,7 @@ def operators(db):
 def client(db, operators) -> TestClient:
     app = FastAPI()
     app.include_router(prospect_read_router)
+    app.include_router(prospect_command_router)
     app.state.v2_prospect_command_repository = V2ProspectCommandRepository(psycopg.connect, runtime_dsn(db))
     app.state.v2_identity = LocalDevIdentity(LOOPBACK, _Lookup(operators))
     return TestClient(app)
@@ -133,7 +135,7 @@ def test_already_promoted_finding_uses_its_organisation(client, db, operators):
 
 def test_reached_call_confirms_phone(client, db, operators):
     rid = org_finding(db, phone="+56900000104")
-    r = _log(client, operators, rid, "contesto")
+    r = _log(client, operators, rid, "contesto", phone="+56 9 0000 0104")  # the number dialled
     assert r.status_code == 200, r.text
     *_, confirmation, status, note = _phone(db, "+56900000104")
     assert (confirmation, status) == ("confirmed", "active")
@@ -142,7 +144,7 @@ def test_reached_call_confirms_phone(client, db, operators):
 
 def test_numero_malo_deactivates_phone(client, db, operators):
     rid = org_finding(db, phone="+56900000105")
-    r = _log(client, operators, rid, "numero_malo")
+    r = _log(client, operators, rid, "numero_malo", phone="+56900000105")
     assert r.status_code == 200, r.text
     assert _phone(db, "+56900000105")[5] == "inactive"
 
@@ -351,3 +353,83 @@ def test_account_view_reads_the_call(client, db, operators):
     (org_name,) = _one(db, "select payload->>'organization_name' from evidence.source_record where id = %s", (rid,))
     hit = next(p for p in repo.lookup(org_name)["prospects"] if p["finding_id"] == rid)
     assert hit["kind"] == "organizacion" and hit["organization_id"] == org
+
+
+# ── the call changes only the number dialled, on this organisation ──────────────────────────
+
+def _edit_phone(client, operators, rid, phone, url="https://example.invalid/contacto"):
+    r = client.post("/v2/commands/edit-prospect", json={"finding_id": rid, "changes": {
+        "phone": phone, "phone_source_url": url}}, headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm,
+                                                          "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 200, r.text
+
+
+def _cp(db, value):
+    return _one(db, "select confirmation, status, note, version from crm.contact_point "
+                    "where kind = 'phone' and value_norm = %s", (value,))
+
+
+def test_numero_malo_on_a_hand_found_phone_takes_the_org_out(client, db, operators):
+    rid = org_finding(db, phone="+56900000130")
+    assert _log(client, operators, rid, "numero_malo", phone="+56900000130").status_code == 200
+    assert rid not in _ids(_queue(db))
+    _edit_phone(client, operators, rid, "+56900000131")
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
+    assert item["phone"] == "+56900000131"
+    r = _log(client, operators, rid, "numero_malo", phone=item["phone"])
+    assert r.status_code == 200, r.text
+    assert _cp(db, "+56900000131")[1] == "inactive"
+    assert rid not in _ids(_queue(db))
+
+
+def test_a_number_of_another_subject_is_never_touched(client, db, operators):
+    with _owner(db) as conn:
+        other = conn.execute("insert into crm.organization (kind, name, confirmation) values ('laboratory', "
+                             "'Central Ficticia Compartida', 'confirmed') returning id::text").fetchone()[0]
+        person = conn.execute("insert into crm.person (display_name, confirmation) values "
+                              "('Persona Ficticia Ajena', 'confirmed') returning id::text").fetchone()[0]
+        conn.execute("insert into crm.contact_point (kind, value_norm, value_display, organization_id, usage, "
+                     "confirmation, note) values ('phone', '+56900000132', '+56900000132', %s, "
+                     "'individual_owner_unknown', 'machine_proposed', 'nota ajena')", (other,))
+        conn.execute("insert into crm.contact_point (kind, value_norm, value_display, person_id, usage, "
+                     "confirmation, note) values ('phone', '+56900000133', '+56900000133', %s, 'personal', "
+                     "'machine_proposed', 'móvil ajeno')", (person,))
+    before = {v: _cp(db, v) for v in ("+56900000132", "+56900000133")}
+    rid = org_finding(db, phone="+56900000132")  # the load carries the shared switchboard
+    for outcome in ("contesto", "numero_malo"):
+        assert _log(client, operators, rid, outcome, phone="+56900000132").status_code == 200
+    assert _log(client, operators, rid, "contesto", phone="+56900000133").status_code == 200
+    _edit_phone(client, operators, rid, "+56900000133")
+    _edit_phone(client, operators, rid, "+56900000132")
+    assert {v: _cp(db, v) for v in before} == before
+
+
+def test_a_reached_call_confirms_only_the_number_dialled(client, db, operators):
+    rid = org_finding(db, phone="+56900000135")  # P2, loaded
+    oid = promote(db, operators, rid)
+    with _owner(db) as conn:  # P1, already confirmed on the institution
+        conn.execute("insert into crm.contact_point (kind, value_norm, value_display, organization_id, usage, "
+                     "confirmation) values ('phone', '+56900000134', '+56900000134', %s, "
+                     "'individual_owner_unknown', 'confirmed')", (oid,))
+    assert _log(client, operators, rid, "contesto", phone="+56900000134").status_code == 200
+    assert _cp(db, "+56900000135")[0] == "machine_proposed"
+
+
+def test_a_confirmation_keeps_the_earlier_note(client, db, operators):
+    rid = org_finding(db, phone="+56900000136")
+    oid = promote(db, operators, rid)
+    with _owner(db) as conn:
+        conn.execute("insert into crm.contact_point (kind, value_norm, value_display, organization_id, usage, "
+                     "confirmation, note) values ('phone', '+56900000136', '+56900000136', %s, "
+                     "'individual_owner_unknown', 'machine_proposed', 'nota previa')", (oid,))
+    assert _log(client, operators, rid, "contesto", phone="+56900000136").status_code == 200
+    confirmation, _, note, _ = _cp(db, "+56900000136")
+    assert confirmation == "confirmed" and note.startswith("nota previa · confirmado por llamada ")
+
+
+def test_a_person_finding_is_not_called(client, db, operators):
+    rid = finding(db, email="persona@ficticio-llamada.invalid")
+    before = _counts(db)
+    r = _log(client, operators, rid, "no_contesto")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "not_an_organization"
+    assert _counts(db) == before

@@ -120,7 +120,7 @@ def _rut(raw: str | None) -> str | None:
 
 
 def _phone(raw: str | None) -> str | None:
-    """Chilean number to E.164: `(41) 222 3333` → `+56412223333`."""
+    """Chilean number to E.164: `(41) 200 0000` → `+56412000000`."""
     if raw is None:
         return None
     digits = re.sub(r"\D", "", raw)
