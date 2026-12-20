@@ -215,16 +215,15 @@ def test_queue_order(db, operators):
     assert sourced["phone_source"] == "https://example.invalid/contacto" and sourced["phone_verified"] is True
 
 
-def test_queue_latest_phone_assertion_wins(db):
-    rid = org_finding(db, phone="+56900000002")
+def test_later_phone_stays_a_proposal(db):
+    """R9: a phone that arrives after the load never replaces the loaded one in the queue."""
+    rid = org_finding(db, phone="+56900000002", phone_source="Registro Ficticio")
     contact_assertion(db, rid, "phone", "+56900000003", "https://example.invalid/nuevo",
                       at=datetime.now(SANTIAGO) + timedelta(seconds=1))
     item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
-    assert item["phone"] == "+56900000003" and item["phone_source"] == "https://example.invalid/nuevo"
-    rid2 = org_finding(db, phone="+56900000004", phone_source="Registro Ficticio")
-    contact_assertion(db, rid2, "phone", "+56900000005", None, at=datetime.now(SANTIAGO) + timedelta(seconds=1))
-    item2 = next(i for i in _queue(db)["items"] if i["finding_id"] == rid2)
-    assert item2["phone"] == "+56900000005" and item2["phone_source"] == "Registro Ficticio"
+    assert item["phone"] == "+56900000002" and item["phone_source"] == "Registro Ficticio"
+    with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+        assert rid not in {i["finding_id"] for i in list_no_phone(cur, limit=200, offset=0)["items"]}
 
 
 def test_queue_excludes(db, operators):
@@ -242,8 +241,12 @@ def test_queue_excludes(db, operators):
     call(db, op, promote(db, operators, bad_then_new), "numero_malo", datetime.now(SANTIAGO))
     contact_assertion(db, bad_then_new, "phone", "+56900000009", "https://example.invalid/otro")
     ids = _ids(_queue(db))
-    assert not {with_case, not_interested, bad_number, no_phone, excluded} & set(ids)
-    assert bad_then_new in ids  # a newer phone puts it back
+    assert not {with_case, not_interested, bad_number, no_phone, excluded, bad_then_new} & set(ids)
+    # an unconfirmed newer phone is a proposal in «Buscar teléfono», not a way back into the queue
+    with psycopg.connect(runtime_dsn(db)) as conn, conn.cursor() as cur:
+        proposals = {i["finding_id"]: i for i in list_no_phone(cur, limit=200, offset=0)["items"]}
+    assert proposals[bad_then_new]["proposed_phone"] == "+56900000009"
+    assert proposals[bad_then_new]["proposed_source"] == "https://example.invalid/otro"
 
 
 def test_queue_hides_domain_blocked_after_load(db):

@@ -27,21 +27,24 @@ def _on(signal: str) -> str:
     return f"(coalesce(f.p->'signals'->>'{signal}', '') not in ('', 'false', '0', 'null'))"
 
 
-#: Every organisation finding still worth a call, with its current phone, its organisation and last call.
-#: A phone is the latest phone assertion over the payload (a refresh adds one); a finding loaded without
-#: a phone has none here even when a search proposed one — «Buscar teléfono» shows that proposal.
+#: Every organisation finding still worth a call, with its phone, its organisation and last call.
+#: The queue phone is the one loaded with the finding (payload `phone` / `phone_source`). A phone that
+#: arrives later (a refresh or a search: a phone assertion with another value) is only a proposal,
+#: shown in «Buscar teléfono» until a person confirms it (ruling R9).
 _BASE = f"""
 with f as (
   select s.id, s.payload as p,
          (select a.resolved_id from evidence.assertion a
            where a.source_record_id = s.id and a.kind = 'organization_name'
              and a.resolved_kind = 'organization' limit 1) as org_id,
-         ph.value->>'value' as a_phone, ph.value->>'source_url' as a_source, ph.created_at as a_at
+         pr.value->>'value' as proposed_phone, pr.value->>'source_url' as proposed_source
     from evidence.source_record s
     left join lateral (
-          select a.value, a.created_at from evidence.assertion a
+          -- the load's own assertion carries the payload phone; any other value came later
+          select a.value from evidence.assertion a
            where a.source_record_id = s.id and a.kind = 'contact_address' and a.value->>'kind' = 'phone'
-           order by a.created_at desc, a.id desc limit 1) ph on true
+             and a.value->>'value' is distinct from s.payload->>'phone'
+           order by a.created_at desc, a.id desc limit 1) pr on true
    where s.kind = 'prospect_finding' and s.payload->>'kind' = 'organizacion'
      and not s.is_quarantined and s.superseded_by_source_record_id is null
      and s.payload->>'hidden_reason' is null
@@ -54,17 +57,16 @@ with f as (
    order by n.subject_id, coalesce(n.occurred_at, n.created_at) desc, n.revision_no desc, n.created_at desc
 ), q as (
   select f.id, f.p, f.org_id, c.call_outcome, c.at as call_at, c.call_next_at,
-         case when f.p->>'phone' is not null then coalesce(f.a_phone, f.p->>'phone') end as phone,
-         case when f.a_phone is not null and f.a_source is not null then f.a_source
-              else f.p->>'phone_source' end as phone_source,
+         f.p->>'phone' as phone, f.p->>'phone_source' as phone_source, f.proposed_phone, f.proposed_source,
+         f.p->>'phone' is null or (c.call_outcome = 'numero_malo' and f.proposed_phone is not null) as needs_phone,
          case when c.call_outcome = 'volver_llamar' and c.next_day < %(today)s then 0
               when c.call_outcome = 'volver_llamar' and c.next_day = %(today)s then 1
               when c.call_outcome is null then 2 else 3 end as bucket,
          f.p->>'phone' is not null
            and c.call_outcome is distinct from 'no_interesa'
-           and (c.call_outcome = 'volver_llamar' and c.next_day > %(today)s) is not true
-           -- a bad number leaves the queue until a newer phone arrives
-           and (c.call_outcome = 'numero_malo' and f.a_at <= c.at) is not true as callable,
+           -- a bad number leaves the queue; a confirmed new phone (Task 6) brings it back
+           and c.call_outcome is distinct from 'numero_malo'
+           and (c.call_outcome = 'volver_llamar' and c.next_day > %(today)s) is not true as callable,
          coalesce((f.p->>'is_lab')::boolean, false) as is_lab,
          case f.p->>'fit' when 'alta' then 0 when 'media' then 1 else 2 end as fit_rank,
          4 * ({_on('iso17025')} or {_on('reg_sag')} or {_on('reg_etfa')} or {_on('reg_supersalud')})::int
@@ -103,19 +105,14 @@ select count(*) filter (where callable and bucket = 0) as vencidas,
        count(*) filter (where callable and bucket = 1) as hoy,
        count(*) filter (where callable) as llamables,
        count(*) filter (where callable and p->>'fit' = 'alta') as llamables_alta,
-       count(*) filter (where phone is null) as sin_telefono,
-       count(*) filter (where phone is null and p->>'fit' = 'alta') as sin_telefono_alta
+       count(*) filter (where needs_phone) as sin_telefono,
+       count(*) filter (where needs_phone and p->>'fit' = 'alta') as sin_telefono_alta
   from q
 """
 _NO_PHONE_PAGE = _BASE + f"""
-select q.id::text as finding_id, q.p, {_EMAIL}, pr.value->>'value' as proposed_phone,
-       pr.value->>'source_url' as proposed_source, count(*) over () as total
+select q.id::text as finding_id, q.p, {_EMAIL}, q.proposed_phone, q.proposed_source, count(*) over () as total
   from q
-  left join lateral (
-        select a.value from evidence.assertion a
-         where a.source_record_id = q.id and a.kind = 'contact_address' and a.value->>'kind' = 'phone'
-         order by a.created_at desc, a.id desc limit 1) pr on true
- where q.phone is null
+ where q.needs_phone
  order by q.is_lab desc, q.fit_rank, q.signal_score desc, q.p->>'organization_name', q.id
  limit %(limit)s offset %(offset)s
 """
@@ -213,8 +210,8 @@ def list_call_queue(cur: Any, *, today: date, segment: str | None, fit: str | No
 
 
 def list_no_phone(cur: Any, *, limit: int, offset: int) -> dict[str, Any]:
-    """«Buscar teléfono»: organisations without a phone, labs and best fit first, with the latest
-    machine-proposed phone (a search result) when there is one."""
+    """«Buscar teléfono»: organisations loaded without a phone, or with a «Número malo» and a newer
+    proposal; labs and best fit first, with the latest proposed phone (refresh or search) if any."""
     # `today` only sorts call buckets, which this list does not read.
     cur.execute(_NO_PHONE_PAGE, {"today": date.today(), "limit": limit, "offset": offset})
     rows = _rows(cur)
