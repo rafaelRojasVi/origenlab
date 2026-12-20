@@ -247,6 +247,7 @@ def test_queue_excludes(db, operators):
         proposals = {i["finding_id"]: i for i in list_no_phone(cur, limit=200, offset=0)["items"]}
     assert proposals[bad_then_new]["proposed_phone"] == "+56900000009"
     assert proposals[bad_then_new]["proposed_source"] == "https://example.invalid/otro"
+    assert proposals[bad_number]["proposed_phone"] is None  # a bad number always goes to «Buscar teléfono»
 
 
 def test_queue_hides_domain_blocked_after_load(db):
@@ -283,9 +284,11 @@ def test_counts(db, operators):
          next_at=_at(today - timedelta(days=2)))
     due = org_finding(db, fit="baja")
     call(db, op, promote(db, operators, due), "volver_llamar", _at(today - timedelta(days=1)), next_at=_at(today, 9))
+    bad = org_finding(db, fit="alta")
+    call(db, op, promote(db, operators, bad), "numero_malo", datetime.now(SANTIAGO))
     after = _queue(db)["counts"]
     assert {k: after[k] - before[k] for k in after} == {
-        "vencidas": 1, "hoy": 1, "llamables": 4, "llamables_alta": 1, "sin_telefono": 2, "sin_telefono_alta": 1}
+        "vencidas": 1, "hoy": 1, "llamables": 4, "llamables_alta": 1, "sin_telefono": 3, "sin_telefono_alta": 2}
 
 
 def test_queue_route(client, operators, db):

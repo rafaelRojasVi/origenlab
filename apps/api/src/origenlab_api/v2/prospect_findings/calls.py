@@ -58,7 +58,7 @@ with f as (
 ), q as (
   select f.id, f.p, f.org_id, c.call_outcome, c.at as call_at, c.call_next_at,
          f.p->>'phone' as phone, f.p->>'phone_source' as phone_source, f.proposed_phone, f.proposed_source,
-         f.p->>'phone' is null or (c.call_outcome = 'numero_malo' and f.proposed_phone is not null) as needs_phone,
+         f.p->>'phone' is null or c.call_outcome = 'numero_malo' as needs_phone,
          case when c.call_outcome = 'volver_llamar' and c.next_day < %(today)s then 0
               when c.call_outcome = 'volver_llamar' and c.next_day = %(today)s then 1
               when c.call_outcome is null then 2 else 3 end as bucket,
@@ -210,8 +210,8 @@ def list_call_queue(cur: Any, *, today: date, segment: str | None, fit: str | No
 
 
 def list_no_phone(cur: Any, *, limit: int, offset: int) -> dict[str, Any]:
-    """«Buscar teléfono»: organisations loaded without a phone, or with a «Número malo» and a newer
-    proposal; labs and best fit first, with the latest proposed phone (refresh or search) if any."""
+    """«Buscar teléfono»: organisations loaded without a phone or whose last call was «Número malo»;
+    labs and best fit first, with the latest proposed phone (refresh or search) if any."""
     # `today` only sorts call buckets, which this list does not read.
     cur.execute(_NO_PHONE_PAGE, {"today": date.today(), "limit": limit, "offset": offset})
     rows = _rows(cur)
