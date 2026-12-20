@@ -12,7 +12,7 @@ export function AccountSections({ people, notes }: { people: OrgPersonRow[]; not
   const current = people.filter((p) => !p.valid_to);
   const holders = (role: string) => current.filter((p) => p.buyer_roles?.includes(role));
   const latest = notes
-    .filter((n) => n.note_kind === "llamada" && n.status === "active" && n.qualification)
+    .filter((n) => n.note_kind === "llamada" && n.status === "active" && n.is_latest && n.qualification)
     .sort((a, b) => (b.occurred_at ?? b.created_at).localeCompare(a.occurred_at ?? a.created_at))[0];
   return (
     <>

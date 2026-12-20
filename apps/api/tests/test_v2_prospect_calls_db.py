@@ -347,7 +347,8 @@ def test_funnel_counts(db, operators, client):
     keys = ("calls", "reached", "conversations", "interested", "quotes", "won")
     assert {k: after[k] - before[k] for k in keys} == {
         "calls": 4, "reached": 3, "conversations": 2, "interested": 1, "quotes": 1, "won": 0}
-    assert {"operator": "Operadora Embudo", "calls": 4} in after["per_operator"]
+    # «Llamadas hoy n / 30» picks the signed-in operator's own entry by id (the profile's operator writes the note)
+    assert {"operator": "Operadora Embudo", "operator_id": op, "calls": 4} in after["per_operator"]
     assert sum(d["calls"] for d in after["per_day"]) == after["calls"]
     call(db, op, promote(db, operators, org_finding(db)), "no_interesa", now, reason="sin_presupuesto")
     reasons = read()["no_interesa_reasons"]
@@ -355,6 +356,13 @@ def test_funnel_counts(db, operators, client):
     r =client.get("/v2/prospect-calls/funnel", params={"days": 30},
                    headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm})
     assert r.status_code == 200 and r.json()["calls"] == after["calls"] + 1
+    # days=0 is today only (Santiago): the daily goal does not count yesterday's calls
+    call(db, op, promote(db, operators, org_finding(db)), "no_contesto", now - timedelta(days=1))
+    today = client.get("/v2/prospect-calls/funnel", params={"days": 0},
+                       headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm})
+    assert today.status_code == 200, today.text
+    mine = next(o for o in today.json()["per_operator"] if o["operator_id"] == op)
+    assert mine["calls"] == 5
 
 
 def _edit(client, operators, rid, phone, url):

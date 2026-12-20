@@ -83,7 +83,7 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
   const asksQualification = outcome === "volver_llamar" || outcome === "no_interesa" || outcome === "interesado";
   const valid =
     outcome !== null &&
-    (outcome !== "volver_llamar" || nextAt !== "") &&
+    (outcome !== "volver_llamar" || (nextAt !== "" && new Date(nextAt) > now)) &&
     (outcome !== "no_interesa" || reason !== "") &&
     (outcome !== "interesado" ||
       (c.name.trim() !== "" && c.role.trim() !== "" && c.buyer !== "" && (c.phone.trim() !== "" || c.email.trim() !== "") &&
@@ -134,6 +134,9 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
   }
 
   const today = santiagoDay(now);
+  // `datetime-local` speaks the browser's local time: «now» in that form is the earliest call-back.
+  const minLocal = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  const pastNextAt = nextAt !== "" && new Date(nextAt) <= now;
   const chosen = OUTCOMES.find((o) => o.key === outcome);
   const setQ = (key: string, part: "valor" | "nota", v: string) =>
     setQual((q) => ({ ...q, [key]: { valor: q[key]?.valor ?? "", nota: q[key]?.nota ?? "", [part]: v } }));
@@ -163,11 +166,12 @@ export function OutcomePanel({ item, now = new Date(), onSaved }: {
             <div className="flex flex-wrap items-end gap-2">
               <div className="w-full sm:w-64">
                 <Field label="¿Cuándo?">
-                  <input type="datetime-local" value={nextAt} min={`${today}T00:00`} onChange={(e) => setNextAt(e.target.value)} className={INPUT} />
+                  <input type="datetime-local" value={nextAt} min={minLocal} onChange={(e) => setNextAt(e.target.value)} className={INPUT} />
                 </Field>
               </div>
               <Button className="min-h-11" onClick={() => setNextAt(`${addDays(today, 1)}T10:00`)}>Mañana 10:00</Button>
               <Button className="min-h-11" onClick={() => setNextAt(`${addDays(today, 7)}T10:00`)}>En 1 semana</Button>
+              {pastNextAt ? <p role="alert" className="w-full text-xs text-bad">Esa hora ya pasó: elige una fecha futura.</p> : null}
             </div>
           ) : null}
           {outcome === "no_interesa" ? <RadioChips label="Motivo" options={CALL_REASONS} value={reason} onChange={setReason} /> : null}

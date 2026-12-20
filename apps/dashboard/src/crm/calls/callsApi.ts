@@ -57,7 +57,7 @@ export interface Funnel {
   quotes: number;
   won: number;
   per_day: { day: string; calls: number }[];
-  per_operator: { operator: string; calls: number }[];
+  per_operator: { operator: string; operator_id: string | null; calls: number }[];
   no_interesa_reasons: Record<string, number>;
 }
 
@@ -71,6 +71,7 @@ export const fetchNoPhone = (offset = 0) =>
   fetchJsonGet<{ total: number; items: NoPhoneItem[] }>(operatorApiUrl("/v2/prospect-calls/no-phone", {
     limit: String(QUEUE_PAGE), offset: String(offset) }));
 
+/** `days = 0` is today only (Santiago). */
 export const fetchFunnel = (days = 30) => fetchJsonGet<Funnel>(operatorApiUrl("/v2/prospect-calls/funnel", { days: String(days) }));
 
 /** The segments in the owner's order (2026-12-20): water and chemistry first, labs above all. */

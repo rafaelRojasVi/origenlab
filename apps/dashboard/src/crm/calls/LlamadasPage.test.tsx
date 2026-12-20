@@ -5,7 +5,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COUNTS, F2, FUNNEL, queueItem, renderAs, stubApi } from "../../test/callsApiStub";
+import { COUNTS, F2, FUNNEL, VIEWER, queueItem, renderAs, stubApi } from "../../test/callsApiStub";
 import { clearResourceCache } from "../useResource";
 import { LlamadasPage } from "./LlamadasPage";
 
@@ -47,6 +47,24 @@ describe("LlamadasPage", () => {
     expect(within(card).getByRole("heading", { name: "Laboratorio Clínico Ficticio" })).toBeInTheDocument();
     expect(within(card).getByText(/verificar/)).toBeInTheDocument();
     expect(within(card).getByText(/Guion · Clínico/)).toBeInTheDocument();
+  });
+
+  it("cuenta solo tus llamadas de hoy", async () => {
+    const calls = stubApi({ "/v2/prospect-calls/queue": QUEUE, "/v2/prospect-calls/funnel": FUNNEL });
+    renderAs(<LlamadasPage now={NOW} />);
+    // FUNNEL has 7 calls today: 3 are yours (op-sales), 4 someone else's.
+    expect(await screen.findByTestId("kpi-hoy")).toHaveTextContent(/3\s*\/\s*30/);
+    expect(calls.some((c) => c.path.includes("/funnel") && c.path.includes("days=0"))).toBe(true);
+  });
+
+  it("un visor ve la cola sin llamar ni registrar", async () => {
+    stubApi({ "/v2/prospect-calls/queue": QUEUE, "/v2/prospect-calls/funnel": FUNNEL });
+    renderAs(<LlamadasPage now={NOW} />, VIEWER);
+    const card = await screen.findByTestId("call-card");
+    expect(within(card).queryByRole("link", { name: /Llamar/ })).toBeNull();
+    expect(within(card).getByText("+56900000001")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Guardar y siguiente" })).toBeNull();
+    expect(screen.getByText("Solo ventas o administración registran llamadas.")).toBeInTheDocument();
   });
 
   it("filtra por segmento", async () => {

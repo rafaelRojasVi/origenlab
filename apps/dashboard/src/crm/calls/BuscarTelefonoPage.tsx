@@ -4,7 +4,8 @@
  * datum); a phone a search proposed is confirmed with one click. Both go through `edit-prospect`
  * with `phone` + `phone_source_url`; the organisation then enters the «Llamadas» queue.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useMayRunCaseCommands } from "../caseCommands";
 import { crmHash } from "../crmRoute";
 import { CountUp } from "../marketing/charts";
 import { usePresence } from "../motion";
@@ -118,6 +119,9 @@ function Rows({ total, first }: { total: number; first: NoPhoneItem[] }) {
 }
 
 function PhoneForm({ item, onSaved }: { item: NoPhoneItem; onSaved: () => void }) {
+  const mayWrite = useMayRunCaseCommands();
+  // The same phone and page retried (a failed save, a double tap) keep one Idempotency-Key.
+  const attempt = useRef<{ digest: string; key: string } | null>(null);
   const [phone, setPhone] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -127,7 +131,9 @@ function PhoneForm({ item, onSaved }: { item: NoPhoneItem; onSaved: () => void }
     setBusy(true);
     setError(null);
     try {
-      await editProspect({ finding_id: item.finding_id, changes }, newProspectCommandKey());
+      const digest = JSON.stringify(changes);
+      if (attempt.current?.digest !== digest) attempt.current = { digest, key: newProspectCommandKey() };
+      await editProspect({ finding_id: item.finding_id, changes }, attempt.current.key);
       toast(`${item.name} entra a la cola de Llamadas.`);
       onSaved();
     } catch (err) {
@@ -138,6 +144,10 @@ function PhoneForm({ item, onSaved }: { item: NoPhoneItem; onSaved: () => void }
   }
 
   const proposed = item.proposed_phone;
+  if (!mayWrite) {
+    // A viewer reads (the API masks the number) and never writes.
+    return proposed ? <span className="tabular-nums text-ink-muted">{proposed} · propuesto</span> : <span className="text-ink-faint">Sin teléfono</span>;
+  }
   const proposedUrl = item.proposed_source && HTTPS.test(item.proposed_source) ? item.proposed_source : null;
   return (
     <div className="space-y-2">

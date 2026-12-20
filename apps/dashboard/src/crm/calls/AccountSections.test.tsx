@@ -34,6 +34,12 @@ describe("AccountSections", () => {
     expect(within(q).getByText("Plazo").closest("li")).toHaveTextContent("Sin respuesta");
   });
 
+  it("una nota corregida no cuenta: solo la última revisión", () => {
+    render(<AccountSections people={[]} notes={[call({ id: "rev1", is_latest: false, created_at: "2026-12-20T13:00:00Z",
+      qualification: { necesidad: { valor: "no", nota: "" }, quien_decide: { valor: "no", nota: "" } } }), call()]} />);
+    expect(within(screen.getByRole("list", { name: "Calificación" })).getByText("Necesidad").closest("li")).toHaveTextContent("Sí");
+  });
+
   it("sin llamadas no inventa una calificación", () => {
     render(<AccountSections people={[]} notes={[]} />);
     expect(screen.getByText("Aún no hay una llamada con calificación.")).toBeInTheDocument();

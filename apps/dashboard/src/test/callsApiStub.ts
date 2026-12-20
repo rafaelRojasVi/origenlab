@@ -24,7 +24,8 @@ export const COUNTS = { vencidas: 2, hoy: 1, llamables: 734, llamables_alta: 248
 
 export const FUNNEL = {
   calls: 4, reached: 2, conversations: 1, interested: 1, quotes: 0, won: 0,
-  per_day: [{ day: "2026-12-20", calls: 3 }], per_operator: [{ operator: "Operador Ficticio", calls: 4 }],
+  per_day: [{ day: "2026-12-20", calls: 7 }],
+  per_operator: [{ operator: "Operador Ficticio", operator_id: "op-otro", calls: 4 }, { operator: "Ventas", operator_id: "op-sales", calls: 3 }],
   no_interesa_reasons: { ya_tiene_proveedor: 1 },
 };
 
@@ -55,6 +56,8 @@ export const SALES: AuthSessionState = {
   operator: { operatorId: "op-sales", email: "ventas@example.invalid", displayName: "Ventas", role: "sales" },
   caseCommandsEnabled: true, crmAuthoringEnabled: true,
 };
+
+export const VIEWER: AuthSessionState = { ...SALES, operator: { ...SALES.operator, operatorId: "op-viewer", role: "viewer" } } as AuthSessionState;
 
 export function renderAs(node: ReactNode, session: AuthSessionState = SALES) {
   return render(createElement(AuthSessionContext.Provider, { value: { session, signOut: async () => true } }, node));

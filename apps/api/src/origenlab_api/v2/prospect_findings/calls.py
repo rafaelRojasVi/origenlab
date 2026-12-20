@@ -159,9 +159,10 @@ select (select count(*) from c),
            and closed_at >= (%(since)s::date::timestamp at time zone 'America/Santiago')),
        (select coalesce(jsonb_agg(jsonb_build_object('day', day, 'calls', k) order by day), '[]'::jsonb)
           from (select day, count(*) as k from c group by day) d),
-       (select coalesce(jsonb_agg(jsonb_build_object('operator', name, 'calls', k) order by k desc, name), '[]'::jsonb)
-          from (select coalesce(op.display_name, 'Sin nombre') as name, count(*) as k
-                  from c left join platform.operator op on op.id = c.author_operator_id group by 1) x),
+       (select coalesce(jsonb_agg(jsonb_build_object('operator', name, 'operator_id', id, 'calls', k)
+                                  order by k desc, name), '[]'::jsonb)
+          from (select c.author_operator_id::text as id, coalesce(op.display_name, 'Sin nombre') as name, count(*) as k
+                  from c left join platform.operator op on op.id = c.author_operator_id group by 1, 2) x),
        (select coalesce(jsonb_object_agg(call_reason, k), '{}'::jsonb)
           from (select call_reason, count(*) as k from c where call_outcome = 'no_interesa' group by 1) y)
 """

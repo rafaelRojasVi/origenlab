@@ -9,7 +9,8 @@ import { Badge, fmtDateTime } from "../ui";
 import { FIT_LABEL, phoneSourceLabel, segmentLabel, type QueueItem } from "./callsApi";
 import { scriptFor } from "./callScripts";
 
-export function CallCard({ item }: { item: QueueItem }) {
+/** `mayCall`: sales or admin; a viewer reads the (masked) phone as text, with no `tel:` link. */
+export function CallCard({ item, mayCall }: { item: QueueItem; mayCall: boolean }) {
   const source = phoneSourceLabel(item.phone_source);
   const script = scriptFor(item.segment);
   return (
@@ -31,11 +32,11 @@ export function CallCard({ item }: { item: QueueItem }) {
           </p>
         </div>
         <div className="flex flex-col items-start gap-1 sm:items-end">
-          <a href={`tel:${item.phone}`}
+          {mayCall ? <a href={`tel:${item.phone}`}
             className="inline-flex min-h-11 items-center gap-2 rounded-md bg-brand-700 px-4 text-[15px] font-semibold tabular-nums text-white transition-[background-color,transform] duration-150 hover:bg-brand-900 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600">
             <span aria-hidden="true">☎</span>
             Llamar {item.phone}
-          </a>
+          </a> : <span className="text-[15px] font-semibold tabular-nums text-ink">{item.phone}</span>}
           <span className={`rounded-full px-2 py-px text-[11px] font-medium ${source.verify ? "bg-warn-bg text-warn" : "bg-good-bg text-good"}`}>
             {source.href ? (
               <>Fuente: <a href={source.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{source.text}</a></>

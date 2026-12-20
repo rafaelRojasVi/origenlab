@@ -135,7 +135,8 @@ def get_no_phone(_: Operator, repo: ReadRepo, limit: Limit = 50, offset: Offset 
 
 
 @prospect_calls_router.get("/funnel")
-def get_call_funnel(_: Operator, repo: ReadRepo, days: Annotated[int, Query(ge=1, le=365)] = 30) -> dict[str, Any]:
+def get_call_funnel(_: Operator, repo: ReadRepo, days: Annotated[int, Query(ge=0, le=365)] = 30) -> dict[str, Any]:
+    """`days=0` is today only («Llamadas hoy»); `per_operator` carries each author's operator id."""
     with repo._read() as cur:  # noqa: SLF001
         return funnel(cur, since=datetime.now(SANTIAGO).date() - timedelta(days=days))
 

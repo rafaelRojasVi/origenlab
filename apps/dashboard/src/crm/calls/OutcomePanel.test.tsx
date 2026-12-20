@@ -42,6 +42,31 @@ describe("OutcomePanel", () => {
     expect(save()).toBeEnabled();
   });
 
+  it("«Volver a llamar» no acepta una hora que ya pasó", () => {
+    stubApi({});
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Volver a llamar" }));
+    fireEvent.change(screen.getByLabelText("¿Cuándo?"), { target: { value: "2026-12-19T10:00" } });
+    expect(save()).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Esa hora ya pasó");
+  });
+
+  it("reintentar tras un error usa la misma clave; otro cuerpo, otra clave", async () => {
+    const calls = stubApi({}, () => json({ detail: "boom" }, 500));
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "No contesta" }));
+    fireEvent.click(save());
+    await screen.findByRole("alert");
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText("Nota de la llamada"), { target: { value: "Sonó ocupado" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(3));
+    const [a, b, c] = calls.filter((x) => x.method === "POST").map((x) => x.key);
+    expect(a).toBe(b);
+    expect(c).not.toBe(a);
+  });
+
   it("«No interesa» pide motivo", () => {
     stubApi({});
     renderPanel();

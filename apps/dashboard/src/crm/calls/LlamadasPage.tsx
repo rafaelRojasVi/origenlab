@@ -9,7 +9,8 @@ import { useMemo, useState } from "react";
 import { crmHash } from "../crmRoute";
 import { CountUp } from "../marketing/charts";
 import { usePresence } from "../motion";
-import { santiagoDay } from "../prospects/santiagoDate";
+import { useAuthSession } from "../../context/AuthSessionContext";
+import { useMayRunCaseCommands } from "../caseCommands";
 import { Button, EmptyState, buttonClass, PageHeader, ResourceGate, Skeleton, fmtInt, toast } from "../ui";
 import { useResource } from "../useResource";
 import { CallCard } from "./CallCard";
@@ -23,10 +24,14 @@ const CHIP = "min-h-11 rounded-full border px-3.5 text-xs font-medium transition
 export function LlamadasPage({ id = null, now = new Date() }: { id?: string | null; now?: Date }) {
   const [segment, setSegment] = useState<string | null>(null);
   const [queue, reload] = useResource(() => fetchCallQueue(segment), [segment]);
-  const [funnel] = useResource(() => fetchFunnel(1), []);
-  const today = santiagoDay(now);
+  // «Llamadas hoy» is your own calls today: the funnel of today, the entry whose author is you
+  // (a PIN profile writes its own operator id as the note's author).
+  const [funnel] = useResource(() => fetchFunnel(0), []);
+  const { session } = useAuthSession();
+  const me = session.kind === "signed_in" ? session.operator.operatorId : null;
   const [saved, setSaved] = useState(0);
-  const doneToday = (funnel.kind === "ready" ? funnel.data.per_day.find((d) => d.day === today)?.calls ?? 0 : 0) + saved;
+  const doneToday = (funnel.kind === "ready" ? funnel.data.per_operator.find((o) => o.operator_id === me)?.calls ?? 0 : 0) + saved;
+  const mayWrite = useMayRunCaseCommands();
 
   return (
     <div className="space-y-4">
@@ -50,6 +55,7 @@ export function LlamadasPage({ id = null, now = new Date() }: { id?: string | nu
             focusId={id}
             doneToday={doneToday}
             now={now}
+            mayWrite={mayWrite}
             onSaved={() => setSaved((n) => n + 1)}
           />
         )}
@@ -68,7 +74,8 @@ function Kpi({ testId, label, children, sub }: { testId: string; label: string; 
   );
 }
 
-function Body({ data, segment, onSegment, focusId, doneToday, now, onSaved }: {
+function Body({ data, segment, onSegment, focusId, doneToday, now, mayWrite, onSaved }: {
+  mayWrite: boolean;
   data: CallQueue;
   segment: string | null;
   onSegment: (s: string | null) => void;
@@ -186,8 +193,12 @@ function Body({ data, segment, onSegment, focusId, doneToday, now, onSaved }: {
         <section aria-label="Llamada" className="min-w-0 rounded-lg border border-line bg-canvas-raised p-4 sm:p-5">
           {selected ? (
             <div key={selected.finding_id} className="crm-drawer-in space-y-5">
-              <CallCard item={selected} />
-              <OutcomePanel item={selected} now={now} onSaved={(outcome) => saved(selected, outcome)} />
+              <CallCard item={selected} mayCall={mayWrite} />
+              {mayWrite ? (
+                <OutcomePanel item={selected} now={now} onSaved={(outcome) => saved(selected, outcome)} />
+              ) : (
+                <p className="text-xs text-ink-muted">Solo ventas o administración registran llamadas.</p>
+              )}
             </div>
           ) : focusId ? (
             <EmptyState title="Esa institución no está en la cola ahora">

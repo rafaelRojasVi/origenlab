@@ -5,7 +5,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COUNTS, F1, F2, json, renderAs, stubApi } from "../../test/callsApiStub";
+import { COUNTS, F1, F2, VIEWER, json, renderAs, stubApi } from "../../test/callsApiStub";
 import { clearResourceCache } from "../useResource";
 import { BuscarTelefonoPage } from "./BuscarTelefonoPage";
 
@@ -39,6 +39,34 @@ describe("BuscarTelefonoPage", () => {
     expect(post.path).toBe("/v2/commands/edit-prospect");
     expect(post.body).toEqual({ finding_id: F1, changes: { phone: "+56900000003", phone_source_url: "https://ficticio.invalid/contacto" } });
     expect(post.key).toBeTruthy();
+  });
+
+  it("guarda con la misma clave mientras teléfono y enlace no cambian", async () => {
+    const calls = stubApi({ "/v2/prospect-calls/no-phone": LIST, "/v2/prospect-calls/queue": { counts: COUNTS, items: [] } },
+                          () => json({ detail: "boom" }, 500));
+    renderAs(<BuscarTelefonoPage />);
+    const first = await screen.findByTestId(`no-phone-${F1}`);
+    fireEvent.change(within(first).getByLabelText("Teléfono"), { target: { value: "+56900000003" } });
+    fireEvent.change(within(first).getByLabelText("¿Dónde lo leíste? (enlace)"), { target: { value: "https://ficticio.invalid/a" } });
+    const guardar = within(first).getByRole("button", { name: "Guardar" });
+    fireEvent.click(guardar);
+    await within(first).findByRole("alert");
+    fireEvent.click(guardar);
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(2));
+    fireEvent.change(within(first).getByLabelText("Teléfono"), { target: { value: "+56900000004" } });
+    fireEvent.click(guardar);
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(3));
+    const [a, b, c] = calls.filter((x) => x.method === "POST").map((x) => x.key);
+    expect(a).toBe(b);
+    expect(c).not.toBe(a);
+  });
+
+  it("un visor no ve «Confirmar» ni «Guardar»", async () => {
+    stubApi({ "/v2/prospect-calls/no-phone": LIST, "/v2/prospect-calls/queue": { counts: COUNTS, items: [] } });
+    renderAs(<BuscarTelefonoPage />, VIEWER);
+    await screen.findByTestId(`no-phone-${F1}`);
+    expect(screen.queryByRole("button", { name: "Confirmar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Guardar" })).toBeNull();
   });
 
   it("un teléfono propuesto se confirma con un clic", async () => {

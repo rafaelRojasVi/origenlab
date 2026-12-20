@@ -6,7 +6,7 @@ durable core. It talks only to **`apps/api`**, and — apart from sign-out and t
 | Route | Use |
 |-------|-----|
 | `GET /auth/session` · `GET /auth/google/login` · `POST /auth/logout` | Sign-in state, Google Workspace login, sign-out |
-| `GET /v2/workspace/*` | Every page of the five areas (Hoy, Pipeline, Clientes, Listas y llamadas, Operaciones, Historial, …) |
+| `GET /v2/workspace/*` | Every page of the five areas (Hoy, Pipeline, Clientes, Llamadas, Listas y campañas, Operaciones, Historial, …) |
 | `GET /v2/cockpit/opportunities/<uuid>/timeline` | The case drawer's history (stage, origin and close moves, with the operator's name) |
 | `GET /v2/contacts` · `GET /v2/organizations` | Personas and Organizaciones search |
 | `GET /v2/catalog/*` | Catálogo, read-only: products, product detail, quoted-price history, USD/EUR rate, costing parameters, image signed URLs. Mounted only with `ORIGENLAB_V2_QUOTING_ENABLED`; off, the page shows «Catálogo no habilitado». Costs come back only for sales/admin |
@@ -41,7 +41,8 @@ App.tsx → pages/DashboardApp.tsx → components/auth/AuthGate.tsx (one Google 
   | Ventas | Pipeline | `#/ventas/pipeline[/<case uuid>]` (opens the case drawer) |
   | Ventas | Cotizaciones (sales/admin) | `#/ventas/cotizaciones[/<quote uuid>\|/preferencias\|/rentabilidad]` |
   | Ventas | Clientes | `#/ventas/clientes` (Organizaciones) · `#/ventas/clientes/personas` |
-  | Ventas | Listas y llamadas | `#/ventas/listas` (Prospectos) · `#/ventas/listas/campanas` |
+  | Ventas | Llamadas | `#/ventas/llamadas[/<finding uuid>]` · `#/ventas/llamadas/buscar-telefono` · `#/ventas/llamadas/embudo` |
+  | Ventas | Listas y campañas | `#/ventas/listas` (Prospectos) · `#/ventas/listas/campanas` |
   | Ventas | Licitaciones | `#/ventas/licitaciones[/<tender uuid>\|/mp-<notice uuid>]` |
   | Finanzas | Por cobrar | `#/finanzas/por-cobrar` |
   | Catálogo | Productos | `#/catalogo[?query]` |
