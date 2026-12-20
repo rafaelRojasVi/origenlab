@@ -46,10 +46,11 @@ insert into evidence.assertion (source_record_id, kind, value_norm, value)
 select id, %s, %s, %s from evidence.source_record where dedupe_key = %s
 on conflict (source_record_id, kind, value_norm) do nothing
 """
-# One statement: for each key already loaded, the contact values it already has an assertion for.
+# One statement: for each key already loaded, its contact values (kind, value) oldest first.
 _KNOWN = """
 select s.dedupe_key,
-       coalesce(array_agg(a.value_norm) filter (where a.kind = 'contact_address'), '{}')
+       coalesce(jsonb_agg(jsonb_build_array(a.value->>'kind', a.value->>'value') order by a.created_at, a.id)
+                filter (where a.kind = 'contact_address'), '[]'::jsonb)
 from evidence.source_record s
 left join evidence.assertion a on a.source_record_id = s.id
 where s.dedupe_key = any(%s)
@@ -70,6 +71,7 @@ def _payload(f: ProspectFinding, logo: tuple[str, bytes] | None) -> dict[str, An
     body["logo"] = ({"content_type": logo[0], "b64": base64.b64encode(logo[1]).decode("ascii")}
                     if logo else None)
     # Strip None optional fields to keep payloads compact; hidden_reason kept when set
+    body.pop("phones_dropped", None)
     for key in ("salutation_sex", "program", "hidden_reason", *_ORG_ONLY):
         if body.get(key) is None:
             body.pop(key, None)
@@ -112,28 +114,45 @@ def store_finding(cur: Any, f: ProspectFinding, logo: tuple[str, bytes] | None) 
     return "inserted"
 
 
-def _read(path: Path) -> tuple[list[ProspectFinding], list[dict[str, Any]]]:
+def _read(path: Path) -> tuple[list[ProspectFinding], list[dict[str, Any]], list[dict[str, Any]]]:
     findings: list[ProspectFinding] = []
     refused: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
     for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
-            findings.append(parse_finding(json.loads(line)))
+            f = parse_finding(json.loads(line))
+            findings.append(f)
+            if f.phones_dropped:
+                warnings.append({"line": number, "warning": "phone_dropped", "count": f.phones_dropped})
         except FindingRefused as exc:
             refused.append({"line": number, "reason": exc.reason})
         except (ValueError, TypeError):
             refused.append({"line": number, "reason": "not_json_object"})
-    return findings, refused
+    return findings, refused, warnings
 
 
-def _classify(cur: Any, findings: list[ProspectFinding]) -> tuple[list[ProspectFinding], list[ProspectFinding]]:
-    """(new findings, loaded ones whose phone/email has no assertion yet) — one statement."""
+Rows = list[tuple[str, str, dict[str, Any]]]
+
+
+def _classify(cur: Any, findings: list[ProspectFinding]) -> tuple[list[ProspectFinding], list[tuple[ProspectFinding, Rows]]]:
+    """(new findings, loaded ones with the contact rows to add) — one statement. A phone or email is
+    added when it differs from the LATEST one of its kind, so A→B→A re-adds A (suffixed value_norm,
+    as (record, kind, value_norm) is unique)."""
     cur.execute(_KNOWN, ([dedupe_key(f) for f in findings],))
-    known = {key: set(norms) for key, norms in cur.fetchall()}
+    known = {key: history for key, history in cur.fetchall()}
     new = [f for f in findings if dedupe_key(f) not in known]
-    refresh = [f for f in findings if dedupe_key(f) in known and f.kind == "organizacion"
-               and any(norm not in known[dedupe_key(f)] for _, norm, _ in _contact_rows(f))]
+    refresh: list[tuple[ProspectFinding, Rows]] = []
+    for f in findings:
+        history = known.get(dedupe_key(f))
+        if history is None or f.kind != "organizacion":
+            continue
+        latest = {kind: value for kind, value in history}
+        rows = [(k, norm if all(v != norm for _, v in history) else f"{norm}#{len(history)}", v)
+                for k, norm, v in _contact_rows(f) if latest.get(v["kind"]) != v["value"]]
+        if rows:
+            refresh.append((f, rows))
     return new, refresh
 
 
@@ -142,17 +161,19 @@ def load_findings(conn: Any, path: Path, *, apply: bool, fetch: Fetch = fetch_lo
     """Read a JSON-lines file of findings. Dry run counts in one query; `apply` writes `batch` findings
     per transaction. A finding already loaded is never rewritten, but a new phone or email on it is
     added as one more contact assertion (the latest wins when read)."""
-    findings, refused = _read(path)
+    findings, refused, warnings = _read(path)
     # the same key twice in one file is one finding: the first line
     first: dict[str, ProspectFinding] = {}
     for f in findings:
         first.setdefault(dedupe_key(f), f)
+    extra = {"duplicates": len(findings) - len(first), "phones_dropped": sum(f.phones_dropped for f in findings),
+             "warnings": warnings}
     findings = list(first.values())
     if not apply:
         with conn.cursor() as cur:
             new, refresh = _classify(cur, findings)
         return {"valid": len(findings), "would_insert": len(new), "would_update_contact": len(refresh),
-                "refused": refused}
+                "refused": refused, **extra}
     counts = {"inserted": 0, "unchanged": 0, "updated_contact": 0}
     for start in range(0, len(findings), batch):
         chunk = findings[start:start + batch]
@@ -163,9 +184,9 @@ def load_findings(conn: Any, path: Path, *, apply: bool, fetch: Fetch = fetch_lo
             cur.executemany(_INSERT_RECORD_NO_RETURN, records)
             cur.executemany(_INSERT_ASSERTION_BY_KEY, [
                 (kind, norm, json.dumps(value, ensure_ascii=False), dedupe_key(f))
-                for f, rows in [*((f, _assertion_rows(f)) for f in new), *((f, _contact_rows(f)) for f in refresh)]
+                for f, rows in [*((f, _assertion_rows(f)) for f in new), *refresh]
                 for kind, norm, value in rows])
         counts["inserted"] += len(new)
         counts["updated_contact"] += len(refresh)
         counts["unchanged"] += len(chunk) - len(new)
-    return {**counts, "refused": refused}
+    return {**counts, "refused": refused, **extra}

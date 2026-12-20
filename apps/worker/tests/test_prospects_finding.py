@@ -114,3 +114,25 @@ def test_org_rut_validated():
     with pytest.raises(FindingRefused) as exc:
         parse_finding(_org(rut="12.345.678-4"))
     assert exc.value.reason == "bad_rut"
+
+
+def test_org_malformed_rut_is_bad_rut():
+    for rut in ("abc", "x-1", "-"):
+        with pytest.raises(FindingRefused) as exc:
+            parse_finding(_org(rut=rut))
+        assert exc.value.reason == "bad_rut"
+
+
+def test_org_is_lab_only_boolean():
+    assert parse_finding(_org()).is_lab is False
+    assert parse_finding(_org(is_lab=True)).is_lab is True
+    for bad in ("true", 1, None):
+        with pytest.raises(FindingRefused) as exc:
+            parse_finding(_org(is_lab=bad))
+        assert exc.value.reason == "bad_is_lab"
+
+
+def test_org_bad_phone_is_dropped_not_refused():
+    f = parse_finding(_org(phone="no es un fono", phone_alt="+56900000000", phone_source_url="https://example.test/c"))
+    assert (f.phone, f.phone_source, f.phone_source_url, f.phone_alt, f.phones_dropped) == (
+        None, None, None, "+56900000000", 1)

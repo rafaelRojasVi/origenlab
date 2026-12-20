@@ -77,6 +77,7 @@ class ProspectFinding:
     phone_source: str | None = None         # URL, registry name, or "sin_fuente"
     phone_source_url: str | None = None     # only when phone_source is a URL
     phone_alt: str | None = None
+    phones_dropped: int = 0                 # unparseable numbers dropped at parse time; not stored
 
 
 def _text(raw: dict[str, Any], key: str) -> str | None:
@@ -109,9 +110,11 @@ def _rut(raw: str | None) -> str | None:
         return None
     s = re.sub(r"[^0-9kK]", "", raw).upper()
     body, check = s[:-1].lstrip("0"), s[-1:]
+    if not body.isdigit():
+        raise FindingRefused("bad_rut")
     total = sum(int(d) * (2 + i % 6) for i, d in enumerate(reversed(body)))
     expected = 11 - total % 11
-    if not body.isdigit() or check != {11: "0", 10: "K"}.get(expected, str(expected)):
+    if check != {11: "0", 10: "K"}.get(expected, str(expected)):
         raise FindingRefused("bad_rut")
     return f"{body}-{check}"
 
@@ -135,17 +138,29 @@ def _organisation_fields(raw: dict[str, Any]) -> dict[str, Any]:
         raise FindingRefused("bad_segment")
     if fit not in CONFIDENCES:
         raise FindingRefused("bad_fit")
-    phone, url, registry = _phone(_text(raw, "phone")), _text(raw, "phone_source_url"), _text(raw, "phone_source_registry")
+    dropped = 0
+    phones = []
+    for key in ("phone", "phone_alt"):
+        try:
+            phones.append(_phone(_text(raw, key)))
+        except FindingRefused:  # a bad number loses the number, not the organisation
+            phones.append(None)
+            dropped += 1
+    phone, phone_alt = phones
+    url, registry = _text(raw, "phone_source_url"), _text(raw, "phone_source_registry")
+    is_lab = raw.get("is_lab", False)
+    if not isinstance(is_lab, bool):
+        raise FindingRefused("bad_is_lab")
     if url is not None and not _is_http(url):
         raise FindingRefused("link_not_http")
     signals = raw.get("signals") or {}
     if not isinstance(signals, dict):
         raise FindingRefused("bad_signals")
     return dict(
-        kind="organizacion", rut=_rut(_text(raw, "rut")), segment=segment, is_lab=bool(raw.get("is_lab")),
+        kind="organizacion", rut=_rut(_text(raw, "rut")), segment=segment, is_lab=is_lab, phones_dropped=dropped,
         region=_text(raw, "region"), comuna=_text(raw, "comuna"), signals=signals, fit=fit,
         fit_why=_text(raw, "fit_why"), prior_status=_text(raw, "prior_status"),
-        prior_detail=_text(raw, "prior_detail"), phone=phone, phone_alt=_phone(_text(raw, "phone_alt")),
+        prior_detail=_text(raw, "prior_detail"), phone=phone, phone_alt=phone_alt,
         phone_source=(url or registry or "sin_fuente") if phone else None,
         phone_source_url=url if phone else None,
     )

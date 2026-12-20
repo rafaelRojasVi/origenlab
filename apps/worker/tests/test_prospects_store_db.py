@@ -228,3 +228,24 @@ def test_dry_run_is_set_based(dsn, tmp_path):
         counting = _Counting(conn)
         report = load_findings(counting, path, apply=False)
     assert report["would_insert"] == 1200 and counting.statements <= 5
+
+
+def test_refresh_back_to_old_phone_readds_it(dsn, tmp_path):
+    key = "prospect:registro_publico:aba-1:instituto ficticio 1"
+    for i, phone in enumerate(("+56900000010", "+56900000011", "+56900000010", "+56900000010")):
+        with _conn(dsn) as conn:
+            report = load_findings(conn, _write(tmp_path, [_org(1, external_id="aba-1", phone=phone)], f"a{i}.jsonl"),
+                                   apply=True)
+        assert report["updated_contact"] == (0 if i in (0, 3) else 1)
+    rows = owner_rows(dsn, "select a.value->>'value' from evidence.assertion a join evidence.source_record s"
+                           f" on s.id = a.source_record_id where s.dedupe_key = '{key}'"
+                           " and a.kind = 'contact_address' order by a.created_at, a.id")
+    assert [r[0] for r in rows] == ["+56900000010", "+56900000011", "+56900000010"]
+
+
+def test_report_counts_duplicates_and_dropped_phones(dsn, tmp_path):
+    lines = [_org(1, external_id="dup-1"), _org(1, external_id="dup-1"), _org(2, external_id="dup-2", phone="zzz")]
+    with _conn(dsn) as conn:
+        report = load_findings(conn, _write(tmp_path, lines), apply=False)
+    assert report["duplicates"] == 1 and report["phones_dropped"] == 1 and report["would_insert"] == 2
+    assert report["warnings"] == [{"line": 3, "warning": "phone_dropped", "count": 1}]
