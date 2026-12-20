@@ -87,7 +87,7 @@ TEXT_FIELDS: dict[str, int] = {
     "person_name": 200, "role": 200, "organization_name": 300, "unit": 300, "phone": 60,
     "why_now": 1000, "fund_label": 200, "amount_label": 200, "email_source_note": 300,
 }
-URL_FIELDS: tuple[str, ...] = ("email_source_url", "website", "linkedin_person", "linkedin_org", "orcid", "scholar")
+URL_FIELDS: tuple[str, ...] = ("email_source_url", "phone_source_url", "website", "linkedin_person", "linkedin_org", "orcid", "scholar")
 EDITABLE: frozenset[str] = frozenset({*TEXT_FIELDS, *URL_FIELDS, "email", "equipment"})
 _URL = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 
@@ -168,6 +168,11 @@ def _clean(field: str, value: Any) -> Any:
         if len(text) > 500:
             raise CommandRefused(422, "invalid_field", "El enlace es demasiado largo.", details={"field": field})
         return text
+    if field == "phone":
+        try:
+            return normalize_phone(text)
+        except CommandRefused:
+            raise CommandRefused(422, "invalid_field", "Ese teléfono no es válido (+56…).", details={"field": field}) from None
     if len(text) > TEXT_FIELDS[field]:
         raise CommandRefused(422, "invalid_field", f"Máximo {TEXT_FIELDS[field]} caracteres.", details={"field": field})
     return text
@@ -180,6 +185,9 @@ def prepare_edit_prospect(body: EditProspectBody) -> dict[str, Any]:
     changes = {k: _clean(k, v) for k, v in body.changes.items()}
     if "organization_name" in changes and not changes["organization_name"]:
         raise CommandRefused(422, "invalid_field", "La institución no puede quedar vacía.", details={"field": "organization_name"})
+    if changes.get("phone") and not changes.get("phone_source_url"):  # a number nobody can check is not a number
+        raise CommandRefused(422, "phone_source_required", "Di en qué página encontraste el teléfono.",
+                             details={"field": "phone_source_url"})
     return {"finding_id": as_uuid(body.finding_id, "finding_id"), "changes": changes}
 
 
@@ -345,10 +353,12 @@ def _resolve_assertions(cur: Any, operator: OperatorIdentity, finding_id: str, t
 def edit_prospect(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[str, Any],
                   receipt_id: str) -> dict[str, Any]:
     finding = _lock_finding(cur, fields["finding_id"])
-    if _latest_verdict(cur, finding["id"]) == "contactar":
+    current = finding["payload"]
+    # An institution's phone may be found after a call promoted it (e.g. after «Número malo»).
+    phone_only = current.get("kind") == "organizacion" and set(fields["changes"]) <= {"phone", "phone_source_url"}
+    if _latest_verdict(cur, finding["id"]) == "contactar" and not phone_only:
         raise CommandRefused(409, "prospect_already_contacted",
                              "Este prospecto ya está en el CRM: edítalo allí.")
-    current = finding["payload"]
     changes = {k: v for k, v in fields["changes"].items() if current.get(k) != v}
     if not changes:
         raise CommandRefused(422, "no_changes", "No cambiaste nada.")
@@ -360,6 +370,9 @@ def edit_prospect(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[
         for k in ("email_source_note", "email_source_url"):
             if k in fields["changes"]:
                 changes[k] = fields["changes"][k]
+    if fields["changes"].get("phone"):  # the phone and its page travel together, even if unchanged in text
+        changes["phone"] = fields["changes"]["phone"]
+        changes["phone_source_url"] = fields["changes"]["phone_source_url"]
     cur.execute("insert into crm.prospect_edit (source_record_id, changes, edited_by_operator_id) "
                 "values (%s::uuid, %s::jsonb, %s::uuid) returning id::text",
                 (finding["id"], json.dumps(changes, ensure_ascii=False), operator.operator_id))
@@ -367,6 +380,9 @@ def edit_prospect(repo: Any, cur: Any, operator: OperatorIdentity, fields: dict[
     event_id = repo._append_event(
         cur, aggregate_kind="source_record", aggregate_id=finding["id"], event_type="source_record.prospect_edited",
         payload={"fields": sorted(changes)}, operator=operator, receipt_id=receipt_id)
+    org_id = _finding_organization(cur, finding["id"]) if phone_only and changes.get("phone") else None
+    if org_id:
+        _found_phone(repo, cur, operator, receipt_id, finding["id"], org_id, changes["phone"], changes["phone_source_url"])
     return {"command": EDIT_PROSPECT, "finding_id": finding["id"], "edit_id": edit_id,
             "fields": sorted(changes), "created": ["prospect_edit"], "event_ids": [event_id]}
 
@@ -501,6 +517,33 @@ def _organization_phone(repo: Any, cur: Any, operator: OperatorIdentity, receipt
                                 "origin_source_record_id": finding_id},
                        operator=operator, receipt_id=receipt_id)
     return row
+
+
+def _found_phone(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, finding_id: str, org_id: str,
+                 phone: str, url: str) -> None:
+    """A phone a person read on a page, as the promoted institution's confirmed contact point. One the CRM
+    holds for another subject stays theirs (the edit still stands); an unconfirmed one of ours is confirmed."""
+    cur.execute("select id::text, organization_id::text, status, confirmation from crm.contact_point "
+                "where kind = 'phone' and value_norm = %s for update", (phone,))
+    row = cur.fetchone()
+    note = f"fuente: {url}"
+    if row and row[1] != org_id:
+        return
+    if row and row[2] == "active":
+        if row[3] != "confirmed":
+            cur.execute("update crm.contact_point set confirmation = 'confirmed', note = %s, version = version + 1, "
+                        "updated_at = now() where id = %s::uuid", (note, row[0]))
+            repo._append_event(cur, aggregate_kind="contact_point", aggregate_id=row[0],
+                               event_type="contact_point.confirmed",
+                               payload={"contact_point_id": row[0], "note": note, "source_record_id": finding_id},
+                               operator=operator, receipt_id=receipt_id)
+        return
+    cur.execute("select version from crm.organization where id = %s::uuid", (org_id,))
+    authoring._handle_add_contact_point(repo, cur, operator, {
+        "organization_id": org_id, "expected_version": cur.fetchone()[0], "kind": "phone", "value": phone,
+        "usage": "individual_owner_unknown", "note": note}, receipt_id)
+    cur.execute("update crm.contact_point set origin_source_record_id = %s::uuid where kind = 'phone' and value_norm = %s",
+                (finding_id, phone))
 
 
 def _phone_after_call(repo: Any, cur: Any, operator: OperatorIdentity, receipt_id: str, phone: dict[str, Any] | None,

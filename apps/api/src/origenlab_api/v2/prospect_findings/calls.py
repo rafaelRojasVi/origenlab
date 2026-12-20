@@ -37,13 +37,29 @@ with f as (
          (select a.resolved_id from evidence.assertion a
            where a.source_record_id = s.id and a.kind = 'organization_name'
              and a.resolved_kind = 'organization' limit 1) as org_id,
+         cp.phone as cp_phone, ed.phone as ed_phone, ed.url as ed_url, ed.at as ed_at,
          pr.value->>'value' as proposed_phone, pr.value->>'source_url' as proposed_source
     from evidence.source_record s
+    -- (1) the institution's confirmed phone, once promoted: the latest
+    left join lateral (
+          select cp.value_norm as phone from crm.contact_point cp
+           where cp.kind = 'phone' and cp.status = 'active' and cp.confirmation = 'confirmed'
+             and cp.organization_id = (select a.resolved_id from evidence.assertion a
+                   where a.source_record_id = s.id and a.kind = 'organization_name'
+                     and a.resolved_kind = 'organization' limit 1)
+           order by cp.updated_at desc, cp.id desc limit 1) cp on true
+    -- (2) the phone a person found, with the page it came from
+    left join lateral (
+          select e.changes->>'phone' as phone, e.changes->>'phone_source_url' as url, e.edited_at as at
+            from crm.prospect_edit e
+           where e.source_record_id = s.id and nullif(e.changes->>'phone', '') is not null
+           order by e.edited_at desc, e.id desc limit 1) ed on true
     left join lateral (
           -- the load's own assertion carries the payload phone; any other value came later
           select a.value from evidence.assertion a
            where a.source_record_id = s.id and a.kind = 'contact_address' and a.value->>'kind' = 'phone'
              and a.value->>'value' is distinct from s.payload->>'phone'
+             and a.value->>'value' is distinct from ed.phone and a.value->>'value' is distinct from cp.phone
            order by a.created_at desc, a.id desc limit 1) pr on true
    where s.kind = 'prospect_finding' and s.payload->>'kind' = 'organizacion'
      and not s.is_quarantined and s.superseded_by_source_record_id is null
@@ -57,21 +73,29 @@ with f as (
    order by n.subject_id, coalesce(n.occurred_at, n.created_at) desc, n.revision_no desc, n.created_at desc
 ), q as (
   select f.id, f.p, f.org_id, c.call_outcome, c.at as call_at, c.call_next_at,
-         f.p->>'phone' as phone, f.p->>'phone_source' as phone_source, f.proposed_phone, f.proposed_source,
-         f.p->>'phone' is null or c.call_outcome = 'numero_malo' as needs_phone,
+         ph.phone, f.proposed_phone, f.proposed_source,
+         case when ph.phone = f.ed_phone then coalesce(f.ed_url, 'sin_fuente')
+              when ph.phone = f.p->>'phone' then coalesce(f.p->>'phone_source', 'sin_fuente')
+              else 'sin_fuente' end as phone_source,
+         ph.phone = f.cp_phone or ph.phone = f.ed_phone
+           or (ph.phone = f.p->>'phone' and coalesce(f.p->>'phone_source', 'sin_fuente') <> 'sin_fuente') as phone_verified,
+         ph.phone is null as needs_phone,
          case when c.call_outcome = 'volver_llamar' and c.next_day < %(today)s then 0
               when c.call_outcome = 'volver_llamar' and c.next_day = %(today)s then 1
               when c.call_outcome is null then 2 else 3 end as bucket,
-         f.p->>'phone' is not null
+         ph.phone is not null
            and c.call_outcome is distinct from 'no_interesa'
-           -- a bad number leaves the queue; a confirmed new phone (Task 6) brings it back
-           and c.call_outcome is distinct from 'numero_malo'
            and (c.call_outcome = 'volver_llamar' and c.next_day > %(today)s) is not true as callable,
          coalesce((f.p->>'is_lab')::boolean, false) as is_lab,
          case f.p->>'fit' when 'alta' then 0 when 'media' then 1 else 2 end as fit_rank,
          4 * ({_on('iso17025')} or {_on('reg_sag')} or {_on('reg_etfa')} or {_on('reg_supersalud')})::int
            + 2 * {_on('compras_publicas')}::int + {_on('anid_projects')}::int as signal_score
     from f left join c on c.subject_id = f.org_id
+    -- the callable phone: (1) confirmed on the institution, (2) found by a person, (3) the loaded one.
+    -- After «Número malo» the loaded one is out; only a phone confirmed or found since brings it back.
+    cross join lateral (select case when c.call_outcome = 'numero_malo'
+              then coalesce(f.cp_phone, case when f.ed_at > c.at then f.ed_phone end)
+              else coalesce(f.cp_phone, f.ed_phone, f.p->>'phone') end as phone) ph
    -- an organisation with an open case is worked from Hoy
    where f.org_id is null or not exists (
           select 1 from crm.opportunity o
@@ -90,9 +114,7 @@ _EMAIL = """coalesce((select a.value->>'value' from evidence.assertion a
 _QUEUE_PAGE = _BASE + f"""
 select q.id::text as finding_id, q.org_id::text as organization_id, q.p, q.phone, q.phone_source,
        q.call_outcome, q.call_at, q.call_next_at, q.bucket, q.is_lab, {_EMAIL},
-       q.phone_source is distinct from 'sin_fuente' or exists (
-         select 1 from crm.contact_point cp where cp.kind = 'phone' and cp.value_norm = q.phone
-            and cp.confirmation = 'confirmed' and cp.status = 'active') as phone_verified
+       q.phone_verified
   from q
  where q.callable and {_FILTER}
  order by q.bucket, case when q.bucket < 2 then q.call_next_at end, q.is_lab desc, q.fit_rank,

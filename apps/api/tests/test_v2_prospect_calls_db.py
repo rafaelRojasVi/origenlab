@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import uuid
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -22,8 +23,9 @@ from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
 from origenlab_api.commercial_operator_identity import OPERATOR_EMAIL_HEADER
 from origenlab_api.v2.identity import LocalDevIdentity, OperatorIdentity, OperatorLookup
 from origenlab_api.v2.prospect_findings.calls import funnel, list_call_queue, list_no_phone
+from origenlab_api.v2.prospect_findings.commands import V2ProspectCommandRepository
 from origenlab_api.v2.prospect_findings.reads import ProspectFindingReadRepository
-from origenlab_api.v2.prospect_findings.routes import prospect_calls_router
+from origenlab_api.v2.prospect_findings.routes import prospect_calls_router, prospect_command_router
 
 pytestmark = needs_db
 LOOPBACK = "postgresql://origenlab_api:pw@127.0.0.1:54332/origenlab_dev"
@@ -69,6 +71,8 @@ class _Lookup(OperatorLookup):
 def client(db, operators) -> TestClient:
     app = FastAPI()
     app.include_router(prospect_calls_router)
+    app.include_router(prospect_command_router)
+    app.state.v2_prospect_command_repository = V2ProspectCommandRepository(psycopg.connect, runtime_dsn(db))
     app.state.v2_prospect_read_repository = ProspectFindingReadRepository(psycopg.connect, runtime_dsn(db))
     app.state.v2_identity = LocalDevIdentity(LOOPBACK, _Lookup(operators))
     return TestClient(app)
@@ -351,3 +355,36 @@ def test_funnel_counts(db, operators, client):
     r =client.get("/v2/prospect-calls/funnel", params={"days": 30},
                    headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm})
     assert r.status_code == 200 and r.json()["calls"] == after["calls"] + 1
+
+
+def _edit(client, operators, rid, phone, url):
+    r = client.post("/v2/commands/edit-prospect", json={"finding_id": rid, "changes": {
+        "phone": phone, "phone_source_url": url}}, headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm,
+                                                          "Idempotency-Key": str(uuid.uuid4())})
+    assert r.status_code == 200, r.text
+
+
+def test_confirmed_proposal_becomes_the_callable_phone(client, db, operators):
+    """R4: after the edit the queue phone is the edited one, its source the page, verified; no longer a proposal."""
+    rid = org_finding(db, phone="+56900000020", phone_source="sin_fuente")
+    contact_assertion(db, rid, "phone", "+56900000021", "https://example.invalid/prop")
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
+    assert (item["phone"], item["phone_verified"]) == ("+56900000020", False)
+    _edit(client, operators, rid, "+56900000021", "https://example.invalid/prop")
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
+    assert (item["phone"], item["phone_source"], item["phone_verified"]) == (
+        "+56900000021", "https://example.invalid/prop", True)
+
+
+def test_bad_number_returns_with_a_phone_found_after_it(client, db, operators):
+    op = operators["sales"].operator_id
+    rid = org_finding(db, phone="+56900000022")
+    org = promote(db, operators, rid)
+    call(db, op, org, "numero_malo", datetime.now(SANTIAGO) - timedelta(minutes=5))
+    assert rid not in _ids(_queue(db))
+    _edit(client, operators, rid, "+56900000023", "https://example.invalid/nuevo")
+    item = next(i for i in _queue(db)["items"] if i["finding_id"] == rid)
+    assert (item["phone"], item["phone_source"]) == ("+56900000023", "https://example.invalid/nuevo")
+    with _owner(db) as conn:  # the confirmed contact point of the institution is the callable phone too
+        assert conn.execute("select count(*) from crm.contact_point where organization_id = %s and kind = 'phone' "
+                            "and value_norm = '+56900000023' and confirmation = 'confirmed'", (org,)).fetchone()[0] == 1
