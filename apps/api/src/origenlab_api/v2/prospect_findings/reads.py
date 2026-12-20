@@ -50,6 +50,7 @@ select s.id::text as id, s.payload - 'logo' as payload, (s.payload ? 'logo' and 
          order by x.seq desc limit 1) d on true
  where s.kind = 'prospect_finding' and not s.is_quarantined and s.superseded_by_source_record_id is null
    and (s.payload->>'hidden_reason') is null
+   and s.payload->>'kind' is distinct from 'organizacion'
 """
 _HISTORY = """
 select x.verdict, x.reason, x.remind_on, x.reviewed_at, op.display_name as reviewed_by
@@ -199,6 +200,7 @@ class ProspectFindingReadRepository:
         } for r in rows])
         return [(row, _item(row, c, today)) for row, c in zip(rows, found, strict=True)]
 
+    # shortcut: classifies every person finding per request; fine at hundreds, page in SQL with a stored classification if person findings reach thousands.
     def list(self, view: str, *, limit: int = PAGE, offset: int = 0, now: datetime | None = None) -> dict[str, Any]:
         now = now or datetime.now(UTC)
         month_start = now.astimezone(SANTIAGO).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -267,6 +269,7 @@ class ProspectFindingReadRepository:
                and s.superseded_by_source_record_id is null
                and (r.verdict is null or r.verdict = 'reabrir')
                and (s.payload->>'hidden_reason') is null
+               and s.payload->>'kind' is distinct from 'organizacion'
         """
         with self._read() as cur:  # the three reads in one round trip: the header polls every 8 s
             conn = cur.connection
