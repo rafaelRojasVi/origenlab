@@ -1055,7 +1055,7 @@ never also be an operator's address (both directions are refused by trigger).
 | # | Schema.table | Unique responsibility | Key invariant |
 |---|---|---|---|
 | 38 | `platform.auth_principal` | an external sign-in identity (one Google account), its principal-wide PIN throttle and the one PIN attempt in flight through it | `(provider, email_norm)` unique; the pinned Google account — `provider_issuer` (canonical `https://accounts.google.com`) and `provider_subject`, set together or not at all, `(provider, provider_subject)` unique — required by the API in production and set only by the migrator roster tool; never an operator's address; `version` bumps on any address, issuer, subject or status change; the attempt record (`pin_attempt_id`, `_xact`, `_operator_id`, 32-byte `_nonce`) is all set or all null, written only by the two PIN-attempt functions, and never bumps `version` |
-| 39 | `platform.operator_profile` | a `shared_profile` operator selectable from one principal, its PIN and its per-profile throttle | the composite key `(operator_id, 'shared_profile')` → `platform.operator (id, sign_in_kind)` admits no other kind; `(principal_id, profile_key)` unique; `pin_hash` must be an Argon2id PHC string, so a plaintext PIN cannot be stored, and is the one column the runtime role cannot read (`20260929100000`); `version` bumps on any PIN, link, key or status change, never on a throttle update; `home_filter` `todo`/`llamadas`/`cotizar` or null (the «Hoy» view the profile opens on, `20261111100000`), written only by the roster tool, readable by the API, outside the version bump |
+| 39 | `platform.operator_profile` | a `shared_profile` operator selectable from one principal, its PIN and its per-profile throttle | the composite key `(operator_id, 'shared_profile')` → `platform.operator (id, sign_in_kind)` admits no other kind; `(principal_id, profile_key)` unique; `pin_hash` must be an Argon2id PHC string, so a plaintext PIN cannot be stored, and is the one column the runtime role cannot read (`20260929100000`); `version` bumps on any PIN, link, key or status change, never on a throttle update; `home_filter` `todo`/`llamadas`/`cotizar`/`prospectar` or null (the view the profile opens on, `20261111100000`; `prospectar` = «Llamadas», `20261221100000`), written only by the roster tool, readable by the API, outside the version bump |
 | 40 | `platform.auth_event` | the append-only authentication audit: profile selected, refused, a profile or a whole principal locked, cleared, logout, and a migrator's early lockout clear (`lockout.cleared`) | closed `event_type` and closed `refusal_reason` (no free text, so no PIN can be recorded), the reason carried by every refusal and by the failure that started a lock; principal id and address recorded as a pair; append-only (`platform.reject_mutation`); the four PIN outcomes (`profile.selected`, `profile.selection_refused`, `profile.locked`, `principal.locked`) are written only by `platform.finish_pin_attempt`, exactly one per attempt, and `lockout.cleared` only by the migrator tool — each accepted only from a member of `origenlab_owner`, never from the runtime role (trigger `auth_event_actor_guard`, `20260928193000`, `20260929100000`) |
 | 41 | `platform.auth_session` | one dashboard session — a shared sign-in (a principal, and the profile selected through it) or an operator's own Google account — so logout and «Cambiar perfil» can revoke it | `token_hash` is a 32-byte keyed HMAC of the cookie's random identifier — never the identifier; lifetime at most seven days; `sign_in_kind` `shared_profile` (principal required, `operator_id` → `platform.operator_profile`) or `google_account` (no principal, no profile, `(account_operator_id, sign_in_kind)` → `platform.operator (id, sign_in_kind)`); a request is served only while its row is neither revoked nor expired (database clock); selecting or clearing a profile revokes the row and inserts its successor with the same `expires_at`; identity, kind, principal, operators and issue time immutable, `expires_at` only ever moves earlier, a revocation (closed reason: `logout`, `profile_selected`, `profile_cleared`) is final (trigger `auth_session_guard`); the runtime role never deletes — the migrator prunes |
 
@@ -1120,7 +1120,7 @@ and `assertion.supplier_candidate_confirmed / rejected`.
 |---|---|---|---|
 | 42 | `outbound.campaign_content` | immutable archive of one campaign's frozen HTML and plain-text bodies, keyed by the campaign's `content_sha256` | owned by `origenlab_owner`; INSERT-only (trigger `campaign_content_immutable`); `(campaign_id, content_sha256)` unique; no address or personal data columns; api and worker may SELECT |
 | 43 | `outbound.campaign_content_message` | per-send-attempt content snapshot linking a send attempt to the archived content | belongs to exactly one `campaign_content`; one row per `send_attempt_id`; INSERT-only through the same owner guard; api and worker may SELECT |
-| 44 | `crm.note` | operator-authored annotation on any CRM object — person, organization, case, contact point, product | body, author and subject are immutable once written (trigger `crm.note_guard`); archiving advances `version` by exactly one and is final; never deleted; a revision chains to a root note; api may INSERT and archive (column-level UPDATE: `status`, `archived_at`, `archived_by_operator_id`, `archive_reason`, `version`); a note may be a typed «Llamada» record (`note_kind`, `call_outcome`, `call_next_step` — §7.17, frozen after insert) |
+| 44 | `crm.note` | operator-authored annotation on any CRM object — person, organization, case, contact point, product | body, author and subject are immutable once written (trigger `crm.note_guard`); archiving advances `version` by exactly one and is final; never deleted; a revision chains to a root note; api may INSERT and archive (column-level UPDATE: `status`, `archived_at`, `archived_by_operator_id`, `archive_reason`, `version`); a note may be a typed «Llamada» record (`note_kind`, `call_outcome`, `call_next_step`, `occurred_at`, `call_next_at`, `call_reason`, `qualification` — §7.17, frozen after insert) |
 | 45 | `crm.organization_product_line` | links one organization to one product-line label — the brands and equipment families it handles | closed product-line vocabulary; at most one active link per `(organization_id, product_line)` (partial unique index excludes soft-removed rows); unlinked by setting `valid_to` (never deleted; trigger refuses DELETE); api may INSERT and unlink (column-level UPDATE: `valid_to`, `unlinked_by_operator_id`, `note`, `updated_at`) |
 
 ### 7.5 Catalog 1a — products, images, supplier terms, exchange rates, cost parameters, document lines
@@ -1492,7 +1492,7 @@ every role, including the merge-people identity-repoint):
 | column | values | rule |
 |---|---|---|
 | `note_kind` | `llamada` or null | null is an ordinary note; no default, no backfill — every earlier note stays ordinary |
-| `call_outcome` | `contesto`, `no_contesto`, `buzon`, `numero_malo`, `reunion`, `whatsapp` (a WhatsApp sent, 2026-11-23) | required on a call record, forbidden otherwise; a column so calls can be counted by outcome |
+| `call_outcome` | `contesto`, `no_contesto`, `buzon`, `numero_malo`, `reunion`, `whatsapp` (a WhatsApp sent, 2026-11-23), `volver_llamar`, `no_interesa`, `interesado` (phone prospecting, 2026-12-21) | required on a call record, forbidden otherwise; a column so calls can be counted by outcome |
 | `call_next_step` | text, at most 500 characters | optional, only on a call record |
 
 `note_call_shape` ties them: a call record is `note_kind = 'llamada'` with an outcome; anything else
@@ -1500,6 +1500,20 @@ has all three null. The API's existing table-level select/insert covers the colu
 UPDATE list is unchanged, so it cannot alter them afterwards, and no policy, foreign key or domain
 event changes. Counts are unchanged. Migration `20261110100000_slice8_note_kind.sql`; pgTAP
 `112_note_kind.sql`.
+
+**Phone prospecting (2026-12-21).** Three more call-only columns, frozen the same way: `call_next_at`
+(timestamptz; required when the outcome is `volver_llamar`), `call_reason` (`no_compra_equipos`,
+`ya_tiene_proveedor`, `sin_presupuesto` or `otro`; required when `no_interesa`) and `qualification`
+(a JSON object — `necesidad`, `presupuesto_ciclo`, `plazo`, `quien_decide`, each
+`{"valor": "si"|"parcial"|"no"|"nose", "nota": …}`; the keys are the API's rule). The same migration lets
+`crm.prospect_edit.changes` carry `phone_source_url`, adds the `prospectar` home filter, and indexes
+prospect findings by payload `kind`, `is_lab`, `fit`, `segment` and has-phone. Migration
+`20261221100000_slice9_prospeccion_telefono.sql`; pgTAP `135_prospeccion_telefono.sql`.
+The caller's writer is `POST /v2/prospect-findings/log-call` (one transaction, one receipt): the first
+call on an organisation finding promotes it as «Contactar» does (§5) and stores its phone as the
+institution's `individual_owner_unknown` contact point, `machine_proposed` until a call reaches someone;
+`numero_malo` deactivates it; `interesado` (contact, `necesidad` and `quien_decide` required) links the
+institution's open case, or opens one at `lead` with origin `llamada`, the person as a participant.
 
 ### 7.18 «En pausa hasta…» as a state of the case — `crm.opportunity.paused_until`, built 2026-11-13
 

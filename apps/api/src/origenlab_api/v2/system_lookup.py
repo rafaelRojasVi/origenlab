@@ -80,7 +80,9 @@ select distinct o.id::text as organization_id, o.name, d.domain_norm as domain
 # The prospects carrying the address, by the finding's own email or a person's correction of it.
 _PROSPECTS_BY_EMAIL = """
 select s.id::text as finding_id, s.payload->>'person_name' as person_name,
-       s.payload->>'organization_name' as organization_name
+       s.payload->>'organization_name' as organization_name, s.payload->>'kind' as kind,
+       (select a.resolved_id::text from evidence.assertion a where a.source_record_id = s.id
+         and a.kind = 'organization_name' and a.resolved_kind = 'organization' limit 1) as organization_id
   from evidence.source_record s
  where s.kind = 'prospect_finding' and not s.is_quarantined and s.superseded_by_source_record_id is null
    and (lower(s.payload->>'email') = any(%(emails)s)
@@ -108,7 +110,9 @@ select o.id::text as organization_id, o.name
 """
 _PROSPECTS_BY_NAME = """
 select s.id::text as finding_id, s.payload->>'person_name' as person_name,
-       s.payload->>'organization_name' as organization_name
+       s.payload->>'organization_name' as organization_name, s.payload->>'kind' as kind,
+       (select a.resolved_id::text from evidence.assertion a where a.source_record_id = s.id
+         and a.kind = 'organization_name' and a.resolved_kind = 'organization' limit 1) as organization_id
   from evidence.source_record s
  where s.kind = 'prospect_finding' and not s.is_quarantined and s.superseded_by_source_record_id is null
    and translate(lower(coalesce(s.payload->>'person_name', '') || ' ' || coalesce(s.payload->>'organization_name', '')),

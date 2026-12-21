@@ -41,9 +41,9 @@ export interface AuthOperator {
   role: string;
 }
 
-/** The «Hoy» view a profile opens on (`profile.home_filter`, set in the roster). */
-export type HomeFilter = "todo" | "llamadas" | "cotizar";
-const HOME_FILTERS: readonly string[] = ["todo", "llamadas", "cotizar"];
+/** The «Hoy» view a profile opens on (`profile.home_filter`, set in the roster); «prospectar» lands on «Llamadas». */
+export type HomeFilter = "todo" | "llamadas" | "cotizar" | "prospectar";
+const HOME_FILTERS: readonly string[] = ["todo", "llamadas", "cotizar", "prospectar"];
 
 /** The operator profile selected behind a shared sign-in, as the API labels it. */
 export interface AuthProfile {

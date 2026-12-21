@@ -21,9 +21,16 @@ export const CALL_OUTCOME_LABEL: Record<CallOutcome, string> = {
 /** `note_call_next_step_check`: at most this many characters. */
 export const CALL_NEXT_STEP_MAX = 500;
 
+/** The outcomes only «Llamadas» logs on a prospect (`ProspectCallOutcome` in the API). */
+export const PROSPECT_CALL_OUTCOME_LABEL: Record<string, string> = {
+  volver_llamar: "Volver a llamar",
+  no_interesa: "No interesa",
+  interesado: "Interesado",
+};
+
 /** What an operator reads for an outcome; never the raw key. */
 export function callOutcomeLabel(outcome: string): string {
-  return (CALL_OUTCOME_LABEL as Record<string, string>)[outcome] ?? "Otro resultado";
+  return (CALL_OUTCOME_LABEL as Record<string, string>)[outcome] ?? PROSPECT_CALL_OUTCOME_LABEL[outcome] ?? "Otro resultado";
 }
 
 /** A note needs a body: when the operator wrote none, the call says what happened. */

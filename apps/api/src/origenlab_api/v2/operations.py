@@ -445,6 +445,7 @@ def _read_prospectos(cur: Any) -> dict[str, Any]:
            and s.superseded_by_source_record_id is null
            and (r.verdict is null or r.verdict = 'reabrir')
            and (s.payload->>'hidden_reason') is null
+           and s.payload->>'kind' is distinct from 'organizacion'
     """
     cur.execute(_LAST_RUN)
     run_row = cur.fetchone()
@@ -455,6 +456,7 @@ def _read_prospectos(cur: Any) -> dict[str, Any]:
     unreviewed = int(cur.fetchone()[0])
     cur.execute("select count(*) from evidence.source_record where kind = 'prospect_finding' "
                 "and not is_quarantined and superseded_by_source_record_id is null "
+                "and payload->>'kind' is distinct from 'organizacion' "
                 "and acquired_at >= %s and acquired_at < %s", (start, end))
     added_month = int(cur.fetchone()[0])
     last_run = (dict(zip(run_names, run_row, strict=True)) if run_row else None)

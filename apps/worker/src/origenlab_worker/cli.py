@@ -300,7 +300,7 @@ def _parser() -> argparse.ArgumentParser:
     load = commands.add_parser("prospects-load", help="load a JSON-lines file of prospect findings into evidence")
     load.add_argument("--file", required=True, help="the findings, one JSON object per line")
     load.add_argument("--apply", action="store_true", help="write the findings (default: validate and count only)")
-    load.add_argument("--no-logos", action="store_true", help="do not fetch organization logos")
+    load.add_argument("--logos", action="store_true", help="fetch organization logos (default: off)")
     mem = commands.add_parser("memory-backfill",
                               help="write first memory for past HUMAN_CLASSES emails matched to a case")
     mem.add_argument("--since-days", type=int, default=60, help="look back this many days")

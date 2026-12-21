@@ -429,12 +429,66 @@ def test_edit_refusals(client, db, operators):
 
 def test_a_null_clears_a_field_and_the_later_correction_wins(client, db, operators):
     rid = finding(db, email="limpiar@campos.example.test")
-    _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": {"unit": None, "phone": "+56 2 2222 0000"}})
+    _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": {"unit": None, "phone": "+56 2 2222 0000",
+                                                                            "phone_source_url": "https://example.test/tel"}})
     _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": {"phone": "+56 9 1111 0000",
+                                                                            "phone_source_url": "https://example.test/tel2",
                                                                             "equipment": ["Balanzas", " ", "Hornos"]}})
     card = client.get(f"/v2/prospect-findings/{rid}", headers={OPERATOR_EMAIL_HEADER: operators["sales"].email_norm}).json()
-    assert (card["unit"], card["phone"], card["equipment"]) == (None, "+56 9 1111 0000", ["Balanzas", "Hornos"])
+    assert (card["unit"], card["phone"], card["equipment"]) == (None, "+56911110000", ["Balanzas", "Hornos"])
     assert card["email_source_url"] == "https://example.test/paper"  # the email was not edited
+
+
+def test_edit_phone_requires_source_url(client, db, operators):
+    rid = finding(db)
+    for changes in ({"phone": "+56900000010"}, {"phone": "+56900000010", "phone_source_url": "no-es-enlace"},
+                    {"phone": "12", "phone_source_url": "https://example.invalid/tel"}):
+        r = _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": changes})
+        assert r.status_code == 422, (changes, r.text)
+    assert _count(db, "select count(*) from crm.prospect_edit where source_record_id = %s", (rid,)) == 0
+
+
+def test_edit_phone_normalises_e164(client, db, operators):
+    rid = finding(db)
+    r = _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": {
+        "phone": " +56 9 0000 0011 ", "phone_source_url": "https://example.invalid/tel"}})
+    assert r.status_code == 200, r.text
+    assert _one(db, "select changes->>'phone', changes->>'phone_source_url' from crm.prospect_edit "
+                    "where source_record_id = %s", (rid,)) == ("+56900000011", "https://example.invalid/tel")
+
+
+def test_a_phone_found_after_a_call_joins_the_institution(client, db, operators):
+    from test_v2_prospect_calls_db import contact_assertion, org_finding, promote
+    rid = org_finding(db, phone=None)
+    org = promote(db, operators, rid)
+    contact_assertion(db, rid, "phone", "+56900000012", "https://example.invalid/prop")
+    # «Confirmar» the proposal = the same edit with its number and page
+    r = _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": {
+        "phone": "+56900000012", "phone_source_url": "https://example.invalid/prop"}})
+    assert r.status_code == 200, r.text
+    assert _one(db, "select usage, confirmation, note, origin_source_record_id::text from crm.contact_point "
+                    "where kind = 'phone' and value_norm = '+56900000012' and organization_id = %s", (org,)) == (
+        "individual_owner_unknown", "confirmed", "fuente: https://example.invalid/prop", rid)
+
+
+def test_the_relaxed_lock_covers_only_phone_edits_on_org_prospects(client, db, operators):
+    from test_v2_prospect_calls_db import org_finding, promote
+    person = finding(db)
+    verdict(db, operators, person, "contactar", reason="fuente: x")
+    org = org_finding(db)
+    promote(db, operators, org)
+    verdict(db, operators, org, "contactar", reason="fuente: x")
+    url = "https://example.invalid/tel"
+    for rid, changes in (
+        (person, {"phone": "+56900000030", "phone_source_url": url}),  # a person finding stays locked
+        (org, {"role": "x"}),  # so does any other field
+        (org, {"phone_source_url": url}),  # a page without a number
+        (org, {"phone": None, "phone_source_url": url}),
+    ):
+        r = _post(client, operators, "edit-prospect", {"finding_id": rid, "changes": changes})
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "prospect_already_contacted", (changes, r.text)
+    assert _post(client, operators, "edit-prospect", {"finding_id": org, "changes": {
+        "phone": "+56900000031", "phone_source_url": url}}).status_code == 200
 
 
 # ──────────────────────────────────────────────────────────── «¿Ya lo tenemos?» ──

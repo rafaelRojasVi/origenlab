@@ -205,6 +205,11 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/prospect-findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/logo$/,
   // «Preparar correo» email preview: read-only, any signed-in operator.
   /^\/v2\/prospect-findings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/email-preview$/,
+  // «Llamadas» (spec 2026-12-20): the call queue, «Buscar teléfono» and «Embudo». GET-only, exact
+  // paths, any signed-in operator (phones masked upstream for a `viewer`).
+  /^\/v2\/prospect-calls\/queue$/,
+  /^\/v2\/prospect-calls\/no-phone$/,
+  /^\/v2\/prospect-calls\/funnel$/,
   // The bidder's data (spec §6.2-§6.3): the profile with its history and live documents, and one
   // document's signed link. GET-only; a `viewer` is 403 `role_may_not_view_bidder` upstream.
   /^\/v2\/bidder$/,
@@ -556,6 +561,9 @@ export const TENDER_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/request-prospect-search$/,
   // «Preparar correo» (phase 2 2026-10-26): create a Gmail draft for a prospect, never send it.
   /^\/v2\/commands\/prepare-prospect-email$/,
+  // «Llamadas» (phone prospecting 2026-12-21): log a call on an organisation finding — the first call
+  // promotes it, «Interesado» hands it to a case. Same guard.
+  /^\/v2\/prospect-findings\/log-call$/,
 ];
 
 /** A tender command is a code or a link, a typed buyer, UUIDs and short texts. */

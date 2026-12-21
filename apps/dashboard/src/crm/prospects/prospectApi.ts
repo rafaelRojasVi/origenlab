@@ -4,6 +4,8 @@
  * «Más tarde» / «Descartar» / «Deshacer» (`review-prospect`), «Contactar» (`contact-prospect`) and
  * «Editar» (`edit-prospect`, a person's correction to the card; owner 2026-10-25).
  *
+ * «Llamadas» logs a call through the same `post()` (`/v2/prospect-findings/log-call`, `logCall`).
+ *
  * Not `/v2/prospects` (the lead-stage opportunities). The commands need a `sales` or `admin`
  * operator and an `Idempotency-Key`; this module owns their paths (pinned by
  * `src/test/noWritePolicy.test.ts`) through one internal `post()`.
@@ -226,3 +228,7 @@ export const prepareProspectEmail = (
   body: { finding_id: string; again?: boolean },
   idempotencyKey: string = newProspectCommandKey(),
 ) => post("/v2/commands/prepare-prospect-email", body, idempotencyKey) as unknown as Promise<PrepareProspectEmailResult>;
+
+/** «Guardar y siguiente» in «Llamadas»: one call on an organisation finding (`LogCallBody` in the API). */
+export const logCall = (body: Record<string, unknown>, idempotencyKey: string) =>
+  post("/v2/prospect-findings/log-call", body, idempotencyKey);

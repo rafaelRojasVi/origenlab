@@ -7,11 +7,15 @@
 | `GET /v2/prospect-findings/{id}/logo` | the organization's logo, stored by the worker (never hot-linked) |
 | `GET /v2/prospect-findings/{id}/email-preview` | a preview of the intro email (no Gmail fetch) |
 | `GET /v2/prospect-findings/search-status` | last run summary, running flag, unreviewed count |
+| `GET /v2/prospect-calls/queue?segment=&fit=&limit=&offset=` | «Llamadas»: the call queue page and its counters (`calls.py`) |
+| `GET /v2/prospect-calls/no-phone?limit=&offset=` | «Buscar teléfono»: organisations without a phone, with a proposed one |
+| `GET /v2/prospect-calls/funnel?days=` | «Embudo»: calls, reached, conversations, interested, quotes, won |
 | `POST /v2/commands/review-prospect` | «Más tarde», «Descartar» or «Deshacer» (`reabrir`) |
 | `POST /v2/commands/contact-prospect` | «Contactar»: the promotion into the CRM (`commands.py`) |
 | `POST /v2/commands/edit-prospect` | «Editar»: a person's correction to the card (`crm.prospect_edit`) |
 | `POST /v2/commands/request-prospect-search` | «Buscar ahora»: enqueue a manual prospect search run |
 | `POST /v2/commands/prepare-prospect-email` | «Preparar correo»: create a Gmail draft, never send it |
+| `POST /v2/prospect-findings/log-call` | «Llamadas»: log a call, promote on the first, «Interesado» → a case |
 
 Any signed-in operator reads; the commands are behind `Deciding` (a `viewer` is 403), an
 `Idempotency-Key` and one `CommandTransaction`. A blocked finding is never listed and its page is 404. Not to be
@@ -21,6 +25,7 @@ confused with `GET /v2/prospects`, the lead-stage opportunities.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -32,23 +37,28 @@ from origenlab_api.v2.commands import CommandRefused, request_digest, require_id
 from origenlab_api.v2.prospect_findings.commands import (
     CONTACT_PROSPECT,
     EDIT_PROSPECT,
+    LOG_PROSPECT_CALL,
     PREPARE_PROSPECT_EMAIL,
     REVIEW_PROSPECT,
     ContactProspectBody,
     EditProspectBody,
+    LogCallBody,
     PrepareProspectEmailBody,
     ReviewProspectBody,
     V2ProspectCommandRepository,
     prepare_contact_prospect,
     prepare_edit_prospect,
+    prepare_log_call,
     prepare_prepare_prospect_email,
     prepare_review_prospect,
 )
-from origenlab_api.v2.prospect_findings.reads import PAGE, ProspectFindingReadRepository
+from origenlab_api.v2.prospect_findings.calls import funnel, list_call_queue, list_no_phone
+from origenlab_api.v2.prospect_findings.reads import PAGE, SANTIAGO, ProspectFindingReadRepository
 
 # Contact addresses are masked for an operator without the role (OPERATIONS §2), like every /v2 read.
 prospect_read_router = APIRouter(prefix="/v2/prospect-findings", tags=["v2-prospects"], route_class=ContactRedactingRoute)
 prospect_command_router = APIRouter(prefix="/v2/commands", tags=["v2-prospects"])
+prospect_calls_router = APIRouter(prefix="/v2/prospect-calls", tags=["v2-prospects"], route_class=ContactRedactingRoute)
 
 _NOT_FOUND = {"code": "prospect_not_found", "message": "Ese prospecto no existe."}
 
@@ -103,6 +113,34 @@ def get_prospect_logo(finding_id: str, _: Operator, repo: ReadRepo) -> Response:
                              "X-Content-Type-Options": "nosniff"})
 
 
+Segment = Literal["clinico", "agua_ambiente", "alimentos_agro", "pesca_acuicultura", "mineria",
+                  "investigacion_universidad", "industria_quimica_farma", "apr_cooperativa", "otro"]
+Limit = Annotated[int, Query(ge=1, le=200)]
+Offset = Annotated[int, Query(ge=0)]
+
+
+@prospect_calls_router.get("/queue")
+def get_call_queue(_: Operator, repo: ReadRepo, segment: Segment | None = None,
+                   fit: Literal["alta", "media", "baja"] | None = None, limit: Limit = 50,
+                   offset: Offset = 0) -> dict[str, Any]:
+    with repo._read() as cur:  # noqa: SLF001
+        return list_call_queue(cur, today=datetime.now(SANTIAGO).date(), segment=segment, fit=fit,
+                               limit=limit, offset=offset)
+
+
+@prospect_calls_router.get("/no-phone")
+def get_no_phone(_: Operator, repo: ReadRepo, limit: Limit = 50, offset: Offset = 0) -> dict[str, Any]:
+    with repo._read() as cur:  # noqa: SLF001
+        return list_no_phone(cur, limit=limit, offset=offset)
+
+
+@prospect_calls_router.get("/funnel")
+def get_call_funnel(_: Operator, repo: ReadRepo, days: Annotated[int, Query(ge=0, le=365)] = 30) -> dict[str, Any]:
+    """`days=0` is today only («Llamadas hoy»); `per_operator` carries each author's operator id."""
+    with repo._read() as cur:  # noqa: SLF001
+        return funnel(cur, since=datetime.now(SANTIAGO).date() - timedelta(days=days))
+
+
 def get_prospect_command_repository(request: Request) -> V2ProspectCommandRepository:
     repo = getattr(request.app.state, "v2_prospect_command_repository", None)
     if repo is None:  # pragma: no cover - the router is not mounted without one
@@ -140,6 +178,13 @@ def contact_prospect_route(body: ContactProspectBody, operator: Deciding, repo: 
 def edit_prospect_route(body: EditProspectBody, operator: Deciding, repo: CommandRepo,
                         idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     return _run(EDIT_PROSPECT, prepare_edit_prospect, body, operator, repo, idempotency_key)
+
+
+@prospect_read_router.post("/log-call")
+def log_call_route(body: LogCallBody, operator: Deciding, repo: CommandRepo,
+                   idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«Llamadas»: one call on an organisation finding (`commands.log_call`), in one transaction."""
+    return _run(LOG_PROSPECT_CALL, prepare_log_call, body, operator, repo, idempotency_key)
 
 
 @prospect_command_router.post("/request-prospect-search")

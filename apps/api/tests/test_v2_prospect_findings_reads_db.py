@@ -511,3 +511,24 @@ def test_hidden_finding_is_excluded_from_list(db):
             assert item.get("why_now") != "Proyecto ficticio oculto", (
                 f"hidden finding (no_calza) must not appear in view '{view}'"
             )
+
+
+def test_list_excludes_organizacion_findings(db):
+    """Org-level findings (the phone-prospecting load) never reach the Prospectos list or its counters."""
+    persons = {finding(db) for _ in range(3)}
+    for n in range(2):
+        key = f"org-{next(_SERIALS)}"
+        with _owner(db) as conn:
+            conn.execute(
+                "insert into evidence.source_record (kind, dedupe_key, payload, source_uri, review_status, acquired_at) "
+                "values ('prospect_finding', %s, %s::jsonb, 'https://example.test/reg', 'pending', now())",
+                (f"prospect:registro_publico:{key}", json.dumps({
+                    "source": "registro_publico", "kind": "organizacion", "external_id": key,
+                    "person_name": None, "organization_name": f"Instituto Ficticio Org {key}", "email": None,
+                    "phone": "+56900000000", "score": 99, "confidence": "alta", "equipment": [],
+                    "sources": [], "role": None, "unit": None})))
+    repo = ProspectFindingReadRepository(psycopg.connect, runtime_dsn(db))
+    before = repo.list("nuevos", limit=500)
+    assert persons <= {i["id"] for i in before["items"]}
+    assert all(i["source"] != "registro_publico" for i in before["items"])
+    assert before["counts"]["por_revisar"] == len(before["items"])

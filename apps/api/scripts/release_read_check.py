@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
@@ -47,6 +47,7 @@ from origenlab_api.v2.finance.hoy import read_hoy
 from origenlab_api.v2.finance.venta import read_ventas
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.invoices.reads import InvoiceReadRepository
+from origenlab_api.v2.prospect_findings.calls import funnel, list_call_queue, list_no_phone
 from origenlab_api.v2.prospect_findings.reads import ProspectFindingReadRepository
 from origenlab_api.v2.quotes.reads import V2QuoteReads
 from origenlab_api.v2.repository import V2Repository
@@ -67,6 +68,12 @@ class _NoGmail:
 
     def list_draft_threads(self) -> dict[str, list[str]]:
         return {"release-check-thread": ["release-check-message"]}
+
+
+def _with_read(connect: Any, dsn: str, read: Callable[[Any], Any]) -> Any:
+    """A cursor-taking read (the «Llamadas» routes) in the same read-only transaction its route uses."""
+    with ProspectFindingReadRepository(connect, dsn)._read() as cur:  # noqa: SLF001
+        return read(cur)
 
 
 def _case_drafts_check(connect: Any, dsn: str) -> Any:
@@ -154,6 +161,9 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/tenders\/discovered$",
         r"^\/v2\/prospect-findings$",
         r"^\/v2\/prospect-findings\/search-status$",
+        r"^\/v2\/prospect-calls\/queue$",
+        r"^\/v2\/prospect-calls\/no-phone$",
+        r"^\/v2\/prospect-calls\/funnel$",
     ]
 )
 
@@ -566,6 +576,19 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     (
         "GET /v2/prospect-findings/search-status",
         lambda c, d: ProspectFindingReadRepository(c, d).search_status(),
+    ),
+    (
+        "GET /v2/prospect-calls/queue",
+        lambda c, d: _with_read(c, d, lambda cur: list_call_queue(cur, today=date.today(), segment=None, fit=None,
+                                                                  limit=1, offset=0)),
+    ),
+    (
+        "GET /v2/prospect-calls/no-phone",
+        lambda c, d: _with_read(c, d, lambda cur: list_no_phone(cur, limit=1, offset=0)),
+    ),
+    (
+        "GET /v2/prospect-calls/funnel",
+        lambda c, d: _with_read(c, d, lambda cur: funnel(cur, since=date.today())),
     ),
 ]
 

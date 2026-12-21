@@ -1222,6 +1222,8 @@ def test_roster_parses_home_filter() -> None:
     roster = _roster(SHARED, [{"key": "ana", "display_name": "Ana", "role": "admin", "home_filter": "llamadas"},
                               {"key": "bruno", "display_name": "Bruno", "role": "admin"}])
     assert [p.home_filter for p in roster.profiles] == ["llamadas", None]
+    caller = _roster(SHARED, [{"key": "ana", "display_name": "Ana", "role": "sales", "home_filter": "prospectar"}])
+    assert caller.profiles[0].home_filter == "prospectar"  # the phone caller lands on «Llamadas»
     for bad in ("x", "", 3, "Todo"):
         with pytest.raises(ProfileRosterRefused, match="home_filter"):
             _roster(SHARED, [{"key": "ana", "display_name": "Ana", "role": "admin", "home_filter": bad}])

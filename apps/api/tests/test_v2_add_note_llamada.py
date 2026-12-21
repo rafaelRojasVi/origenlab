@@ -364,3 +364,89 @@ def test_a_closed_cases_call_is_not_its_last_call(db, operator) -> None:
     reads = CrmWorkspaceRepository(psycopg.connect, runtime_dsn(db))
     cards = [c for c in reads.pipeline()["items"] if c["opportunity_id"] == cid]
     assert all(c["last_call"] is None for c in cards)
+
+
+# ─────────────────────────────────────────── phone prospecting (2026-12-21): the three new outcomes ──
+
+_Q_OK = {"necesidad": {"valor": "si", "nota": "Necesitan una balanza"},
+         "quien_decide": {"valor": "parcial", "nota": "La jefa del laboratorio"}}
+_LATER = "2030-01-15T10:00:00-03:00"
+
+
+def test_prospecting_outcomes_are_db_values_but_not_the_case_form() -> None:
+    from origenlab_api.v2.call_outcome import ALL_CALL_OUTCOMES, CALL_REASONS
+
+    assert ALL_CALL_OUTCOMES == CALL_OUTCOMES + ("volver_llamar", "no_interesa", "interesado")
+    assert CALL_REASONS == ("no_compra_equipos", "ya_tiene_proveedor", "sin_presupuesto", "otro")
+
+
+def test_volver_llamar_needs_a_date_with_a_zone() -> None:
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="volver_llamar"))
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="volver_llamar", call_next_at="2030-01-15T10:00:00"))
+    body = AddNoteBody(**_body(note_kind="llamada", call_outcome="volver_llamar", call_next_at=_LATER))
+    assert body.call_next_at is not None
+
+
+def test_no_interesa_needs_a_known_reason() -> None:
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="no_interesa"))
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="no_interesa", call_reason="caro"))
+    assert AddNoteBody(**_body(note_kind="llamada", call_outcome="no_interesa",
+                               call_reason="ya_tiene_proveedor")).call_reason == "ya_tiene_proveedor"
+
+
+def test_interesado_needs_need_and_decider() -> None:
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="interesado"))
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="interesado",
+                            qualification={"necesidad": _Q_OK["necesidad"]}))
+    AddNoteBody(**_body(note_kind="llamada", call_outcome="interesado", qualification=_Q_OK))
+
+
+@pytest.mark.parametrize("bad", [
+    {"otra_cosa": {"valor": "si", "nota": ""}},
+    {"necesidad": {"valor": "tal_vez", "nota": ""}},
+    {"necesidad": {"valor": "si", "nota": "x" * 501}},
+    {"necesidad": "si"},
+])
+def test_a_malformed_qualification_is_refused(bad: dict) -> None:
+    with pytest.raises(ValidationError):
+        AddNoteBody(**_body(note_kind="llamada", call_outcome="contesto", qualification=bad))
+
+
+def test_prospecting_fields_only_on_a_llamada() -> None:
+    for extra in ({"call_next_at": _LATER}, {"call_reason": "otro"}, {"qualification": _Q_OK}):
+        with pytest.raises(ValidationError):
+            AddNoteBody(**_body(**extra))
+
+
+@needs_db
+def test_add_note_on_org_accepts_new_fields(db, operator) -> None:
+    oid = _org(db)
+    out = _add(db, operator, subject_kind="organization", subject_id=oid, body="Pidió que llame en enero.",
+               note_kind="llamada", call_outcome="volver_llamar", call_next_at=_LATER, qualification=_Q_OK)
+    [(outcome, next_at, reason, qualification)] = _owner(
+        db, "select call_outcome, call_next_at, call_reason, qualification from crm.note where id = %s",
+        (out["note_id"],))
+    assert outcome == "volver_llamar" and next_at.isoformat().startswith("2030-01-15T13:00:00")
+    assert reason is None and qualification == _Q_OK
+
+
+@needs_db
+def test_a_revision_keeps_the_prospecting_columns(db, operator) -> None:
+    oid = _org(db)
+    repo = V2CrmAuthoringRepository(psycopg.connect, runtime_dsn(db))
+    for raw in ({"call_outcome": "volver_llamar", "call_next_at": _LATER},
+                {"call_outcome": "no_interesa", "call_reason": "sin_presupuesto", "qualification": _Q_OK}):
+        out = _add(db, operator, subject_kind="organization", subject_id=oid, body="Primera.",
+                   note_kind="llamada", **raw)
+        revised = repo.execute(command_name="revise-note", operator=operator,
+                               fields={"note_id": out["note_id"], "expected_version": 1, "body": "Segunda."},
+                               idempotency_key=uuid.uuid4().hex, digest="e" * 64)
+        cols = "call_outcome, call_next_at, call_reason, qualification"
+        assert (_owner(db, f"select {cols} from crm.note where id = %s", (revised["note_id"],))  # noqa: S608
+                == _owner(db, f"select {cols} from crm.note where id = %s", (out["note_id"],)))  # noqa: S608
