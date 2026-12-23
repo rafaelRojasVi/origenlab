@@ -58,6 +58,35 @@ describe("catalogSearch", () => {
   it("needs every word: «procesador 400» is only the 400", () =>
     expect(engine.search("procesador 400").hits.map((h) => h.id)).toEqual(["b"]));
 
+  describe("a product whose code is only an item number", () => {
+    const e = createCatalogSearch([
+      item("px", "30990001", "Analytical Balance PX224"),
+      item("pxe", "30990002", "Analytical Balance PX224/E"),
+      item("nv", "30990003", "Portable Balance NV1201"),
+      ...items,
+    ]);
+    const ids = (q: string) => e.search(q).hits.map((h) => h.id);
+
+    it("is found by the model in its name, glued, spaced or dashed, exact first", () => {
+      for (const q of ["PX224", "px 224", "PX-224"]) expect(ids(q)).toEqual(["px", "pxe"]);
+      expect(e.search("px 224").exact.has("px")).toBe(true);
+      expect(ids("PX224/E")).toEqual(["pxe"]);
+      expect(ids("30990003")).toEqual(["nv"]);
+    });
+
+    it("a word the catalog does not carry does not hide the model next to it", () => {
+      expect(ids("pioneer px224")).toEqual(["px", "pxe"]);
+      expect(ids("balanza nv1201")).toEqual(["nv"]);
+      expect(ids("pioneer balanza")).toEqual(["c"]);
+    });
+
+    it("still needs every word when some product has them all", () =>
+      expect(ids("procesador 400")).toEqual(["b"]));
+
+    it("a product with a real model code is not indexed by the numbers in its name", () =>
+      expect(ids("200W")).toEqual([]));
+  });
+
   it("scopes by supplier and kind; each facet counts what clicking it would give", () => {
     const r = engine.search("", { supplierId: "s1", kind: "accessory" });
     expect(r.hits.map((h) => h.id)).toEqual(["d"]);

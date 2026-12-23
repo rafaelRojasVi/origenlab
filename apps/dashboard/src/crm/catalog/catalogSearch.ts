@@ -5,10 +5,14 @@
  * 1. **Codes.** The query's code key (the database's `model_key` rule: no spaces, `-`, `_`, `.`,
  *    `/`; upper case) is looked up in a sorted array — exact matches first, then codes that start
  *    with it. Operators search by model code most of the time, and fuzziness must never push the
- *    exact code down or turn «UP200» into «UP400».
+ *    exact code down or turn «UP200» into «UP400». A product whose code is only an item number
+ *    (a price list keyed by article: «30430053») is also found by the model written in its name
+ *    («Analytical Balance PX224» answers «PX224», «px 224» and «PX-224»).
  * 2. **Words.** MiniSearch over name, category, maker and model: accent- and case-insensitive,
  *    every word required, prefix on the word being typed, typo tolerance only for words of four
- *    letters or more that carry no digit.
+ *    letters or more that carry no digit. When no product has every word, the ones with any of
+ *    them: a word the catalog does not carry («Pioneer», «balanza» on an English name) must not
+ *    hide the model typed next to it.
  *
  * «Con ficha» keeps only products whose data sheet is in Drive and narrows every count below.
  * Facets: the supplier counts ignore the supplier scope (but keep the kind) and the kind counts
@@ -60,10 +64,21 @@ export function foldText(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
+/** The model codes written in a name: words with a letter and a digit («PX224/E» → «PX224E»). */
+function nameCodes(item: IndexItem): string[] {
+  const words = `${item.name} ${item.name_en ?? ""}`.split(/\s+/);
+  return words.map(codeKey).filter((k) => k.length >= 3 && /[A-Z]/.test(k) && /\d/.test(k));
+}
+
 export function createCatalogSearch(items: IndexItem[]) {
   const byId = new Map(items.map((i) => [i.id, i]));
   const codes = items
-    .map((item) => ({ key: item.model_key ?? codeKey(item.model_number), item }))
+    .flatMap((item) => {
+      const key = item.model_key ?? codeKey(item.model_number);
+      // Only an item number for a code: the model the operator types is in the name.
+      const extra = /^\d+$/.test(key) ? nameCodes(item) : [];
+      return [...new Set([key, ...extra])].map((k) => ({ key: k, item }));
+    })
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   const mini = new MiniSearch<IndexItem>({
@@ -107,13 +122,21 @@ export function createCatalogSearch(items: IndexItem[]) {
     } else {
       const codeMatches = codeHits(q);
       exact = new Set(codeMatches.exact.map((i) => i.id));
-      const first = [...codeMatches.exact, ...codeMatches.prefix];
+      let first = [...codeMatches.exact, ...codeMatches.prefix];
+      // «pioneer px224», «balanza nv1201»: no code as a whole, so the word that looks like a model leads.
+      if (!first.length) {
+        const models = q.split(/\s+/).filter((w) => /[a-z]/i.test(w) && /\d/.test(w));
+        first = models.flatMap((w) => [...codeHits(w).exact, ...codeHits(w).prefix]);
+      }
+      first = [...new Set(first)]; // a product indexed under two codes shows once
       const seen = new Set(first.map((i) => i.id));
-      const words = mini
-        .search(q)
-        .map((r) => byId.get(r.id as string))
-        .filter((i): i is IndexItem => i !== undefined && !seen.has(i.id));
-      ordered = [...first, ...words];
+      const byWords = (options?: { combineWith: "OR" }) =>
+        mini
+          .search(q, options)
+          .map((r) => byId.get(r.id as string))
+          .filter((i): i is IndexItem => i !== undefined && !seen.has(i.id));
+      const words = byWords();
+      ordered = [...first, ...(first.length || words.length ? words : byWords({ combineWith: "OR" }))];
     }
 
     const bySupplier: Record<string, number> = {};
