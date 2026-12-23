@@ -238,10 +238,19 @@ export function LineRow({
   const note = useRef<HTMLTextAreaElement>(null);
   const menuBox = useRef<HTMLDivElement>(null);
   const focusNote = useRef(false);
+  const focusMenu = useRef(false);
 
   useEffect(() => {
     if (focusDescription) description.current?.focus();
   }, [focusDescription]);
+
+  // After «Subir» or «Bajar» the row is at its new place: the keyboard stays on its menu button.
+  useEffect(() => {
+    if (focusMenu.current) {
+      focusMenu.current = false;
+      menuBox.current?.querySelector("button")?.focus();
+    }
+  }, [index]);
 
   useEffect(() => {
     if (noteOpen && focusNote.current) {
@@ -512,6 +521,7 @@ export function LineRow({
                     role="menuitem"
                     onClick={() => {
                       setMenu(false);
+                      focusMenu.current = true;
                       move();
                     }}
                     className="block w-full px-3 py-2 text-left text-[13px] text-ink hover:bg-canvas-sunken"

@@ -402,6 +402,7 @@ describe("ProductsSection — the table", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Bajar" }));
     expect(latest.draft.items.map((i) => i.description)).toEqual(["Servicio de prueba", "Agitador de prueba"]);
     const moved = screen.getByRole("row", { name: /^Línea 2: Agitador de prueba/ });
+    expect(screen.getByRole("button", { name: "Más acciones de la línea 2" })).toHaveFocus();
     expect(within(moved).getAllByText("$ 11.620.000").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Más acciones de la línea 2" }));
     expect(screen.queryByRole("menuitem", { name: "Bajar" })).not.toBeInTheDocument();
