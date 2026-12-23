@@ -8,11 +8,11 @@
  *    exact code down or turn «UP200» into «UP400». A product whose code is only an item number
  *    (a price list keyed by article: «30430053») is also found by the model written in its name
  *    («Analytical Balance PX224» answers «PX224», «px 224» and «PX-224»).
- * 2. **Words.** MiniSearch over name, category, maker and model: accent- and case-insensitive,
+ * 2. **Words.** MiniSearch over name, category, description, maker and model: accent- and case-insensitive,
  *    every word required, prefix on the word being typed, typo tolerance only for words of four
- *    letters or more that carry no digit. When no product has every word, the ones with any of
- *    them: a word the catalog does not carry («Pioneer», «balanza» on an English name) must not
- *    hide the model typed next to it.
+ *    letters or more that carry no digit. When no product has every word («balanza nv1201» on an
+ *    English name), the ones whose code is the model-like word; failing that, the ones with any
+ *    of the words. A word the catalog does not carry must not hide the model typed next to it.
  *
  * «Con ficha» keeps only products whose data sheet is in Drive and narrows every count below.
  * Facets: the supplier counts ignore the supplier scope (but keep the kind) and the kind counts
@@ -34,6 +34,8 @@ export interface IndexItem {
   has_datasheet: boolean;
   /** The supplier's (usually English) name when it differs from the Spanish one. */
   name_en: string | null;
+  /** The price list's short line; a maker's family or series («Lab Weighing / Pioneer») lives only here. */
+  description?: string | null;
 }
 
 export interface SearchScope {
@@ -82,7 +84,7 @@ export function createCatalogSearch(items: IndexItem[]) {
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   const mini = new MiniSearch<IndexItem>({
-    fields: ["name", "name_en", "category_es", "manufacturer", "model_number"],
+    fields: ["name", "name_en", "category_es", "description", "manufacturer", "model_number"],
     storeFields: [],
     processTerm: (term) => foldText(term),
     searchOptions: {
@@ -122,21 +124,23 @@ export function createCatalogSearch(items: IndexItem[]) {
     } else {
       const codeMatches = codeHits(q);
       exact = new Set(codeMatches.exact.map((i) => i.id));
-      let first = [...codeMatches.exact, ...codeMatches.prefix];
-      // «pioneer px224», «balanza nv1201»: no code as a whole, so the word that looks like a model leads.
-      if (!first.length) {
-        const models = q.split(/\s+/).filter((w) => /[a-z]/i.test(w) && /\d/.test(w));
-        first = models.flatMap((w) => [...codeHits(w).exact, ...codeHits(w).prefix]);
-      }
-      first = [...new Set(first)]; // a product indexed under two codes shows once
+      // A product indexed under two codes shows once.
+      const first = [...new Set([...codeMatches.exact, ...codeMatches.prefix])];
       const seen = new Set(first.map((i) => i.id));
       const byWords = (options?: { combineWith: "OR" }) =>
         mini
           .search(q, options)
           .map((r) => byId.get(r.id as string))
           .filter((i): i is IndexItem => i !== undefined && !seen.has(i.id));
-      const words = byWords();
-      ordered = [...first, ...(first.length || words.length ? words : byWords({ combineWith: "OR" }))];
+      let rest = byWords();
+      // No product has every word: the model-like word decides, else any word. Never when some
+      // product has them all — «portable px224» must not bring the analytical PX224 along.
+      if (!first.length && !rest.length) {
+        const models = q.split(/\s+/).filter((w) => /[a-z]/i.test(w) && /\d/.test(w));
+        rest = [...new Set(models.flatMap((w) => [...codeHits(w).exact, ...codeHits(w).prefix]))];
+        if (!rest.length) rest = byWords({ combineWith: "OR" });
+      }
+      ordered = [...first, ...rest];
     }
 
     const bySupplier: Record<string, number> = {};

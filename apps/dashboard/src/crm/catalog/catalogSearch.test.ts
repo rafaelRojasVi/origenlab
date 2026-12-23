@@ -75,9 +75,26 @@ describe("catalogSearch", () => {
     });
 
     it("a word the catalog does not carry does not hide the model next to it", () => {
-      expect(ids("pioneer px224")).toEqual(["px", "pxe"]);
+      expect(ids("serieficticia px224")).toEqual(["px", "pxe"]);
       expect(ids("balanza nv1201")).toEqual(["nv"]);
-      expect(ids("pioneer balanza")).toEqual(["c"]);
+      expect(ids("serieficticia balanza")).toEqual(["c"]);
+    });
+
+    it("a model word does not skip the every-word rule when some product has every word", () => {
+      const two = createCatalogSearch([
+        item("ana", "30990004", "Analytical Balance QX224"),
+        item("por", "30990005", "Portable Balance QX224"),
+      ]);
+      expect(two.search("portable qx224").hits.map((h) => h.id)).toEqual(["por"]);
+    });
+
+    it("finds a family or series by the description", () => {
+      const fam = createCatalogSearch([
+        item("p1", "30990006", "Analytical Balance QX224", { description: "Pesaje / Serie Polar" }),
+        item("p2", "30990007", "Analytical Balance RX224", { description: "Pesaje / Otra Serie" }),
+      ]);
+      expect(fam.search("polar").hits.map((h) => h.id)).toEqual(["p1"]);
+      expect(fam.search("polar qx224").hits.map((h) => h.id)).toEqual(["p1"]);
     });
 
     it("still needs every word when some product has them all", () =>

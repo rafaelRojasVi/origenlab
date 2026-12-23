@@ -63,7 +63,7 @@ _COUNT_SQL = (
 
 #: The positional columns of `GET /v2/catalog/index` — no cost field, ever (Catálogo v2, spec D1).
 INDEX_FIELDS = ("id", "model_number", "model_key", "name", "category_es", "kind", "manufacturer",
-                "supplier_ids", "image_id", "has_datasheet", "name_en")
+                "supplier_ids", "image_id", "has_datasheet", "name_en", "description")
 DRIVE_VIEW_URL = "https://drive.google.com/file/d/{}/view"
 
 # Changes whenever a product, a cost observation, an image or a document is written: the
@@ -95,7 +95,9 @@ select p.id::text, p.model_number, p.model_key, coalesce(p.name_es, p.name, p.mo
        exists (select 1 from catalog.product_document d where d.product_id = p.id
                 and d.kind = 'datasheet' and d.status = 'active'),
        -- The supplier's (usually English) name, searched too; null when it adds nothing.
-       case when p.name_es is not null and p.name is distinct from p.name_es then p.name end
+       case when p.name_es is not null and p.name is distinct from p.name_es then p.name end,
+       -- The price list's short line, searched too: a maker's family or series lives only here.
+       p.description
   from catalog.product p
   join crm.organization m on m.id = p.manufacturer_organization_id
   left join sup on sup.pid = p.id
