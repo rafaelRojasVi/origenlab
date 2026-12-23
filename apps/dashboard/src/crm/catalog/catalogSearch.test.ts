@@ -77,7 +77,7 @@ describe("catalogSearch", () => {
     it("a word the catalog does not carry does not hide the model next to it", () => {
       expect(ids("serieficticia px224")).toEqual(["px", "pxe"]);
       expect(ids("balanza nv1201")).toEqual(["nv"]);
-      expect(ids("serieficticia balanza")).toEqual(["c"]);
+      expect(ids("serieficticia sonotrodo")).toEqual(["d"]);
     });
 
     it("a model word does not skip the every-word rule when some product has every word", () => {
@@ -86,6 +86,20 @@ describe("catalogSearch", () => {
         item("por", "30990005", "Portable Balance QX224"),
       ]);
       expect(two.search("portable qx224").hits.map((h) => h.id)).toEqual(["por"]);
+    });
+
+    it("a Spanish word finds a product named only in English", () => {
+      expect(ids("balanza px224")).toEqual(["px", "pxe"]);
+      expect(ids("balanza analitica")).toEqual(["c", "px", "pxe"]);
+      expect(ids("balanzas portatil")).toEqual(["nv"]);
+      expect(ids("balance").sort()).toEqual(["nv", "px", "pxe"]);
+      const ma = createCatalogSearch([
+        item("ma", "30990008", "Moisture Analyzer QB23"),
+        item("es", "QB-ES", "Analizador de humedad"),
+        item("no", "30990009", "Precision Balance QB5"),
+      ]);
+      expect(ma.search("analizador de humedad").hits.map((h) => h.id).sort()).toEqual(["es", "ma"]);
+      expect(ma.search("balanza de precision").hits.map((h) => h.id)).toEqual(["no"]);
     });
 
     it("finds a family or series by the description", () => {

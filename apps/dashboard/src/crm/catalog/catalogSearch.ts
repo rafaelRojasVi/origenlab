@@ -13,6 +13,7 @@
  *    letters or more that carry no digit. When no product has every word («balanza nv1201» on an
  *    English name), the ones whose code is the model-like word; failing that, the ones with any
  *    of the words. A word the catalog does not carry must not hide the model typed next to it.
+ *    A short list of Spanish words (`SPANISH`) reaches products named only in English.
  *
  * «Con ficha» keeps only products whose data sheet is in Drive and narrows every count below.
  * Facets: the supplier counts ignore the supplier scope (but keep the kind) and the kind counts
@@ -66,6 +67,33 @@ export function foldText(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
+// shortcut: products named only in English are found by these Spanish words and no others;
+// put Spanish names or categories in the catalog data when the list stops being enough.
+const SPANISH: Record<string, string[]> = {
+  balance: ["balanza"],
+  scale: ["balanza", "bascula"],
+  bench: ["mesa"],
+  floor: ["piso"],
+  counting: ["contadora"],
+  mechanical: ["mecanica"],
+  portable: ["portatil"],
+  moisture: ["humedad"],
+  analyzer: ["analizador"],
+  pipette: ["pipeta", "micropipeta"],
+  tips: ["puntas"],
+  stirrer: ["agitador"],
+  shaker: ["agitador"],
+  hotplate: ["placa", "calefactora"],
+  meter: ["medidor"],
+  rack: ["gradilla"],
+  flask: ["matraz"],
+  clamp: ["pinza"],
+  adapter: ["adaptador"],
+};
+
+// Dropped from the query: an English name never carries them, and every word is required.
+const FILLER = new Set(["de", "del", "la", "el", "para", "con", "y"]);
+
 /** The model codes written in a name: words with a letter and a digit («PX224/E» → «PX224E»). */
 function nameCodes(item: IndexItem): string[] {
   const words = `${item.name} ${item.name_en ?? ""}`.split(/\s+/);
@@ -86,8 +114,16 @@ export function createCatalogSearch(items: IndexItem[]) {
   const mini = new MiniSearch<IndexItem>({
     fields: ["name", "name_en", "category_es", "description", "manufacturer", "model_number"],
     storeFields: [],
-    processTerm: (term) => foldText(term),
+    // The index holds each English word with its Spanish ones; the query is searched as typed.
+    processTerm: (term) => {
+      const t = foldText(term);
+      return SPANISH[t] ? [t, ...SPANISH[t]] : t;
+    },
     searchOptions: {
+      processTerm: (term) => {
+        const t = foldText(term);
+        return FILLER.has(t) ? null : t;
+      },
       boost: { model_number: 3, name: 2 },
       prefix: (_term, i, terms) => i === terms.length - 1,
       fuzzy: (term) => (/\d/.test(term) || term.length < 4 ? false : term.length >= 8 ? 2 : 1),
