@@ -198,6 +198,8 @@ export function LineRow({
   onPatch,
   manualExpenses = false,
   onToggleExpenses,
+  onMoveUp,
+  onMoveDown,
   onRemove,
 }: {
   index: number;
@@ -220,6 +222,9 @@ export function LineRow({
   manualExpenses?: boolean;
   /** «Lleva gastos»: the line carries (a share of) the import expenses. */
   onToggleExpenses: () => void;
+  /** Swap with the line above or below; absent on the first or last line. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onRemove: () => void;
 }) {
   const n = index + 1;
@@ -494,6 +499,27 @@ export function LineRow({
               >
                 Nota para el cliente
               </button>
+              {(
+                [
+                  ["Subir", onMoveUp],
+                  ["Bajar", onMoveDown],
+                ] as const
+              ).map(([label, move]) =>
+                move ? (
+                  <button
+                    key={label}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(false);
+                      move();
+                    }}
+                    className="block w-full px-3 py-2 text-left text-[13px] text-ink hover:bg-canvas-sunken"
+                  >
+                    {label}
+                  </button>
+                ) : null,
+              )}
               <button
                 type="button"
                 role="menuitem"

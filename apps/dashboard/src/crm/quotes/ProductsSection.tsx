@@ -16,6 +16,7 @@ import {
   addCatalogItem,
   addFreeLine,
   computedLineFor,
+  moveItem,
   principalItemOf,
   removeItem,
   toggleExpenses,
@@ -107,6 +108,10 @@ export function ProductsSection({
   const onQuote = new Set(draft.items.map((i) => i.product_id).filter(Boolean));
 
   const lineOf = (i: number): ComputedLine | null => computedLineFor(computed, computedKeys, draft.items[i].uid);
+  const move = (i: number, delta: -1 | 1) => {
+    setFocusLine(null);
+    edit((d) => moveItem(d, i, delta));
+  };
   const economicsOf = (line: ComputedLine | null) =>
     (line && computed?.line_economics?.find((e) => e.line_no === line.line_no)) || null;
 
@@ -258,6 +263,8 @@ export function ProductsSection({
                   onPatch={(patch) => edit((d) => updateItem(d, i, patch))}
                   manualExpenses={draft.principal_rule === "manual"}
                   onToggleExpenses={() => edit((d) => toggleExpenses(d, i, computed, computedKeys))}
+                  onMoveUp={i > 0 ? () => move(i, -1) : undefined}
+                  onMoveDown={i < draft.items.length - 1 ? () => move(i, 1) : undefined}
                   onRemove={() => {
                     setFocusLine(null);
                     edit((d) => removeItem(d, i));
