@@ -12,7 +12,8 @@ export interface CatalogIndex {
   items: IndexItem[];
 }
 
-const STORAGE_KEY = "catalog-index:v1";
+// v2: rows carry `description`; a copy stored by an older page lacks it and must not be reused.
+const STORAGE_KEY = "catalog-index:v2";
 let memory: CatalogIndex | null = null;
 let inflight: Promise<CatalogIndex> | null = null;
 

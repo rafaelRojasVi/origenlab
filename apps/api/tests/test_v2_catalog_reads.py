@@ -448,6 +448,17 @@ def test_index_keeps_the_english_name_when_a_spanish_one_exists(disposable_datab
     assert _index_row(out, same)["name_en"] is None
 
 
+@needs_db
+def test_index_carries_the_description_for_the_search(disposable_database):
+    dsn = disposable_database
+    _, prod = _seed_product(dsn, model="30990001", name="Analytical Balance ZX224", name_es="Balanza ZX224")
+    _owner(dsn, "update catalog.product set description = 'Pesaje / Serie Ficticia' where id = %s returning id", (prod,))
+    _, bare = _seed_product(dsn, model="30990002", name="Balance", name_es="Balanza")
+    out = _reads(dsn).catalog_index()
+    assert _index_row(out, prod)["description"] == "Pesaje / Serie Ficticia"
+    assert _index_row(out, bare)["description"] is None
+
+
 # -- «Ventas»: each quoted price with its case and outcome, and the summary
 
 def _case_with_quote(dsn: str, number: str, stage: str, institution: str) -> str:

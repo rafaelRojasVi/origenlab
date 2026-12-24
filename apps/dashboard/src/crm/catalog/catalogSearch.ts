@@ -5,10 +5,15 @@
  * 1. **Codes.** The query's code key (the database's `model_key` rule: no spaces, `-`, `_`, `.`,
  *    `/`; upper case) is looked up in a sorted array — exact matches first, then codes that start
  *    with it. Operators search by model code most of the time, and fuzziness must never push the
- *    exact code down or turn «UP200» into «UP400».
- * 2. **Words.** MiniSearch over name, category, maker and model: accent- and case-insensitive,
+ *    exact code down or turn «UP200» into «UP400». A product whose code is only an item number
+ *    (a price list keyed by article: «30430053») is also found by the model written in its name
+ *    («Analytical Balance PX224» answers «PX224», «px 224» and «PX-224»).
+ * 2. **Words.** MiniSearch over name, category, description, maker and model: accent- and case-insensitive,
  *    every word required, prefix on the word being typed, typo tolerance only for words of four
- *    letters or more that carry no digit.
+ *    letters or more that carry no digit. When no product has every word («balanza nv1201» on an
+ *    English name), the ones whose code is the model-like word; failing that, the ones with any
+ *    of the words. A word the catalog does not carry must not hide the model typed next to it.
+ *    A short list of Spanish words (`SPANISH`) reaches products named only in English.
  *
  * «Con ficha» keeps only products whose data sheet is in Drive and narrows every count below.
  * Facets: the supplier counts ignore the supplier scope (but keep the kind) and the kind counts
@@ -30,6 +35,8 @@ export interface IndexItem {
   has_datasheet: boolean;
   /** The supplier's (usually English) name when it differs from the Spanish one. */
   name_en: string | null;
+  /** The price list's short line; a maker's family or series («Lab Weighing / Pioneer») lives only here. */
+  description?: string | null;
 }
 
 export interface SearchScope {
@@ -60,17 +67,63 @@ export function foldText(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
+// shortcut: products named only in English are found by these Spanish words and no others;
+// put Spanish names or categories in the catalog data when the list stops being enough.
+const SPANISH: Record<string, string[]> = {
+  balance: ["balanza"],
+  scale: ["balanza", "bascula"],
+  bench: ["mesa"],
+  floor: ["piso"],
+  counting: ["contadora"],
+  mechanical: ["mecanica"],
+  portable: ["portatil"],
+  moisture: ["humedad"],
+  analyzer: ["analizador"],
+  pipette: ["pipeta", "micropipeta"],
+  tips: ["puntas"],
+  stirrer: ["agitador"],
+  shaker: ["agitador"],
+  hotplate: ["placa", "calefactora"],
+  meter: ["medidor"],
+  rack: ["gradilla"],
+  flask: ["matraz"],
+  clamp: ["pinza"],
+  adapter: ["adaptador"],
+};
+
+// Dropped from the query: an English name never carries them, and every word is required.
+const FILLER = new Set(["de", "del", "la", "el", "para", "con", "y"]);
+
+/** The model codes written in a name: words with a letter and a digit («PX224/E» → «PX224E»). */
+function nameCodes(item: IndexItem): string[] {
+  const words = `${item.name} ${item.name_en ?? ""}`.split(/\s+/);
+  return words.map(codeKey).filter((k) => k.length >= 3 && /[A-Z]/.test(k) && /\d/.test(k));
+}
+
 export function createCatalogSearch(items: IndexItem[]) {
   const byId = new Map(items.map((i) => [i.id, i]));
   const codes = items
-    .map((item) => ({ key: item.model_key ?? codeKey(item.model_number), item }))
+    .flatMap((item) => {
+      const key = item.model_key ?? codeKey(item.model_number);
+      // Only an item number for a code: the model the operator types is in the name.
+      const extra = /^\d+$/.test(key) ? nameCodes(item) : [];
+      return [...new Set([key, ...extra])].map((k) => ({ key: k, item }));
+    })
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   const mini = new MiniSearch<IndexItem>({
-    fields: ["name", "name_en", "category_es", "manufacturer", "model_number"],
+    fields: ["name", "name_en", "category_es", "description", "manufacturer", "model_number"],
     storeFields: [],
-    processTerm: (term) => foldText(term),
+    // The index holds each English word with its Spanish ones; the query is searched as typed.
+    processTerm: (term) => {
+      const t = foldText(term);
+      return SPANISH[t] ? [t, ...SPANISH[t]] : t;
+    },
     searchOptions: {
+      processTerm: (term) => {
+        const t = foldText(term);
+        return FILLER.has(t) ? null : t;
+      },
       boost: { model_number: 3, name: 2 },
       prefix: (_term, i, terms) => i === terms.length - 1,
       fuzzy: (term) => (/\d/.test(term) || term.length < 4 ? false : term.length >= 8 ? 2 : 1),
@@ -107,13 +160,23 @@ export function createCatalogSearch(items: IndexItem[]) {
     } else {
       const codeMatches = codeHits(q);
       exact = new Set(codeMatches.exact.map((i) => i.id));
-      const first = [...codeMatches.exact, ...codeMatches.prefix];
+      // A product indexed under two codes shows once.
+      const first = [...new Set([...codeMatches.exact, ...codeMatches.prefix])];
       const seen = new Set(first.map((i) => i.id));
-      const words = mini
-        .search(q)
-        .map((r) => byId.get(r.id as string))
-        .filter((i): i is IndexItem => i !== undefined && !seen.has(i.id));
-      ordered = [...first, ...words];
+      const byWords = (options?: { combineWith: "OR" }) =>
+        mini
+          .search(q, options)
+          .map((r) => byId.get(r.id as string))
+          .filter((i): i is IndexItem => i !== undefined && !seen.has(i.id));
+      let rest = byWords();
+      // No product has every word: the model-like word decides, else any word. Never when some
+      // product has them all — «portable px224» must not bring the analytical PX224 along.
+      if (!first.length && !rest.length) {
+        const models = q.split(/\s+/).filter((w) => /[a-z]/i.test(w) && /\d/.test(w));
+        rest = [...new Set(models.flatMap((w) => [...codeHits(w).exact, ...codeHits(w).prefix]))];
+        if (!rest.length) rest = byWords({ combineWith: "OR" });
+      }
+      ordered = [...first, ...rest];
     }
 
     const bySupplier: Record<string, number> = {};
