@@ -17,6 +17,7 @@ import {
   draftReducer,
   initialDraftState,
   isEditable,
+  moveItem,
   removeItem,
   sendableDraft,
   setExpenseMethod,
@@ -80,6 +81,16 @@ describe("draft helpers", () => {
     const removed = removeItem(base, 0);
     expect(removed.items.map((i) => i.description)).toEqual(["Servicio de prueba"]);
     expect(base.items).toHaveLength(2);
+  });
+
+  it("moves a line up or down and leaves the ends where they are", () => {
+    const base = withUids(draftFixture());
+    const [a, b] = base.items.map((i) => i.uid);
+    expect(moveItem(base, 0, 1).items.map((i) => i.uid)).toEqual([b, a]);
+    expect(moveItem(base, 1, -1).items.map((i) => i.uid)).toEqual([b, a]);
+    expect(moveItem(base, 0, -1)).toBe(base);
+    expect(moveItem(base, 1, 1)).toBe(base);
+    expect(base.items.map((i) => i.uid)).toEqual([a, b]);
   });
 
   it("«Lleva gastos» adds a line to the one the API chose and switches the rule to manual", () => {

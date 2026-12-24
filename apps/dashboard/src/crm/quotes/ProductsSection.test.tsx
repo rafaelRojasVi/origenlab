@@ -394,6 +394,22 @@ describe("ProductsSection — the table", () => {
     expect(latest.draft.items[0].description).toBe("Servicio de prueba");
   });
 
+  it("moves a line down from its menu, and each row keeps its own price", async () => {
+    const { latest } = await setup();
+    fireEvent.click(screen.getByRole("button", { name: "Más acciones de la línea 1" }));
+    // The first line cannot go up, the last cannot go down.
+    expect(screen.queryByRole("menuitem", { name: "Subir" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Bajar" }));
+    expect(latest.draft.items.map((i) => i.description)).toEqual(["Servicio de prueba", "Agitador de prueba"]);
+    const moved = screen.getByRole("row", { name: /^Línea 2: Agitador de prueba/ });
+    expect(screen.getByRole("button", { name: "Más acciones de la línea 2" })).toHaveFocus();
+    expect(within(moved).getAllByText("$ 11.620.000").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Más acciones de la línea 2" }));
+    expect(screen.queryByRole("menuitem", { name: "Bajar" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Subir" }));
+    expect(latest.draft.items.map((i) => i.description)).toEqual(["Agitador de prueba", "Servicio de prueba"]);
+  });
+
   it("writes a note for the client on a line", async () => {
     const { latest } = await setup();
     fireEvent.click(screen.getByRole("button", { name: "Más acciones de la línea 1" }));

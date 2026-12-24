@@ -304,6 +304,15 @@ export function removeItem(draft: QuoteDraft, index: number): QuoteDraft {
   return { ...draft, items: draft.items.filter((_, i) => i !== index) };
 }
 
+/** Swaps a line with the one above (-1) or below (+1): the draft's order is the order on the quote. */
+export function moveItem(draft: QuoteDraft, index: number, delta: -1 | 1): QuoteDraft {
+  const to = index + delta;
+  if (!draft.items[index] || !draft.items[to]) return draft;
+  const items = [...draft.items];
+  [items[index], items[to]] = [items[to], items[index]];
+  return { ...draft, items };
+}
+
 /**
  * The principal line (it absorbs the import expenses): the one the API priced as principal (found
  * by uid in `computedKeys`), else the one the operator marked. Null when there is none.
