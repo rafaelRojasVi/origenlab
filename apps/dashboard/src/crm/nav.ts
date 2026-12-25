@@ -8,7 +8,12 @@ export interface AreaTab {
   quoting?: boolean;
   /** Shown only to an admin. */
   adminOnly?: boolean;
+  /** How many things wait in this tab (a badge next to its name); none or 0 shows nothing. Filled by `visibleTabs`. */
+  count?: number;
 }
+
+/** Counts per page (by the tab's first section), from the pages' own stores. */
+export type TabCounts = Partial<Record<CrmSection, number>>;
 
 export interface Area {
   key: AreaKey;
@@ -87,9 +92,9 @@ function allowed(item: { adminOnly?: boolean; quoting?: boolean }, access: NavAc
 }
 
 /** The tabs of an area this operator sees, each with only the pages they may open. */
-export function visibleTabs(area: Area, access: NavAccess): AreaTab[] {
+export function visibleTabs(area: Area, access: NavAccess, counts: TabCounts = {}): AreaTab[] {
   return area.tabs
     .filter((t) => allowed(t, access))
-    .map((t) => ({ ...t, sections: t.sections.filter((s) => allowed(CRM_NAV.find((n) => n.id === s) ?? {}, access)) }))
+    .map((t) => ({ ...t, sections: t.sections.filter((s) => allowed(CRM_NAV.find((n) => n.id === s) ?? {}, access)), count: counts[t.sections[0]] }))
     .filter((t) => t.sections.length > 0);
 }

@@ -18,13 +18,16 @@ interface State {
   S: PanelSnapshot | null;
   undo: Array<{ label: string; S: PanelSnapshot }>;
   registrar: RegistrarPreset | null;
+  /** Proposals the person hid with «No es esto» (ids); they stay hidden across tabs until shown again. */
+  ocultas: ReadonlySet<string>;
 }
 
 type Action =
   | { type: "loaded"; S: PanelSnapshot | null }
   | { type: "apply"; label: string; mutate: (S: PanelSnapshot) => PanelSnapshot }
   | { type: "undo" }
-  | { type: "registrar"; preset: RegistrarPreset | null };
+  | { type: "registrar"; preset: RegistrarPreset | null }
+  | { type: "ocultas"; next: (prev: ReadonlySet<string>) => ReadonlySet<string> };
 
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
@@ -39,6 +42,8 @@ export function reducer(state: State, action: Action): State {
     }
     case "registrar":
       return { ...state, registrar: action.preset };
+    case "ocultas":
+      return { ...state, ocultas: action.next(state.ocultas) };
   }
 }
 
@@ -62,6 +67,9 @@ export interface PanelApi {
   registrarCerrar: () => void;
   /** The open preset, or null when the drawer is closed. */
   registrar: RegistrarPreset | null;
+  /** Hidden proposals of «Por registrar» (see `setOcultas`; the toast of each hide offers «Deshacer»). */
+  ocultas: ReadonlySet<string>;
+  setOcultas: (next: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void;
   /** Go to a tab (and to one sale: the case UUID `Venta.caso_id`). */
   ir: (tab: PanelTab, id?: string | null) => void;
 }
@@ -73,7 +81,7 @@ type Store = PanelApi & { S: PanelSnapshot | null };
 const PanelContext = createContext<Store | null>(null);
 
 export function PanelProvider({ active = true, initial = null, children }: { active?: boolean; initial?: PanelSnapshot | null; children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, { status: initial ? "ready" : "loading", S: initial, undo: [], registrar: null } satisfies State);
+  const [state, dispatch] = useReducer(reducer, { status: initial ? "ready" : "loading", S: initial, undo: [], registrar: null, ocultas: new Set<string>() } satisfies State);
   const started = useRef(initial !== null);
   useEffect(() => {
     if (!active || started.current) return;
@@ -98,14 +106,15 @@ export function PanelProvider({ active = true, initial = null, children }: { act
   );
   const registrarAbrir = useCallback((preset: RegistrarPreset = {}) => dispatch({ type: "registrar", preset }), []);
   const registrarCerrar = useCallback(() => dispatch({ type: "registrar", preset: null }), []);
+  const setOcultas = useCallback<PanelApi["setOcultas"]>((next) => dispatch({ type: "ocultas", next }), []);
   const ir = useCallback<PanelApi["ir"]>((tab, id) => {
     window.location.hash = crmHash(TAB_SECTION[tab], id);
     window.scrollTo?.({ top: 0 });
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ status: state.status, S: state.S, apply, undo, canUndo: state.undo.length > 0, registrarAbrir, registrarCerrar, registrar: state.registrar, ir }),
-    [state, apply, undo, registrarAbrir, registrarCerrar, ir],
+    () => ({ status: state.status, S: state.S, apply, undo, canUndo: state.undo.length > 0, registrarAbrir, registrarCerrar, registrar: state.registrar, ocultas: state.ocultas, setOcultas, ir }),
+    [state, apply, undo, registrarAbrir, registrarCerrar, setOcultas, ir],
   );
   return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;
 }

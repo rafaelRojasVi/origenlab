@@ -23,12 +23,12 @@ export function PartnerCard({ socio, titulo, cifra, filas = [], fuente, children
   children?: ReactNode;
 }) {
   return (
-    <section aria-label={titulo} className="rounded-lg border border-line bg-canvas-raised px-5 py-4">
+    <section aria-label={titulo} className="rounded-lg border border-line bg-canvas-raised px-4 py-3">
       <h3 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
         <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-full ${socio === "tatiana" ? "bg-person-t" : "bg-person-s"}`} />
         {titulo}
       </h3>
-      <p className="mt-1 text-[28px] font-bold leading-tight tracking-tight text-ink">
+      <p className="mt-0.5 text-[26px] font-bold leading-tight tracking-tight text-ink">
         <Monto clp={cifra.clp} estimado={cifra.estimado} base={cifra.base} contar />
       </p>
       {filas.length > 0 ? (

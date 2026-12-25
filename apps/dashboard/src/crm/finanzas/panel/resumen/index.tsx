@@ -1,16 +1,28 @@
-/** STUB — the «Resumen» tab of «Finanzas (nuevo)». Owned by its builder: replace the placeholder, keep the export and the `FinShell` frame. */
-import { Monto } from "../kit/Monto";
+/**
+ * The «Resumen» tab of «Finanzas (nuevo)»: «De quién es la plata» (two partner cards), «Ojo esta semana»,
+ * «Por registrar» (proposals derived from the snapshot) and «Ventas abiertas» (one line per sale).
+ * Every figure comes from the snapshot; a confirmation changes it through `apply`, so «Deshacer» works.
+ */
+import { fmtDate } from "../../../ui";
 import { FinShell } from "../shell/FinShell";
+import { Ojo } from "./Ojo";
+import { PorRegistrar } from "./PorRegistrar";
+import { Socios } from "./Socios";
+import { VentasAbiertas } from "./VentasAbiertas";
 
 export function ResumenPage() {
   return (
     <FinShell active="resumen">
       {({ S }) => (
         <div>
-          <h2 className="text-[22px] font-bold tracking-tight text-ink">Resumen: en construcción</h2>
-          <p className="mt-2 text-[13px] text-ink-muted">
-            Tatiana, lo que queda hoy: <Monto clp={S.socios.tatiana.queda_hoy.clp} base="neto" />
-          </p>
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
+            <h2 className="text-[22px] font-bold tracking-tight text-ink">Resumen</h2>
+            <p className="text-xs text-ink-muted">Cuentas de los socios desde el {fmtDate(S.socios.desde)}; cada cifra dice si es neto o con IVA y de dónde sale.</p>
+          </div>
+          <Socios S={S} />
+          <Ojo />
+          <PorRegistrar />
+          <VentasAbiertas />
         </div>
       )}
     </FinShell>

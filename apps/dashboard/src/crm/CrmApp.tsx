@@ -3,7 +3,8 @@ import { SHARED_ACCOUNT, asShared } from "./sharedAccount";
 import { MailSyncBanner } from "./MailSyncBanner";
 import { KeepStaleReads } from "./staleReads";
 import { PanelProvider } from "./finanzas/panel/shell/store";
-import { Skeleton, Toaster } from "./ui";
+import { useNavCounts } from "./finanzas/panel/shell/navCounts";
+import { Badge, Skeleton, Toaster } from "./ui";
 import { googleLoginUrl } from "../api/authClient";
 import { useAuthSession } from "../context/AuthSessionContext";
 import { REDACTION_NOTICE, contactAddressesRedacted } from "./redaction";
@@ -117,20 +118,20 @@ export function CrmApp({ route }: { route: ShellRoute }) {
       </a>
       <TopBar onMenu={() => setMenuOpen((v) => !v)} menuOpen={menuOpen} wide={wide} />
       <MailSyncBanner refreshKey={routeKey} />
+      {/* The panel store sits above the keyed page and the nav: its snapshot and undo stack outlive a tab change, and the nav badges read it. */}
+      <PanelProvider active={areaOf(route.section) === "finanzas-nuevo"}>
       <div className={`mx-auto flex w-full ${wide ? "max-w-none" : "max-w-[1600px]"}`}>
         <SideNav route={route} navigate={navigate} open={menuOpen} collapsed={collapsed} onToggle={toggleCollapsed} />
         <main id="crm-main" tabIndex={-1} className="min-w-0 flex-1 px-4 pb-10 pt-4 focus:outline-none sm:px-6">
           <SubNav section={route.section} navigate={navigate} collapsed={collapsed} menuOpen={menuOpen} />
-          {/* The panel store sits above the keyed page, so its snapshot and undo stack outlive a tab change. */}
-          <PanelProvider active={areaOf(route.section) === "finanzas-nuevo"}>
-            <div key={routeKey} className="animate-fade-in-up">
-              <Suspense fallback={<Skeleton rows={6} />}>
-                <Section section={route.section} id={route.id} tab={route.tab} pane={route.pane} navigate={navigate} />
-              </Suspense>
-            </div>
-          </PanelProvider>
+          <div key={routeKey} className="animate-fade-in-up">
+            <Suspense fallback={<Skeleton rows={6} />}>
+              <Section section={route.section} id={route.id} tab={route.tab} pane={route.pane} navigate={navigate} />
+            </Suspense>
+          </div>
         </main>
       </div>
+      </PanelProvider>
       <Toaster />
     </div>
   );
@@ -420,6 +421,7 @@ function SideNav({
 }) {
   const activeArea = areaOf(route.section);
   const access = useNavAccess();
+  const counts = useNavCounts();
   return (
     <nav
       id="crm-sidenav"
@@ -448,7 +450,7 @@ function SideNav({
       <ul className="space-y-px">
         {AREAS.map((area) => {
           const current = area.key === activeArea;
-          const areaTabs = visibleTabs(area, access);
+          const areaTabs = visibleTabs(area, access, counts);
           const tabs = current ? areaTabs : [];
           return (
             <li key={area.key}>
@@ -486,6 +488,7 @@ function SideNav({
                           }`}
                         >
                           <span className="truncate">{tab.label}</span>
+                          <TabCount tab={tab} className="ml-auto" />
                         </a>
                       </li>
                     );
@@ -500,6 +503,16 @@ function SideNav({
         Cada cambio queda registrado con quién lo hizo y cuándo.
       </p>
     </nav>
+  );
+}
+
+/** The number of things waiting in a tab, in the dashboard's badge; nothing when there are none. */
+function TabCount({ tab, className }: { tab: AreaTab; className: string }) {
+  if (!tab.count) return null;
+  return (
+    <span className={className}>
+      <Badge tone="info" glyph={false} title={`${tab.count} por revisar`}>{tab.count}</Badge>
+    </span>
   );
 }
 
@@ -521,7 +534,7 @@ function SubNav({
   menuOpen: boolean;
 }) {
   const area = AREAS.find((a) => a.key === areaOf(section))!;
-  const tabs = visibleTabs(area, useNavAccess());
+  const tabs = visibleTabs(area, useNavAccess(), useNavCounts());
   if (tabs.length === 0) return null;
   const open: AreaTab | undefined = tabs.find((t) => t.sections.includes(section));
   const go = (s: CrmSection) => (e: MouseEvent<HTMLAnchorElement>) => {
@@ -545,6 +558,7 @@ function SubNav({
                   }`}
                 >
                   {tab.label}
+                  <TabCount tab={tab} className="ml-1.5" />
                 </a>
               </li>
             );

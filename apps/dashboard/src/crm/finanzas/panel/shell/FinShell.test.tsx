@@ -24,8 +24,8 @@ describe("FinShell", () => {
 
   it("renders the tab with one real figure from the snapshot", () => {
     render(<PanelProvider initial={structuredClone(fixtureSnapshot)}><ResumenPage /></PanelProvider>);
-    expect(screen.getByText("Resumen: en construcción")).toBeInTheDocument();
-    expect(screen.getByText(/\$ 144\.000 neto/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Resumen" })).toBeInTheDocument();
+    expect(screen.getAllByText(/\$ 102\.750 neto/).length).toBeGreaterThan(0); // Tatiana's «queda hoy», from the fixture's own sales
     expect(screen.getByRole("button", { name: "Registrar" })).toBeEnabled();
   });
 });
