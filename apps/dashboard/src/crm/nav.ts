@@ -48,6 +48,17 @@ export const AREAS: Area[] = [
     ],
   },
   {
+    key: "finanzas-nuevo",
+    label: "Finanzas (nuevo)",
+    tabs: [
+      { label: "Resumen", sections: ["fn-resumen"] },
+      { label: "Ventas", sections: ["fn-ventas"] },
+      { label: "Movimientos", sections: ["fn-movimientos"] },
+      { label: "Papeles", sections: ["fn-papeles"] },
+      { label: "Impuestos", sections: ["fn-impuestos"] },
+    ],
+  },
+  {
     key: "catalogo",
     label: "Catálogo",
     tabs: [

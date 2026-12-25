@@ -42,6 +42,12 @@ export type CrmSection =
   | "fin-gastos"
   | "fin-financiamiento"
   | "fin-socios"
+  // ── «Finanzas (nuevo)»: the rebuilt section, built beside the current one until the switch ─
+  | "fn-resumen"
+  | "fn-ventas"
+  | "fn-movimientos"
+  | "fn-papeles"
+  | "fn-impuestos"
   | "ajustes-meta";
 
 /** The tabs of «Datos» (admin only): what was technical in Revisión, plus suppliers and the Drive archive.
@@ -95,6 +101,11 @@ export const CRM_NAV: CrmNavItem[] = [
   { id: "fin-gastos", label: "Gastos" },
   { id: "fin-financiamiento", label: "Financiamiento" },
   { id: "fin-socios", label: "Socios", adminOnly: true },
+  { id: "fn-resumen", label: "Resumen" },
+  { id: "fn-ventas", label: "Ventas" },
+  { id: "fn-movimientos", label: "Movimientos" },
+  { id: "fn-papeles", label: "Papeles" },
+  { id: "fn-impuestos", label: "Impuestos" },
   { id: "catalogo", label: "Productos" },
   { id: "catalogo-web", label: "Catálogo web", adminOnly: true },
   { id: "datos", label: "Operaciones" },
@@ -110,7 +121,7 @@ const MOVED: Record<string, { section: CrmSection; tab?: DatosTab }> = {
 };
 
 /** The five areas of the dashboard: the first segment of every hash. */
-export type AreaKey = "hoy" | "ventas" | "finanzas" | "catalogo" | "ajustes";
+export type AreaKey = "hoy" | "ventas" | "finanzas" | "finanzas-nuevo" | "catalogo" | "ajustes";
 
 /** Where each page lives: `#/<SECTION_PATH>[/<id>|/<tab>|/<pane>]`. The section ids stay the page's identity. */
 export const SECTION_PATH: Record<CrmSection, string> = {
@@ -149,6 +160,12 @@ export const SECTION_PATH: Record<CrmSection, string> = {
   "fin-gastos": "finanzas/gastos",
   "fin-financiamiento": "finanzas/financiamiento",
   "fin-socios": "finanzas/socios",
+  // shortcut: own area path so the current Finanzas keeps every `finanzas/*` path; at the switch these become `finanzas/resumen|ventas|…`
+  "fn-resumen": "finanzas-nuevo/resumen",
+  "fn-ventas": "finanzas-nuevo/ventas",
+  "fn-movimientos": "finanzas-nuevo/movimientos",
+  "fn-papeles": "finanzas-nuevo/papeles",
+  "fn-impuestos": "finanzas-nuevo/impuestos",
   catalogo: "catalogo",
   "catalogo-web": "catalogo/web",
   datos: "ajustes/operaciones",
@@ -161,6 +178,7 @@ export const AREA_HOME: Record<AreaKey, CrmSection> = {
   hoy: "resumen",
   ventas: "oportunidades",
   finanzas: "fin-plata",
+  "finanzas-nuevo": "fn-resumen",
   catalogo: "catalogo",
   ajustes: "datos",
 };
@@ -209,7 +227,7 @@ export const noticeIdOfRoute = (id: string | null | undefined): string | null =>
 
 /** A hash in one of the five areas (`#/hoy`, `#/ventas/…`, `#/finanzas/…`, `#/catalogo…`, `#/ajustes/…`). */
 export function isShellHash(hash: string): boolean {
-  return /^#\/(hoy|ventas|finanzas|catalogo|ajustes)(\/|\?|$)/.test(hash);
+  return /^#\/(hoy|ventas|finanzas|finanzas-nuevo|catalogo|ajustes)(\/|\?|$)/.test(hash);
 }
 
 /**
