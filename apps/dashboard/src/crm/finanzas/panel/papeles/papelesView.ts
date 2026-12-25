@@ -1,0 +1,172 @@
+/**
+ * Pure rules of the Papeles tab: which invoice is in which state, the rows of each view, what is missing
+ * per sale, the CSV of each view, and the four mutations (every one returns a changed copy, for `apply`).
+ * Nothing here reads the clock: «today» is `S.calendario.hoy`.
+ */
+import type { Financiamiento, PanelSnapshot, Venta } from "../snapshot/types";
+import { fmtDate, type Tone } from "../../../ui";
+import { moneyText } from "../kit/Monto";
+import { facturasCompra, facturasVenta, type Compra, type FacturaVenta, type Modo, type PendienteAdjunto, type VentaFalta } from "./tipos";
+
+const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+/** «dic 2026» from «2026-12». */
+export const mesLabel = (p: string | null): string | null => (p ? `${MES[Number(p.slice(5, 7)) - 1]}\u00a0${p.slice(0, 4)}` : null);
+
+export const isNC = (f: FacturaVenta) => f.tipo === 61 || /nota de cr/i.test(f.tipo_texto || "");
+export const facturaKey = (f: FacturaVenta) => (f.folio ? `v${f.folio}` : `n${f.caso}`);
+export const compraKey = (c: Compra) => `c${c.folio}-${c.proveedor}`;
+
+export const ventaOf = (S: PanelSnapshot, caso: string | null): Venta | null => (caso ? S.ventas.find((v) => v.id === caso || v.caso_id === caso) ?? null : null);
+const finOf = (S: PanelSnapshot, folio: number | null): Financiamiento | undefined => S.financiamientos.items.find((x) => x.factura === folio);
+export const ncsOf = (S: PanelSnapshot, f: FacturaVenta) => facturasVenta(S).filter((n) => isNC(n) && f.folio !== null && n.refiere_a === f.folio);
+/** An advance the data has not tied to any invoice of the sale. */
+const anticipoSinLigar = (S: PanelSnapshot, f: FacturaVenta) => (ventaOf(S, f.caso)?.pagos ?? []).filter((p) => p.tipo === "anticipo" && !p.factura);
+/** What is really still owed on an invoice (con IVA): the data's saldo minus an advance not tied to any invoice. */
+export const porCobrar = (S: PanelSnapshot, f: FacturaVenta): number =>
+  f.cedida || isNC(f) ? 0 : Math.max(0, (f.saldo || 0) - anticipoSinLigar(S, f).reduce((a, p) => a + p.monto_con_iva, 0));
+/** An invoice ceded from a sale before the accounts started (the sale is not in Ventas). */
+export const ventaAnterior = (S: PanelSnapshot, f: FacturaVenta): boolean => !!(f.venta_anterior || (f.cedida && finOf(S, f.folio)?.venta_anterior));
+
+export interface Estado { tone: Tone; label: string; nota: string | null }
+/** The state of a sales invoice in one word, plus the sentence that explains it. */
+export function estadoFactura(S: PanelSnapshot, f: FacturaVenta): Estado {
+  const hoy = S.calendario.hoy, fi = f.cedida ? finOf(S, f.folio) : undefined, nc = ncsOf(S, f);
+  if (isNC(f)) return { tone: "neutral", label: "Nota de crédito", nota: `Resta de la factura ${f.refiere_a}.` };
+  if (nc.length && nc.reduce((a, n) => a + Math.abs(n.total_con_iva), 0) >= f.total_con_iva) return { tone: "neutral", label: "Anulada", nota: `Anulada por la nota de crédito N.º ${nc.map((n) => n.folio).join(", ")}.` };
+  if (f.cedida) {
+    const tarde = fi?.vence_cliente_a_factora && fi.vence_cliente_a_factora < hoy;
+    const nota = fi ? `Financiada por ${fi.factora}; el descuento fue ${moneyText(fi.descuento_perdido)} (costo de la venta, por confirmar con los socios).` : "Sin detalle del financiamiento.";
+    return { tone: tarde ? "warn" : "neutral", label: "Financiada", nota: tarde && fi?.vence_cliente_a_factora ? `${nota} El cliente debía pagarle a la financiera el ${fmtDate(fi.vence_cliente_a_factora)}${fi.cliente_pago_a_la_factora ? "." : ": no sabemos si ya lo hizo."}` : nota };
+  }
+  if (f.saldo > 0) {
+    const ev = (S.calendario.eventos ?? []).find((e) => e.caso === f.caso && e.tipo === "factura");
+    const ant = anticipoSinLigar(S, f)[0];
+    const nota = `${ev?.fecha ? `Vence el ${fmtDate(ev.fecha)}.` : "Por cobrar."}${ant ? ` Ya llegó un anticipo de ${moneyText(ant.monto_con_iva, { base: "con_iva" })} que no está ligado a esta factura.` : ""}`;
+    return ev?.fecha && ev.fecha < hoy ? { tone: "bad", label: "Vencida", nota } : { tone: "warn", label: "Por cobrar", nota };
+  }
+  if (!f.pagado) return { tone: "warn", label: "Revisar", nota: "Sin cobro ni saldo." };
+  return { tone: "good", label: "Pagada", nota: null };
+}
+
+export type FilaVenta =
+  | { kind: "factura"; f: FacturaVenta; neto: number; iva: number; total: number; ncs: number }
+  | { kind: "nc"; n: FacturaVenta; de: number | null };
+
+/** Newest first; each credit note right under its invoice, and the invoice's amounts net of it. */
+export function filasVenta(S: PanelSnapshot): FilaVenta[] {
+  const out: FilaVenta[] = [];
+  facturasVenta(S).filter((f) => !isNC(f))
+    .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : (b.folio ?? 1e9) - (a.folio ?? 1e9)))
+    .forEach((f) => {
+      const mine = ncsOf(S, f);
+      out.push({ kind: "factura", f, neto: f.neto - mine.reduce((a, n) => a + Math.abs(n.neto), 0), iva: f.iva - mine.reduce((a, n) => a + Math.abs(n.iva), 0), total: f.total_con_iva - mine.reduce((a, n) => a + Math.abs(n.total_con_iva), 0), ncs: mine.length });
+      mine.forEach((n) => out.push({ kind: "nc", n, de: f.folio }));
+    });
+  return out;
+}
+
+/** «Pagó»: the data says partner_a (Tatiana) / partner_b (Sebastián). */
+export function quienPago(p: string | null): "Tatiana" | "Sebastián" | null {
+  return p === "partner_a" || p === "tatiana" ? "Tatiana" : p === "partner_b" || p === "sebastian" ? "Sebastián" : null;
+}
+export const TIPO_COMPRA: Record<Compra["clasificacion"], string> = { mercaderia: "Mercadería", flete: "Flete", gasto: "Gasto", importacion: "Importación", personal: "Personal" };
+/** A personal purchase that carries IVA: the only one that can be passed to «No incluir». */
+export const conIva = (c: Compra) => c.clasificacion === "personal" && c.iva_recuperable > 0;
+export const comprasOrdenadas = (S: PanelSnapshot): Compra[] => [...facturasCompra(S)].sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.folio - a.folio));
+/** IVA recuperable of the next F29's month, and how much of it is a personal purchase still to pass to «No incluir». */
+export function ivaDelMes(S: PanelSnapshot, periodo: string | null) {
+  const del = facturasCompra(S).filter((c) => periodo !== null && c.periodo_sii === periodo);
+  return { credito: del.reduce((a, c) => a + c.iva_recuperable, 0), personal: del.filter((c) => conIva(c) && !c.no_incluir).reduce((a, c) => a + c.iva_recuperable, 0) };
+}
+
+/* ---- «Faltan» ---- */
+export type FaltaTipo = "papel" | "costo" | "dato";
+export interface FaltaItem {
+  key: string;
+  tipo: FaltaTipo;
+  texto: string;
+  fuente: string;
+  bloquea: boolean;
+  adjunto?: string;
+  origen: { venta: string; i: number } | { pend: string };
+}
+export interface FaltaGrupo { key: string; titulo: string; venta: Venta | null; items: FaltaItem[] }
+export const FALTA_TAG: Record<FaltaTipo, string> = { papel: "Papel", costo: "Costo real", dato: "Dato" };
+const KINDS = /^(papel|costo|dato)$/;
+/** shortcut: one pending item repeats the per-sale items and is skipped by id; give the data a flag when it has one. */
+const REPITE_LAS_FICHAS = new Set(["p37"]);
+
+export function faltanGrupos(S: PanelSnapshot): FaltaGrupo[] {
+  const grupos: FaltaGrupo[] = [], extra = new Map<string, FaltaGrupo>(), general: FaltaGrupo = { key: "general", titulo: "Sin una venta en particular", venta: null, items: [] };
+  S.ventas.forEach((v) => {
+    const items: FaltaItem[] = [];
+    v.falta.forEach((x: VentaFalta, i) => { if (KINDS.test(x.tipo)) items.push({ key: `f${v.caso_id}-${i}`, tipo: x.tipo as FaltaTipo, texto: x.texto, fuente: x.fuente, bloquea: false, adjunto: x.adjunto, origen: { venta: v.caso_id, i } }); });
+    if (items.length) grupos.push({ key: v.caso_id, titulo: v.cliente, venta: v, items });
+  });
+  S.pendientes.forEach((p: PendienteAdjunto) => {
+    if (!KINDS.test(p.tipo) || REPITE_LAS_FICHAS.has(p.id) || ventaOf(S, p.caso)) return;
+    const it: FaltaItem = { key: `p${p.id}`, tipo: p.tipo as FaltaTipo, texto: p.texto, fuente: p.fuente, bloquea: p.bloquea_cifras, adjunto: p.adjunto, origen: { pend: p.id } };
+    if (!p.caso) return void general.items.push(it);
+    let g = extra.get(p.caso);
+    if (!g) extra.set(p.caso, (g = { key: p.caso, titulo: nombreDeCaso(S, p.caso), venta: null, items: [] }));
+    g.items.push(it);
+  });
+  grupos.push(...extra.values());
+  if (general.items.length) grupos.push(general);
+  return grupos;
+}
+function nombreDeCaso(S: PanelSnapshot, caso: string): string {
+  const f = facturasVenta(S).find((x) => x.caso === caso);
+  return f ? `${f.cliente} (venta anterior a las cuentas)` : `Venta ${caso}`;
+}
+export const enviosEsperados = (v: Venta) => v.falta.filter((i) => i.tipo === "envio").length;
+export function quéBloquea(g: FaltaGrupo): string {
+  if (g.venta) return g.venta.ganancia.estimado ? "Sin estos papeles y datos, la ganancia de esta venta sigue siendo estimada." : "La ganancia ya es real; esto solo completa el respaldo.";
+  return g.key === "general" ? "No cambia una venta; completa el respaldo de las cuentas." : "Sin esto esa venta queda incompleta.";
+}
+export const faltanCount = (S: PanelSnapshot) => faltanGrupos(S).reduce((a, g) => a + g.items.length, 0);
+export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
+
+/* ---- mutations (pure) ---- */
+const FACTURA_FALTA = /^(2ª )?factura/i;
+
+/** «Marcar emitida»: the invoice moves from «Por emitir» to the sales invoices and leaves the sale's missing list. */
+export function marcarEmitida(S: PanelSnapshot, caso: string): PanelSnapshot {
+  const it = S.facturas.por_emitir.find((x) => x.caso === caso);
+  if (!it) return S;
+  const v = ventaOf(S, caso), tot = it.falta_facturar_con_iva;
+  const neto = v && v.venta.total_con_iva === tot ? v.venta.neto : Math.round(tot / 1.19); // ≤ $1 off when only part of the sale is invoiced
+  const nueva: FacturaVenta = { folio: null, tipo: 33, tipo_texto: "Factura", fecha: S.calendario.hoy, cliente: it.cliente, caso: it.caso, neto, iva: tot - neto, total_con_iva: tot, pagado: 0, saldo: tot, cedida: false, refiere_a: null, fuente: "marcada como emitida hoy (el SII le dará el folio al emitirla)" };
+  const salto = v ? v.falta.findIndex((x) => x.tipo === "papel" && FACTURA_FALTA.test(x.texto)) : -1;
+  return {
+    ...S,
+    facturas: { ...S.facturas, ventas: [...S.facturas.ventas, nueva], por_emitir: S.facturas.por_emitir.filter((x) => x !== it) },
+    ventas: S.ventas.map((x) => x === v ? { ...x, facturas: [...x.facturas, { folio: null, tipo: 33, fecha: nueva.fecha, neto, total_con_iva: tot, pagado: 0, saldo: tot, cedida: false }], falta: x.falta.filter((_, i) => i !== salto) } : x),
+  };
+}
+
+export function alternarNoIncluir(S: PanelSnapshot, key: string): PanelSnapshot {
+  return { ...S, facturas: { ...S.facturas, compras: facturasCompra(S).map((c) => (compraKey(c) === key ? { ...c, no_incluir: !c.no_incluir } : c)) } };
+}
+
+/** Attach a file NAME to an invoice (`key` from `facturaKey` / `compraKey`). The file itself is not stored yet. */
+export function adjuntarArchivo(S: PanelSnapshot, key: string, nombre: string): PanelSnapshot {
+  return key[0] === "c"
+    ? { ...S, facturas: { ...S.facturas, compras: facturasCompra(S).map((c) => (compraKey(c) === key ? { ...c, archivo: nombre } : c)) } }
+    : { ...S, facturas: { ...S.facturas, ventas: facturasVenta(S).map((f) => (facturaKey(f) === key ? { ...f, archivo: nombre } : f)) } };
+}
+
+export function adjuntarFalta(S: PanelSnapshot, origen: FaltaItem["origen"], nombre: string): PanelSnapshot {
+  return "venta" in origen
+    ? { ...S, ventas: S.ventas.map((v) => (v.caso_id === origen.venta ? { ...v, falta: v.falta.map((x, i) => (i === origen.i ? { ...x, adjunto: nombre } : x)) } : v)) }
+    : { ...S, pendientes: S.pendientes.map((p) => (p.id === origen.pend ? { ...p, adjunto: nombre } : p)) };
+}
+
+/* ---- CSV (one file per view; «;» separated, UTF-8 with BOM, opens in Excel) ---- */
+export function csvFilas(S: PanelSnapshot, modo: Modo): Array<Array<string | number>> {
+  if (modo === "venta") return [["Factura", "Fecha", "Razón social", "Neto", "IVA", "Total con IVA", "Cobrado", "Saldo", "Estado", "Fuente"], ...facturasVenta(S).map((f) => [f.folio ?? "nueva", f.fecha, f.cliente, f.neto, f.iva, f.total_con_iva, f.pagado, f.saldo, estadoFactura(S, f).label, f.fuente])];
+  if (modo === "compra") return [["Proveedor", "Factura", "Fecha", "Neto", "IVA recuperable", "Total con IVA", "Tipo", "Pagó", "Mes del SII", "Fuente"], ...facturasCompra(S).map((c) => [c.proveedor, c.folio, c.fecha, c.neto, c.iva_recuperable, c.total_con_iva, TIPO_COMPRA[c.clasificacion] ?? c.clasificacion, quienPago(c.pagado_por) ?? "", c.periodo_sii ?? "", c.fuente])];
+  if (modo === "emitir") return [["Venta", "Cotización", "Venta con IVA", "Ya facturado con IVA", "Falta facturar con IVA", "Fuente"], ...S.facturas.por_emitir.map((x) => [x.cliente, x.cotizacion ?? "", x.venta_con_iva, x.ya_facturado_con_iva, x.falta_facturar_con_iva, x.fuente])];
+  return [["Venta o grupo", "Qué es", "Qué falta", "Fuente"], ...faltanGrupos(S).flatMap((g) => g.items.map((it) => [g.titulo, FALTA_TAG[it.tipo], it.texto, it.fuente]))];
+}
+export const csvTexto = (rows: Array<Array<string | number>>): string => "\ufeff" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\r\n");

@@ -1,0 +1,90 @@
+/** «Cómo se calcula»: sale net, minus every cost line, minus PPM, = net profit, ÷ 2 for each partner. Net (no IVA) throughout. */
+import { useState } from "react";
+import { Button, FormField, Panel, TextInput, fmtDate } from "../../../ui";
+import { amountEcho } from "../../nueva/TransferSheet";
+import { EstBadge } from "../kit/EstBadge";
+import { Monto } from "../kit/Monto";
+import { usePanel } from "../shell/store";
+import { Aviso, Fila } from "./bits";
+import { anotarOc, type Linea, type VentaVM } from "./ventasView";
+
+const CONCEPTO: Record<string, string> = { pedido: "Pedido a proveedor", compra: "Factura de compra", factoring: "Financiamiento de factura", producto: "Equipo" };
+const etiqueta = (l: Linea) => `${CONCEPTO[l.concepto] ? `${CONCEPTO[l.concepto]} · ` : ""}${l.proveedor}`;
+
+function LineaCosto({ l, pagado }: { l: Linea; pagado: string | null }) {
+  const fuente = l.fuente + (pagado ? ` · pagado el ${fmtDate(pagado)}` : "");
+  if (l.neto === null) return <Fila label={`− ${etiqueta(l)}`} fuente={fuente}><Monto clp={null} /> <EstBadge kind="falta">falta este costo</EstBadge></Fila>;
+  if (l.neto === 0 && /reemplazad/.test(l.fuente)) return <Fila label={<span className="text-ink-muted">{etiqueta(l)}</span>} fuente="Ya cubierto por su factura de compra"><span className="text-ink-muted">no suma</span></Fila>;
+  return <Fila label={`− ${etiqueta(l)}`} fuente={fuente}><Monto clp={l.neto} estimado={l.estimado} /> <EstBadge kind={l.estimado ? "estimado" : "real"} /></Fila>;
+}
+
+/** «Monto según la OC»: a field that notes what the client's purchase order says; undoable, it does not recalculate the sale. */
+function MontoOc({ m }: { m: VentaVM }) {
+  const { apply } = usePanel();
+  const { v } = m;
+  const o = v.monto_oc;
+  const [n, setN] = useState(String(o ? o.neto : v.venta.neto));
+  const [motivo, setMotivo] = useState("");
+  const a = amountEcho(n);
+  const id = `oc-${v.id}`;
+  const guardar = () => {
+    if (a.value === null || a.value <= 0) return;
+    apply(`Monto según la OC de ${v.cliente} anotado`, (S) => anotarOc(S, v.caso_id, a.value, motivo.trim()));
+  };
+  return (
+    <div className="border-t border-line py-2 text-[13px]">
+      {o ? (
+        <p className="mb-1.5">Monto según la OC (neto): <Monto clp={o.neto} /> <EstBadge kind="real">anotado</EstBadge>
+          <span className="block text-[11px] text-ink-faint">{o.motivo ? `${o.motivo} · ` : ""}La cotización decía <Monto clp={o.antes} base="neto" />. Las cifras de esta ficha se recalculan cuando se registre de verdad.</span></p>
+      ) : null}
+      <details>
+        <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-accent underline underline-offset-2">Monto según la OC</summary>
+        <form className="mt-2 grid gap-2 sm:grid-cols-[1fr_1.4fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); guardar(); }}>
+          <FormField label="Neto según la OC (sin IVA)" htmlFor={id} hint={a.echo || "Se usa cuando la OC del cliente dice otro monto que la cotización."} error={a.error}>
+            <TextInput id={id} value={n} onChange={setN} />
+          </FormField>
+          <FormField label="Motivo (opcional)" htmlFor={`${id}-m`}><TextInput id={`${id}-m`} value={motivo} onChange={setMotivo} placeholder="Ej.: la OC trae otro precio" /></FormField>
+          <Button type="submit" variant="secondary" disabled={a.value === null || a.value <= 0}>Guardar</Button>
+        </form>
+        {o ? <Button variant="quiet" onClick={() => apply(`Se quitó el monto según la OC de ${v.cliente}`, (S) => anotarOc(S, v.caso_id, null, ""))}>Quitar lo anotado</Button> : null}
+      </details>
+    </div>
+  );
+}
+
+export function CalculoBlock({ m }: { m: VentaVM }) {
+  const { v, inc } = m;
+  const c = v.costo, imp = c.importacion_estimada_neto, g = v.ganancia;
+  const lineas = v.costo.lineas.filter((l) => l.concepto !== "importacion_estimada" && l.concepto !== "est_import");
+  const suma = lineas.reduce((a, l) => a + (l.neto ?? 0), 0);
+  const ajuste = !inc && m.eq !== suma ? m.eq - suma : 0;
+  const chk = v.venta.neto - m.eq - (imp || 0) - c.ppm_neto;
+  const dif = g.neto == null ? 0 : g.neto - chk;
+  const redondeo = !inc && dif !== 0 && Math.abs(dif) <= 3 ? ` Diferencia de $ ${Math.abs(dif)} por redondeo.` : "";
+  return (
+    <Panel title="Cómo se calcula" note="neto, sin IVA" bodyClassName="px-3 pb-2">
+      <dl>
+        <Fila label="Venta neta" fuente={v.venta.fuente}><Monto clp={v.venta.neto} /> <EstBadge kind="real" /></Fila>
+      </dl>
+      <MontoOc m={m} />
+      <dl>
+        {lineas.map((l, i) => <LineaCosto key={`${l.concepto}-${l.proveedor}-${i}`} l={l} pagado={l.pagado_el} />)}
+        {ajuste !== 0 ? (
+          <Fila label={`${ajuste > 0 ? "−" : "+"} Ajuste del dólar`} fuente="El reparto usa el costo del equipo con el dólar de la lista; el pedido pagado difiere en pesos"><Monto clp={Math.abs(ajuste)} estimado /> <EstBadge kind="estimado" /></Fila>
+        ) : null}
+        {imp != null ? <Fila label="− Flete y aduana (una estimación por envío)" fuente={c.importacion_fuente}><Monto clp={imp} estimado /> <EstBadge kind="estimado" /></Fila> : null}
+        <Fila label={`− PPM (${String(c.ppm_tasa * 100).replace(".", ",")} % de la venta neta)`} fuente="Regla de renta: se descuenta antes de repartir"><Monto clp={c.ppm_neto} /></Fila>
+        <Fila total label="= Ganancia neta" fuente={`${g.formula}. Fuente: ${g.fuente}.${redondeo}`}>
+          <Monto clp={g.neto} estimado={g.estimado || inc} contar />
+          {inc ? <EstBadge kind="falta">falta un costo</EstBadge> : <EstBadge kind={g.estimado ? "estimado" : "real"} />}
+        </Fila>
+        {([["tatiana", "Tatiana", m.T], ["sebastian", "Sebastián", m.Sb]] as const).map(([k, nombre, p]) => (
+          <Fila key={k} tono={k === "tatiana" ? "t" : "s"} label={`÷ 2 · mitad de ${nombre}`} fuente={<>ya ganado <Monto clp={p.ganado} estimado={p.estimado} /> · con el saldo <Monto clp={p.con_el_saldo} estimado={p.estimado} /> (neto)</>}>
+            <Monto clp={v.mitad_cada_uno[k]} estimado={p.estimado || inc} contar />{inc ? <EstBadge kind="falta">provisoria</EstBadge> : null}
+          </Fila>
+        ))}
+      </dl>
+      {inc ? <Aviso>{m.why} Con lo conocido se reparte igual, pero cambia cuando llegue ese costo.</Aviso> : null}
+    </Panel>
+  );
+}
