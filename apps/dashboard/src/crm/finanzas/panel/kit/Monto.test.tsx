@@ -15,7 +15,7 @@ describe("Monto", () => {
     expect(moneyText(null, { estimado: true, base: "neto" })).toBe("sin dato");
   });
   it("renders the text", () => {
-    render(<Monto clp={250000} estimado base="neto" />);
-    expect(screen.getByText("≈ $ 250.000 neto")).toBeInTheDocument();
+    render(<Monto clp={260000} estimado base="neto" />);
+    expect(screen.getByText("≈ $ 260.000 neto")).toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Usage: `<PartnerCard socio="tatiana" titulo="Tatiana · queda hoy" cifra={{ clp: 150000 }} filas={[{ label: "Mitad cobrada", clp: 400000, base: "neto" }]} fuente="…" />`.
+ * Usage: `<PartnerCard socio="tatiana" titulo="Tatiana · queda hoy" cifra={{ clp: 123000 }} filas={[{ label: "Mitad cobrada", clp: 456000, base: "neto" }]} fuente="…" />`.
  * One big number per person (28 px), rows below, source folded. The colour chip is the person's token
  * (`--color-person-t` / `-s`); the name is always written out.
  */

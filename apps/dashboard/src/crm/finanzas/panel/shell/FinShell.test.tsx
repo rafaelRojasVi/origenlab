@@ -25,7 +25,7 @@ describe("FinShell", () => {
   it("renders the tab with one real figure from the snapshot", () => {
     render(<PanelProvider initial={structuredClone(fixtureSnapshot)}><ResumenPage /></PanelProvider>);
     expect(screen.getByText("Resumen: en construcción")).toBeInTheDocument();
-    expect(screen.getByText(/\$ 150\.000 neto/)).toBeInTheDocument();
+    expect(screen.getByText(/\$ 144\.000 neto/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Registrar" })).toBeEnabled();
   });
 });
