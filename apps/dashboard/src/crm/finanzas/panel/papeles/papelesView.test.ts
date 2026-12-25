@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { PanelSnapshot } from "../snapshot/types";
-import { adjuntarFalta, alternarNoIncluir, compraKey, contar, csvFilas, csvTexto, estadoFactura, faltanGrupos, filasVenta, marcarEmitida, porCobrar } from "./papelesView";
+import { adjuntarFalta, alternarNoIncluir, compraKey, contar, csvFilas, csvTexto, estadoFactura, faltanGrupos, filasOc, filasVenta, marcarEmitida, porCobrar } from "./papelesView";
 import { facturasCompra, facturasVenta } from "./tipos";
 
 const fuente = "Fixture de prueba";
@@ -87,5 +87,16 @@ describe("CSV", () => {
     expect(t.startsWith("\ufeff\"Venta\";\"Cotización\"")).toBe(true);
     expect(t).toContain('"Universidad Ejemplo";"CN09873";"595000"');
     expect(csvTexto([['a"b']])).toBe('\ufeff"a""b"');
+  });
+});
+
+describe("purchase orders", () => {
+  it("lists every attached order and one «falta» row per sale with no client OC", () => {
+    const S = datos(), filas = filasOc(S);
+    expect(filas.filter((r) => r.oc)).toHaveLength(2);
+    const sinOc = filas.filter((r) => r.falta).map((r) => r.falta?.id);
+    expect(sinOc).not.toContain("V1"); // V1 has its client OC; a supplier order alone would not count
+    expect(sinOc).toHaveLength(S.ventas.length - 1);
+    expect(contar(S).oc).toBe(2);
   });
 });

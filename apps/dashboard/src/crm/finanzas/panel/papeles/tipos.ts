@@ -11,7 +11,7 @@ export type PorEmitir = Facturas["por_emitir"][number];
 export type VentaFalta = Venta["falta"][number] & { adjunto?: string };
 export type PendienteAdjunto = Pendiente & { adjunto?: string };
 
-export type Modo = "venta" | "compra" | "emitir" | "faltan";
+export type Modo = "venta" | "compra" | "emitir" | "oc" | "faltan";
 
 export const facturasVenta = (S: PanelSnapshot): FacturaVenta[] => S.facturas.ventas;
 export const facturasCompra = (S: PanelSnapshot): Compra[] => S.facturas.compras;

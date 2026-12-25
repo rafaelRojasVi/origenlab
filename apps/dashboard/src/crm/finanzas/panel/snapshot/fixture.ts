@@ -151,6 +151,10 @@ export const fixtureSnapshot: PanelSnapshot = {
       { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, refiere_a: null, fuente },
       { folio: 104, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-14", cliente: "Cliente Demo S.A.", caso: "V4", neto: 3200000, iva: 608000, total_con_iva: 3808000, pagado: 0, saldo: 3808000, cedida: true, refiere_a: null, fuente },
     ],
+    ocs: [
+      { id: "oc1", tipo: "cliente", caso: "V1", cliente: "Cliente Ficticio", numero: "OC-9001", archivo: "OC 9001.pdf", fecha: "2026-12-03", fuente },
+      { id: "oc2", tipo: "proveedor", caso: "V1", cliente: "Cliente Ficticio", numero: "P-77", archivo: "Pedido 77.pdf", fecha: "2026-12-04", fuente },
+    ],
     por_emitir: [{ caso: "V3", cliente: "Universidad Ejemplo", cotizacion: "CN09873", falta_facturar_con_iva: 595000, ya_facturado_con_iva: 0, venta_con_iva: 595000, fuente }],
     compras: [{ tipo: 33, proveedor: "Proveedor Demo", folio: 5001, fecha: "2026-12-06", neto: 600000, iva_recuperable: 114000, total_con_iva: 714000, clasificacion: "mercaderia", pagado_por: "sebastian", periodo_sii: "2026-12", caso: "V1", fuente }],
   },

@@ -272,7 +272,11 @@ export interface FacturaVentaFila {
   fuente: string;
 }
 
+/** A purchase order attached to a sale: the client's OC to us, or our order to the supplier. `fecha` is the day it was attached. */
+export interface OrdenCompra { id: string; tipo: "cliente" | "proveedor"; caso: string; cliente: string; numero: string | null; archivo: string; fecha: Iso; fuente: string }
+
 export interface Facturas {
+  ocs?: OrdenCompra[];
   ventas: FacturaVentaFila[];
   por_emitir: Array<{ caso: string; cliente: string; cotizacion: string | null; falta_facturar_con_iva: Clp; ya_facturado_con_iva: Clp; venta_con_iva: Clp; fuente: string }>;
   compras: Array<{

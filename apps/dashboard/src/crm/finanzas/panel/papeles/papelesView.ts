@@ -3,7 +3,7 @@
  * per sale, the CSV of each view, and the four mutations (every one returns a changed copy, for `apply`).
  * Nothing here reads the clock: «today» is `S.calendario.hoy`.
  */
-import type { Financiamiento, PanelSnapshot, Venta } from "../snapshot/types";
+import type { Financiamiento, OrdenCompra, PanelSnapshot, Venta } from "../snapshot/types";
 import { fmtDate, type Tone } from "../../../ui";
 import { moneyText } from "../kit/Monto";
 import { facturasCompra, facturasVenta, type Compra, type FacturaVenta, type Modo, type PendienteAdjunto, type VentaFalta } from "./tipos";
@@ -125,7 +125,14 @@ export function quéBloquea(g: FaltaGrupo): string {
   return g.key === "general" ? "No cambia una venta; completa el respaldo de las cuentas." : "Sin esto esa venta queda incompleta.";
 }
 export const faltanCount = (S: PanelSnapshot) => faltanGrupos(S).reduce((a, g) => a + g.items.length, 0);
-export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
+/** One row per attached order, newest first, then one «falta» row per sale of the panel with no client OC attached. */
+export type FilaOc = { oc: OrdenCompra; falta?: undefined } | { oc?: undefined; falta: Venta };
+export function filasOc(S: PanelSnapshot): FilaOc[] {
+  const ocs = [...(S.facturas.ocs ?? [])].sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0));
+  const sinOc = S.ventas.filter((v) => !ocs.some((o) => o.tipo === "cliente" && (o.caso === v.caso_id || o.caso === v.id)));
+  return [...ocs.map((oc) => ({ oc })), ...sinOc.map((falta) => ({ falta }))];
+}
+export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ oc: (S.facturas.ocs ?? []).length, venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
 
 /* ---- mutations (pure) ---- */
 const FACTURA_FALTA = /^(2ª )?factura/i;
@@ -167,6 +174,7 @@ export function csvFilas(S: PanelSnapshot, modo: Modo): Array<Array<string | num
   if (modo === "venta") return [["Factura", "Fecha", "Razón social", "Neto", "IVA", "Total con IVA", "Cobrado", "Saldo", "Estado", "Fuente"], ...facturasVenta(S).map((f) => [f.folio ?? "nueva", f.fecha, f.cliente, f.neto, f.iva, f.total_con_iva, f.pagado, f.saldo, estadoFactura(S, f).label, f.fuente])];
   if (modo === "compra") return [["Proveedor", "Factura", "Fecha", "Neto", "IVA recuperable", "Total con IVA", "Tipo", "Pagó", "Mes del SII", "Fuente"], ...facturasCompra(S).map((c) => [c.proveedor, c.folio, c.fecha, c.neto, c.iva_recuperable, c.total_con_iva, TIPO_COMPRA[c.clasificacion] ?? c.clasificacion, quienPago(c.pagado_por) ?? "", c.periodo_sii ?? "", c.fuente])];
   if (modo === "emitir") return [["Venta", "Cotización", "Venta con IVA", "Ya facturado con IVA", "Falta facturar con IVA", "Fuente"], ...S.facturas.por_emitir.map((x) => [x.cliente, x.cotizacion ?? "", x.venta_con_iva, x.ya_facturado_con_iva, x.falta_facturar_con_iva, x.fuente])];
+  if (modo === "oc") return [["Tipo", "Cliente de la venta", "Número", "Archivo", "Adjuntada el", "Fuente"], ...filasOc(S).map((r) => (r.oc ? [r.oc.tipo === "cliente" ? "OC del cliente" : "Pedido a proveedor", r.oc.cliente, r.oc.numero ?? "", r.oc.archivo, r.oc.fecha, r.oc.fuente] : ["OC del cliente", r.falta.cliente, "FALTA", "", "", "ninguna OC adjunta a la venta"]))];
   return [["Venta o grupo", "Qué es", "Qué falta", "Fuente"], ...faltanGrupos(S).flatMap((g) => g.items.map((it) => [g.titulo, FALTA_TAG[it.tipo], it.texto, it.fuente]))];
 }
 export const csvTexto = (rows: Array<Array<string | number>>): string => "\ufeff" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\r\n");
