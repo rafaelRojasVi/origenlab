@@ -8,13 +8,13 @@ import type { CostoConcepto, PanelSnapshot, Venta, VentaEstado } from "./types";
 const ID = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
 const fuente = "Fixture de prueba";
 
-function venta(n: number, p: { cliente: string; neto: number; costo: number | null; cobrado: number; estado: VentaEstado; grupo?: Venta["grupo"] }): Venta {
+function venta(n: number, p: { cliente: string; neto: number; costo: number | null; cobrado: number; estado: VentaEstado; grupo?: Venta["grupo"]; cedida?: boolean }): Venta {
   const iva = Math.round(p.neto * 0.19);
   const total = p.neto + iva;
   const ppm = Math.round(p.neto * 0.00125);
   const ganancia = p.costo === null ? 0 : p.neto - p.costo - ppm;
-  const pct = p.cobrado / total;
-  const ganado = Math.round((ganancia * pct) / 2);
+  const pct = Math.round((p.cobrado / total) * 1000) / 10; // percent 0..100, as the real data
+  const ganado = Math.round((ganancia * pct) / 200);
   const parte = { ganado, con_el_saldo: Math.round(ganancia / 2) - ganado, total: Math.round(ganancia / 2), estimado: p.costo === null };
   const linea = (concepto: CostoConcepto, neto: number) => ({ concepto, proveedor: "Proveedor Demo", neto, iva: Math.round(neto * 0.19), con_iva: Math.round(neto * 1.19), pagado_el: "2026-12-10", estimado: false, fuente });
   return {
@@ -43,7 +43,7 @@ function venta(n: number, p: { cliente: string; neto: number; costo: number | nu
     cobrado_total_con_iva: p.cobrado,
     por_cobrar_con_iva: total - p.cobrado,
     descuento_factoring: 0,
-    facturas: [{ folio: 100 + n, tipo: 33, fecha: "2026-12-05", neto: p.neto, total_con_iva: total, pagado: p.cobrado, saldo: total - p.cobrado, cedida: false }],
+    facturas: [{ folio: 100 + n, tipo: 33, fecha: "2026-12-05", neto: p.neto, total_con_iva: total, pagado: p.cobrado, saldo: total - p.cobrado, cedida: p.cedida ?? false }],
     pagos: p.cobrado > 0 ? [{ fecha: "2026-12-12", monto_con_iva: p.cobrado, tipo: "factura", factura: 100 + n, fuente }] : [],
     falta: p.costo === null ? [{ tipo: "costo", texto: "Falta el costo de la compra", fuente }] : [],
     estado: p.estado,
@@ -51,44 +51,59 @@ function venta(n: number, p: { cliente: string; neto: number; costo: number | nu
   };
 }
 
+const ventas = [
+  venta(1, { cliente: "Cliente Ficticio", neto: 1000000, costo: 600000, cobrado: 1190000, estado: "cobrada", grupo: "cobrada_en_diciembre" }),
+  venta(2, { cliente: "Laboratorio Ficticio", neto: 2000000, costo: 1200000, cobrado: 1190000, estado: "saldo_abierto" }),
+  venta(3, { cliente: "Universidad Ejemplo", neto: 500000, costo: null, cobrado: 0, estado: "falta_costo" }),
+  venta(4, { cliente: "Cliente Demo S.A.", neto: 3200000, costo: 2000000, cobrado: 0, estado: "saldo_abierto", cedida: true }),
+];
+
+/** The partner headlines are computed from the sales and the transfers below, as the real snapshot keeps them (queda = cobrado − adelanto; le debemos = puso + su mitad cobrada − devuelto). */
+const GASTO_CADA_UNO = 56000;
+const mitad = (campo: "ganado" | "con_el_saldo") => ventas.reduce((a, v) => a + v.por_socio.tatiana[campo], 0);
+const ANTES = mitad("ganado");
+const COBRADA = ANTES - GASTO_CADA_UNO;
+const POR_COBRAR = mitad("con_el_saldo");
+const PUSO = 1800000;
+const DEVUELTO = 1120000;
+const ADELANTO = 240000;
+const LE_DEBEMOS = PUSO + COBRADA - DEVUELTO;
+const cobrada = { clp: COBRADA, estimado: false, fuente, neto: true as const, antes_de_gastos: ANTES, gastos_restados: GASTO_CADA_UNO };
+const gastoSuMitad = { clp: GASTO_CADA_UNO, estimado: false, fuente, neto: true as const, por_confirmar_con_los_socios: true };
+
 export const fixtureSnapshot: PanelSnapshot = {
   meta: { fecha_datos: "2026-12-25", inicio_cuentas: "2026-12-01", moneda: "CLP" },
   socios: {
     desde: "2026-12-01",
     regla: "Mitad y mitad de la ganancia; el IVA no se reparte.",
     tatiana: {
-      mitad_cobrada: { clp: 384000, estimado: false, fuente, neto: true, antes_de_gastos: 440000, gastos_restados: 56000 },
-      mitad_por_cobrar: { clp: 315000, estimado: true, fuente },
-      adelanto_tomado: { clp: 240000, estimado: false, fuente, confirmado: 240000, por_confirmar: 0, n: 1, n_sin_comprobante: 0 },
-      queda_hoy: { clp: 144000, estimado: false, fuente },
-      queda_con_el_saldo: { clp: 456000, estimado: true, fuente },
+      mitad_cobrada: cobrada,
+      mitad_por_cobrar: { clp: POR_COBRAR, estimado: true, fuente },
+      adelanto_tomado: { clp: ADELANTO, estimado: false, fuente, confirmado: 0, por_confirmar: ADELANTO, n: 1, n_sin_comprobante: 0 },
+      queda_hoy: { clp: COBRADA - ADELANTO, estimado: false, fuente },
+      queda_con_el_saldo: { clp: COBRADA + POR_COBRAR - ADELANTO, estimado: true, fuente },
       gastos_empresa_que_pago: { clp: 0, estimado: false, fuente },
-      gastos_empresa_su_mitad: { clp: 56000, estimado: false, fuente, neto: true, por_confirmar_con_los_socios: true },
+      gastos_empresa_su_mitad: gastoSuMitad,
     },
     sebastian: {
-      mitad_cobrada: { clp: 384000, estimado: false, fuente, neto: true, antes_de_gastos: 440000, gastos_restados: 56000 },
-      mitad_por_cobrar: { clp: 315000, estimado: true, fuente },
-      capital_puesto: { clp: 2000000, estimado: false, fuente, confirmado: 1790000, por_confirmar: 210000, n: 2, n_sin_comprobante: 1 },
-      devuelto: { clp: 1000000, estimado: false, fuente, confirmado: 1000000, por_confirmar: 0, n: 1, n_sin_comprobante: 0 },
-      le_debemos_hoy: { clp: 1400000, estimado: false, fuente },
-      le_debemos_con_el_saldo: { clp: 1100000, estimado: true, fuente },
+      mitad_cobrada: { ...cobrada },
+      mitad_por_cobrar: { clp: POR_COBRAR, estimado: true, fuente },
+      capital_puesto: { clp: PUSO, estimado: false, fuente, confirmado: PUSO, por_confirmar: 0, n: 1, n_sin_comprobante: 0 },
+      devuelto: { clp: DEVUELTO, estimado: false, fuente, confirmado: DEVUELTO, por_confirmar: 0, n: 1, n_sin_comprobante: 1 },
+      le_debemos_hoy: { clp: LE_DEBEMOS, estimado: false, fuente },
+      le_debemos_con_el_saldo: { clp: LE_DEBEMOS + POR_COBRAR, estimado: true, fuente },
       capital_por_poner: { clp: 560000, estimado: true, fuente, neto: true },
-      puso_menos_le_volvio: { clp: 1000000, estimado: false, fuente },
-      gastos_empresa_su_mitad: { clp: 56000, estimado: false, fuente, neto: true, por_confirmar_con_los_socios: true },
+      puso_menos_le_volvio: { clp: PUSO - DEVUELTO, estimado: false, fuente },
+      gastos_empresa_su_mitad: { ...gastoSuMitad },
     },
     gastos_empresa: {
-      total: 112000,
-      cada_uno: 56000,
+      total: 2 * GASTO_CADA_UNO,
+      cada_uno: GASTO_CADA_UNO,
       por_confirmar_con_los_socios: true,
-      items: [{ fecha: "2026-12-08", monto: 112000, texto: "Gasto de oficina ficticio", pagado_desde: "caja de la empresa", estimado: false }],
+      items: [{ fecha: "2026-12-08", monto: 2 * GASTO_CADA_UNO, texto: "Gasto de oficina ficticio", pagado_desde: "caja de la empresa", estimado: false }],
     },
   },
-  ventas: [
-    venta(1, { cliente: "Cliente Ficticio", neto: 1000000, costo: 600000, cobrado: 1190000, estado: "cobrada", grupo: "cobrada_en_diciembre" }),
-    venta(2, { cliente: "Laboratorio Ficticio", neto: 2000000, costo: 1200000, cobrado: 1190000, estado: "saldo_abierto" }),
-    venta(3, { cliente: "Universidad Ejemplo", neto: 500000, costo: null, cobrado: 0, estado: "falta_costo" }),
-    venta(4, { cliente: "Cliente Demo S.A.", neto: 3200000, costo: 2000000, cobrado: 0, estado: "saldo_abierto" }),
-  ],
+  ventas,
   financiamientos: {
     items: [
       {
