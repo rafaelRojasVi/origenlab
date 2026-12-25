@@ -1,11 +1,21 @@
 /** «Órdenes de compra»: every order attached to a sale (the client's OC and our order to the supplier), plus the sales with no client OC. */
+import { useState } from "react";
+import { fetchCaseDocumentUrl } from "../../../caseDocuments";
 import { Badge } from "../../../ui";
+import { DocViewer } from "../../nueva/DocViewer";
 import { FinTable, type Col } from "../../nueva/FinTable";
+import type { OrdenCompra } from "../snapshot/types";
 import type { Panel } from "../shell/store";
 import { filasOc, ventaOf, type FilaOc } from "./papelesView";
 import { fechaCorta, LinkVenta } from "./Piezas";
 
+const TIPO = { cliente: "OC del cliente", proveedor: "Pedido a proveedor" } as const;
+const ctype = (f: string) => (/\.png$/i.test(f) ? "image/png" : /\.jpe?g$/i.test(f) ? "image/jpeg" : "application/pdf");
+const doc = (o: OrdenCompra) => ({ id: o.id, kind: TIPO[o.tipo], filename: o.archivo, content_type: ctype(o.archivo), byte_size: 0, attached_at: o.fecha, attached_by: "" });
+
 export function OcTable({ S, ir }: Pick<Panel, "S" | "ir">) {
+  const [abierta, setAbierta] = useState<string | null>(null);
+  const vista = (S.facturas.ocs ?? []).find((o) => o.id === abierta);
   const filas = filasOc(S), faltan = filas.filter((r) => r.falta).length;
   const caso = (r: FilaOc) => (r.oc ? r.oc.caso : r.falta.caso_id), cliente = (r: FilaOc) => (r.oc ? r.oc.cliente : r.falta.cliente);
   const cols: Col<FilaOc>[] = [
@@ -17,9 +27,10 @@ export function OcTable({ S, ir }: Pick<Panel, "S" | "ir">) {
   return (
     <div className="space-y-2">
       <p className="text-[13px] text-ink-muted">Órdenes adjuntas: <b className="text-ink">{filas.length - faltan}</b> · Ventas sin la OC del cliente: <b className="text-ink">{faltan}</b></p>
-      <FinTable label="Órdenes de compra de clientes y pedidos a proveedores" cols={cols} rows={filas} rowKey={(r) => (r.oc ? r.oc.id : `falta-${r.falta.caso_id}`)} maxHeight="none"
+      <FinTable label="Órdenes de compra de clientes y pedidos a proveedores" cols={cols} rows={filas} rowKey={(r) => (r.oc ? r.oc.id : `falta-${r.falta.caso_id}`)} maxHeight="none" onOpen={(r) => (r.oc ? setAbierta(r.oc.id) : ir("ventas", r.falta.caso_id))}
         empty={<><b className="text-ink">No hay órdenes de compra adjuntas.</b></>} />
-      <p className="text-[11px] text-ink-faint">«OC del cliente» es la orden que el cliente nos mandó; «Pedido a proveedor» es la nuestra al proveedor (un pedido puede servir a varias ventas). La fecha es el día en que se adjuntó al caso, no la de la orden.</p>
+      {vista ? <DocViewer title={vista.cliente} docs={(S.facturas.ocs ?? []).filter((o) => o.caso === vista.caso).map(doc)} docId={vista.id} getUrl={(id) => fetchCaseDocumentUrl(vista.caso, id)} onSelect={setAbierta} onClose={() => setAbierta(null)} /> : null}
+      <p className="text-[11px] text-ink-faint">Una fila abre el archivo; ← → pasan por las órdenes de la misma venta. «OC del cliente» es la orden que el cliente nos mandó; «Pedido a proveedor» es la nuestra al proveedor (un pedido puede servir a varias ventas). La fecha es el día en que se adjuntó al caso, no la de la orden.</p>
     </div>
   );
 }
