@@ -295,6 +295,17 @@ def test_an_assumed_pay_day_places_an_order_and_its_shipment_on_the_calendar() -
     assert [x["version"] for x in cal["eventos"][0]["pedidos"]] == [2, 1]
 
 
+def test_the_freight_and_iva_of_a_shipment_that_is_only_a_flagged_estimate_are_not_payments_to_make() -> None:
+    a_id, supplier = "55555555-eeee-4eee-8eee-000000000005", "Costo estimado de la cotización 000-26"
+    a = ficha(a_id, "Cliente A Ficticio", 3_000_000, [line("pedido", supplier, 3_000_000, currency="USD"), line("est_import", "Gastos de importación (estimado)", 640_000)], kind="mixto")
+    orders = [{"id": "oa", "case_id": a_id, "supplier_name": supplier, "currency": "USD", "amount_original": Decimal("3000.00"), "amount_clp": 3_000_000}]
+    real = build_panel(reads(fichas=[a], orders=orders, order_facts={"oa": {"version": 1, "assumed_pay_on": None, "is_estimate": False}}), TODAY)["calendario"]
+    assert sorted(x["tipo"] for x in real["sin_fecha"]) == ["importacion_envio", "iva_importacion"]  # a real unpaid order: its import costs ARE to pay
+    flagged = build_panel(reads(fichas=[a], orders=orders, order_facts={"oa": {"version": 1, "assumed_pay_on": None, "is_estimate": True}}), TODAY)["calendario"]
+    assert flagged["sin_fecha"] == [] and flagged["eventos"] == []
+    assert "sin pedido real" in flagged["nota"]
+
+
 def test_a_hand_set_import_estimate_beats_the_quotes_counts_once_and_real_documents_replace_it() -> None:
     a_id, b_id, supplier = "55555555-eeee-4eee-8eee-000000000005", "66666666-ffff-4fff-8fff-000000000006", "Maker Ficticio — pedido 2-26"
     pedido = lambda c, n: line("pedido", supplier, n, paid_on=date(2026, 12, 3), currency="USD")  # noqa: E731

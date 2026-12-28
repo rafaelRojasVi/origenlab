@@ -351,6 +351,16 @@ describe("ejecutar: supplier orders and who paid (phase 2)", () => {
     expect(back[1]).not.toHaveProperty("paid_on"); // the day the first version said (none) is not invented
   });
 
+  it("editing an estimated cost sends no is_estimate (it becomes the real order); its undo puts the flag back", async () => {
+    const { ctx, llamadas } = fake();
+    const S = snap();
+    const antes = { ...S.pedidos.items[0], estimado: true };
+    const h = await ejecutar({ k: "pedido_guardar", args: { ...nuevo, order_id: "so-1", expected_version: 2 }, antes }, ctx, S);
+    expect(llamadas[0][1]).not.toHaveProperty("is_estimate");
+    await h.deshacer!();
+    expect(llamadas.at(-1)![1]).toMatchObject({ order_id: "so-1", is_estimate: true });
+  });
+
   it("pedido_quitar → remove-supplier-order with the reason; undo → restore-supplier-order", async () => {
     const { ctx, llamadas } = fake();
     const h = await ejecutar({ k: "pedido_quitar", id: "so-1", version: 2, nombre: "Proveedor Demo", motivo: "Duplicado" }, ctx, snap());

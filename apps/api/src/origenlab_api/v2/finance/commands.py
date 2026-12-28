@@ -332,6 +332,9 @@ class UpsertSupplierOrderBody(DecisionBody):
     order_notes: str | None = None
     #: Who paid it: omitted keeps what is stored (a new order is paid by `empresa`).
     paid_by: str | None = None
+    #: The row is a cost estimated from a quote, not an order placed with the supplier (never a payment to make). Omitted = false: saving
+    #: an order as it is now makes it the real one.
+    is_estimate: bool = False
 
 
 class SetMonthlyTargetBody(DecisionBody):
@@ -874,7 +877,7 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "expected_arrival_on": body.expected_arrival_on,
             "received_on": body.received_on,
             "order_notes": (body.order_notes or "").strip() or None,
-            "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set,
+            "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set, "is_estimate": body.is_estimate,
         })
 
     elif isinstance(body, SetMonthlyTargetBody):

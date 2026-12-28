@@ -797,7 +797,7 @@ class TransferCommands:
                     "order_id": o["id"], "expected_version": int(o["version"]), "opportunity_id": o["opportunity_id"], "quote_id": o["quote_id"],
                     "supplier_name": o["supplier_name"], "ordered_on": o["ordered_on"], "paid_on": fields["transferred_on"],
                     "amount_original": o["amount_original"], "currency": o["currency"], "amount_clp": s, "expected_arrival_on": o["expected_arrival_on"],
-                    "received_on": o["received_on"], "order_notes": o["notes"], "paid_by_said": True, "paid_by": "partner_b", "note": fields["note"]}, receipt_id)
+                    "received_on": o["received_on"], "order_notes": o["notes"], "paid_by_said": True, "paid_by": "partner_b", "is_estimate": False, "note": fields["note"]}, receipt_id)
         return {"command": PAY_ORDERS_BY_PARTNER, "transfer_id": transfer["transfer_id"], "version": split["version"],
                 "event_type": "partner_transfer.registered", "orders": [{"order_id": o["id"], "amount_clp": s} for o, s in zip(orders, shares, strict=True)]}
 

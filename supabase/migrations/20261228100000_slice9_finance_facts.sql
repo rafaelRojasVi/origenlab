@@ -13,6 +13,9 @@
 --     paid, only to place it on the calendar. crm.supplier_order has paid_on (real) and expected_arrival_on (the goods), neither serves.
 --   * crm.supplier_order.import_estimate_clp (+ who and when): a person's estimate of the freight, customs and clearance of the whole shipment
 --     of the order (neto), used until the real documents exist.
+--   * crm.supplier_order.is_estimate: the row is a cost estimated from a quote («Costo estimado de la cotización …»), not an order placed with the
+--     supplier. Said by the person (or script) that creates it, cleared when the order is saved as the real one. Until then it is a cost in the
+--     profit (≈) and never a payment to make. Rows named that way before the flag are backfilled here.
 --   * crm.domain_event: aggregate kinds bank_balance and tgr_agreement; events bank_balance.recorded / .removed,
 --     tgr_agreement.recorded / .removed / .instalment_paid / .instalment_unpaid, invoice_cession.client_due_set / .client_paid /
 --     .client_paid_undone. (A supplier order's assumed day and import estimate travel in the existing supplier_order.updated.)
@@ -142,6 +145,11 @@ grant update (client_due_on, client_paid_on, client_paid_recorded_by_operator_id
 -- ── crm.supplier_order: an assumed payment day ────────────────────────────────────────────────
 alter table crm.supplier_order add column assumed_pay_on date;
 comment on column crm.supplier_order.assumed_pay_on is 'A person''s assumption («fecha supuesta») of the day the order and the import costs that ride on it will be paid, to place it on the calendar while paid_on is null. Never counts as paid. Table-level update grant already covers it.';
+
+-- ... whether the row is only an estimate of the cost (see the header): said, never guessed from the currency and the missing payment.
+alter table crm.supplier_order add column is_estimate boolean not null default false;
+comment on column crm.supplier_order.is_estimate is 'true = this row is a cost estimated from a quote, not an order placed with the supplier: it counts in the profit (shown ≈) and is never a payment to make. Set when the row is created as «costo estimado»; saving the order as the real one (upsert-supplier-order without the flag) clears it. Table-level update grant already covers it.';
+update crm.supplier_order set is_estimate = true where removed_at is null and paid_on is null and supplier_name like 'Costo estimado de la cotización%';
 
 -- ... and a hand-set estimate of what the import of its shipment will cost (freight + customs + clearance), who typed it and when.
 alter table crm.supplier_order

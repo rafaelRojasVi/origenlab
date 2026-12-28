@@ -77,7 +77,7 @@ _TGR_INSTALMENTS_SQL = ("select i.id::text as id, i.agreement_id::text as agreem
                         "from crm.tgr_agreement_instalment i join crm.tgr_agreement a on a.id = i.agreement_id where a.removed_at is null order by i.agreement_id, i.number")
 _CESSION_FACTS_SQL = ("select c.id::text as id, c.client_due_on, c.client_paid_on, op.display_name as client_paid_by from crm.invoice_cession c "
                       "left join platform.operator op on op.id = c.client_paid_recorded_by_operator_id where c.removed_at is null")
-_ORDER_FACTS_SQL = ("select so.id::text as id, so.version, so.assumed_pay_on, so.import_estimate_clp, so.import_estimate_at, so.import_estimate_by_operator_id::text as import_estimate_by_id, op.display_name as import_estimate_by "
+_ORDER_FACTS_SQL = ("select so.id::text as id, so.version, so.assumed_pay_on, so.is_estimate, so.import_estimate_clp, so.import_estimate_at, so.import_estimate_by_operator_id::text as import_estimate_by_id, op.display_name as import_estimate_by "
                     "from crm.supplier_order so left join platform.operator op on op.id = so.import_estimate_by_operator_id where so.removed_at is null")
 # Every live supplier order (the ones with no pesos yet too), as «Hay que pagar ahora» of `hoy.py` reads them, plus who paid.
 _PEDIDOS_SQL = HOY_ORDERS_SQL.replace(" and so.amount_clp is not null and so.amount_clp > 0", "").replace("so.notes,", "so.notes, so.paid_by, so.paid_on as said_on,")
@@ -151,6 +151,7 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts:
         out[key] = {"key": key, "supplier": next(str(o["supplier_name"]) for o in orders if " ".join(str(o["supplier_name"]).casefold().split()) == key),
                     "currency": currency[key], "weights": members, "dollars": whole, "estimate": estimate, "estimate_typed": ({"por": facts[typed[1]].get("import_estimate_by"), "el": str(typed[0])[:10]} if typed else None), "parts": parts, "goods_clp": goods,
                     "assumed_pay_on": max((facts[i]["assumed_pay_on"] for i in ids if facts[i]["assumed_pay_on"]), default=None),
+                    "sin_pedido_real": bool(ids) and all(facts[i].get("is_estimate") for i in ids),  # every order of it is only a cost taken from a quote
                     "pedidos": [{"id": i, "version": int(facts[i]["version"]), "fecha_supuesta": _iso(facts[i]["assumed_pay_on"]),
                                 "import_estimate_clp": facts[i].get("import_estimate_clp"),
                                 # what the inverse of an edit sends back, so an undone estimate keeps its old day and author
@@ -593,9 +594,9 @@ def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: 
 # ── supplier orders: the «Pedidos a proveedor» view and «Hay que pagar ahora» ──────────────────────────────────────────────────────
 
 def estimated_orders(salidas: list[dict[str, Any]]) -> set[str]:
-    """The supplier orders the current Gastos already calls «estimado» (`gastos.py`: a foreign-currency order with no payment, no payment date and no
-    receipt: an order nobody has confirmed). They count in the sale's profit (flagged «≈») but are no payment to make: not in «Hay que pagar ahora»,
-    not in the message for Sebastián, not on the calendar. Paying it (or attaching its receipt) makes it a real order."""
+    """The supplier orders Gastos calls «estimado» (`gastos.py`): the rows a person flagged `is_estimate` (a cost taken from a quote, never guessed from a
+    foreign currency and a missing payment) that nothing proves paid. They count in the sale's profit (flagged «≈») but are no payment to make: not in
+    «Hay que pagar ahora», not in the message for Sebastián, not on the calendar. Saving the order as the real one, paying it or attaching its receipt ends it."""
     return {oid for r in salidas if r.get("estado") == "estimado" and (oid := (r.get("refs") or {}).get("supplier_order_id"))}
 
 
@@ -827,6 +828,9 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         else:
             place(e, e["fecha"] < today.isoformat())
     for key, sh in sorted(ships.items()):
+        if sh.get("sin_pedido_real"):  # its freight and IVA are as much an estimate as the cost: «estimado, sin pedido todavía», not a payment to make
+            sin_pedido_real += 1
+            continue
         est, day = sh["estimate"], sh["assumed_pay_on"]
         base = {"fecha": _iso(day), "direccion": "sale", "paga": "sebastian", "estimado": True, "caso": None, "falta": None if day else FALTA_FECHA_IMPORT,
                 "fecha_supuesta": bool(day), "pedidos": sh["pedidos"]}

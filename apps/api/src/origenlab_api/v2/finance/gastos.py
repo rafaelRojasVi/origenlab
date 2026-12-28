@@ -30,7 +30,7 @@ KINDS = ("caso", "empresa", "impuesto")
 
 _ORDERS_SQL = """
 select so.id::text as id, so.version, so.supplier_name, so.ordered_on, so.paid_on, so.amount_original, so.currency, so.amount_clp,
-       so.paid_by, so.opportunity_id::text as opportunity_id, o.title as case_title, org.name as org_name, so.notes
+       so.paid_by, so.opportunity_id::text as opportunity_id, o.title as case_title, org.name as org_name, so.notes, so.is_estimate
   from crm.supplier_order so left join crm.opportunity o on o.id = so.opportunity_id
   left join crm.organization org on org.id = o.organization_id where so.removed_at is null
 """
@@ -229,6 +229,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
                    paid_by=o["paid_by"] or next((d.get("paid_by") for d in ds if d.get("paid_by")), None),
                    paid_on=o["paid_on"] or next((d.get("paid_on") for d in ds if d.get("paid_on")), None),
                    version=o["version"], currency=o["currency"], amount_original=int(o["amount_original"]) if o["amount_original"] is not None else None)
+        row["is_estimate"] = bool(o.get("is_estimate"))  # said by whoever created the row: a cost estimated from a quote, not an order placed
         row["_docs"] = ds
         rows.append(row)
     for d in own_docs:
@@ -323,7 +324,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         # Which bucket the money is in. pagado = a payment date or a payment comprobante; sin_fecha_de_pago = a real document or entry
         # exists but nothing proves or dates the payment; por_pagar = an order not paid nor invoiced, or a giro; estimado = the same in a
         # foreign currency; aduana = the declared value of a customs entry (not an outflow; paid cash under it is pagado).
-        # shortcut: «unconfirmed order» = foreign + unpaid + no document.
+        # an «estimado» row is one a person flagged `is_estimate` (a cost taken from a quote); a real unpaid order, in any currency, is por_pagar.
         # Partial payments: a row is paid in full when its payments reach its total (its date is then the last payment's, unless a
         # person set it); less than that is «pagado en parte» and the row stays in the bucket of its total.
         r["pagado_clp"] = min(sum(p["amount_clp"] for p in r["payments"]), max(r["total"] or 0, 0))
@@ -346,7 +347,7 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
         elif mine and r["source"] == "sii" and all(d.get("classification") == "importacion" for d in mine):
             r["estado"] = "pagado" if proof else "aduana"
         elif r["source"] == "pedido":
-            r["estado"] = "pagado" if proof else ("estimado" if r["currency"] != "CLP" else "por_pagar")
+            r["estado"] = "pagado" if proof else ("estimado" if r.get("is_estimate") else "por_pagar")
         else:
             r["estado"] = "pagado" if proof else "sin_fecha_de_pago"
         r["estimado"] = r["estado"] == "estimado"

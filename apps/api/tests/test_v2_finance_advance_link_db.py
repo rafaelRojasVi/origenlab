@@ -121,3 +121,16 @@ def test_linking_is_refused_when_it_would_be_wrong(world) -> None:
     assert _refused(world, case, ced) == (409, "invoice_ceded")
     _advance(world, case, None, None)
     assert _refused(world, case, inv) == (409, "no_advance")
+
+
+@needs_db
+def test_a_cost_created_as_an_estimate_stays_one_until_the_order_is_saved_as_the_real_one(world) -> None:
+    from origenlab_api.v2.finance.commands import UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody
+
+    flag = lambda oid: _owner(world["db"], "select is_estimate from crm.supplier_order where id = %s", oid)[0][0]  # noqa: E731
+    made = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(supplier_name="Costo estimado de la cotización 000-26", ordered_on=date(2026, 12, 2), amount_original=2_035,
+                                                                       currency="USD", amount_clp=1_950_000, is_estimate=True, note="costo de la cotización"))
+    assert flag(made["order_id"]) is True
+    real = _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(order_id=made["order_id"], expected_version=made["version"], supplier_name="Maker Ficticio — pedido 3-26", ordered_on=date(2026, 12, 2),
+                                                                       amount_original=2_035, currency="USD", amount_clp=1_950_000, note="el pedido real"))
+    assert flag(real["order_id"]) is False  # saving it as it is now: no flag sent, no longer an estimate

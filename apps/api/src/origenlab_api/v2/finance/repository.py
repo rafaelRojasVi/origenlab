@@ -258,14 +258,14 @@ class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferComman
                    set opportunity_id = %s, quote_id = %s, supplier_name = %s,
                        ordered_on = %s, paid_on = %s, amount_original = %s, currency = %s,
                        amount_clp = %s, expected_arrival_on = %s, received_on = %s,
-                       notes = %s, paid_by = case when %s then %s else paid_by end, version = version + 1, updated_at = now()
+                       notes = %s, paid_by = case when %s then %s else paid_by end, is_estimate = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
                 """,
                 (fields["opportunity_id"], fields["quote_id"], fields["supplier_name"],
                  fields["ordered_on"], fields["paid_on"], fields["amount_original"],
                  fields["currency"], fields["amount_clp"], fields["expected_arrival_on"],
-                 fields["received_on"], fields["order_notes"], fields["paid_by_said"], fields["paid_by"], order_id, fields["expected_version"]),
+                 fields["received_on"], fields["order_notes"], fields["paid_by_said"], fields["paid_by"], fields["is_estimate"], order_id, fields["expected_version"]),
             )
             row = cur.fetchone()
             if row is None:
@@ -278,14 +278,14 @@ class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferComman
                 insert into crm.supplier_order
                     (opportunity_id, quote_id, supplier_name, ordered_on, paid_on,
                      amount_original, currency, amount_clp, expected_arrival_on, received_on,
-                     notes, created_by_operator_id, paid_by)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     notes, created_by_operator_id, paid_by, is_estimate)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 returning id::text, version
                 """,
                 (fields["opportunity_id"], fields["quote_id"], fields["supplier_name"],
                  fields["ordered_on"], fields["paid_on"], fields["amount_original"],
                  fields["currency"], fields["amount_clp"], fields["expected_arrival_on"],
-                 fields["received_on"], fields["order_notes"], operator.operator_id, fields["paid_by"]),
+                 fields["received_on"], fields["order_notes"], operator.operator_id, fields["paid_by"], fields["is_estimate"]),
             )
             order_id, version = cur.fetchone()
             event_type = "supplier_order.created"

@@ -209,6 +209,8 @@ function cuerpoPedido(o: PedidoFila): Json {
     order_id: o.id, ...(o.caso_id ? { opportunity_id: o.caso_id } : {}), ...(o.cotizacion_id ? { quote_id: o.cotizacion_id } : {}), supplier_name: o.proveedor, ordered_on: o.pedido_el,
     ...(o.pagado_el_dicho ? { paid_on: o.pagado_el_dicho } : {}), amount_original: o.monto_original, currency: o.moneda, ...(o.monto_clp ? { amount_clp: o.monto_clp } : {}),
     ...(o.esperado_el ? { expected_arrival_on: o.esperado_el } : {}), ...(o.recibido_el ? { received_on: o.recibido_el } : {}), ...(o.referencia ? { order_notes: o.referencia } : {}),
+    // a row that is only a cost taken from a quote stays one when this body puts it back (an edit by a person sends none: that makes it the real order)
+    ...(o.estimado ? { is_estimate: true } : {}),
   };
 }
 /** The body that records an agreement as the snapshot has it (the instalments as they were due, none paid). */
