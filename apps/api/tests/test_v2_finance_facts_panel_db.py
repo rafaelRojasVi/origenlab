@@ -32,6 +32,8 @@ from origenlab_api.v2.finance.commands import (
     SetCessionClientDueBody,
     SetImportEstimateBody,
     TgrInstalment,
+    UPSERT_SUPPLIER_ORDER,
+    UpsertSupplierOrderBody,
 )
 from origenlab_api.v2.finance.panel import read_panel
 from origenlab_api.v2.finance.reads import FinanceReadRepository
@@ -134,3 +136,39 @@ def test_a_document_opens_only_through_the_row_it_belongs_to(world) -> None:
     assert repo.finance_document(doc)["original_filename"] == "prueba.pdf"
     assert repo.finance_document(doc, ("supplier_order", order))["original_filename"] == "prueba.pdf"
     assert repo.finance_document(doc, ("supplier_order", other)) is None and repo.finance_document(doc, ("expense", order)) is None
+
+
+@needs_db
+def test_undoing_an_edit_of_a_shipment_estimate_restores_the_stamp_so_the_newer_estimate_still_counts(world) -> None:
+    """Order A is estimated at 1.000.000, order B (same shipment, typed later) at 1.750.000; A is edited and the edit undone. The shipment's
+    estimate is the LATEST typed: it must be B's again, not the undone A's (an undo must not stamp the old value as new)."""
+    import psycopg
+
+    from origenlab_api.v2.finance.panel import _ORDER_FACTS_SQL, shipments
+
+    def foreign(supplier="Proveedor Envío"):
+        return _run(world, UPSERT_SUPPLIER_ORDER, UpsertSupplierOrderBody(supplier_name=supplier, ordered_on=date(2026, 11, 2), amount_original=500.0, currency="USD", amount_clp=480_000,
+                                                                          note="pedido"))["order_id"]
+
+    a, b = foreign(), foreign()
+
+    def estimate(order, amount, version, **restore):
+        return _run(world, SET_IMPORT_ESTIMATE, SetImportEstimateBody(order_id=order, expected_version=version, import_estimate_clp=amount, note="cotización", **restore))
+
+    def counted():
+        repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+        facts = {r["id"]: r for r in repo._batch([(_ORDER_FACTS_SQL, None)])[0]}
+        orders = [{"id": o, "supplier_name": "Proveedor Envío", "currency": "USD", "amount_original": 500, "case_id": f"c{n}"} for n, o in enumerate((a, b))]
+        fichas = [{"case_id": f"c{n}", "cost": {"kind": "real", "lines": []}} for n in range(2)]
+        return shipments(fichas, orders, facts)["proveedor envío"]["estimate"], facts
+
+    estimate(a, 1_000_000, 1)
+    estimate(b, 1_750_000, 1)
+    assert counted()[0] == 1_750_000
+    before = counted()[1][a]
+    estimate(a, 900_000, 2)
+    assert counted()[0] == 900_000  # a new edit IS the latest typed
+    # the inverse: the old value with the old stamp and author, as the snapshot showed them before the edit
+    estimate(a, 1_000_000, 3, restore_at=before["import_estimate_at"], restore_by_operator_id=world["op"])
+    now, facts = counted()
+    assert now == 1_750_000 and facts[a]["import_estimate_clp"] == 1_000_000 and facts[a]["import_estimate_at"] == before["import_estimate_at"]

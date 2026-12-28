@@ -251,6 +251,11 @@ describe("ejecutar: each action calls its existing command and says how to take 
     expect(llamadas.slice(2).map((l) => l[1].order_id)).toEqual(["o2"]);
     await q.deshacer!();
     expect(llamadas[3][1]).toMatchObject({ order_id: "o2", import_estimate_clp: 500000 });
+    // an edit of an estimate that already carried a day and author: the undo sends them back (the old one must not become the newest typed)
+    const tipeado = [{ id: "o3", version: 2, fecha_supuesta: null, import_estimate_clp: 1000000, import_estimate_at: "2026-12-20T10:00:00+00:00", import_estimate_by_id: "op-1" }];
+    const e = await ejecutar({ k: "envio_estimacion", pedidos: tipeado, clp: 900000 }, ctx, snap());
+    await e.deshacer!();
+    expect(llamadas[llamadas.length - 1][1]).toMatchObject({ order_id: "o3", import_estimate_clp: 1000000, restore_at: "2026-12-20T10:00:00+00:00", restore_by_operator_id: "op-1" });
     await expect(ejecutar({ k: "envio_estimacion", pedidos: [pedidos[0]], clp: null }, ctx, snap())).rejects.toThrow(AccionError);
   });
 

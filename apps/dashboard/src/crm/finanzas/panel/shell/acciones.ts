@@ -31,7 +31,7 @@ const DIRECCION = { entrega: "in", aporte: "in", te_volvio: "out", retiro: "out"
 /** One instalment typed in «Anotar un convenio». */
 export interface CuotaNueva { numero: number; vence: Iso; monto: Clp }
 /** A supplier order of a shipment, as the snapshot gives it (id, version, the day and estimate it carries now). */
-export interface PedidoRef { id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null }
+export interface PedidoRef { id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null; import_estimate_at?: string | null; import_estimate_by_id?: string | null }
 
 export type Accion =
   /** A client paid money on an invoice (`mark-invoice-paid`). */
@@ -466,7 +466,8 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       }
       return {
         mensaje: a.clp === null ? "Se quitó la estimación anotada: vuelve la de las cotizaciones." : `Estimación de flete y aduana anotada: ${moneyText(a.clp)} neto para todo el envío.`,
-        deshacer: async () => { for (const h of hechos) await c.send("/v2/commands/set-import-estimate", { order_id: h.p.id, expected_version: h.version, import_estimate_clp: h.p.import_estimate_clp, note: DESHECHO }); },
+        // The old value goes back WITH its old day and author: otherwise the undone one would look like the newest typed and win over the shipment's other orders.
+        deshacer: async () => { for (const h of hechos) await c.send("/v2/commands/set-import-estimate", { order_id: h.p.id, expected_version: h.version, import_estimate_clp: h.p.import_estimate_clp, ...(h.p.import_estimate_clp !== null && h.p.import_estimate_at && h.p.import_estimate_by_id ? { restore_at: h.p.import_estimate_at, restore_by_operator_id: h.p.import_estimate_by_id } : {}), note: DESHECHO }); },
       };
     }
     case "pedido_guardar": {

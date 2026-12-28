@@ -214,9 +214,11 @@ class FactCommands:
         if int(row[0]) != fields["expected_version"]:
             raise _stale("supplier order", fields["expected_version"], int(row[0]))
         amount = fields["import_estimate_clp"]
-        cur.execute("update crm.supplier_order set import_estimate_clp = %(a)s::bigint, import_estimate_by_operator_id = case when %(a)s::bigint is null then null else %(op)s::uuid end, "
-                    "import_estimate_at = case when %(a)s::bigint is null then null else now() end, version = version + 1, updated_at = now() where id = %(id)s returning version",
-                    {"a": amount, "op": operator.operator_id, "id": fields["order_id"]})
+        # An edit stamps now() and the editor; its inverse (`restore_*`) brings back the old stamp and author, so «the latest typed estimate of a
+        # shipment» is never an undone one.
+        cur.execute("update crm.supplier_order set import_estimate_clp = %(a)s::bigint, import_estimate_by_operator_id = case when %(a)s::bigint is null then null else coalesce(%(rby)s::uuid, %(op)s::uuid) end, "
+                    "import_estimate_at = case when %(a)s::bigint is null then null else coalesce(least(%(rat)s::timestamptz, now()), now()) end, version = version + 1, updated_at = now() where id = %(id)s returning version",
+                    {"a": amount, "op": operator.operator_id, "id": fields["order_id"], "rat": fields["restore_at"], "rby": fields["restore_by"]})
         version = cur.fetchone()[0]
         self._append_event(cur, aggregate_kind="supplier_order", aggregate_id=fields["order_id"], event_type="supplier_order.updated",
                            payload={"field": "import_estimate_clp", "before": row[2], "after": amount, "note": fields["note"]}, operator=operator, receipt_id=receipt_id)

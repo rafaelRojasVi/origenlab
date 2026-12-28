@@ -706,6 +706,10 @@ class SetImportEstimateBody(DecisionBody):
     order_id: str
     expected_version: Annotated[StrictInt, Field(ge=1)]
     import_estimate_clp: Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)] | None = None
+    #: The inverse of an edit: the old value goes back with the day it was typed and the person who typed it (the snapshot shows both), so the
+    #: «latest typed» rule of the shipment sees the old estimate as old again. Both together, and only with a value.
+    restore_at: datetime | None = None
+    restore_by_operator_id: str | None = None
 
 
 class RemoveFinanceDocumentBody(DecisionBody):
@@ -1022,6 +1026,9 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
     elif isinstance(body, SetAssumedPayOnBody):
         fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "assumed_pay_on": body.assumed_pay_on})
     elif isinstance(body, SetImportEstimateBody):
-        fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "import_estimate_clp": body.import_estimate_clp})
+        if (body.restore_at is None) != (body.restore_by_operator_id is None) or (body.restore_at is not None and (body.import_estimate_clp is None or body.restore_at.tzinfo is None)):
+            raise CommandRefused(422, "restore_incomplete", "restoring an estimate needs its value, the day it was typed (with time zone) and who typed it, together")
+        fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "import_estimate_clp": body.import_estimate_clp,
+                       "restore_at": body.restore_at, "restore_by": str(as_uuid(body.restore_by_operator_id, "restore_by_operator_id")) if body.restore_by_operator_id else None})
 
     return fields

@@ -77,7 +77,7 @@ _TGR_INSTALMENTS_SQL = ("select i.id::text as id, i.agreement_id::text as agreem
                         "from crm.tgr_agreement_instalment i join crm.tgr_agreement a on a.id = i.agreement_id where a.removed_at is null order by i.agreement_id, i.number")
 _CESSION_FACTS_SQL = ("select c.id::text as id, c.client_due_on, c.client_paid_on, op.display_name as client_paid_by from crm.invoice_cession c "
                       "left join platform.operator op on op.id = c.client_paid_recorded_by_operator_id where c.removed_at is null")
-_ORDER_FACTS_SQL = ("select so.id::text as id, so.version, so.assumed_pay_on, so.import_estimate_clp, so.import_estimate_at, op.display_name as import_estimate_by "
+_ORDER_FACTS_SQL = ("select so.id::text as id, so.version, so.assumed_pay_on, so.import_estimate_clp, so.import_estimate_at, so.import_estimate_by_operator_id::text as import_estimate_by_id, op.display_name as import_estimate_by "
                     "from crm.supplier_order so left join platform.operator op on op.id = so.import_estimate_by_operator_id where so.removed_at is null")
 # Every live supplier order (the ones with no pesos yet too), as «Hay que pagar ahora» of `hoy.py` reads them, plus who paid.
 _PEDIDOS_SQL = HOY_ORDERS_SQL.replace(" and so.amount_clp is not null and so.amount_clp > 0", "").replace("so.notes,", "so.notes, so.paid_by, so.paid_on as said_on,")
@@ -152,7 +152,10 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts:
                     "currency": currency[key], "weights": members, "dollars": whole, "estimate": estimate, "estimate_typed": ({"por": facts[typed[1]].get("import_estimate_by"), "el": str(typed[0])[:10]} if typed else None), "parts": parts, "goods_clp": goods,
                     "assumed_pay_on": max((facts[i]["assumed_pay_on"] for i in ids if facts[i]["assumed_pay_on"]), default=None),
                     "pedidos": [{"id": i, "version": int(facts[i]["version"]), "fecha_supuesta": _iso(facts[i]["assumed_pay_on"]),
-                                "import_estimate_clp": facts[i].get("import_estimate_clp")} for i in ids]}
+                                "import_estimate_clp": facts[i].get("import_estimate_clp"),
+                                # what the inverse of an edit sends back, so an undone estimate keeps its old day and author
+                                "import_estimate_at": facts[i]["import_estimate_at"].isoformat() if facts[i].get("import_estimate_at") else None,
+                                "import_estimate_by_id": facts[i].get("import_estimate_by_id")} for i in ids]}
     return out
 
 

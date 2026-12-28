@@ -198,7 +198,7 @@ export interface Venta {
       /** Who typed the estimate and when; `null` when it is the quotes'. */
       estimacion_anotada: { por: string | null; el: Iso } | null;
       fecha_supuesta: Iso | null;
-      pedidos: Array<{ id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null }>;
+      pedidos: Array<{ id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null; import_estimate_at?: string | null; import_estimate_by_id?: string | null }>;
     };
     ppm_neto: Clp;
     ppm_tasa: number;
@@ -598,7 +598,7 @@ export interface CalendarioEvento {
   /** The day a client must pay the factoring company (informative). */
   cesion?: { id: string; version: number };
   /** The freight / customs / import-IVA event of a shipment: its supplier orders (where the estimate and the day are set). */
-  pedidos?: Array<{ id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null }>;
+  pedidos?: Array<{ id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null; import_estimate_at?: string | null; import_estimate_by_id?: string | null }>;
   /** Only on the freight event: the hand-set estimate (`null` when it is the quotes') and who typed it. */
   import_estimate_clp?: Clp | null;
   estimacion?: { por: string | null; el: Iso } | null;
