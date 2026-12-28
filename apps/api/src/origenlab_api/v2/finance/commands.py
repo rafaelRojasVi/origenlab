@@ -218,6 +218,10 @@ class UpsertExpenseBody(DecisionBody):
     #: Omitted = nobody chose yet (a new expense), or keep what is stored (an edit).
     paid_by: str | None = None
     expense_notes: str | None = None
+    #: Withholding of a boleta de honorarios the company pays to the SII (never above `amount_clp`); omitted = none.
+    retencion_clp: Annotated[StrictInt, Field(ge=0)] | None = None
+    #: The amount carries no IVA.
+    sin_iva: bool = False
 
 
 class RemoveExpenseBody(DecisionBody):
@@ -805,7 +809,10 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "amount_clp": body.amount_clp,
             "paid_by": paid_by, "paid_by_said": "paid_by" in body.model_fields_set,
             "expense_notes": (body.expense_notes or "").strip() or None,
+            "retencion_clp": body.retencion_clp or None, "sin_iva": body.sin_iva,
         })
+        if fields["retencion_clp"] and fields["retencion_clp"] > body.amount_clp:
+            raise CommandRefused(422, "expense_retencion_above_amount", "la retención no puede ser mayor que el monto del gasto")
 
     elif isinstance(body, RemoveExpenseBody):
         fields.update({"expense_id": str(body.expense_id), "expected_version": body.expected_version,

@@ -77,7 +77,7 @@ describe("panel store", () => {
     const { result } = montar(ctxCon(send));
     await act(async () => { await result.current.guardar({ k: "quitar_traspaso", id: "x", motivo: "m" }); });
     expect(send).not.toHaveBeenCalled();
-    expect(ultimo("alert")).toHaveTextContent("No encuentro ese traspaso.");
+    expect(ultimo("alert")).toHaveTextContent("No encuentro ese movimiento.");
     expect(ultimo("alert")).not.toHaveTextContent("No sabemos");
     expect(cargar).toHaveBeenCalledTimes(1);
   });

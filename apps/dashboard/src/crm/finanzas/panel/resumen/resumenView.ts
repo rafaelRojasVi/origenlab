@@ -96,17 +96,20 @@ export function alertas(S: PanelSnapshot): Alerta[] {
   for (const a of fiscales.filter((x) => x.tipo === "cierre_de_ano" || x.tipo === "renta")) {
     A.push({ id: a.id, texto: a.titulo, sub: [a.texto, ...a.detalle, `Fuente: ${a.fuente}.`].join(" "), monto: a.monto ? `${moneyText(a.monto, { estimado: a.estimado })} ${a.base === "neto" ? "neto" : ""}`.trim() : undefined, destino: "impuestos", enlace: "Ver Impuestos" });
   }
+  const sg = S.movimientos.alertas ?? [];
+  if (sg.length) A.push({ id: "seba-gasto", texto: "Plata de Sebastián en un gasto de la empresa (debería pagar un caso)", sub: `${sg.map((a) => `${a.texto}: ${moneyText(a.monto)} (${a.explicacion})`).join(". ")}. Un gasto de la empresa baja la ganancia de los dos; lo que Sebastián paga para una venta es su capital y se le devuelve.`, monto: moneyText(sg.reduce((t, a) => t + a.monto, 0)), destino: "movimientos", enlace: "Ver Movimientos" });
+  const rv = S.salidas.reviews ?? [];
+  if (rv.length) A.push({ id: "misma-compra", texto: `${rv.length === 1 ? "Una compra espera tu decisión" : `${rv.length} compras esperan tu decisión`}: ¿misma compra o compras distintas?`, sub: rv.map((r) => `${r.supplier}: pedido de ${moneyText(r.order_total)} y factura ${r.folio ?? "del SII"} de ${moneyText(r.document_total)}`).join(". ") + ". Si es la misma compra el costo de la venta usa la factura; si no, cuentan las dos. Se decide en la fila, en Movimientos.", destino: "movimientos", enlace: "Ver Movimientos" });
   const ap = C.aporte_sebastian;
   if (ap && ap.total > 0) {
     const meses = [...new Set(ap.items.filter((x) => x.fecha).map((x) => mes(x.fecha as Iso)))];
     const cuando = !meses.length ? "en las próximas semanas" : meses.length === 1 ? `en ${meses[0]}` : `entre ${meses[0]} y ${meses[meses.length - 1]}`;
     const con = ap.total_con_fecha;
     const sin = ap.total - con;
-    const texto = con > 0
-      ? `Sebastián tiene que poner ${moneyText(con, { estimado: true })} ${cuando} para las importaciones${sin > 0 ? ` + ${moneyText(sin, { estimado: true })} sin día todavía` : ""}`
-      : `Sebastián tiene que poner ${moneyText(ap.total, { estimado: true })} para las importaciones, sin día todavía`;
+    const texto = `Sebastián tiene que poner ${moneyText(ap.total, { estimado: true })} para las importaciones`;
+    const reparto = con > 0 ? `${moneyText(con, { estimado: true })} ${cuando}${sin > 0 ? ` y ${moneyText(sin, { estimado: true })} sin día todavía` : ""}` : `${moneyText(ap.total, { estimado: true })} sin día todavía`;
     const iva = ap.items.some((x) => /iva/i.test(x.texto));
-    A.push({ id: "aporte", texto, sub: [iva ? "Incluye el IVA de importación, que vuelve después." : "Neto.", ap.nota].filter(Boolean).join(" "), destino: "ventas", enlace: "Ver Ventas" });
+    A.push({ id: "aporte", texto, sub: [reparto + ".", iva ? "Incluye el IVA de importación, que vuelve después." : "Neto.", ap.nota].filter(Boolean).join(" "), destino: "ventas", enlace: "Ver Ventas" });
   }
   const fv = C.atrasados.filter((e) => e.tipo === "factoring_vence");
   if (fv.length) {

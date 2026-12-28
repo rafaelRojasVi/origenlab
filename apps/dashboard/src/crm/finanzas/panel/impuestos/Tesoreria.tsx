@@ -9,6 +9,7 @@ import { Plegable } from "../kit/Plegable";
 import { usePanel } from "../shell/store";
 import type { PanelSnapshot } from "../snapshot/types";
 import { ConvenioSheet } from "./ConvenioSheet";
+import { TotalesTesoreria } from "./TotalesTesoreria";
 import type { Convenio, Giro } from "./tipos";
 
 /** Instalments paid, late and left of one agreement (the API counts them). */
@@ -69,12 +70,14 @@ export function BarraConvenio({ c }: { c: Convenio }) {
 
 export function Tesoreria({ S }: { S: PanelSnapshot }) {
   const [anotando, setAnotando] = useState(false);
+  const [leyendo, setLeyendo] = useState(false);
   const I = S.impuestos, sin = I.giro_sin_convenio, hoy = S.calendario.hoy, giros = I.giros as Giro[];
   const giroSin = sin ? giros.find((g) => g.folio === sin.folio) : undefined;
   return (
     <Panel title="Deuda con Tesorería" note="convenios de pago de los giros de IVA" bodyClassName="space-y-2.5 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto min-w-[14rem] flex-1 text-[13px] text-ink-muted">{I.convenios.length ? `${plural(I.convenios.length, "convenio anotado", "convenios anotados")}. Las cuotas son las que se anotaron; la deuda con recargos es la que dice Tesorería.` : I.convenios_falta ?? "Todavía no hay convenios anotados."}</p>
+        <Button variant="secondary" onClick={() => setLeyendo(true)}>Anotar lo que dice Tesorería</Button>
         <Button variant="secondary" onClick={() => setAnotando(true)}>Anotar un convenio</Button>
       </div>
       {I.deuda_tgr ? (
@@ -119,6 +122,7 @@ export function Tesoreria({ S }: { S: PanelSnapshot }) {
         </section>
       ))}
       {anotando ? <ConvenioSheet onClose={() => setAnotando(false)} /> : null}
+      {leyendo ? <TotalesTesoreria onClose={() => setLeyendo(false)} /> : null}
     </Panel>
   );
 }

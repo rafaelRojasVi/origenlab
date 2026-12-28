@@ -85,7 +85,7 @@ export function vistaDe(S: PanelSnapshot, v0: Venta): VentaVM {
   const est = v.costo.importacion_estimada_neto != null || v.costo.lineas.some((l) => l.estimado);
   return {
     v, nombre: nombreVenta(S, v), inc: faltaCosto,
-    razonAprox: faltaCosto || !(est || v.ganancia.estimado) ? null : v.costo.importacion_estimada_neto != null ? "≈ porque el flete y la aduana son una estimación del envío" : "≈ porque un costo todavía es una estimación", eq: v.costo.neto, fin, items, n: items.length,
+    razonAprox: faltaCosto || !(est || v.ganancia.estimado) ? null : v.costo.importacion_estimada_neto != null ? "≈ flete y aduana estimados" : "≈ un costo está estimado", eq: v.costo.neto, fin, items, n: items.length,
     grp: v.grupo === "abierta" || fin.length ? "abierta" : v.grupo,
     why: faltaCosto ? `Falta un costo: ${lista || "sin precio"}. Las cifras son provisorias (≈) hasta que llegue.` : "",
     porque: lista,

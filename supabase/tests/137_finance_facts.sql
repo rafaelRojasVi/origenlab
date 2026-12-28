@@ -2,7 +2,7 @@
 -- columns on crm.invoice_cession and crm.supplier_order.assumed_pay_on / import_estimate_*. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(65);
 
 grant origenlab_api to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -132,6 +132,14 @@ select col_type_is('crm', 'supplier_order', 'is_estimate', 'boolean', 'the flag 
 select col_not_null('crm', 'supplier_order', 'is_estimate', 'and never null');
 select col_default_is('crm', 'supplier_order', 'is_estimate', 'false', 'and a new order is a real one unless it says otherwise');
 select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set is_estimate = true, version = version + 1 where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'the API flags an order as an estimate (and a save clears it)');
+
+-- expenses: honorarios withholding and «sin IVA»
+select has_column('crm', 'expense', 'retencion_clp', 'an expense carries the withholding of a boleta de honorarios');
+select has_column('crm', 'expense', 'sin_iva', 'and whether it carries no IVA');
+select col_not_null('crm', 'expense', 'sin_iva', 'the «sin IVA» flag is never null');
+select col_default_is('crm', 'expense', 'sin_iva', 'false', 'and an expense carries IVA unless it says otherwise');
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, category, amount_clp, source, retencion_clp, sin_iva) values (date '2026-12-01', 'honorarios', 100000, 'manual', 15250, true) $$), 'ok', 'the API records a fee with its withholding');
+select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, category, amount_clp, source, retencion_clp) values (date '2026-12-01', 'honorarios', 100000, 'manual', 100001) $$), 5), '23514', 'a withholding above the amount is refused');
 
 -- domain events
 select ok(crm.domain_event_is_valid('bank_balance', 'bank_balance.recorded', 1::smallint, '{}'::jsonb)

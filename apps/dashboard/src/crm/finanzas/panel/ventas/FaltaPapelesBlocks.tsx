@@ -81,7 +81,7 @@ export function PapelesBlock({ m }: { m: VentaVM }) {
       </ul>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {puede ? <><Button variant="secondary" onClick={() => setAdjuntando("purchase_order")}>Adjuntar OC del cliente</Button><Button variant="secondary" onClick={() => setAdjuntando("supplier_order")}>Adjuntar pedido a proveedor</Button></> : null}
-        <Button variant="quiet" onClick={() => ir("papeles", v.caso_id)}>Abrir en Papeles</Button>
+        <Button variant="quiet" onClick={() => ir("papeles", v.caso_id)}>Ver en Papeles</Button>
       </div>
       {adjuntando ? <AdjuntarOrden casoId={v.caso_id} cliente={m.nombre.texto} tipo={adjuntando} onClose={() => setAdjuntando(null)} /> : null}
       <div className="mt-1"><Fuente>Cada papel se dice una sola vez: está (hay un archivo o un registro), falta, o no aplica (no corresponde a esta venta). Sale de los archivos guardados y de los costos de la venta.</Fuente></div>

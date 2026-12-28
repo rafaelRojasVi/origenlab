@@ -128,16 +128,21 @@ describe("Resumen", () => {
     expect(screen.getByRole("button", { name: "la tarjeta de Sebastián" })).toBeInTheDocument();
   });
 
-  it("Tatiana's headline says an advance is not a debt, what comes after the rest is collected, and why it is approximate", () => {
+  it("Tatiana's card keeps one statement, the number after the rest is collected and ONE short reason; the rest sits folded in «Cómo se calcula»", () => {
     const S = snapshotDePrueba();
     S.socios.tatiana = { ...S.socios.tatiana, queda_hoy: { clp: -100000, estimado: true, fuente: "prueba" }, titular: { sentido: "adelanto_mayor", diferencia: 100000, estimado: true, puede_cambiar_de_signo: true, peso_de_las_estimaciones: 150000,
-      frase: "Tu adelanto es mayor que tu mitad cobrada por ≈ $ 100.000. Un adelanto no es una deuda: se descuenta de lo que aún te corresponde.", cuando_se_cobre: { clp: 700000, estimado: true, frase: "Cuando se cobre lo que falta: ≈ $ 700.000 a tu favor" },
-      por_que_aproximado: ["la ganancia de lo cobrado usa un flete y una aduana estimados"], fuente: "prueba" } };
+      frase: "Tu adelanto es mayor que tu mitad cobrada por ≈ $ 100.000 (un adelanto no es una deuda).", cuando_se_cobre: { clp: 700000, estimado: true, frase: "Cuando se cobre lo que falta: ≈ $ 700.000 a tu favor" },
+      motivo_corto: "flete y aduana estimados", detalle: ["Con el flete y la aduana estimados, esta diferencia puede cambiar de signo."],
+      por_que_aproximado: ["la ganancia de lo cobrado usa un flete y una aduana estimados", "lo que falta cobrar son ventas todavía abiertas"], fuente: "prueba" } };
     montar(S);
     const card = screen.getByRole("region", { name: /Tatiana · su adelanto es mayor/ });
-    expect(card).toHaveTextContent("Un adelanto no es una deuda");
+    expect(card).toHaveTextContent("un adelanto no es una deuda");
     expect(card).toHaveTextContent("Cuando se cobre lo que falta: ≈ $ 700.000 a tu favor");
-    expect(card).toHaveTextContent("Es aproximado porque: la ganancia de lo cobrado usa un flete");
+    expect(card).toHaveTextContent("≈ porque: flete y aduana estimados");
+    expect(within(card).getByText(/puede cambiar de signo/)).not.toBeVisible();
+    fireEvent.click(within(card).getByRole("button", { name: "Cómo se calcula" }));
+    expect(within(card).getByText(/puede cambiar de signo/)).toBeVisible();
+    expect(within(card).getByText(/ventas todavía abiertas/)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/retiró de más/i);
   });
 

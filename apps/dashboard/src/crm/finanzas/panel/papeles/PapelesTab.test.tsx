@@ -57,9 +57,9 @@ describe("PapelesTab", () => {
     fireEvent.click(within(screen.getAllByRole("table")[0]).getByText("N.º 101"));
     const d = screen.getByRole("dialog");
     expect(within(d).getByRole("region", { name: "Archivos del papel" })).toBeInTheDocument();
-    expect(within(within(d).getByRole("region", { name: "Archivos del papel" })).getByRole("button", { name: /factura/i })).toBeInTheDocument(); // the file chip (the drawer has other buttons about the invoice now)
+    expect(within(within(d).getByRole("region", { name: "Archivos del papel" })).getByRole("button", { name: /^(?!Adjuntar).*factura/i })).toBeInTheDocument(); // the file chip (the drawer has other buttons about the invoice now)
     expect(within(d).getByRole("region", { name: "Cobros anotados de la factura 101" })).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: "Adjuntar archivo" })).toBeEnabled();
+    expect(within(d).getByRole("button", { name: /^Adjuntar archivo/ })).toBeEnabled();
     expect(screen.queryByText("Este papel todavía no se abre aquí")).toBeNull();
   });
 
@@ -67,7 +67,7 @@ describe("PapelesTab", () => {
     const pedidos: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (u: string) => { pedidos.push(String(u)); return new Response(JSON.stringify({ url: "http://127.0.0.1:1/f.pdf", expires_in: 60, filename: "d3.pdf" }), { status: 200, headers: { "Content-Type": "application/json" } }); }));
     montar();
-    fireEvent.click(within(screen.getAllByRole("table")[0]).getAllByRole("button", { name: /factura/i })[0]);
+    fireEvent.click(within(screen.getAllByRole("table")[0]).getAllByRole("button", { name: /^(?!Adjuntar).*factura/i })[0]);
     expect(await screen.findByRole("dialog")).toHaveTextContent("d3.pdf");
     await waitFor(() => expect(pedidos.some((u) => /finance-documents\/d3\/url\?subject_kind=invoice&subject_id=inv-1/.test(u))).toBe(true));
     vi.unstubAllGlobals();
@@ -92,7 +92,7 @@ describe("PapelesTab", () => {
     const archivo = new File(["x"], "nuevo.pdf", { type: "application/pdf" });
     fireEvent.change(pick, { target: { files: [archivo] } });
     await waitFor(() => expect(attach).toHaveBeenCalledWith("invoice", expect.stringMatching(/^inv-/), archivo, "factura"));
-    fireEvent.click(within(tabla).getAllByRole("button", { name: /factura/i })[0]);
+    fireEvent.click(within(tabla).getAllByRole("button", { name: /^(?!Adjuntar).*factura/i })[0]);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ url: "http://127.0.0.1:1/f.pdf", expires_in: 60, filename: "d3.pdf" }), { status: 200, headers: { "Content-Type": "application/json" } })));
     fireEvent.click(await screen.findByRole("button", { name: "Quitar" }));
     fireEvent.change(await screen.findByLabelText(/Motivo/), { target: { value: "Era de otra venta" } });

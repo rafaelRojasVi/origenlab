@@ -1,5 +1,5 @@
 /** A date or an amount edited in its own cell: click or Enter opens it, Enter saves, Escape cancels, leaving the cell saves. */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DayInput } from "../../nueva/DayInput";
 import { MontoInput } from "../registrar/MontoInput";
 
@@ -16,6 +16,8 @@ export function Editable({ kind, valor, texto, ariaLabel, titulo, onSave }: { ki
     setEditando(false);
     requestAnimationFrame(() => (td?.isConnected ? td.querySelector<HTMLElement>("[data-editable]") : null)?.focus());
   };
+  // The editor opens with the caret in it (keyboard users type at once; Enter and Escape reach it).
+  useEffect(() => { if (editando) { const i = caja.current?.querySelector("input"); i?.focus(); i?.select(); } }, [editando]);
   if (!editando) {
     return (
       <button type="button" data-editable onClick={() => { hecho.current = false; setV(valor); setEditando(true); }} title={titulo} aria-label={ariaLabel}

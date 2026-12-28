@@ -141,12 +141,12 @@ class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferComman
                 """
                 update crm.expense
                    set month = %s, spent_on = coalesce(%s, case when date_trunc('month', spent_on)::date = %s then spent_on end), category = %s, amount_clp = %s, paid_by = case when %s then %s else paid_by end,
-                       notes = %s, version = version + 1, updated_at = now()
+                       notes = %s, retencion_clp = %s, sin_iva = %s, version = version + 1, updated_at = now()
                  where id = %s and version = %s
                 returning version
                 """,
                 (fields["month"], fields.get("spent_on"), fields["month"], fields["category"], fields["amount_clp"], fields["paid_by_said"], fields["paid_by"],
-                 fields["expense_notes"], expense_id, fields["expected_version"]),
+                 fields["expense_notes"], fields["retencion_clp"], fields["sin_iva"], expense_id, fields["expected_version"]),
             )
             row = cur.fetchone()
             if row is None:
@@ -158,12 +158,12 @@ class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferComman
             cur.execute(
                 """
                 insert into crm.expense
-                    (month, spent_on, category, amount_clp, paid_by, notes, source, created_by_operator_id)
-                values (%s, %s, %s, %s, %s, %s, 'manual', %s)
+                    (month, spent_on, category, amount_clp, paid_by, notes, retencion_clp, sin_iva, source, created_by_operator_id)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s)
                 returning id::text, version
                 """,
                 (fields["month"], fields.get("spent_on"), fields["category"], fields["amount_clp"], fields["paid_by"],
-                 fields["expense_notes"], operator.operator_id),
+                 fields["expense_notes"], fields["retencion_clp"], fields["sin_iva"], operator.operator_id),
             )
             expense_id, version = cur.fetchone()
             event_type = "expense.created"

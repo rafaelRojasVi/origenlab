@@ -7,6 +7,7 @@ import { clp } from "../../nueva/plataCalc";
 import { nombreVenta } from "../kit/cliente";
 import { Monto } from "../kit/Monto";
 import { Archivos } from "../docs/Archivos";
+import { Historial } from "../kit/Historial";
 import { usePanel } from "../shell/store";
 import { quienConfirmaLo, useYo } from "../shell/yo";
 import { Editable } from "./Editable";
@@ -56,7 +57,7 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
           {abierta && u.referencia ? <span className="block text-xs text-ink-faint">Referencia del banco: {u.referencia}</span> : null}
           <small className="block text-xs text-ink-faint">{quien(u)}
             {v ? <> · venta: <a href={crmHash("fn-ventas", v.caso_id)} onClick={(e) => { e.preventDefault(); ir("ventas", v.caso_id); }} className="text-accent underline underline-offset-2">{nombreVenta(S, v).texto}</a></> : null}
-            {" · "}{u.fuera ? "fuera de la caja" : <>caja anotada después <Monto clp={u.saldo ?? 0} />{(u.saldo ?? 0) < 0 ? " (negativa: solo suma lo anotado desde el 1 dic, no es el saldo del banco)" : ""}</>}</small>
+            {" · "}{u.fuera ? "fuera de la caja" : <>caja anotada después <Monto clp={u.saldo ?? 0} />{(u.saldo ?? 0) < 0 ? " (negativa: solo suma lo anotado desde el 1 dic, no es la caja que muestra el banco)" : ""}</>}</small>
         </div>
       );
     } },
@@ -74,11 +75,12 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
         {u.socioRow?.tipo === "entrega" && u.socioRow.estado !== "quitada" ? (
           <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
             <span>ya en gastos <Monto clp={u.socioRow.asignado} /> · <b className={u.socioRow.por_asignar > 0 ? "font-semibold text-ink" : "font-normal"}>queda por separar <Monto clp={u.socioRow.por_asignar} /></b></span>
-            <Button variant="quiet" onClick={() => acc.separar(u)} aria-label={`Separar la entrega de ${clp(u.monto)} del ${fmtDate(u.fecha)}`} title="Repartir esta entrega entre compras, ventas o un retiro de Tatiana">Separar</Button>
+            <Button variant="quiet" onClick={() => acc.separar(u)} aria-label={`Separar la entrega de ${clp(u.monto)} del ${fmtDate(u.fecha)}`} title="Repartir esta entrega entre compras, ventas o un adelanto de Tatiana">Separar</Button>
           </span>
         ) : null}
         {u.antes ? <Badge tone="neutral" title="Es de antes del 1 de diciembre: no cuenta en las cuentas de los socios">antes del 1 dic</Badge> : null}
-        <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>{u.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}</Button>
+        <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>Quitar</Button>
+        {u.sujeto ? <Historial subject={{ kind: u.sujeto.tipo, id: u.sujeto.id }} nombre={`${u.label} del ${fmtDate(u.fecha)}`} /> : null}
       </div>
     ) },
   ];

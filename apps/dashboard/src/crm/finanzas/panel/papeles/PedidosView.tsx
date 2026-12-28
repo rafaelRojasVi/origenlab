@@ -14,6 +14,8 @@ import { Archivos } from "../docs/Archivos";
 import { nombreDeCaso } from "../kit/cliente";
 import { EstBadge } from "../kit/EstBadge";
 import { Termino } from "../kit/Glosario";
+import { Historial } from "../kit/Historial";
+import { Plegable } from "../kit/Plegable";
 import { MostrarQuitadas } from "../kit/MostrarQuitadas";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
@@ -107,14 +109,21 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
       ) : null}
       <FinTable label="Pedidos a proveedor" cols={cols} rows={filas} rowKey={(p) => p.id} maxHeight="none" onOpen={(p) => setAbierto(p.id)}
         empty={<><b className="text-ink">{S.pedidos.items.length ? "Ningún pedido con ese filtro." : "Todavía no hay pedidos a proveedor."}</b> Con «Agregar pedido» se anota uno.</>} />
-      <p className="text-xs text-ink-faint">Un pedido en dólares o euros no lleva IVA; sus pesos son ≈ estimados (<Termino id="aprox" />) con el último dólar guardado hasta que se paga. El flete y la aduana son una sola estimación por envío (neto), repartida entre sus ventas: no se cuenta en cada pedido. «Vendido», «cobrado» y «falta» son de la venta, con IVA. La base de datos no guarda un número de pedido aparte: la referencia es la nota del pedido.</p>
+      <Plegable titulo="Cómo leer esta tabla">
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-faint">
+          <li>Un pedido en dólares o euros no lleva IVA. Sus pesos son ≈ estimados (<Termino id="aprox" />) con el último dólar guardado, hasta que se paga.</li>
+          <li>El flete y la aduana son una sola estimación por envío (neto), repartida entre sus ventas. No se cuenta en cada pedido.</li>
+          <li>«Vendido», «cobrado» y «falta» son de la venta, con IVA.</li>
+          <li>No hay número de pedido aparte: la referencia es la nota del pedido.</li>
+        </ul>
+      </Plegable>
       {detalle ? (
         <Drawer open onClose={() => setAbierto(null)} title={detalle.proveedor} subtitle={`Pedido del ${fmtDate(detalle.pedido_el)}${detalle.referencia ? ` · ${detalle.referencia}` : ""}`}
           footer={<div className="flex flex-wrap gap-2">
             <Button variant="secondary" disabled={guardando} onClick={() => { setHoja({ pedido: detalle }); setAbierto(null); }}>Editar</Button>
             {S.pedidos.por_pagar.transferir.some((t) => t.parts.some((x) => x.order_id === detalle.id)) ? <Button variant="primary" disabled={guardando} onClick={() => { setPagando(detalle.id); setAbierto(null); }}>Pagar este pedido</Button> : null}
             {!detalle.pagado_el ? <Button variant="secondary" disabled={guardando} onClick={() => { registrarAbrir({ tipo: "pago_proveedor", pedidoId: detalle.id }); setAbierto(null); }}>Registrar un pago</Button> : null}
-            <span className="flex-1" /><Button variant="danger" disabled={guardando} onClick={() => setQuitando(detalle)}>Quitar</Button></div>}>
+            <Historial subject={{ kind: "supplier_order", id: detalle.id }} nombre={`pedido a ${detalle.proveedor}`} /><span className="flex-1" /><Button variant="danger" disabled={guardando} onClick={() => setQuitando(detalle)}>Quitar</Button></div>}>
           <dl className="divide-y divide-line text-[13px]">
             {([["Monto original", montoOriginal(detalle)], ["Pesos", detalle.monto_clp === null ? "sin dato" : <><Monto clp={detalle.monto_clp} estimado={!!detalle.dolar?.estimado} /> {detalle.moneda === "CLP" ? "con IVA" : "sin IVA"}</>],
               ["Dólar usado", dolarTexto(detalle) ?? "—"], ["Pagado", detalle.pagado_el ? `el ${fmtDate(detalle.pagado_el)}${detalle.pagado_por ? `, por ${QUIEN[detalle.pagado_por]}` : ""}` : detalle.pagado_clp > 0 ? "en parte" : "sin pagar"],
@@ -134,13 +143,13 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
             {detalle.pagos.length ? <ul className="divide-y divide-line rounded-md border border-line text-[13px]">{detalle.pagos.map((g) => (
               <li key={g.grupo} className="flex items-center gap-2 px-3 py-1.5"><span className="min-w-0 flex-1">{fmtDate(g.fecha)} · <Monto clp={g.monto} /> · <span className="text-ink-muted">{g.pagado_por === "sebastian" ? "Sebastián" : g.pagado_por === "tatiana" ? "Tatiana" : "falta dato"}</span></span>
                 <button type="button" disabled={guardando} aria-label={`Quitar el pago del ${fmtDate(g.fecha)}`} onClick={() => setQuitandoPago({ p: detalle, grupo: g.grupo, texto: `${fmtDate(g.fecha)} · $${g.monto.toLocaleString("es-CL")}` })} className="h-11 w-11 shrink-0 sm:h-8 sm:w-8 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button></li>))}</ul>
-              : <p className="text-[12px] text-ink-faint">{detalle.pagado_el ? "Marcado pagado sin una transferencia registrada: para quitarlo, edita el pedido y borra «Pagado el»." : "Sin pagos registrados."}</p>}
+              : <p className="text-[12px] text-ink-faint">{detalle.pagado_el ? "Marcado pagado, pero sin un pago registrado aquí. Para quitarlo, edita el pedido y borra «Pagado el»." : detalle.ya_transfirio_clp ? "Todavía no hay un pago al proveedor registrado." : "Sin pagos registrados."}</p>}
             {pagosDirectosDe(S, detalle.id).length ? (
               <ul aria-label="Pagos enviados directo al proveedor" className="divide-y divide-line rounded-md border border-line text-[13px]">{pagosDirectosDe(S, detalle.id).map((m) => (
                 <li key={m.id} className="flex items-center gap-2 px-3 py-1.5"><span className="min-w-0 flex-1">{fmtDate(m.fecha)} · <Monto clp={m.monto} /> · <span className="text-ink-muted">{m.socio === "sebastian" ? "Sebastián" : "Tatiana"} lo pagó directo al proveedor</span></span>
-                  <Button variant="quiet" disabled={guardando} aria-label={`Quitar este pago del ${m.fecha}`} onClick={() => setQuitandoDirecto(m)}>Quitar este pago</Button></li>))}</ul>
+                  <Button variant="quiet" disabled={guardando} aria-label={`Quitar este pago del ${fmtDate(m.fecha)}`} onClick={() => setQuitandoDirecto(m)}>Quitar</Button></li>))}</ul>
             ) : null}
-            {detalle.ya_transfirio_clp ? <p className="text-[12px] text-ink-muted">Sebastián ya transfirió <Monto clp={detalle.ya_transfirio_clp} /> para este pedido: está en Movimientos como una entrega por confirmar.</p> : null}
+            {detalle.ya_transfirio_clp ? <p className="text-[12px] text-ink-muted">Sebastián puso <Monto clp={detalle.ya_transfirio_clp} /> en la cuenta para este pedido: está en Movimientos como una entrega por confirmar. No es todavía un pago al proveedor.</p> : null}
           </section>
           <Fuente>Pedido registrado en el caso; los pagos salen de lo registrado en Finanzas.</Fuente>
           <section aria-label="Archivos del pedido" className="space-y-2 rounded-lg border border-line bg-canvas-sunken p-3 text-[13px]">

@@ -32,16 +32,28 @@ describe("a financed sale says in plain words what was deposited, held back and 
     const d = screen.getByRole("dialog");
     expect(within(d).getByText("Retenido por la financiera")).toBeInTheDocument();
     expect(within(d).getByText(/Falta que libere la retención: \$\s?300\.000 con IVA/)).toBeInTheDocument();
-    expect(within(d).queryByRole("button", { name: "Registrar liquidación" })).not.toBeInTheDocument();
-    fireEvent.click(within(d).getByRole("button", { name: "Liberar retención" }));
+    // A second deposit stays reachable on a financed invoice that already has one.
+    expect(within(d).getByRole("button", { name: /^Registrar liquidación.*otro depósito/ })).toBeEnabled();
+    fireEvent.click(within(d).getByRole("button", { name: /^Liberar retención/ }));
     fireEvent.change(await screen.findByLabelText(/Monto que te depositaron/), { target: { value: "300000" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Guardar liberación" }).at(-1)!);
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/record-cession-release", expect.objectContaining({ cession_id: "ces-1", amount_received: 300000 })));
   });
 
+  it("a partial cession says the invoice is bigger than what was ceded, and a retention row is always there", () => {
+    const S = snap();
+    const i = S.financiamientos.items[0];
+    S.financiamientos.items[0] = { ...i, monto_cedido_con_iva: i.factura_total_con_iva - 100000, retenido: 0 };
+    montar(S, <VentasTab id={V4} />);
+    const d = screen.getByRole("dialog");
+    expect(within(d).getByText(/Cesión parcial: la factura es de/)).toBeInTheDocument();
+    expect(within(d).getByText("Retenido por la financiera")).toBeInTheDocument();
+    expect(within(d).getByText(/Nada retenido/)).toBeInTheDocument();
+  });
+
   it("each deposit has its ✕ with a reason: it sends remove-cession-payout", async () => {
     montar(snap(), <VentasTab id={V4} />);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Quitar el depósito del 2026-12-16 de la factura 104/ }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Quitar el depósito del 16 dic 2026 de la factura 104/ }));
     confirmar("se anotó dos veces", "Quitar");
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-cession-payout", { payout_id: "liq-1", note: "se anotó dos veces" }));
   });
@@ -52,7 +64,8 @@ describe("a financed sale says in plain words what was deposited, held back and 
     montar(S, <VentasTab id={V4} />);
     const d = screen.getByRole("dialog");
     expect(within(d).getByText(/Falta que deposite: se espera hasta/)).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: "Registrar liquidación" })).toBeEnabled();
+    expect(within(d).getByRole("button", { name: /^Registrar liquidación/ })).toBeEnabled();
+    expect(within(d).queryByRole("button", { name: /^Liberar retención/ })).not.toBeInTheDocument(); // nothing held back, nothing to release
     expect(within(d).getByText(/todavía no liquida/)).toBeInTheDocument();
   });
 
@@ -78,11 +91,11 @@ describe("client payments of an invoice", () => {
     const S = snap();
     montar(S, <PagosDeFactura f={S.facturas.ventas[0]} />);
     expect(screen.getByRole("heading", { name: "Cobros anotados de esta factura" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Quitar el cobro del 2026-12-12 de la factura 101/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Quitar el cobro del 12 dic 2026 de la factura 101/ }));
     confirmar("se anotó dos veces", "Quitar el cobro");
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/mark-invoice-unpaid", expect.objectContaining({ payment_id: "pay-1", note: "se anotó dos veces" })));
     send.mockClear();
-    fireEvent.click(await screen.findByRole("button", { name: /Corregir el cobro del 2026-12-12 de la factura 101/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Corregir el cobro del 12 dic 2026 de la factura 101/ }));
     fireEvent.change(screen.getByLabelText("Monto cobrado, con IVA"), { target: { value: "1.000.000" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Guardar" }).at(-1)!);
     await waitFor(() => expect(send.mock.calls.map((c) => c[0])).toEqual(["/v2/commands/mark-invoice-unpaid", "/v2/commands/mark-invoice-paid"]));

@@ -75,7 +75,7 @@ describe("plain words", () => {
   it("gives the reason of a «≈» that is not a missing cost", () => {
     const S = fresh();
     S.ventas[1].costo.importacion_estimada_neto = 500000;
-    expect(vistasDe(S)[1].razonAprox).toBe("≈ porque el flete y la aduana son una estimación del envío");
+    expect(vistasDe(S)[1].razonAprox).toBe("≈ flete y aduana estimados");
     expect(vistasDe(fresh()).find((m) => m.inc)?.razonAprox).toBeNull(); // a missing cost has its own badge
   });
   it("searches the name on the invoice too", () => {

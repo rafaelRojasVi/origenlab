@@ -79,7 +79,7 @@ describe("CSV", () => {
   it("writes one «;»-separated, BOM-led file per view and quotes quotes", () => {
     const S = datos();
     const t = csvTexto(csvFilas(S, "emitir"));
-    expect(t.startsWith("\ufeff\"Venta\";\"Cotización\"")).toBe(true);
+    expect(t.startsWith("\ufeff\"Venta\";\"Razón social\";\"Cotización\"")).toBe(true); // the short name and the legal name both
     expect(t).toContain('"Universidad Ejemplo";"CN09873";"595000"');
     expect(csvTexto([['a"b']])).toBe('\ufeff"a""b"');
   });

@@ -77,3 +77,23 @@ describe("Giros y convenios", () => {
     await waitFor(() => expect(send.mock.calls.map((c) => c[0].replace("/v2/commands/", ""))).toEqual(["remove-tgr-agreement", "record-tgr-agreement"]));
   });
 });
+
+describe("«Anotar lo que dice Tesorería»", () => {
+  it("lists the overdue giros, sends only the ones with a total and the day it was read", async () => {
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Anotar lo que dice Tesorería" }));
+    const d = screen.getByRole("dialog");
+    const cajas = within(d).getAllByLabelText(/^Total del giro \d+/);
+    expect(cajas.length).toBeGreaterThan(0);
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Guardar" })); });
+    expect(within(d).getByRole("alert")).toHaveTextContent("al menos un giro"); // nothing typed: nothing sent
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(cajas[0], { target: { value: "270000" } });
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Guardar" })); });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const [ruta, cuerpo] = send.mock.calls[0];
+    expect(ruta).toBe("/v2/commands/record-tgr-giro-totals");
+    expect(cuerpo).toMatchObject({ read_on: conImpuestos().meta.fecha_datos, giros: [{ total_clp: 270000 }] });
+    expect((cuerpo.giros as unknown[]).length).toBe(1);
+  });
+});

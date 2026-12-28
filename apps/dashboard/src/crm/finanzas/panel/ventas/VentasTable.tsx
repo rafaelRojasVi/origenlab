@@ -67,7 +67,7 @@ function VentaCell({ m, hoy, tier }: { m: VentaVM; hoy: string; tier: Tier }) {
           cedida sin liquidar: <Monto clp={m.fin.filter((x) => x.falta_liquidacion).reduce((a, x) => a + x.monto_cedido_con_iva, 0)} base="con_iva" /> esperados de la financiera
         </span>
       ) : null}
-      {v.repartida_el ? <span className={pequeno}>repartida el {fmtDate(v.repartida_el)}</span> : null}
+      {v.repartida_el ? <span className={pequeno}>repartida el {fmtDate(v.repartida_el)}</span> : v.estado_reparto === "por_repartir" ? <span className="mt-0.5 block text-xs text-warn">por repartir</span> : null}
       {tier === 3 ? (
         <span className="mt-1 flex items-center gap-2">
           <span className="text-xs text-ink-muted">{m.fin.length ? "Adelantado por la financiera" : "Cobrado"} {pctCobrado(v)} % (con IVA)</span>
@@ -117,5 +117,5 @@ export function VentasTable({ ms, etiqueta, tier, hoy, onOpen }: { ms: VentaVM[]
     cols.push({ key: "cobrado", label: "Cobrado (con IVA)", align: "right", cell: (m) => <Cobrado m={m} />, total: <div className="ml-auto w-24 text-right">{t.pct} %</div> });
     cols.push({ key: "falta", label: "Qué falta", align: "right", cell: (m) => <Falta m={m} />, total: t.falta });
   }
-  return <FinTable label={`Ventas: ${etiqueta.toLowerCase()}`} cols={cols} rows={ms} rowKey={(m) => m.v.caso_id} onOpen={onOpen} maxHeight="none" empty="No hay ventas con ese filtro." />;
+  return <FinTable label={`Ventas: ${etiqueta.toLowerCase()}`} cols={cols} rows={ms} rowKey={(m) => m.v.caso_id} onOpen={onOpen} rowLabel={(m) => `Abrir la venta de ${m.nombre.texto}, cotización ${m.v.cotizacion ?? "sin número"}`} maxHeight="none" empty="No hay ventas con ese filtro." />;
 }

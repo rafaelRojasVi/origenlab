@@ -42,7 +42,7 @@ export function Archivos({ titulo, sujeto, docs, tipo = "comprobante", soloVer }
   };
   return (
     <>
-      <DocCell docs={lista} onOpen={(d) => setAbierto(d.id)} onAttach={puede ? adjuntar : undefined} disabled={guardando} />
+      <DocCell docs={lista} onOpen={(d) => setAbierto(d.id)} onAttach={puede ? adjuntar : undefined} disabled={guardando} contexto={titulo} />
       {abierto && lista.length ? (
         <DocViewer title={titulo} docs={lista} docId={abierto} busy={guardando} onSelect={setAbierto} onClose={() => setAbierto(null)}
           onAttach={puede ? adjuntar : undefined} onRemove={puede ? (d) => setQuitando(d) : undefined} />

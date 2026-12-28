@@ -50,9 +50,23 @@ describe("propuestas", () => {
 });
 
 describe("alertas", () => {
+  it("raises «plata de Sebastián en un gasto de la empresa» and «¿misma compra o compras distintas?» from what the read carries", () => {
+    const S = snapshotDePrueba();
+    S.movimientos.alertas = [{ id: "seba-1", tipo: "seba_en_gasto_empresa", monto: 40000, texto: "Software ficticio", explicacion: "plata que Sebastián entregó, repartida a un gasto de la empresa", gasto_id: "e1", traspaso_id: "t2", asignacion_id: "a1", fuente: "x" }];
+    S.salidas.reviews = [{ order_id: "so-1", purchase_document_id: "pd-1", supplier: "Proveedor Demo", order_total: 3000000, document_total: 238000, folio: 77 }];
+    const A = alertas(S);
+    expect(sp(A.find((x) => x.id === "seba-gasto")?.sub)).toContain("Software ficticio: $ 40.000");
+    expect(A.find((x) => x.id === "seba-gasto")?.destino).toBe("movimientos");
+    const m = A.find((x) => x.id === "misma-compra")!;
+    expect(m.texto).toBe("Una compra espera tu decisión: ¿misma compra o compras distintas?");
+    expect(sp(m.sub)).toContain("Proveedor Demo: pedido de $ 3.000.000 y factura 77 de $ 238.000");
+    expect(alertas(snapshotDePrueba()).some((x) => x.id === "seba-gasto" || x.id === "misma-compra")).toBe(false);
+  });
+
   it("says what Sebastián has to put, with the month and the part that has no day yet", () => {
     const a = alertas(snapshotDePrueba()).find((x) => x.id === "aporte");
-    expect(sp(a?.texto)).toBe("Sebastián tiene que poner ≈ $ 520.000 en enero para las importaciones + ≈ $ 190.000 sin día todavía");
+    expect(sp(a?.texto)).toBe("Sebastián tiene que poner ≈ $ 710.000 para las importaciones");
+    expect(sp(a?.sub)).toContain("≈ $ 520.000 en enero y ≈ $ 190.000 sin día todavía");
     expect(a?.sub).toContain("Incluye el IVA de importación");
     expect(a?.destino).toBe("ventas");
   });

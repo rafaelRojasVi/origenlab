@@ -5,17 +5,20 @@
  */
 import { useMemo, useState } from "react";
 import { crmHash } from "../../../crmRoute";
+import { rutaAlCerrarVenta } from "../kit/volver";
 import { Button, EmptyState, SearchInput, SelectInput, toast } from "../../../ui";
 import { useWidth } from "../../useWidth";
 import { Fuente } from "../kit/Fuente";
 import { Termino } from "../kit/Glosario";
+import { Plegable } from "../kit/Plegable";
 import { Monto } from "../kit/Monto";
 import { FinShell } from "../shell/FinShell";
 import type { Panel } from "../shell/store";
 import { FinanciamientosBlock } from "./FinanciamientosBlock";
 import { VentaDetail } from "./VentaDetail";
+import { Anteriores } from "./Anteriores";
 import { VentasTable, type Tier } from "./VentasTable";
-import { GRUPO_TEXTO, ORDEN_TEXTO, agrupar, csvDe, delReparto, filtrar, ordenar, totales, vistasDe, type Orden } from "./ventasView";
+import { GRUPO_TEXTO, ORDEN_TEXTO, agrupar, csvDe, delReparto, filtrar, ordenar, totales, vistaDe, vistasDe, type Orden } from "./ventasView";
 
 /** Container widths (px) under which a column folds into the next one. Measured: the calendar column takes 20 rem of the page. */
 const PLEGAR_GANADO = 960;
@@ -42,8 +45,10 @@ function VentasBody({ panel, id }: { panel: Panel; id: string | null }) {
   const todas = useMemo(() => vistasDe(S), [S]);
   const grupos = useMemo(() => agrupar(ordenar(filtrar(todas, q), orden, dir)), [todas, q, orden, dir]);
   const tier: Tier = ancho >= PLEGAR_GANADO ? 1 : ancho >= PLEGAR_COBRADO ? 2 : 3;
-  const abierta = id ? todas.find((m) => m.v.caso_id === id) ?? null : null;
-  const irA = (caso: string | null) => { window.location.hash = crmHash("fn-ventas", caso); };
+  const anteriores = useMemo(() => (S.anteriores?.ventas ?? []).map((v) => vistaDe(S, v)), [S]);
+  const abierta = id ? todas.find((m) => m.v.caso_id === id) ?? anteriores.find((m) => m.v.caso_id === id) ?? null : null;
+  // Closing a sale goes back to the screen it was opened from (Resumen stays Resumen); a link or a reload lands on the list.
+  const irA = (caso: string | null) => { window.location.hash = caso ? crmHash("fn-ventas", caso) : rutaAlCerrarVenta(crmHash("fn-ventas")); };
   const del8 = delReparto(grupos.find((g) => g.grupo === "abierta")?.ms ?? []);
   const t8 = totales(del8);
 
@@ -52,21 +57,29 @@ function VentasBody({ panel, id }: { panel: Panel; id: string | null }) {
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-0 flex-1 basis-72">
           <h2 className="text-[22px] font-bold tracking-tight text-ink">Ventas</h2>
-          <p className="mt-0.5 max-w-[70ch] text-xs text-ink-muted">Cada venta vive aquí, una sola vez. Abre una fila para ver cómo se calcula, qué se cobró, el financiamiento de factura (factoring) y qué falta.</p>
+          <p className="mt-0.5 max-w-[70ch] text-xs text-ink-muted">Cada venta vive aquí, una sola vez. Abre una fila para ver su cálculo, sus cobros y lo que falta.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SearchInput label="Buscar una venta" placeholder="Buscar cliente, razón social o cotización" value={q} onChange={setQ} />
           <SelectInput ariaLabel="Ordenar las ventas por" value={orden} onChange={(v) => setOrden(v as Orden)} options={ORDEN_TEXTO} className="!w-44" />
           <Button variant="secondary" aria-label={dir === 1 ? "Orden: de menor a mayor" : "Orden: de mayor a menor"} disabled={!orden} onClick={() => setDir((d) => (d === 1 ? -1 : 1))}>{dir === 1 ? "↑ Menor primero" : "↓ Mayor primero"}</Button>
-          <Button variant="secondary" onClick={() => descargar(csvDe(grupos), hoy, grupos.reduce((a, g) => a + g.ms.length, 0))}>Descargar tabla</Button>
+          <Button variant="secondary" onClick={() => descargar(csvDe(grupos), hoy, grupos.reduce((a, g) => a + g.ms.length, 0))}>Descargar esta tabla (CSV)</Button>
         </div>
       </div>
-      <p className="mt-3 text-xs text-ink-muted">
-        Tatiana y Sebastián reciben lo mismo (50/50): <b className="font-semibold text-ink">ya ganado</b> = de lo ya cobrado · <b className="font-semibold text-ink">con el saldo</b> = cuando el cliente pague lo que debe · <b className="font-semibold text-ink">financiada</b> = la financiera adelantó la plata (<Termino id="factoring">financiamiento de factura (factoring)</Termino>) y el cliente le paga a ella · montos <Termino id="neto" /> (sin IVA), salvo «Cobrado», que es <Termino id="con_iva" /> · <Termino id="aprox" /> = estimado: al lado dice por qué.
-      </p>
+      <Plegable className="mt-3" titulo="Cómo leer esta tabla">
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-muted">
+          <li>Tatiana y Sebastián reciben lo mismo (50/50).</li>
+          <li><b className="font-semibold text-ink">Ya ganado</b>: la parte de cada uno sobre lo ya cobrado.</li>
+          <li><b className="font-semibold text-ink">Con el saldo</b>: lo que se suma cuando el cliente pague lo que debe.</li>
+          <li><b className="font-semibold text-ink">Financiada</b>: la financiera adelantó la plata (<Termino id="factoring">financiamiento de factura, factoring</Termino>) y el cliente le paga a ella.</li>
+          <li>Los montos van <Termino id="neto" />, salvo «Cobrado», que va <Termino id="con_iva" />.</li>
+          <li><Termino id="aprox" /> es un estimado: al lado dice por qué.</li>
+          <li>Un <Termino id="anticipo" /> lo paga un cliente antes de la factura; un <Termino id="adelanto" /> lo saca un socio.</li>
+        </ul>
+      </Plegable>
       {S.financiamientos.totales.sin_liquidar.n > 0 ? (
         <p role="status" data-testid="cedido-sin-liquidar" className="mt-2 rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-ink">
-          Cedido sin liquidar (<Termino id="cesion" />): <b><Monto clp={S.financiamientos.totales.sin_liquidar.total_con_iva} base="con_iva" /></b> en {S.financiamientos.totales.sin_liquidar.n} {S.financiamientos.totales.sin_liquidar.n === 1 ? "factura" : "facturas"} que la <Termino id="financiera" /> todavía no deposita. No es plata cobrada: cuenta cuando se registre la liquidación.
+          Cedido sin liquidar (<Termino id="cesion" />): <b><Monto clp={S.financiamientos.totales.sin_liquidar.total_con_iva} base="con_iva" /></b> en {S.financiamientos.totales.sin_liquidar.n} {S.financiamientos.totales.sin_liquidar.n === 1 ? "factura" : "facturas"}. La <Termino id="financiera" /> aún no deposita: no es plata cobrada hasta registrar la liquidación.
         </p>
       ) : null}
       {id && !abierta ? <p role="status" className="mt-3 rounded-lg border border-line bg-canvas-sunken px-3 py-2 text-xs text-ink-muted">Esa venta no está en la lista: solo aparecen las ventas ganadas.</p> : null}
@@ -90,8 +103,9 @@ function VentasBody({ panel, id }: { panel: Panel; id: string | null }) {
           );
         })}
       </div>
+      <Anteriores ms={filtrar(anteriores, q)} total={anteriores.length} nota={S.anteriores?.nota ?? null} tier={tier} hoy={hoy} onOpen={(m) => irA(m.v.caso_id)} />
       <FinanciamientosBlock />
-      <div className="mt-4"><Fuente>Cada venta sale de lo anotado en el sistema y de las facturas leídas del SII (la fecha de cada lectura está arriba). Flete y aduana: una sola estimación por envío, repartida por valor en dólares. «Sin dato» y «falta un costo»: la razón está escrita en la fila y en la venta.</Fuente></div>
+      <div className="mt-4"><Fuente>Cada venta sale de lo anotado en el sistema y de las facturas leídas del SII. Flete y aduana: una estimación por envío, repartida por valor en dólares.</Fuente></div>
       {abierta ? <VentaDetail m={abierta} onClose={() => irA(null)} /> : null}
     </div>
   );

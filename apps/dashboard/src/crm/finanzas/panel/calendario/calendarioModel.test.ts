@@ -122,6 +122,9 @@ describe("the one-line verdict under the cash line", () => {
     const m = buildModel(snap([ev({ id: "a", fecha: "2026-12-28", direccion: "entra", tipo: "saldo_cliente", monto: 100000, estimado: true })]));
     const v = veredictoDe(m, pron({ vencido_a_pagar: 400000, vencido_n: 3, entradas_n: 9, entradas_con_dia_supuesto_n: 8, entradas_que_llegan_hoy_o_antes: [{ texto: "Cliente Ficticio", monto: 100000, fecha: "2026-12-28" }] }));
     expect(v.marca).toBe("✕"); // paying what is overdue takes the cash below zero (190.000 of cash, 400.000 overdue)
+    expect(v.lineas).toHaveLength(2); // two short lines; the reasons are folded
+    expect(v.lineas[0]).toMatch(/^Caja hoy: /);
+    expect(v.lineas[1]).toMatch(/^Si se paga lo vencido: .*\(bajo cero\)$/);
     expect(v.texto.replace(/\s/g, " ")).toContain("$ 400.000 ya vencidos (3 giros o cuotas)");
     expect(v.texto).toContain("bajo cero");
     expect(v.texto).toContain("8 de 9 entradas tienen un día supuesto, y una se supone para hoy");

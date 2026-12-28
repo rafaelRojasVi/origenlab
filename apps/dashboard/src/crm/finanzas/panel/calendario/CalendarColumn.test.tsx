@@ -40,9 +40,9 @@ describe("CalendarColumn", () => {
     expect(screen.getByText(/Regla: lo que anotas hoy/)).not.toBeVisible();
     fireEvent.click(how);
     expect(screen.getByText(/Regla: lo que anotas hoy/)).toBeVisible();
-    // the verdict is one line; the 90-day line is folded under it
+    // the verdict is two short lines; the 90-day line is folded under it
     expect(screen.queryByRole("img", { name: /Caja de la empresa \(pesos en cuenta\), los próximos 90 días/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /el mínimo es/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Caja hoy/ }));
     expect(screen.getByRole("img", { name: /Caja de la empresa \(pesos en cuenta\), los próximos 90 días/ })).toBeInTheDocument();
   });
 

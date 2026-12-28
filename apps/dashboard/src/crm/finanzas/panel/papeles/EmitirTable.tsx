@@ -4,7 +4,9 @@ import { FinTable, type Col } from "../../nueva/FinTable";
 import { SiiUpload } from "../../nueva/SiiUpload";
 import { nombreDeCaso } from "../kit/cliente";
 import { Termino } from "../kit/Glosario";
+import { OcArchivos } from "../docs/OcArchivos";
 import { Monto } from "../kit/Monto";
+import { SII_EMIT_URL } from "../../../pagos/PorFacturar";
 import type { Panel } from "../shell/store";
 import { ventaOf } from "./papelesView";
 import { LinkVenta } from "./Piezas";
@@ -20,6 +22,11 @@ export function EmitirTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
     ...(ancho ? [{ key: "venta_iva", label: "Venta (con IVA)", align: "right" as const, cell: (x: PorEmitir) => <Monto clp={x.venta_con_iva} /> }] : []),
     { key: "ya", label: "Facturado (con IVA)", align: "right", cell: (x) => <Monto clp={x.ya_facturado_con_iva} /> },
     { key: "falta", label: "Falta (con IVA)", align: "right", cell: (x) => <b><Monto clp={x.falta_facturar_con_iva} /></b> },
+    // One column for the two things done next to this sale (its OC and the SII's page), so the table keeps fitting at 1280 px.
+    { key: "oc", label: "OC y emisión", cell: (x) => <span className="flex flex-col items-start" onClick={(e) => e.stopPropagation()}>
+        <OcArchivos casoId={x.caso} cliente={nombreDeCaso(S, x.caso, x.cliente).corto} ocs={(S.facturas.ocs ?? []).filter((o) => o.tipo === "cliente" && (o.caso === x.caso || ventaOf(S, x.caso)?.id === o.caso))} />
+        <a href={SII_EMIT_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-[13px] font-semibold text-accent underline underline-offset-2" aria-label={`Emitir la factura de ${nombreDeCaso(S, x.caso, x.cliente).corto} en el SII (se abre en otra pestaña)`}>Emitir en el SII ↗</a>
+      </span> },
   ];
   return (
     <div className="space-y-2">

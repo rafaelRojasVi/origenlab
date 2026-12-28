@@ -15,7 +15,7 @@ import type { CalendarioEvento, Clp, Iso, PanelSnapshot, PedidoFila, RegistrarPr
 export { NOMBRE, otro } from "../shell/acciones";
 
 export const TIPOS: Array<{ id: RegistrarTipo; titulo: string; ayuda: string }> = [
-  { id: "cobro", titulo: "Cobro", ayuda: "Cuando un cliente nos pagó una factura o un anticipo" },
+  { id: "cobro", titulo: "Cobro", ayuda: "Cuando entró plata de un cliente: el cobro de una factura o un anticipo" },
   { id: "pago_proveedor", titulo: "Pago a proveedor", ayuda: "Cuando se pagó (o se va a pagar) un pedido o una compra a un proveedor" },
   { id: "gasto", titulo: "Gasto de la empresa", ayuda: "Cuando la empresa gastó en algo que no es de una venta: arriendo, software, honorarios" },
   { id: "entrega", titulo: "Entrega de Sebastián", ayuda: "Cuando Sebastián puso plata en la cuenta de la empresa" },
@@ -65,6 +65,14 @@ export interface Form {
   nota?: string;
   /** True once the person typed an amount: pre-fills stop overwriting it. */
   tocado?: boolean;
+  /** What the amount box could not read as typed («Los pesos no llevan decimales»), or null. */
+  montoError: string | null;
+  /** The day box could not read the text. */
+  fechaError: string | null;
+  /** The day is normal, or the person ticked «Sí, es esa fecha» (see `avisoFecha`). */
+  fechaOk: boolean;
+  /** «Entrega de Sebastián»: the ids of the purchases it pays (the same list as «Pago a proveedor»); empty = no split now. */
+  compras: string[];
 }
 
 const hoyDe = (S: PanelSnapshot): Iso => S.meta.fecha_datos;
@@ -102,6 +110,12 @@ function facturaInfo(S: PanelSnapshot, folio: string | number): { v: Venta; cedi
 
 /** The rows a «Pago a proveedor» can cover: orders and purchases with something left to pay. */
 export const pagables = (rows: GastoRow[], pedidos: PedidoFila[] = []): GastoRow[] => rows.filter((r) => payable(r) && remaining(r) > 0 && docSubject(r)!.kind !== "expense" && !esEstimado(r, pedidos));
+/** What can be paid: the API's own list (`S.pagables`, one list for «Hay que pagar ahora» and this form) when it came, else the rows filtered here. */
+export function listaPagable(S: PanelSnapshot, rows: GastoRow[]): GastoRow[] {
+  if (!S.pagables) return pagables(rows, S.pedidos.items);
+  const ids = new Set(S.pagables.items.map((x) => x.id));
+  return rows.filter((r) => ids.has(r.id));
+}
 /** A cost taken from a quote (no proforma, no payment): it counts in the profit as «≈» but there is nothing to pay. */
 export const esEstimado = (r: GastoRow, pedidos: PedidoFila[] = []): boolean => r.estimado || r.estado === "estimado" || (!!r.refs.supplier_order_id && pedidos.some((o) => o.id === r.refs.supplier_order_id && o.estimado));
 /** The orders of the picked rows, as the day-only saving needs them; `null` when one of them is not a supplier order of the read. */
@@ -139,7 +153,7 @@ export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset:
     tipo, yo, fecha: preset.fecha && preset.fecha <= hoy ? preset.fecha : hoy, monto: preset.monto && preset.monto > 0 ? Math.round(preset.monto) : 0,
     ventaId: "", factura: "", pagoCon: preset.socio === "tatiana" || preset.socio === "sebastian" ? preset.socio : tipo === "gasto" ? "tatiana" : "sebastian",
     pago: preset.socio === "tatiana" ? "empresa" : "socio", retencion: 0,
-    pedidos: [], pagadoA: "empresa", categoria: "otros", detalle: "", factora: "", factoraRut: "", archivo: null, impEv: "", reemplaza: false, tocado: !!(preset.monto && preset.monto > 0),
+    pedidos: [], pagadoA: "empresa", categoria: "otros", detalle: "", factora: "", factoraRut: "", archivo: null, impEv: "", reemplaza: false, montoError: null, fechaError: null, fechaOk: true, compras: [], tocado: !!(preset.monto && preset.monto > 0),
   };
   const v = preset.ventaId ? ventaDe(S, preset.ventaId) : null;
   if (tipo === "cobro") return v ? elegirVenta(S, f, v, preset) : f;
@@ -167,7 +181,7 @@ export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset:
   }
   if (tipo === "pago_proveedor" && preset.pedidoId) {
     // The row of that order (it can have a part paid already): ticked, with what it still lacks.
-    const r = pagables(S.salidas.rows, S.pedidos.items).find((x) => x.refs.supplier_order_id === preset.pedidoId);
+    const r = listaPagable(S, S.salidas.rows).find((x) => x.refs.supplier_order_id === preset.pedidoId);
     return r ? { ...f, pedidos: [r.id], monto: f.tocado ? f.monto : remaining(r) } : { ...f, nota: S.pedidos.items.find((x) => x.id === preset.pedidoId)?.estimado ? "Ese pedido es un costo estimado de una cotización: todavía no hay nada que pagar. Elige otro de la lista." : "Ese pedido ya no tiene saldo por pagar. Elige otro de la lista." };
   }
   return f;
@@ -186,8 +200,12 @@ export function normalizarPreset(p: RegistrarPreset | null | undefined): Registr
 export function problemas(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Array<[string, string]> {
   const P: Array<[string, string]> = [];
   const soloDia = f.tipo === "pago_proveedor" && f.pago === "aun_no"; // nothing is paid: the day is the future one
-  if (!/^\d{4}-\d\d-\d\d$/.test(f.fecha) || (!soloDia && f.fecha > hoyDe(S))) P.push(["r-fecha", soloDia ? "Escribe el día en que se pagará." : "La fecha no puede ser futura ni estar vacía."]);
-  if (!soloDia && !(f.monto > 0)) P.push(["r-monto", "Escribe el monto en pesos."]);
+  if (f.fechaError) P.push(["r-fecha", f.fechaError]);
+  else if (!/^\d{4}-\d\d-\d\d$/.test(f.fecha)) P.push(["r-fecha", soloDia ? "Escribe el día en que se pagará." : "Escribe el día."]);
+  else if (!soloDia && f.fecha > hoyDe(S)) P.push(["r-fecha", "La fecha no puede ser futura."]);
+  else if (!f.fechaOk) P.push(["r-fecha", "Marca «Sí, es esa fecha» o corrige el día."]);
+  if (f.montoError) P.push(["r-monto", f.montoError]);
+  else if (!soloDia && !(f.monto > 0)) P.push(["r-monto", "Escribe el monto en pesos."]);
   if (f.tipo === "gasto" && SIN_IVA[f.categoria] && f.retencion > f.monto) P.push(["r-retencion", "La retención no puede ser mayor que el monto bruto."]);
   const v = ventaDe(S, f.ventaId);
   if ((f.tipo === "cobro" || f.tipo === "factoring") && !v) P.push([f.tipo === "cobro" ? "r-cliente" : "r-ced", `Elige la venta${f.tipo === "factoring" ? " y la factura que se cede." : "."}`]);
@@ -241,9 +259,48 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
       return periodo ? { k: "f29", periodo, fecha: f.fecha, monto: f.monto } : null;
     }
     default: {
+      if (f.tipo === "entrega" && f.compras.length) {
+        const lineas = lineasDeEntrega(f, filas);
+        if (lineas.length) return { k: "entrega_separada", fecha: f.fecha, monto: f.monto, registra: f.yo.nombre, lineas, comprobante };
+      }
       const t = traspaso[f.tipo];
       return t ? { k: "traspaso", tipo: t, fecha: f.fecha, monto: f.monto, registra: f.yo.nombre, comprobante } : null;
     }
+  }
+}
+
+/**
+ * «Entrega de Sebastián» that pays purchases: each ticked one takes what it still lacks, in the order shown, until the typed
+ * amount runs out (the same default as «Separar»). What is left over stays «por separar»; the API refuses a line that is too big.
+ */
+export function repartoDeEntrega(f: Pick<Form, "compras" | "monto">, filas: GastoRow[]): Array<{ fila: GastoRow; linea: { amount_clp: Clp; supplier_order_id?: string; purchase_document_id?: string } }> {
+  let queda = f.monto;
+  const L: ReturnType<typeof repartoDeEntrega> = [];
+  for (const id of f.compras) {
+    const r = filas.find((x) => x.id === id);
+    const sujeto = r ? docSubject(r) : null;
+    if (!r || !sujeto || queda <= 0 || (sujeto.kind !== "supplier_order" && sujeto.kind !== "purchase_document")) continue;
+    const monto = Math.min(queda, remaining(r));
+    if (monto <= 0) continue;
+    queda -= monto;
+    L.push({ fila: r, linea: { amount_clp: monto, ...(sujeto.kind === "supplier_order" ? { supplier_order_id: sujeto.id } : { purchase_document_id: sujeto.id }) } });
+  }
+  return L;
+}
+export const lineasDeEntrega = (f: Pick<Form, "compras" | "monto">, filas: GastoRow[]) => repartoDeEntrega(f, filas).map((x) => x.linea);
+
+/** What «Guardar» says it saves: the kind and the amount, in the form's own words. */
+export function etiquetaGuardar(f: Form): string {
+  const de = f.monto > 0 ? ` de ${clp(f.monto)}` : "";
+  switch (f.tipo) {
+    case "cobro": return f.factura ? `Guardar el cobro${de}` : `Guardar el anticipo${de}`;
+    case "pago_proveedor": return f.pago === "aun_no" ? "Guardar el día de pago" : `Guardar el pago a proveedor${de}`;
+    case "gasto": return `Guardar el gasto${de}`;
+    case "entrega": return `Guardar la entrega${de}`;
+    case "devolucion": return `Guardar la devolución${de}`;
+    case "adelanto": return `Guardar el adelanto${de}`;
+    case "factoring": return `Guardar la cesión${f.monto > 0 ? ` y el depósito de ${clp(f.monto)}` : ""}`;
+    case "impuesto": return `Guardar el pago del impuesto${de}`;
   }
 }
 

@@ -56,22 +56,25 @@ describe("Registrar", () => {
 
   it("an adelanto: the amount formats as you type, there is no «Cómo queda» strip, and saving sends ONE command, reloads and closes", async () => {
     montar({ tipo: "adelanto" });
-    const monto = screen.getByLabelText("Monto");
+    const monto = screen.getByLabelText("Monto retirado");
     fireEvent.change(monto, { target: { value: "12000" } });
     expect(monto).toHaveValue("12.000");
     expect(screen.queryByRole("region", { name: "Cómo queda" })).toBeNull(); // the browser no longer computes the result
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Guardar el adelanto de \$\s12\.000$/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith("/v2/commands/upsert-partner-transfer", expect.objectContaining({ partner: "tatiana", direction: "out", amount_clp: 12000, paid_to: "empresa" }));
     expect(loadPanelSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses to save without an amount and says what is missing", () => {
+  it("«Guardar» is off until the form is valid, and says why and what it will save", () => {
     montar({ tipo: "entrega" });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Escribe el monto en pesos.");
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    const guardar = screen.getByRole("button", { name: "Guardar la entrega" });
+    expect(guardar).toBeDisabled();
+    expect(screen.getByText(/Todavía no se puede guardar: escribe el monto en pesos\./)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Monto entregado"), { target: { value: "5000" } });
+    expect(screen.getByRole("button", { name: /^Guardar la entrega de \$\s5\.000$/ })).toBeEnabled();
+    expect(screen.queryByText(/Todavía no se puede guardar/)).toBeNull();
   });
 
   it("a financing preset for an already ceded invoice explains why and never picks another", () => {
@@ -106,12 +109,12 @@ describe("Registrar", () => {
     fireEvent.click(screen.getByText("abrir"));
     fireEvent.change(screen.getByLabelText("Factura"), { target: { value: "" } }); // «un anticipo, aún sin factura»
     expect(screen.getByRole("group", { name: "El anticipo de esta venta" })).toHaveTextContent(/ya tiene un anticipo de \$\s700\.000/);
-    fireEvent.change(screen.getByLabelText("Monto con IVA"), { target: { value: "5000" } });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.change(screen.getByLabelText("Monto cobrado, con IVA"), { target: { value: "5000" } });
     expect(await screen.findByRole("alert")).toHaveTextContent("Marca «cambiar el anticipo»");
+    expect(screen.getByRole("button", { name: /^Guardar el anticipo/ })).toBeDisabled();
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText(/Cambiar el anticipo a/));
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Guardar el anticipo de \$\s5\.000$/ }));
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/set-case-advance-received", expect.objectContaining({ opportunity_id: v.caso_id, advance_received_clp: 5000 })));
   });
 });
@@ -147,20 +150,21 @@ describe("Registrar: «Qué va a pasar» before saving", () => {
     }
   });
 
-  it("a cobro for exactly the expected payment shows the API's own split (partner halves, capital, taxes); another amount says the API will compute it", () => {
+  it("a cobro for exactly the expected payment shows the API's own split (partner halves, capital, taxes); another amount says the exact split shows on saving", () => {
     const S = structuredClone(fixtureSnapshot);
     const v = S.ventas.find((x) => x.por_cobrar_con_iva > 0 && x.partes_del_cobro?.cabe)!;
     const p = v.partes_del_cobro!;
     render(<ComoPersona><PanelProvider initial={S} ctx={ctx}><Arnes preset={{ tipo: "cobro", ventaId: v.caso_id }} /></PanelProvider></ComoPersona>);
     fireEvent.click(screen.getByText("abrir"));
-    fireEvent.change(screen.getByLabelText("Monto con IVA"), { target: { value: String(p.base) } });
-    expect(frase()).toMatch(/la API lo reparte así/);
+    fireEvent.change(screen.getByLabelText("Monto cobrado, con IVA"), { target: { value: String(p.base) } });
+    expect(frase()).toMatch(/Se reparte así/);
     expect(frase()).toContain(moneyText(p.tatiana, { base: "con_iva" }));
     expect(frase()).toContain(moneyText(p.capital, { base: "con_iva" }));
     expect(frase()).toContain("El IVA nunca se reparte");
-    fireEvent.change(screen.getByLabelText("Monto con IVA"), { target: { value: String(p.base - 1) } });
-    expect(frase()).not.toMatch(/la API lo reparte así/);
-    expect(frase()).toContain("la API calcula el reparto exacto al guardar");
+    fireEvent.change(screen.getByLabelText("Monto cobrado, con IVA"), { target: { value: String(p.base - 1) } });
+    expect(frase()).not.toMatch(/Se reparte así/);
+    expect(frase()).toContain("el reparto exacto aparece al guardar");
+    expect(frase()).not.toMatch(/\bAPI\b/);
   });
 
   it("an advance with no invoice warns in one line about the IVA timing", () => {
@@ -183,25 +187,27 @@ describe("Registrar: «Qué va a pasar» before saving", () => {
     fireEvent.change(screen.getByLabelText("Monto bruto de la boleta"), { target: { value: "100000" } });
     fireEvent.change(screen.getByLabelText("Retención de la boleta"), { target: { value: "210000" } });
     expect(frase()).toContain("La retención va en el detalle");
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText("La retención no puede ser mayor que el monto bruto.")).toHaveAttribute("id", "r-retencion-error");
+    expect(screen.getByRole("button", { name: /^Guardar el gasto/ })).toBeDisabled();
     expect(send).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Retención de la boleta"), { target: { value: "15250" } });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Guardar el gasto/ }));
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/upsert-expense", expect.objectContaining({ category: "honorarios", amount_clp: 100000, expense_notes: expect.stringMatching(/retención de la boleta: \$\s15\.250/) })));
   });
 
-  it("an error appears beside its field, in Spanish, and the field points to it", () => {
+  it("an amount that cannot be read says so beside its field, in Spanish, and the field points to it; «Guardar» waits", () => {
     montar({ tipo: "devolucion" });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
-    const err = screen.getByText("Escribe el monto en pesos.");
-    expect(err).toHaveAttribute("id", "r-monto-error");
-    expect(screen.getByLabelText("Monto")).toHaveAttribute("aria-describedby", expect.stringContaining("r-monto-error"));
+    const monto = screen.getByLabelText("Monto devuelto");
+    fireEvent.change(monto, { target: { value: "12,5" } });
+    const err = screen.getByText("Los pesos no llevan decimales");
+    expect(monto).toHaveAttribute("aria-describedby", expect.stringContaining(err.id));
+    expect(monto).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: /^Guardar la devolución/ })).toBeDisabled();
   });
 
   it("Enter saves only when the form is valid", async () => {
     montar({ tipo: "entrega" });
-    const monto = screen.getByLabelText("Monto");
+    const monto = screen.getByLabelText("Monto entregado");
     fireEvent.submit(monto.closest("form")!); // what Enter in a field does
     expect(send).not.toHaveBeenCalled();
     fireEvent.change(monto, { target: { value: "5000" } });
@@ -215,13 +221,13 @@ describe("Registrar: «Qué va a pasar» before saving", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull()); // nothing typed
     cleanup();
     montar({ tipo: "entrega" });
-    fireEvent.change(screen.getByLabelText("Monto"), { target: { value: "5000" } });
+    fireEvent.change(screen.getByLabelText("Monto entregado"), { target: { value: "5000" } });
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText(/Escribiste datos que no se han guardado/)).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" }); // Escape on the question = keep editing
     expect(screen.queryByText(/Escribiste datos que no se han guardado/)).toBeNull();
-    expect(screen.getByLabelText("Monto")).toHaveValue("5.000");
+    expect(screen.getByLabelText("Monto entregado")).toHaveValue("5.000");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Descartar lo escrito" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -275,8 +281,8 @@ describe("Registrar: «Pago a proveedor»", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Todavía no se pagó/ }));
     expect(screen.queryByLabelText("Monto con IVA")).toBeNull();
     fireEvent.click(screen.getByLabelText(/Proveedor Demo/));
-    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "15-01-2027" } });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.change(screen.getByLabelText("Día en que se pagará"), { target: { value: "15-01-2027" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar el día de pago" }));
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/set-assumed-pay-on", expect.objectContaining({ order_id: "so-a", expected_version: 3, assumed_pay_on: "2027-01-15" })));
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -285,7 +291,7 @@ describe("Registrar: «Pago a proveedor»", () => {
     conFilas([fila("a")]);
     fireEvent.click(screen.getByRole("radio", { name: /La empresa pagó desde su cuenta/ }));
     fireEvent.click(screen.getByLabelText(/Proveedor Demo/));
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Guardar el pago a proveedor de/ }));
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/add-row-payment", expect.objectContaining({ paid_by: "tatiana" })));
     expect(send).not.toHaveBeenCalledWith("/v2/commands/pay-orders-by-partner", expect.anything());
   });
@@ -299,11 +305,11 @@ describe("Registrar: «Impuesto»", () => {
     render(<ComoPersona><PanelProvider initial={S} ctx={ctx}><Arnes preset={{ tipo: "impuesto" }} /></PanelProvider></ComoPersona>);
     fireEvent.click(screen.getByText("abrir"));
     fireEvent.change(screen.getByLabelText("Qué se pagó"), { target: { value: "cuota:q-1" } });
-    expect(screen.getByLabelText("Monto")).toHaveValue("10.000");
+    expect(screen.getByLabelText("Monto pagado")).toHaveValue("10.000");
     const frase = screen.getByRole("region", { name: "Qué va a pasar" }).textContent ?? "";
     expect(frase).toContain("cuota 1 del convenio Res. ficticia 1");
     expect(frase).toContain("con 3 impagas Tesorería lo da por caducado");
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Guardar el pago del impuesto/ }));
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/record-tgr-instalment-payment", expect.objectContaining({ instalment_id: "q-1", paid_amount_clp: 10000 })));
   });
 });

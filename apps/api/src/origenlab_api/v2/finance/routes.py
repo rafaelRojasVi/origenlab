@@ -9,6 +9,7 @@
 | `GET /v2/workspace/finance/iva` | «IVA del mes»: each month of the year, débito − crédito − remanente, what is due to the SII |
 | `GET /v2/workspace/finance/ventas` | «Ventas»: the ficha summary of each case won in the last 90 days |
 | `GET /v2/workspace/finance/venta/{id}` | «Ficha de la venta»: real profit, reserva de renta and the Sebastián / Tatiana split of one won case |
+| `GET /v2/workspace/finance/venta/{id}/reparto?monto=` | the exact split of a client payment of `monto` pesos (con IVA) for one sale, before it is saved |
 | `GET /v2/workspace/finance/reparto` | «Reparto del mes»: what the month's cobros leave to share between Sebastián and Tatiana (`?month=YYYY-MM`) |
 | `GET /v2/workspace/finance/importaciones` | «Importaciones»: purchase documents of the last 12 months grouped into envíos, with their allocations and estimated vs real landing cost |
 | `GET /v2/workspace/finance/hoy` | «Hoy»: what Sebastián and Tatiana do today, the 90-day cash line, the month's goal and the contador's review, in one read |
@@ -170,7 +171,7 @@ from origenlab_api.v2.finance.commands import (
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.ocs import read_ocs
-from origenlab_api.v2.finance.panel import read_panel
+from origenlab_api.v2.finance.panel import read_panel, read_reparto_de_cobro
 from origenlab_api.v2.finance.hoy import read_hoy
 from origenlab_api.v2.finance.export import read_export
 from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
@@ -393,6 +394,19 @@ def finance_export(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -
     name = f"finanzas-{period or 'todo'}.xlsx"
     return Response(read_export(repo, period), headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@finance_read_router.get("/venta/{opportunity_id}/reparto")
+def finance_venta_reparto(opportunity_id: str, monto: Annotated[int, Query(gt=0, le=10_000_000_000)], _: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """The exact split of a client payment of `monto` pesos (con IVA) for one sale of the panel, before it is saved (404 when the sale is not in the panel)."""
+    try:
+        case = as_uuid(opportunity_id, "opportunity_id")
+    except CommandRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=_detail(exc)) from exc
+    out = read_reparto_de_cobro(repo, str(case), monto)
+    if out is None:
+        raise HTTPException(status_code=404, detail="sale not in the panel")
+    return out
 
 
 @finance_read_router.get("/venta/{opportunity_id}")

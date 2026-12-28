@@ -56,7 +56,7 @@ describe("«Mostrar quitadas» y «Quitar» con motivo", () => {
   it("lists who removed the row, when and why, and «Restaurar» sends restore-partner-transfer", async () => {
     montar();
     fireEvent.click(screen.getByRole("button", { name: /Mostrar quitadas \(1\)/ }));
-    const lista = screen.getByRole("region", { name: "Traspasos quitados" });
+    const lista = screen.getByRole("region", { name: "Movimientos entre socios quitados" });
     expect(lista).toHaveTextContent(/Quitada por Operadora Uno el .* Motivo: estaba duplicada/);
     expect(within(lista).getByRole("button", { name: /^Restaurar .* de \$\s\d{1,3}(\.\d{3})+ del / })).toBeInTheDocument(); // thousands separators, as on screen
     await act(async () => { fireEvent.click(within(lista).getByRole("button", { name: /^Restaurar/ })); });

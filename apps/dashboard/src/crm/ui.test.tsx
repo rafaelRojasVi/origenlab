@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ExternalLink, fmtDate, isSafeExternalHref } from "./ui";
 
 describe("ExternalLink", () => {
@@ -68,5 +68,55 @@ describe("fmtDate", () => {
     expect(fmtDate("2026-10-09")).toBe(new Date(2026, 9, 9).toLocaleDateString("es-CL", { day: "2-digit", month: "short", year: "numeric" }));
     expect(fmtDate("2026-10-09")).toMatch(/^09/);
     expect(fmtDate("nope")).toBe("—");
+  });
+});
+
+describe("layers (Drawer, Modal, ConfirmDialog)", () => {
+  it("closes one layer per Escape: a dialog inside a drawer closes alone", async () => {
+    const { Drawer, ConfirmDialog } = await import("./ui");
+    const { fireEvent } = await import("@testing-library/react");
+    const closeDrawer = vi.fn();
+    const cancel = vi.fn();
+    render(
+      <Drawer open onClose={closeDrawer} title="Venta">
+        <ConfirmDialog title="Quitar el cobro" lines={["x"]} onCancel={cancel} onConfirm={() => undefined} />
+      </Drawer>,
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(closeDrawer).not.toHaveBeenCalled();
+  });
+
+  it("keeps Tab inside an open drawer and gives focus back to the opener", async () => {
+    const { Drawer } = await import("./ui");
+    const { fireEvent } = await import("@testing-library/react");
+    const Probe = ({ open }: { open: boolean }) => (
+      <>
+        <button type="button">Abrir venta</button>
+        <Drawer open={open} onClose={() => undefined} title="Venta"><button type="button">Uno</button><button type="button">Dos</button></Drawer>
+      </>
+    );
+    const { rerender } = render(<Probe open={false} />);
+    const opener = screen.getByRole("button", { name: "Abrir venta" });
+    opener.focus();
+    rerender(<Probe open />);
+    const dos = screen.getByRole("button", { name: "Dos" });
+    dos.focus();
+    fireEvent.keyDown(dos, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cerrar" }));
+    fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(dos);
+    rerender(<Probe open={false} />);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("sends focus from outside the drawer back inside on Tab", async () => {
+    const { Drawer } = await import("./ui");
+    const { fireEvent } = await import("@testing-library/react");
+    render(<><button type="button">Fuera</button><Drawer open onClose={() => undefined} title="Venta"><button type="button">Uno</button></Drawer></>);
+    const fuera = screen.getByRole("button", { name: "Fuera" });
+    fuera.focus();
+    fireEvent.keyDown(fuera, { key: "Tab" });
+    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
   });
 });

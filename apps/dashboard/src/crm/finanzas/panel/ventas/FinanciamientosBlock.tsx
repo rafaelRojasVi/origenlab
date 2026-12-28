@@ -2,7 +2,9 @@
  * «Facturas financiadas de ventas anteriores al 1 de diciembre»: cessions whose sale is older than the partners' accounts, so the sale has no
  * row in the table. The financing company still waits for the client to pay, and nobody has said whether it did: this is their only place.
  */
+import { useMediaQuery } from "../../../motion";
 import { fmtDate } from "../../../ui";
+import { Plegable } from "../kit/Plegable";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { nombreCliente } from "../kit/cliente";
 import { EstBadge } from "../kit/EstBadge";
@@ -18,6 +20,7 @@ const fecha = (iso: string | null) => (iso ? fmtDate(iso) : "sin fecha");
 
 export function FinanciamientosBlock() {
   const { S } = usePanel();
+  const celular = useMediaQuery("(max-width: 639px)"); // on a phone this block starts folded: its cards are the longest thing on the page
   const hoy = S.calendario.hoy;
   const its = financiadasAnteriores(S);
   if (!its.length) return null;
@@ -25,18 +28,14 @@ export function FinanciamientosBlock() {
   const cols: Col<Financiamiento>[] = [
     { key: "factura", label: "Factura", cell: (i) => <span className="block whitespace-normal py-1"><b>Factura {i.factura}</b><span className={pequeno}>{nombreCliente(i.venta, i.cliente).texto}</span></span>, total: "Total" },
     { key: "cedida", label: "Cedida (con IVA)", align: "right", cell: (i) => <div><Monto clp={i.monto_cedido_con_iva} /><span className={pequeno}>cedida el {fecha(i.cedida_el)}</span></div>, total: <Monto clp={sum((i) => i.monto_cedido_con_iva)} /> },
-    { key: "dep", label: "Depositó (con IVA)", align: "right", cell: (i) => <div><Monto clp={i.depositado} /><span className={pequeno}>el {fecha(i.depositado_el)}</span></div>, total: <Monto clp={sum((i) => i.depositado)} /> },
-    { key: "desc", label: "Descuento", align: "right", cell: (i) => <div><Monto clp={i.descuento_perdido} /><span className={pequeno}>{String(i.descuento_pct).replace(".", ",")} % de lo cedido · costo de esa venta</span></div>, total: <Monto clp={sum((i) => i.descuento_perdido)} /> },
-    { key: "vence", label: "Vence", align: "right", cell: (i) => {
-      const d = i.vence_cliente_a_factora ? diasDesde(i.vence_cliente_a_factora, hoy) : null;
-      return <div className="whitespace-normal">{fecha(i.vence_cliente_a_factora)}<span className={pequeno} title={i.vence_aviso ?? undefined}>{d === null ? "" : d > 0 ? `hace ${diasTexto(d)}` : `en ${diasTexto(-d)}`}{i.vence_aviso ? " · ver nota" : ""}</span></div>;
-    } },
-    { key: "estado", label: "¿El cliente pagó?", cell: (i) => {
+    { key: "dep", label: "Depositó", align: "right", cell: (i) => <div><Monto clp={i.depositado} /><span className={pequeno}>depositó el {fecha(i.depositado_el)}</span><span className={pequeno}>descuento <Monto clp={i.descuento_perdido} /> ({String(i.descuento_pct).replace(".", ",")} % de lo cedido): costo de esa venta</span></div>, total: <><Monto clp={sum((i) => i.depositado)} /><span className={pequeno}>descuento <Monto clp={sum((i) => i.descuento_perdido)} /></span></> },
+    { key: "estado", label: "Vence y estado", cell: (i) => {
       const pago = i.cliente_pago_a_la_factora;
-      const d = i.vence_cliente_a_factora ? diasDesde(i.vence_cliente_a_factora, hoy) : 0;
+      const d = i.vence_cliente_a_factora ? diasDesde(i.vence_cliente_a_factora, hoy) : null;
       return (
         <span className="block whitespace-normal py-1">
-          {pago ? <EstBadge kind="real">el cliente pagó</EstBadge> : <>{d > 0 ? <EstBadge kind="vencido">vencida hace {diasTexto(d)}</EstBadge> : <EstBadge kind="estimado">no sabemos</EstBadge>}<span className={pequeno}>no sabemos si el cliente pagó</span></>}
+          <span title={i.vence_aviso ?? undefined}>Vence {fecha(i.vence_cliente_a_factora)}{d === null ? "" : d > 0 ? `, hace ${diasTexto(d)}` : `, en ${diasTexto(-d)}`}{i.vence_aviso ? " · ver nota" : ""}</span>
+          {pago ? <EstBadge kind="real">el cliente pagó</EstBadge> : <>{d !== null && d > 0 ? <EstBadge kind="vencido">vencida hace {diasTexto(d)}</EstBadge> : <EstBadge kind="estimado">no sabemos</EstBadge>}<span className={pequeno}>no sabemos si el cliente pagó</span></>}
           <CesionAcciones i={i} quiet />
         </span>
       );
@@ -44,10 +43,11 @@ export function FinanciamientosBlock() {
   ];
   return (
     <section className="mt-8" aria-label="Facturas financiadas de ventas anteriores al 1 de diciembre">
-      <h3 className="text-[15px] font-bold text-ink">Facturas financiadas de ventas anteriores al 1 de diciembre</h3>
-      <p className="mb-3 mt-1 max-w-[80ch] text-xs text-ink-muted">Estas ventas son de antes de que empezaran las cuentas de los socios (1 dic), así que no tienen fila arriba. Pero la financiera sigue esperando que el cliente pague, y nadie ha dicho si ya lo hizo. Montos con IVA; el descuento es un costo de esa venta.</p>
+      <Plegable key={celular ? "cerrada" : "abierta"} defaultOpen={!celular} titulo={<b className="text-[15px] text-ink">Facturas financiadas de ventas anteriores al 1 de diciembre · {its.length}</b>}>
+      <p className="mb-3 mt-1 max-w-[80ch] text-xs text-ink-muted">Estas ventas no tienen fila arriba: son de antes de las cuentas de los socios. La financiera aún espera el pago del cliente. Montos con IVA; el descuento es un costo de esa venta.</p>
       <FinTable label="Facturas financiadas de ventas anteriores" cols={cols} rows={its} rowKey={(i) => String(i.factura)} maxHeight="none" empty="Ninguna." />
       <div className="mt-1"><Fuente>{its[0].fuente}</Fuente></div>
+      </Plegable>
     </section>
   );
 }

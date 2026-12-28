@@ -34,21 +34,23 @@ export function lowText(m: CalModel): string {
 }
 
 /**
- * The one-line verdict under the cash line. It never says «✓ no baja de cero» when that rests on something assumed: the lowest point is named,
- * then what the line leaves out (the overdue bills the company still owes) and how many of the entries only have an assumed day.
+ * The verdict under the cash line: two short lines («Caja hoy», then the overdue bills or the lowest point), the rest in `detalle` (folded under it).
+ * It never says «✓ no baja de cero» when that rests on something assumed: the lowest point is named, then what the line leaves out
+ * (the overdue bills the company still owes) and how many of the entries only have an assumed day. `texto` is all of it in one string.
  */
-export function veredictoDe(m: CalModel, pron: Pron): { marca: "✓" | "!" | "✕"; texto: string } {
+export function veredictoDe(m: CalModel, pron: Pron): { marca: "✓" | "!" | "✕"; lineas: string[]; detalle: string[]; texto: string } {
   const cuando = (i: number) => (i ? ` el ${dayLabel(addDays(m.today, i))}` : " hoy");
-  if (m.negI >= 0) return { marca: "✕", texto: `La caja de la empresa baja de cero el ${dayLabel(addDays(m.today, m.negI))}` };
   const vencido = pron?.vencido_a_pagar ?? 0, supuestas = pron?.entradas_con_dia_supuesto_n ?? 0;
   const piso = Math.min(m.open, ...m.bal);
-  let t = `Con lo ya registrado, el mínimo es ${money(m.bal[m.lowI], m.est[m.lowI])}${cuando(m.lowI)}`;
-  if (vencido > 0) {
+  const lineas = [`Caja hoy: ${money(m.open)}`], detalle: string[] = [];
+  if (m.negI >= 0) lineas.push(`Baja de cero el ${dayLabel(addDays(m.today, m.negI))}`);
+  else if (vencido > 0) {
     const pagando = piso - vencido;
-    t += `. Pero la empresa debe ${moneyText(vencido)} ya vencidos (${pron?.vencido_n} giros o cuotas); si los paga, el mínimo es ${pagando < 0 ? `${moneyText(pagando, { estimado: true })}: bajo cero` : moneyText(pagando, { estimado: true })}`;
-  }
-  if (supuestas > 0) t += `. ${supuestas} de ${pron?.entradas_n} entradas tienen un día supuesto${pron?.entradas_que_llegan_hoy_o_antes.length ? `, y ${pron.entradas_que_llegan_hoy_o_antes.length === 1 ? "una se supone para hoy" : `${pron.entradas_que_llegan_hoy_o_antes.length} se suponen para hoy o antes`}` : ""}`;
-  return { marca: vencido > 0 && piso - vencido < 0 ? "✕" : vencido > 0 || supuestas > 0 ? "!" : "✓", texto: t };
+    lineas.push(`Si se paga lo vencido: ${moneyText(pagando, { estimado: true })}${pagando < 0 ? " (bajo cero)" : ""}`);
+    detalle.push(`Con lo ya registrado, el mínimo es ${money(m.bal[m.lowI], m.est[m.lowI])}${cuando(m.lowI)}. Pero la empresa debe ${moneyText(vencido)} ya vencidos (${pron?.vencido_n} giros o cuotas).`);
+  } else lineas.push(`Lo más bajo: ${money(m.bal[m.lowI], m.est[m.lowI])}${cuando(m.lowI)}`);
+  if (supuestas > 0) detalle.push(`${supuestas} de ${pron?.entradas_n} entradas tienen un día supuesto${pron?.entradas_que_llegan_hoy_o_antes.length ? `, y ${pron.entradas_que_llegan_hoy_o_antes.length === 1 ? "una se supone para hoy" : `${pron.entradas_que_llegan_hoy_o_antes.length} se suponen para hoy o antes`}` : ""}.`);
+  return { marca: m.negI >= 0 || (vencido > 0 && piso - vencido < 0) ? "✕" : vencido > 0 || supuestas > 0 ? "!" : "✓", lineas, detalle, texto: [...lineas, ...detalle].join(". ") };
 }
 
 export function CashLine({ m, pron }: { m: CalModel; pron?: Pron }) {
@@ -105,13 +107,14 @@ export function CashLine({ m, pron }: { m: CalModel; pron?: Pron }) {
   const veredicto = (
     <span className="text-left text-[11px] leading-snug text-ink">
       <span aria-hidden="true" className={v.marca === "✕" ? "text-bad" : v.marca === "!" ? "text-warn" : "text-good"}>{v.marca} </span>
-      {v.texto}
+      {v.lineas.map((l, i) => <span key={l} className={i ? "block pl-3.5" : ""}>{l}</span>)}
     </span>
   );
 
   // The verdict is one line; the 90-day line and its table are folded under it (closed content leaves the Tab order).
   return (
     <Plegable titulo={veredicto}>
+      {v.detalle.map((d) => <p key={d} className="mb-1 text-[11px] text-ink-muted">{d}</p>)}
       <div
         ref={ref}
         tabIndex={0}

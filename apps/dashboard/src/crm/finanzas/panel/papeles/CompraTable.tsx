@@ -3,9 +3,12 @@ import { fmtDate } from "../../../ui";
 import { Badge } from "../kit/Etiqueta";
 import { nombreVenta } from "../kit/cliente";
 import { Termino } from "../kit/Glosario";
+import { Plegable } from "../kit/Plegable";
 import { textoPlano } from "../kit/plano";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { SiiUpload } from "../../nueva/SiiUpload";
+import { AVISO_NO_INCLUIR } from "../shell/palabras";
+import { estadoF29 } from "../shell/f29";
 import { Archivos } from "../docs/Archivos";
 import { Monto } from "../kit/Monto";
 import type { Panel } from "../shell/store";
@@ -28,7 +31,7 @@ export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
     { key: "mes", label: "Mes del SII", cell: (c) => mesLabel(c.periodo_sii) ?? <span className="text-ink-faint">sin mes</span> },
     { key: "archivos", label: "Archivos", cell: (c) => <Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /> },
     { key: "venta", label: "Venta", align: "right", cell: (c) => (conIva(c)
-        ? <span className="text-xs text-ink-muted" title={SIN_NO_INCLUIR}>{c.no_incluir ? "ya no incluida" : "pasar a «No incluir» en el SII"}</span>
+        ? <span className="block max-w-[11rem] whitespace-normal text-xs leading-snug text-ink-muted" title={`${SIN_NO_INCLUIR} ${AVISO_NO_INCLUIR}`}>{c.no_incluir ? "ya no incluida" : <>pasar a «No incluir» en el SII<small className="block text-ink-faint">{c.periodo_sii ? estadoF29(S, c.periodo_sii).texto : AVISO_NO_INCLUIR}</small></>}</span>
         : ventaOf(S, c.caso) ? <LinkVenta S={S} caso={ventaOf(S, c.caso)!.caso_id} ir={ir} texto={nombreVenta(S, ventaOf(S, c.caso)!).corto} /> : c.clasificacion === "personal" ? <span className="text-ink-faint">ninguna</span> : c.caso ? <span title="Hay más de una venta con ese nombre: abre la factura para ver cuál">{c.caso}</span> : <Badge tone="warn">sin venta</Badge>) },
   ];
   return (
@@ -41,9 +44,14 @@ export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
         <SiiUpload side="compra" onDone={() => void refrescar()} />
       </div>
       <FinTable label="Facturas de compra, montos en pesos" cols={cols} rows={comprasOrdenadas(S)} rowKey={compraKey} maxHeight="none" empty="Todavía no hay facturas de compra." onOpen={onOpen} />
-      <p className="text-xs text-ink-faint">
-        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie ha anotado quién pagó. {SIN_NO_INCLUIR} Los papeles de importación (<Termino id="din" />, flete, aduana) y los de cada pedido al proveedor están en «Otros papeles».{dinNota ? ` ${textoPlano(dinNota)}` : ""}
-      </p>
+      <Plegable titulo="Cómo leer esta tabla">
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-faint">
+          <li>Neto e IVA recuperable de cada factura, según el SII.</li>
+          <li>«Pagó» es lo anotado hasta hoy. Donde dice «falta dato», nadie ha anotado quién pagó.</li>
+          <li>{SIN_NO_INCLUIR}</li>
+          <li>Los papeles de importación (<Termino id="din" />, flete, aduana) y los de cada pedido están en «Otros papeles».{dinNota ? ` ${textoPlano(dinNota)}` : ""}</li>
+        </ul>
+      </Plegable>
     </div>
   );
 }

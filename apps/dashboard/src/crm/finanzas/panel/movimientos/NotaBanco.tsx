@@ -30,7 +30,7 @@ export function NotaBanco({ S }: { S: PanelSnapshot }) {
       </dl>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <p className="mr-auto max-w-prose text-xs text-ink-muted">{dif === null ? "Sin el saldo del banco no se puede cuadrar: aquí solo está lo anotado. Anota el saldo del banco para compararlos." : dif === 0 ? "El banco y lo anotado cuadran." : <>Todavía no cuadra: hay que <Termino id="conciliar" /> el banco con lo anotado. Qué hacer: revisa la cartola del banco contra las filas de abajo y anota lo que falte, o anota un saldo del banco más nuevo.{banco && ultima && ultima > banco.fecha ? ` El saldo del banco es del ${fmtDate(banco.fecha)} y lo anotado llega hasta el ${fmtDate(ultima)}: parte de la diferencia puede ser de esos días.` : ""}</>}</p>
-        <BancoBoton etiqueta={banco ? "Anotar otro saldo" : "Anotar el saldo del banco"} />
+        <BancoBoton etiqueta="Anotar la caja del banco" />
         {banco ? <QuitarLectura /> : null}
       </div>
     </Panel>

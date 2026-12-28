@@ -11,12 +11,13 @@ import type { MesDeMovimientos } from "./movimientosModelo";
 export const FILAS_POR_TANDA = 20;
 export const mesTexto = (m: string) => new Intl.DateTimeFormat("es-CL", { month: "long", year: "numeric" }).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
 
-export function Mes({ m, abierto, alternar, acc, abiertas, alternarFila }: {
-  m: MesDeMovimientos; abierto: boolean; alternar: () => void; acc: Acciones; abiertas: ReadonlySet<string>; alternarFila: (k: string) => void;
+export function Mes({ m, sinTope = false, abierto, alternar, acc, abiertas, alternarFila }: {
+  /** A search or a filter is on: every match shows, whatever the month's cap. */
+  m: MesDeMovimientos; sinTope?: boolean; abierto: boolean; alternar: () => void; acc: Acciones; abiertas: ReadonlySet<string>; alternarFila: (k: string) => void;
 }) {
   const id = useId();
   const [tandas, setTandas] = useState(1);
-  const filas = m.filas.slice(0, tandas * FILAS_POR_TANDA);
+  const filas = sinTope ? m.filas : m.filas.slice(0, tandas * FILAS_POR_TANDA);
   return (
     <section aria-label={mesTexto(m.mes)} className="rounded-lg border border-line bg-canvas-raised">
       <h3>
@@ -32,6 +33,9 @@ export function Mes({ m, abierto, alternar, acc, abiertas, alternarFila }: {
         {abierto ? (
           <>
             <TablaMovimientos rows={filas} acc={acc} abiertas={abiertas} alternar={alternarFila} />
+            {m.filas.length > filas.length ? (
+              <p className="mt-2 px-2 text-xs text-ink-muted" role="status">Se ven {filas.length} de {m.filas.length} movimientos de este mes; faltan {m.filas.length - filas.length}.</p>
+            ) : null}
             {m.filas.length > filas.length ? (
               <button type="button" onClick={() => setTandas((t) => t + 1)} className="mt-2 min-h-11 w-full rounded-lg border border-line text-[13px] font-semibold text-accent hover:bg-canvas-sunken">
                 Ver {Math.min(FILAS_POR_TANDA, m.filas.length - filas.length)} más (quedan {m.filas.length - filas.length})

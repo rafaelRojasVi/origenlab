@@ -32,7 +32,7 @@ function Sebastian({ m }: { m: Ctx["m"] }) {
   return (
     <div className="mt-1 rounded-md bg-person-s/15 px-2 py-0.5">
       <Plegable
-        titulo={<span className="inline-flex items-start gap-1.5 text-left text-[11px] font-semibold text-ink"><span aria-hidden="true" className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full bg-person-s" /><span title={`Sebastián tiene que poner, con su plata, lo de las importaciones${when}`}>Sebastián pone <Monto clp={total + sinDia} estimado /> en total{und ? ` (con día ${moneyText(total, { estimado: true })} · sin día ${moneyText(sinDia, { estimado: true })})` : ""}</span></span>}
+        titulo={<span className="inline-flex items-start gap-1.5 text-left text-[11px] font-semibold text-ink"><span aria-hidden="true" className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full bg-person-s" /><span title={`Sebastián tiene que poner, con su plata, lo de las importaciones${when}`}>Sebastián pone <Monto clp={total + sinDia} estimado /></span></span>}
       >
         <ul className="grid gap-1 pt-1 text-[11px] text-ink">
           {items.map((x, i) => (
@@ -42,7 +42,7 @@ function Sebastian({ m }: { m: Ctx["m"] }) {
             </li>
           ))}
         </ul>
-        <p className="mt-1 text-[11px] text-ink-muted">{(nota && `${nota.split(". ")[0].replace(/\.$/, "")}.`) || "No sale de la cuenta de la empresa: lo paga él con su plata y se le devuelve como capital."}{sinDia ? ` Sin día: ${moneyText(sinDia, { estimado: true })}; ya está en el total de arriba.` : ""}</p>
+        <p className="mt-1 text-[11px] text-ink-muted">{(nota && `${nota.split(". ")[0].replace(/\.$/, "")}.`) || "No sale de la cuenta de la empresa: lo paga él con su plata y se le devuelve como capital."}{und ? ` Con día: ${moneyText(total, { estimado: true })}; sin día: ${moneyText(sinDia, { estimado: true })}.` : ""}</p>
       </Plegable>
     </div>
   );

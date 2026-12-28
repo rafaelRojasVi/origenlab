@@ -46,16 +46,18 @@ export function Liquidaciones({ i, quiet = false }: { i: Financiamiento; quiet?:
           {i.liquidaciones.map((l) => (
             <li key={l.id} className="flex items-center justify-between gap-2 px-2 py-1.5">
               <span>{NOMBRE(l)} del {fmtDate(l.fecha)}: <Monto clp={l.monto} base="con_iva" />{l.tipo === "liquidacion" && l.retenido ? <> · retuvo <Monto clp={l.retenido} base="con_iva" /></> : null}</span>
-              <Button variant="quiet" disabled={guardando} aria-label={`Quitar el depósito del ${l.fecha} de la factura ${i.factura}`} onClick={() => setQuitando(l)}>✕ Quitar</Button>
+              <Button variant="quiet" disabled={guardando} aria-label={`Quitar el depósito del ${fmtDate(l.fecha)} de la factura ${i.factura}`} onClick={() => setQuitando(l)}>✕ Quitar</Button>
             </li>
           ))}
         </ul>
       ) : null}
+      {/* The doors stay on whatever the state: a second deposit and the release of what the financing company holds back are not «shown only before the first deposit». */}
       <div className="flex flex-wrap items-center gap-2">
-        {i.falta_liquidacion ? <Button variant="primary" disabled={guardando} onClick={() => setHoja("liquidacion")}>Registrar liquidación</Button> : null}
-        {!i.falta_liquidacion && i.retenido > 0 ? <Button variant={v} disabled={guardando} onClick={() => setHoja("liberacion")}>Liberar retención</Button> : null}
+        <Button variant={i.falta_liquidacion ? "primary" : v} disabled={guardando} onClick={() => setHoja("liquidacion")} aria-label={`Registrar liquidación de la factura ${i.factura}${tiene ? " (otro depósito)" : ""}`}>Registrar liquidación</Button>
+        {i.retenido > 0 ? <Button variant={i.falta_liquidacion ? v : "primary"} disabled={guardando} onClick={() => setHoja("liberacion")} aria-label={`Liberar retención de la factura ${i.factura}`}>Liberar retención</Button> : null}
         <Button variant="quiet" disabled={guardando} onClick={() => setHoja("deshacer")}>Deshacer la cesión</Button>
       </div>
+      {i.retenido > 0 ? <p className="text-xs text-ink-muted">La financiera retiene <Monto clp={i.retenido} base="con_iva" />. «Liberar retención» anota cuando la devuelve.</p> : null}
       {hoja === "liquidacion" || hoja === "liberacion" ? (
         <PayoutSheet mode={hoja === "liberacion" ? "release" : "payout"} cesion={cesionDe(i)} today={hoy} busy={guardando} error={null} onClose={cierra}
           onSave={(a) => void guardar({ k: "liquidar", modo: hoja === "liberacion" ? "liberacion" : "liquidacion", cesionId: i.cesion_id, fecha: a.paid_on, recibido: a.amount_received, ...(a.retained_amount ? { retenido: a.retained_amount } : {}), comprobante: a.file ?? null }, { alTerminar: cierra })} />
@@ -113,8 +115,8 @@ export function PagosDeFactura({ f }: { f: FacturaVentaFila }) {
             <span>{fmtDate(p.fecha)} · <Monto clp={p.monto} base="con_iva" /></span>
             <span className="flex flex-wrap gap-1">
               {f.cedida && p.posible_liquidacion ? <Button variant="secondary" disabled={guardando} onClick={() => setConvierte(p)}>Es la liquidación del factoring</Button> : null}
-              {!f.cedida ? <Button variant="quiet" disabled={guardando} aria-label={`Corregir el cobro del ${p.fecha} de la factura ${folio}`} onClick={() => setEdita({ id: p.id, fecha: p.fecha, monto: p.monto })}>Corregir</Button> : null}
-              <Button variant="quiet" disabled={guardando} aria-label={`Quitar el cobro del ${p.fecha} de la factura ${folio}`} onClick={() => setQuita(p)}>✕ Quitar</Button>
+              {!f.cedida ? <Button variant="quiet" disabled={guardando} aria-label={`Corregir el cobro del ${fmtDate(p.fecha)} de la factura ${folio}`} onClick={() => setEdita({ id: p.id, fecha: p.fecha, monto: p.monto })}>Corregir</Button> : null}
+              <Button variant="quiet" disabled={guardando} aria-label={`Quitar el cobro del ${fmtDate(p.fecha)} de la factura ${folio}`} onClick={() => setQuita(p)}>✕ Quitar</Button>
             </span>
           </li>
         ))}

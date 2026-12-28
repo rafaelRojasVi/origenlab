@@ -29,7 +29,7 @@ export function FinShell({ active, children }: { active: PanelTab; children: (pa
     <div className={`${FIN_ROOT} fin-tap`} data-fin-tab={active}>
       <PageHeader
         title="Finanzas (nuevo)"
-        subtitle={S ? `Cuentas desde el ${fmtDate(S.meta.inicio_cuentas)} · datos al ${fmtDate(S.meta.fecha_datos)}` : undefined}
+        subtitle={S ? `Cuentas desde el ${fmtDate(S.meta.inicio_cuentas)} · ${S.meta.datos_al ? `el dato más antiguo es del ${fmtDate(S.meta.datos_al)}` : `sin lecturas del SII ni del banco todavía`}` : undefined}
         actions={<Button variant="primary" onClick={() => store.registrarAbrir()} disabled={!S}>Registrar</Button>}
       />
       {S ? <Fuentes fuentes={S.meta.fuentes} /> : null}
@@ -44,7 +44,7 @@ export function FinShell({ active, children }: { active: PanelTab; children: (pa
           {body}
         </div>
         {S && wide ? (
-          <aside aria-label="Lo que viene" className="min-w-0 xl:sticky xl:top-16 xl:max-h-[calc(100dvh-5rem)] xl:overflow-y-auto">
+          <aside aria-label="Lo que viene" className="min-w-0 xl:sticky xl:top-16 xl:z-40 xl:max-h-[calc(100dvh-5rem)] xl:overflow-y-auto">
             <CalendarColumn S={S} />
           </aside>
         ) : null}

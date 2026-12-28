@@ -140,6 +140,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/panel$/,
   /^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$/,
   /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  // the exact split of a client payment of `?monto=` pesos for one sale, read-only (2026-12-28)
+  /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/reparto$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).
   // Three exact paths: person detail, organization authoring detail, and merge preview (with
   // query string). Named individually — not `/v2/workspace/.+` — so nothing else becomes
@@ -526,6 +528,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/remove-tgr-agreement$/,
   /^\/v2\/commands\/record-tgr-instalment-payment$/,
   /^\/v2\/commands\/remove-tgr-instalment-payment$/,
+  // what Tesorería charges for each giro with its surcharges, and the day it was read (2026-12-28)
+  /^\/v2\/commands\/record-tgr-giro-totals$/,
   /^\/v2\/commands\/set-cession-client-due$/,
   /^\/v2\/commands\/record-cession-client-payment$/,
   /^\/v2\/commands\/remove-cession-client-payment$/,

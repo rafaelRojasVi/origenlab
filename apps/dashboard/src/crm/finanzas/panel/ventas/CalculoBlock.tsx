@@ -41,7 +41,7 @@ function MontoOc({ m }: { m: VentaVM }) {
           <span className="block text-xs text-ink-faint">{o.motivo ? `${o.motivo} · ` : ""}La cotización decía <Monto clp={o.antes} base="neto" />. </span></p>
       ) : null}
       <details>
-        <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-accent underline underline-offset-2">Monto según la OC</summary>
+        <summary className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong px-2.5 font-medium text-accent hover:bg-brand-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"><span aria-hidden="true">✎</span>{o ? "Cambiar el monto según la OC" : "Anotar el monto según la OC"}</summary>
         <form className="mt-2 grid gap-2 sm:grid-cols-[1fr_1.4fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); guardar(); }}>
           <FormField label="Neto según la OC (sin IVA)" htmlFor={id} hint={a.echo || "Se usa cuando la OC del cliente dice otro monto que la cotización."} error={a.error}>
             <TextInput id={id} value={n} onChange={setN} />
@@ -78,7 +78,7 @@ export function CalculoBlock({ m }: { m: VentaVM }) {
           <Fila label={`${ajuste > 0 ? "−" : "+"} Ajuste del dólar`} fuente="El reparto usa el costo del equipo con el dólar de la lista; el pedido pagado difiere en pesos"><Monto clp={Math.abs(ajuste)} estimado base="neto" /> <EstBadge kind="estimado" /></Fila>
         ) : null}
         {imp != null ? <Fila label="− Flete y aduana (una estimación por envío)" fuente={`${c.importacion_fuente ?? ""}${c.envio?.estimacion_anotada ? ` · estimación anotada${c.envio.estimacion_anotada.por ? ` por ${c.envio.estimacion_anotada.por}` : ""} el ${fmtDate(c.envio.estimacion_anotada.el)}` : ""}`}><Monto clp={imp} estimado base="neto" /> <EstBadge kind="estimado" /></Fila> : null}
-        <Fila label={<>− <Termino id="ppm" /> ({String(c.ppm_tasa * 100).replace(".", ",")} % de la venta neta)</>} fuente="Anticipo del impuesto a la renta: se descuenta antes de repartir"><Monto clp={c.ppm_neto} base="ppm" /></Fila>
+        <Fila label={<>− <Termino id="ppm" /> ({String(c.ppm_tasa * 100).replace(".", ",")} % de la venta neta)</>} fuente="Pago a cuenta del impuesto a la renta: se descuenta antes de repartir"><Monto clp={c.ppm_neto} base="ppm" /></Fila>
         <Fila total label="= Ganancia neta" fuente={`${g.formula}. Fuente: ${g.fuente}.${redondeo}`}>
           <Monto clp={g.neto} estimado={g.estimado || inc} base="neto" contar />
           {inc ? <EstBadge kind="falta">falta un costo</EstBadge> : <EstBadge kind={g.estimado ? "estimado" : "real"} />}
@@ -91,7 +91,7 @@ export function CalculoBlock({ m }: { m: VentaVM }) {
       </dl>
       {c.envio ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-line py-2">
-          <span className="mr-auto min-w-[12rem] text-[12px] text-ink-muted">Envío de {c.envio.proveedor}: la estimación y el día valen para todo el envío, no solo para esta venta.</span>
+          <span className="mr-auto min-w-[12rem] text-[12px] text-ink-muted">Envío de {c.envio.proveedor}: la estimación y el día valen para todo el envío.</span>
           <EnvioBoton etiqueta="Estimación de flete y aduana del envío" modos={["estimacion"]} pedidos={c.envio.pedidos} titulo="Estimación de flete y aduana del envío" estimacionInicial={c.envio.estimacion_clp} />
           <EnvioBoton etiqueta="Fecha supuesta de pago" modos={["dia"]} pedidos={c.envio.pedidos} titulo="Fecha supuesta de pago" diaInicial={c.envio.fecha_supuesta} variant="quiet" />
         </div>

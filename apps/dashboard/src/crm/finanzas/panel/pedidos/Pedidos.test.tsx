@@ -130,7 +130,7 @@ describe("Registrar con un pedido", () => {
     fireEvent.click(screen.getByText("abrir"));
     const caja = await screen.findByRole("checkbox", { name: /Proveedor Demo/ });
     expect(caja).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Guardar/ }));
     await waitFor(() => expect(send).toHaveBeenCalled());
     expect(send.mock.calls[0][0]).toBe("/v2/commands/pay-orders-by-partner");
     expect(send.mock.calls[0][1]).toMatchObject({ order_ids: ["so-1"], amount_clp: 3000000 });
@@ -143,9 +143,31 @@ describe("Movimientos → Compras y gastos", () => {
   it("lists everything going out with «Pagó con» and «Pagado el» in the cell", () => {
     abrir();
     const tabla = screen.getByRole("table", { name: "Compras y gastos" });
-    expect(within(tabla).getAllByRole("row")).toHaveLength(4);
+    expect(within(tabla).getAllByRole("row")).toHaveLength(5); // header, three rows and the total
     expect(within(tabla).getByLabelText(/^Pagó con, Gasto Ficticio/)).toBeInTheDocument();
     expect(within(tabla).getByRole("button", { name: /Pagado el, Gasto Ficticio/ })).toBeInTheDocument();
+  });
+
+  it("shows what went out, what has not, who paid, and the views «Por tipo» and «Por venta» group the same rows", () => {
+    abrir();
+    const tot = screen.getByLabelText("Totales de compras y gastos");
+    expect(within(tot).getByText(/Plata que salió/)).toBeInTheDocument();
+    expect(within(tot).getByText(/Todavía no salió/)).toBeInTheDocument();
+    expect(within(tot).getByText(/Quién pagó, fila por fila/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Por tipo" }));
+    expect(screen.getAllByRole("heading", { level: 3 }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("table").length).toBeGreaterThan(0);
+  });
+
+  it("«Ver neto, exento e IVA» adds the three columns; «Editar» on a company expense sends upsert-expense with its id and version", async () => {
+    abrir();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Ver neto, exento e IVA/ }));
+    const tabla = screen.getByRole("table", { name: "Compras y gastos" });
+    for (const c of ["Neto", "Exento", "IVA"]) expect(within(tabla).getByRole("columnheader", { name: c })).toBeInTheDocument();
+    fireEvent.click(within(tabla).getByRole("button", { name: /^Editar el gasto Gasto Ficticio/ }));
+    fireEvent.change(await screen.findByLabelText("Total con IVA, en pesos"), { target: { value: "9.999" } });
+    fireEvent.click(screen.getAllByRole("button", { name: /^Guardar/ }).at(-1)!);
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/upsert-expense", expect.objectContaining({ expense_id: "ex-1", expected_version: 4, amount_clp: 9999 })));
   });
 
   it("changing «Pagó con» sends set-paid-by at the row's version", async () => {
@@ -186,7 +208,7 @@ describe("«Quitar este pago»: a payment sent straight to the supplier", () => 
     fireEvent.click(screen.getByRole("button", { name: /^Pedidos a proveedor/ }));
     fireEvent.click(within(screen.getByRole("table", { name: "Pedidos a proveedor" })).getAllByRole("row")[1]);
     const detalle = await screen.findByRole("dialog");
-    fireEvent.click(within(detalle).getByRole("button", { name: /Quitar este pago del 2026-12-03/ }));
+    fireEvent.click(within(detalle).getByRole("button", { name: /Quitar este pago del 03 dic 2026/ }));
     const c = await screen.findByRole("alertdialog");
     fireEvent.change(within(c).getByRole("textbox"), { target: { value: "Se pagó dos veces" } });
     fireEvent.click(within(c).getByRole("checkbox"));

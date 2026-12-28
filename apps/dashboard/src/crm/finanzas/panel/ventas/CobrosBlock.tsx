@@ -27,7 +27,7 @@ function Reparto({ m }: { m: VentaVM }) {
     <div className="mt-3 border-t border-line pt-3">
       <h4 className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-ink">{titulo}{m.est || m.inc ? <EstBadge kind="estimado" /> : null}</h4>
       {p.cabe ? <SplitBar partes={{ tatiana: p.tatiana, sebastian: p.sebastian, capital: p.capital, impuestos: p.impuestos }} /> : <p className="text-xs text-ink-muted">Sin dato: las partes no caben en el saldo, revisar costos.</p>}
-      <p className="mt-1.5 text-xs text-ink-faint">Todos los montos de la barra son con IVA. Las mitades salen de la ficha; «Impuestos» es el IVA y el PPM de ese monto (nunca se reparten); el capital es el resto: el costo que le vuelve a Sebastián.{m.inc ? " Provisorio: falta un costo." : ""}</p>
+      <p className="mt-1.5 text-xs text-ink-faint">Montos con IVA. «Impuestos» es el IVA y el PPM de ese monto: nunca se reparten. El capital es el costo que vuelve a Sebastián.{m.inc ? " Provisorio: falta un costo." : ""}</p>
     </div>
   );
 }

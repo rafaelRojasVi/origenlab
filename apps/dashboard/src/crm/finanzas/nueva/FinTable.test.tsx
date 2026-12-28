@@ -32,3 +32,10 @@ describe("FinTable selection and keys", () => {
     expect(onRowKey).toHaveBeenCalled();
   });
 });
+
+describe("FinTable row name", () => {
+  it("a row that opens is named «Abrir …» when the screen says so", () => {
+    render(<FinTable label="Prueba" cols={[{ key: "a", label: "A", cell: (r: { id: string }) => r.id }]} rows={[{ id: "x" }]} rowKey={(r) => r.id} onOpen={() => {}} rowLabel={(r) => `Abrir la venta ${r.id}`} empty="Nada" />);
+    expect(screen.getByRole("row", { name: "Abrir la venta x" }).getAttribute("tabindex")).toBe("0");
+  });
+});

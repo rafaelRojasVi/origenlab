@@ -21,7 +21,7 @@ export function OcArchivos({ casoId, cliente, ocs }: { casoId: string; cliente: 
   const subir = (f: File) => { const mal = docProblem(f); if (mal) toast(mal, "warn"); else void guardar({ k: "oc_adjuntar", casoId, archivo: f }); };
   return (
     <>
-      <DocCell docs={docs} onOpen={(d) => setAbierto(d.id)} onAttach={puede ? subir : undefined} disabled={guardando} />
+      <DocCell docs={docs} onOpen={(d) => setAbierto(d.id)} onAttach={puede ? subir : undefined} disabled={guardando} contexto={`la OC de ${cliente}`} />
       {abierto && docs.length ? <DocViewer title={`OC de ${cliente}`} docs={docs} docId={abierto} busy={guardando} onSelect={setAbierto} onClose={() => setAbierto(null)} getUrl={(id) => fetchCaseDocumentUrl(casoId, id)}
         onAttach={puede ? subir : undefined} onRemove={puede ? (d) => setQuitando(d) : undefined} /> : null}
       {quitando ? <ConfirmDialog title="Quitar la orden de la venta" lines={[quitando.filename, "Queda anotado quién la quitó y por qué. No hay «Deshacer»: para devolverla hay que adjuntar el archivo otra vez."]} requireReason reasonMax={500} confirmLabel="Quitar"

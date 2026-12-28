@@ -9,6 +9,7 @@ import { Badge } from "../../../ui";
 import { EstBadge } from "../kit/EstBadge";
 import { Monto, moneyText } from "../kit/Monto";
 import { PartnerCard } from "../kit/PartnerCard";
+import { Plegable } from "../kit/Plegable";
 import type { Dinero, DineroConfirmable, FaltaSocio, PanelSnapshot, Socio, TransferenciaTipo } from "../snapshot/types";
 import { PorPagar } from "./PorPagar";
 import { IrLink } from "./IrLink";
@@ -139,7 +140,16 @@ function TitularTatiana({ T }: { T: PanelSnapshot["socios"]["tatiana"] }) {
     <div className="mt-1.5 space-y-1 text-[12px] text-ink">
       <p>{t.frase}</p>
       <p className="font-semibold">{t.cuando_se_cobre.frase}</p>
-      {t.por_que_aproximado.length ? <p className="text-ink-muted">Es aproximado porque: {t.por_que_aproximado.join("; ")}.</p> : null}
+      {t.motivo_corto ? <p className="text-ink-muted">≈ porque: {t.motivo_corto}.</p> : null}
+      {t.detalle?.length || t.por_que_aproximado.length > 1 ? (
+        <Plegable titulo="Cómo se calcula">
+          <div className="space-y-1 text-ink-muted">
+            {t.detalle?.map((d) => <p key={d}>{d}</p>)}
+            {t.por_que_aproximado.length ? <p>Es aproximado porque: {t.por_que_aproximado.join("; ")}.</p> : null}
+            <p>Fuente: {t.fuente}.</p>
+          </div>
+        </Plegable>
+      ) : null}
     </div>
   );
 }

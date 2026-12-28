@@ -9,7 +9,8 @@ import { usePanelStore, PanelProvider } from "../shell/store";
 import { conImpuestos } from "./datosPrueba";
 import { lineasF29 } from "./F29Suma";
 import { ImpuestosTab } from "./index";
-import { mesesAnteriores } from "./mesesView";
+import { serieIva } from "./ivaSeries";
+import { mesesAnotables, mesesAnteriores } from "./mesesView";
 import { cuotasDe } from "./Tesoreria";
 
 vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
@@ -29,6 +30,13 @@ describe("pure rules", () => {
   it("marks a month with no F29 row as «falta registrar» and lists months newest first", () => {
     const filas = mesesAnteriores(conImpuestos());
     expect(filas.map((f) => [f.periodo, f.falta])).toEqual([["2026-11", false], ["2026-10", true], ["2026-09", false]]);
+  });
+
+  it("lists every month from the first F29 to the last one that can be filed, and the picker adds the current month", () => {
+    const S = conImpuestos();
+    S.impuestos.periodos_f29 = S.impuestos.periodos_f29.filter((p) => p.periodo !== "2026-11"); // November has no row yet, and today is in December
+    expect(mesesAnteriores(S).map((f) => [f.periodo, f.falta])).toEqual([["2026-11", true], ["2026-10", true], ["2026-09", false]]);
+    expect(mesesAnotables(S).map((f) => f.periodo)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09"]);
   });
 
   it("counts paid, late and left instalments", () => {
@@ -62,6 +70,27 @@ describe("ImpuestosTab", () => {
     fireEvent.click(cierre);
     expect(screen.getByRole("button", { name: "+ Anotar el F29 de un mes" })).toBeInTheDocument();
     expect(screen.getAllByText("falta anotar").length).toBeGreaterThan(0);
+  });
+
+  it("«+ Anotar el F29 de un mes» asks WHICH month, any from the first to the current one; a month already noted opens for correction and says so", async () => {
+    const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({ version: 2 }));
+    const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "o", removeOc: async () => undefined };
+    render(<ComoPersona><PanelProvider initial={conImpuestos()} ctx={ctx}><ImpuestosTab /><Toaster /></PanelProvider></ComoPersona>);
+    fireEvent.click(screen.getByRole("button", { name: /Meses anteriores/ }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Anotar el F29 de un mes" }));
+    const d = screen.getByRole("dialog", { name: "¿De qué mes es el F29?" });
+    const mes = within(d).getByLabelText("Mes") as HTMLSelectElement;
+    expect([...mes.options].map((o) => o.value)).toEqual(["2026-12", "2026-11", "2026-10", "2026-09"]);
+    expect(within(d).getByRole("option", { name: /septiembre 2026.*ya anotado/ })).toBeInTheDocument();
+    expect(within(d).getByRole("option", { name: /octubre 2026.*falta anotar/ })).toBeInTheDocument();
+    fireEvent.change(mes, { target: { value: "2026-09" } });
+    expect(d).toHaveTextContent("Ya hay un F29 anotado de septiembre 2026: lo que guardes lo reemplaza.");
+    fireEvent.click(within(d).getByRole("button", { name: "Seguir" }));
+    const f = screen.getByRole("dialog", { name: "F29 de septiembre 2026" });
+    expect(f).toHaveTextContent("Ya hay un F29 anotado");
+    fireEvent.change(within(f).getByLabelText(/Total del F29/), { target: { value: "100600" } });
+    fireEvent.click(within(f).getByRole("button", { name: "Guardar F29" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/record-tax-period", expect.objectContaining({ period: "2026-09", f29_total: 100600 })));
   });
 
   it("calls out the giro with no agreement and gives each agreement a text alternative", () => {
@@ -135,5 +164,15 @@ describe("ImpuestosTab", () => {
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-tgr-instalment-payment", expect.objectContaining({ instalment_id: "conv-1-q1", expected_version: 1, note: "la marqué por error" })));
     fireEvent.click(within(lista).getByRole("button", { name: "Anotar el pago de la cuota 2" }));
     expect(JSON.parse(screen.getByTestId("registrar").textContent!)).toMatchObject({ tipo: "impuesto", eventoId: "cuota:conv-1-q2" });
+  });
+});
+
+describe("serieIva", () => {
+  it("has one point per month: a typed F29 of the open month replaces its projection", () => {
+    const S = conImpuestos();
+    const abierto = S.impuestos.proximo_f29!.periodo;
+    S.impuestos.periodos_f29 = [...S.impuestos.periodos_f29, { ...S.impuestos.periodos_f29[0], periodo: abierto }];
+    const meses = serieIva(S).map((x) => x.periodo);
+    expect(new Set(meses).size).toBe(meses.length);
   });
 });

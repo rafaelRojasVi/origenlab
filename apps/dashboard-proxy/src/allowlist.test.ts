@@ -606,6 +606,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/remove-tgr-agreement",
       "/v2/commands/record-tgr-instalment-payment",
       "/v2/commands/remove-tgr-instalment-payment",
+      "/v2/commands/record-tgr-giro-totals",
       "/v2/commands/set-cession-client-due",
       "/v2/commands/record-cession-client-payment",
       "/v2/commands/remove-cession-client-payment",
@@ -614,7 +615,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/link-advance-to-invoice",
       "/v2/commands/unlink-advance-from-invoice",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(82);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(83);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
@@ -853,6 +854,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/export.xlsx?period=2026",
       "/v2/workspace/finance/finance-documents/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/url",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
+      "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/reparto?monto=1190000",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(false);
@@ -883,6 +885,8 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/venta/not-a-uuid",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/extra",
+      "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/reparto/",
+      "/v2/workspace/finance/venta/not-a-uuid/reparto",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(false);
     }

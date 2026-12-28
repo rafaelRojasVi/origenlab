@@ -64,7 +64,7 @@ describe("Movimientos by month", () => {
   it("a negative cash balance says why", () => {
     montar(snap());
     fireEvent.click(screen.getByRole("button", { name: /noviembre/i }));
-    expect(screen.getAllByText(/negativa: solo suma lo anotado desde el 1 dic, no es el saldo del banco/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/negativa: solo suma lo anotado desde el 1 dic, no es la caja que muestra el banco/).length).toBeGreaterThan(0);
   });
 
   it("caps a long month at one batch and «Ver más» shows the rest", () => {
@@ -74,5 +74,15 @@ describe("Movimientos by month", () => {
     fireEvent.click(dic.getByRole("button", { name: /^Ver \d+ más/ }));
     expect(dic.getAllByRole("row").length).toBeGreaterThan(antes);
     expect(FILAS_POR_TANDA).toBe(20);
+  });
+
+  it("says how many rows the cap hides, and a search shows every match whatever the cap", () => {
+    montar(snap(30));
+    const dic = within(screen.getByRole("region", { name: /diciembre/i }));
+    expect(dic.getByRole("status")).toHaveTextContent(/faltan \d+/);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Cobro de prueba" } });
+    const filas = within(screen.getByRole("region", { name: /diciembre/i })).getAllByRole("row").length;
+    expect(filas).toBeGreaterThan(FILAS_POR_TANDA + 5);
+    expect(within(screen.getByRole("region", { name: /diciembre/i })).queryByRole("status")).toBeNull();
   });
 });

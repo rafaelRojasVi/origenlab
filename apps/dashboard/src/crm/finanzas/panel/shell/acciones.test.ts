@@ -122,6 +122,29 @@ describe("ejecutar: each action calls its existing command and says how to take 
     expect(llamadas[1]).toEqual(["/v2/commands/remove-partner-transfer", expect.objectContaining({ transfer_id: "tr-1", expected_version: 4 })]);
   });
 
+  it("entrega_separada → upsert-partner-transfer + allocate-partner-transfer with the lines; undo empties the split and removes the entrega", async () => {
+    const { ctx, llamadas } = fake();
+    const lineas = [{ amount_clp: 700, supplier_order_id: "po-1" }, { amount_clp: 300, purchase_document_id: "pd-1" }];
+    const h = await ejecutar({ k: "entrega_separada", fecha: "2026-12-10", monto: 1000, registra: "Tatiana", lineas }, ctx, snap());
+    expect(rutas(llamadas)).toEqual(["upsert-partner-transfer", "allocate-partner-transfer"]);
+    expect(llamadas[1][1]).toEqual(expect.objectContaining({ transfer_id: "tr-1", expected_version: 4, allocations: lineas }));
+    expect(h.mensaje).toContain("separada en 2 compras");
+    await h.deshacer!();
+    expect(rutas(llamadas)).toEqual(["upsert-partner-transfer", "allocate-partner-transfer", "allocate-partner-transfer", "remove-partner-transfer"]);
+    expect(llamadas[2][1]).toEqual(expect.objectContaining({ allocations: [] }));
+  });
+
+  it("entrega_separada: when the split is refused the entrega is taken back and nothing stays saved", async () => {
+    const { ctx, llamadas } = fake();
+    (ctx.send as ReturnType<typeof vi.fn>).mockImplementation(async (path: string, body: Record<string, unknown>) => {
+      llamadas.push([path, body]);
+      if (path.endsWith("allocate-partner-transfer")) throw new AccionError("la línea pasa de lo que falta");
+      return { transfer_id: "tr-1", version: 4 };
+    });
+    await expect(ejecutar({ k: "entrega_separada", fecha: "2026-12-10", monto: 1000, registra: "Tatiana", lineas: [{ amount_clp: 1000, supplier_order_id: "po-1" }] }, ctx, snap())).rejects.toThrow(/No quedó nada guardado/);
+    expect(rutas(llamadas)).toEqual(["upsert-partner-transfer", "allocate-partner-transfer", "remove-partner-transfer"]);
+  });
+
   it("cesion → cede-invoice + record-cession-payout; undo takes both back", async () => {
     const { ctx, llamadas } = fake();
     const h = await ejecutar({ k: "cesion", folio: 101, fecha: "2026-12-10", factora: " Financiera Ficticia ", factoraRut: "", deposito: 8000 }, ctx, snap());

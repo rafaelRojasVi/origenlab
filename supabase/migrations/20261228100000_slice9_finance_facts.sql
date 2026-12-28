@@ -175,6 +175,16 @@ comment on column crm.tax_giro.tgr_total_clp is 'What Tesorería says this giro 
 comment on column crm.tax_giro.tgr_read_on is 'The day a person read tgr_total_clp on Tesorería''s site; null = never read.';
 grant update (tgr_total_clp, tgr_read_on) on crm.tax_giro to origenlab_api;
 
+-- ── crm.expense: honorarios withholding and «sin IVA» ───────────────────────────────────────────
+-- A person's fee (boleta de honorarios) is paid net of the withholding the company owes the SII; and some expenses carry no IVA at all.
+alter table crm.expense
+  add column retencion_clp bigint,
+  add column sin_iva boolean not null default false,
+  add constraint expense_retencion_nonnegative check (retencion_clp is null or retencion_clp >= 0),
+  add constraint expense_retencion_within_amount check (retencion_clp is null or retencion_clp <= amount_clp);
+comment on column crm.expense.retencion_clp is 'Withholding of a boleta de honorarios, in whole CLP, that the company pays to the SII (so the person receives amount_clp - retencion_clp); null = none. Table-level update grant already covers it.';
+comment on column crm.expense.sin_iva is 'true = the amount carries no IVA (exempt or a fee), so the panel shows it as «sin IVA» and never as «con IVA».';
+
 -- One rewrite of the three lists (function, aggregate kinds, event types); each replace must really change the text.
 do $$
 declare

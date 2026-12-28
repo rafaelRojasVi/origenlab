@@ -48,9 +48,13 @@ export type Accion =
   | { k: "pago_filas"; fecha: Iso; pagoCon: Socio; lineas: PaymentLine[]; comprobante?: File | null }
   /** A company expense (`upsert-expense`). */
   | { k: "gasto"; fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio; comprobante?: File | null }
+  /** The same expense corrected (`upsert-expense` with its id and version); `antes` is what to put back on «Deshacer». */
+  | { k: "gasto_editar"; id: string; version: number; fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null; antes: { fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null } }
   /** A transfer between a partner and the company (`upsert-partner-transfer`), to be confirmed by another person. */
   | { k: "traspaso"; tipo: TraspasoTipo; fecha: Iso; monto: Clp; registra: string; comprobante?: File | null }
   /** A cession of an invoice and what the financing company deposited (`cede-invoice` + `record-cession-payout`). */
+  /** «Entrega de Sebastián» that already says which purchases it pays: the entrega and its split in one go. */
+  | { k: "entrega_separada"; fecha: Iso; monto: Clp; registra: string; lineas: Array<{ amount_clp: Clp; supplier_order_id?: string; purchase_document_id?: string }>; comprobante?: File | null }
   | { k: "cesion"; folio: number; fecha: Iso; factora: string; factoraRut: string; deposito: Clp; comprobante?: File | null }
   /** A month's F29 and its payment (`record-tax-period`). */
   | { k: "f29"; periodo: string; fecha: Iso; monto: Clp; comprobante?: null }
@@ -81,6 +85,8 @@ export type Accion =
   /** A wrong reading out, with the reason (`remove-bank-balance`); «Deshacer» records it again. */
   | { k: "banco_quitar"; id: string; motivo: string }
   /** A Tesorería agreement with its instalments (`record-tgr-agreement`). */
+  /** What Tesorería says each overdue giro costs with surcharges, read on a day (`record-tgr-giro-totals`); a reading has no «Deshacer»: a newer one replaces it. */
+  | { k: "tesoreria_totales"; fecha: Iso; giros: { folio: number; total_clp: Clp }[] }
   | { k: "convenio_anotar"; resolucion: string; fecha: Iso; giros: number[]; total: Clp; condonacion: boolean; nota: string; cuotas: CuotaNueva[] }
   | { k: "cuota_pagada"; id: string; version: number; numero: number; fecha: Iso; monto: Clp }
   /** The undo of «Pagada» typed by hand (`remove-tgr-instalment-payment`). */
@@ -171,13 +177,13 @@ function factura(S: PanelSnapshot, folio: number): { id: string; version: number
   return { id: f.id, version: f.version };
 }
 function caso(S: PanelSnapshot, casoId: string) {
-  const v = S.ventas.find((x) => x.caso_id === casoId);
+  const v = S.ventas.find((x) => x.caso_id === casoId) ?? S.anteriores?.ventas.find((x) => x.caso_id === casoId); // a sale from before the accounts started is marked too
   if (!v || v.caso_version === null) throw new AccionError("No se pudo leer la versión de la venta. Recarga la página y vuelve a intentarlo.");
   return { v, version: v.caso_version };
 }
 function traspaso(S: PanelSnapshot, id: string): MovimientoSocio {
   const t = S.movimientos.socios.find((x) => x.id === id);
-  if (!t || t.version === null) throw new AccionError("No encuentro ese traspaso. Recarga la página y vuelve a intentarlo.");
+  if (!t || t.version === null) throw new AccionError("No encuentro ese movimiento. Recarga la página y vuelve a intentarlo.");
   return t;
 }
 
@@ -297,6 +303,14 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         deshacer: async () => { await quitarDoc(c, d.docId); await c.send("/v2/commands/remove-expense", { expense_id: str(r, "expense_id"), expected_version: num(r, "version"), reason: DESHECHO, note: DESHECHO }); },
       };
     }
+    case "gasto_editar": {
+      const cuerpo = (x: { fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null }) => ({ month: `${x.fecha.slice(0, 7)}-01`, spent_on: x.fecha, category: x.categoria, amount_clp: x.monto, paid_by: x.pagoCon, ...(x.detalle.trim() ? { expense_notes: x.detalle.trim() } : {}) });
+      const r = await c.send("/v2/commands/upsert-expense", { ...cuerpo(a), expense_id: a.id, expected_version: a.version, note: `Gasto de la empresa corregido. ${DESDE}` });
+      return {
+        mensaje: "Gasto guardado.",
+        deshacer: async () => { await c.send("/v2/commands/upsert-expense", { ...cuerpo(a.antes), expense_id: a.id, expected_version: num(r, "version"), note: DESHECHO }); },
+      };
+    }
     case "traspaso": {
       const t = TRASPASO[a.tipo];
       const r = await c.send("/v2/commands/upsert-partner-transfer", { partner: t.partner, direction: t.direction, transferred_on: a.fecha, amount_clp: a.monto, paid_to: "empresa", note: `${t.palabra}, registrada por ${a.registra}. ${DESDE}` });
@@ -304,6 +318,30 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       return {
         mensaje: `${t.palabra} ${t.guardado}. ${fraseConfirma({ socio: socioDe(a.registra), nombre: a.registra }, a.tipo)}${d.aviso}`,
         deshacer: async () => { await quitarDoc(c, d.docId); await c.send("/v2/commands/remove-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(r, "version"), reason: DESHECHO, note: DESHECHO }); },
+      };
+    }
+    case "entrega_separada": {
+      const t = TRASPASO.entrega;
+      const r = await c.send("/v2/commands/upsert-partner-transfer", { partner: t.partner, direction: t.direction, transferred_on: a.fecha, amount_clp: a.monto, paid_to: "empresa", note: `${t.palabra}, registrada por ${a.registra}. ${DESDE}` });
+      let sep: Json;
+      try {
+        sep = await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(r, "version"), allocations: a.lineas as unknown as Json[], note: `Entrega separada. ${DESDE}` });
+      } catch (err) {
+        // Two commands, no single one for both: when the split fails the entrega is taken back, so nothing is left half done.
+        try { await c.send("/v2/commands/remove-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(r, "version"), reason: DESHECHO, note: DESHECHO }); } catch {
+          throw new AccionError(`La entrega se guardó pero no se pudo separar entre las compras (${textoError(err)}), y tampoco se pudo deshacer. Revísala en Movimientos antes de volver a intentarlo.`);
+        }
+        throw new AccionError(`No se pudo separar la entrega entre las compras (${textoError(err)}); la entrega se deshizo para no dejarla a medias. No quedó nada guardado: vuelve a intentarlo.`);
+      }
+      const d = await conComprobante(c, "partner_transfer", str(r, "transfer_id"), a.comprobante);
+      const queda = a.monto - a.lineas.reduce((s, l) => s + l.amount_clp, 0);
+      return {
+        mensaje: `${t.palabra} guardada y separada en ${a.lineas.length} ${a.lineas.length === 1 ? "compra" : "compras"}${queda > 0 ? `; quedan ${moneyText(queda)} por separar` : ""}. ${fraseConfirma({ socio: socioDe(a.registra), nombre: a.registra }, "entrega")}${d.aviso}`,
+        deshacer: async () => {
+          await quitarDoc(c, d.docId);
+          const vacio = await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(sep, "version"), allocations: [], note: DESHECHO });
+          await c.send("/v2/commands/remove-partner-transfer", { transfer_id: str(vacio, "transfer_id"), expected_version: num(vacio, "version"), reason: DESHECHO, note: DESHECHO });
+        },
       };
     }
     case "cesion": {
@@ -342,20 +380,20 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const L = a.ids.map((id) => traspaso(S, id));
       for (const t of L) await c.send("/v2/commands/confirm-partner-transfer", { transfer_id: t.id, expected_version: t.version, note: "Confirmada desde Finanzas (nuevo)." });
       // There is no «unconfirm» command (an edit would leave nobody able to confirm it again).
-      return { mensaje: L.length === 1 ? "Traspaso confirmado." : `${L.length} traspasos confirmados.`, deshacer: null };
+      return { mensaje: L.length === 1 ? `Confirmado: ${L[0].tipo_texto} de ${moneyText(L[0].monto)}.` : `${L.length} movimientos confirmados.`, deshacer: null };
     }
     case "editar_traspaso": {
       const t = traspaso(S, a.id);
       const cuerpo = (fecha: Iso, monto: Clp, version: number, nota: string): Json => ({
         transfer_id: t.id, expected_version: version, partner: t.socio, direction: DIRECCION[t.tipo], transferred_on: fecha, amount_clp: monto, paid_to: t.pagado_a, ...(t.notas ? { transfer_notes: t.notas } : {}), note: nota,
       });
-      const r = await c.send("/v2/commands/upsert-partner-transfer", cuerpo(a.fecha ?? t.fecha, a.monto ?? t.monto, t.version as number, `Traspaso corregido. ${DESDE}`));
-      return { mensaje: `Traspaso corregido: vuelve a quedar por confirmar.${t.estado === "confirmada" ? " «Deshacer» devuelve el dato, no la confirmación." : ""}`, deshacer: async () => { await c.send("/v2/commands/upsert-partner-transfer", cuerpo(t.fecha, t.monto, num(r, "version"), DESHECHO)); } };
+      const r = await c.send("/v2/commands/upsert-partner-transfer", cuerpo(a.fecha ?? t.fecha, a.monto ?? t.monto, t.version as number, `${t.tipo_texto} corregida. ${DESDE}`));
+      return { mensaje: `Se corrigió: ${t.tipo_texto}. Vuelve a quedar por confirmar.${t.estado === "confirmada" ? " «Deshacer» devuelve el dato, no la confirmación." : ""}`, deshacer: async () => { await c.send("/v2/commands/upsert-partner-transfer", cuerpo(t.fecha, t.monto, num(r, "version"), DESHECHO)); } };
     }
     case "quitar_traspaso": {
       const t = traspaso(S, a.id);
       const r = await c.send("/v2/commands/remove-partner-transfer", { transfer_id: t.id, expected_version: t.version, reason: a.motivo, note: a.motivo });
-      return { mensaje: "Traspaso quitado.", deshacer: async () => { await c.send("/v2/commands/restore-partner-transfer", { transfer_id: t.id, expected_version: num(r, "version"), note: "Devuelto desde Finanzas (nuevo)." }); } };
+      return { mensaje: `Quitado: ${t.tipo_texto} de ${moneyText(t.monto)}.`, deshacer: async () => { await c.send("/v2/commands/restore-partner-transfer", { transfer_id: t.id, expected_version: num(r, "version"), note: "Devuelto desde Finanzas (nuevo)." }); } };
     }
     case "adjuntar": {
       const id = await c.attach(a.sujeto, a.id, a.archivo, a.tipo);
@@ -398,7 +436,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const tocados = (Object.keys(a.args) as Array<keyof typeof a.args>).filter((k) => a.args[k] !== undefined);
       const vuelve = antes?.version && tocados.length && tocados.every((k) => previo[k] !== undefined);
       return {
-        mensaje: `F29 de ${a.periodo} guardado.${vuelve ? "" : " No hay un comando que borre lo que no estaba: «Deshacer» no está disponible."}`,
+        mensaje: `F29 de ${a.periodo} guardado.${vuelve ? "" : " Esa parte no se puede quitar de nuevo: «Deshacer» no está disponible."}`,
         deshacer: vuelve ? async () => { await c.send("/v2/commands/record-tax-period", { period: a.periodo, expected_version: num(r, "version"), ...Object.fromEntries(tocados.map((k) => [k, previo[k]])), note: DESHECHO }); } : null,
       };
     }
@@ -444,6 +482,10 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         mensaje: "Lectura del banco quitada.",
         deshacer: async () => { await c.send("/v2/commands/record-bank-balance", { read_on: b.fecha, account: b.cuenta, amount_clp: b.clp, ...(b.detalle && !b.detalle.startsWith("saldo de «") ? { balance_note: b.detalle } : {}), note: "Devuelto desde Finanzas (nuevo)." }); },
       };
+    }
+    case "tesoreria_totales": {
+      await c.send("/v2/commands/record-tgr-giro-totals", { read_on: a.fecha, giros: a.giros, note: `Total con recargos leído en Tesorería. ${DESDE}` });
+      return { mensaje: `Totales de Tesorería anotados (${a.giros.length} ${a.giros.length === 1 ? "giro" : "giros"}).`, deshacer: null };
     }
     case "convenio_anotar": {
       const r = await c.send("/v2/commands/record-tgr-agreement", {

@@ -106,6 +106,9 @@ export interface TitularTatiana {
   puede_cambiar_de_signo: boolean;
   peso_de_las_estimaciones: Clp;
   frase: string;
+  /** One short reason for the «≈»; the rest is in `detalle` and `por_que_aproximado`. */
+  motivo_corto?: string | null;
+  detalle?: string[];
   cuando_se_cobre: { clp: Clp; estimado: true; frase: string };
   por_que_aproximado: string[];
   fuente: string;
@@ -148,7 +151,7 @@ export interface SociosBloque {
     total: Clp;
     cada_uno: Clp;
     por_confirmar_con_los_socios: boolean;
-    items: Array<{ id: string | null; fecha: Iso; monto: Clp; texto: string; pagado_desde: string; estimado: boolean; documents: Doc[] }>;
+    items: Array<{ id: string | null; fecha: Iso; monto: Clp; texto: string; pagado_desde: string; estimado: boolean; documents: Doc[]; retencion_clp?: Clp | null; sin_iva?: boolean }>;
     nota?: string;
   };
 }
@@ -230,7 +233,11 @@ export interface Venta {
     ppm_tasa: number;
     neto_con_importacion: Clp | null;
   };
-  ganancia: { neto: Clp | null; estimado: boolean; formula: string; fuente: string; falta?: string };
+  ganancia: {
+    neto: Clp | null; estimado: boolean; formula: string; fuente: string; falta?: string;
+    /** What the previous Finanzas ficha gave this sale and why it differs (only when the sale is in a shipment: one estimate per shipment, split by dollars). */
+    ficha_actual?: { neto: Clp; diferencia: Clp; texto: string };
+  };
   mitad_cada_uno: { sebastian: Clp | null; tatiana: Clp | null; nota?: string };
   por_socio: { tatiana: ParteSocio; sebastian: ParteSocio };
   /** The share collected, a PERCENT 0..100 (50 = half), never a fraction. */
@@ -253,6 +260,11 @@ export interface Venta {
   /** The sale's ONE advance; a new one REPLACES it (`set-case-advance-received`). */
   anticipo: { on: Iso; clp: Clp } | null;
   repartida_el: Iso | null;
+  /** The short name the sales list shows and the legal name on the invoice (`null` while no invoice names it). */
+  cliente_corto?: string;
+  razon_social?: string | null;
+  /** Only on `anteriores.ventas`: the profit was shared out (`repartida`) or not yet (`por_repartir`). */
+  estado_reparto?: "repartida" | "por_repartir";
   monto_oc: { neto: Clp; motivo: string; antes: Clp } | null;
   saldo_en_duda?: boolean;
   saldo_en_duda_nota?: string;
@@ -277,6 +289,9 @@ export interface Financiamiento {
   documents: Doc[];
   factura: number;
   cliente: string;
+  /** The short name of the sale and the legal name on the invoice (= `cliente`). */
+  cliente_corto?: string;
+  razon_social?: string | null;
   caso_id: string;
   venta: string;
   factura_neto: Clp;
@@ -341,6 +356,9 @@ export interface MovimientoSocio {
   /** What the money was split to (an order, a purchase, an expense, a sale, or Tatiana's withdrawal): needed to take the split back out. */
   asignaciones?: Asignacion[];
   notas: string | null;
+  /** The bank's own reference typed inside the note (`ID TEF_…`, the reading file), apart from the words; `notas_sin_referencia` is the note without it. */
+  referencia_banco?: { id: string | null; archivo: string | null } | null;
+  notas_sin_referencia?: string | null;
   quitada_por: { at: string; by: string; reason: string } | null;
   fuente: string;
   monto_nota?: string;
@@ -396,6 +414,8 @@ export interface Movimientos {
     saldo_banco_falta?: string;
     diferencia_con_el_banco?: Clp;
   };
+  /** «Plata de Sebastián en un gasto de la empresa»: money he put in was split to a company expense, or he paid one himself (it should have paid a sale). */
+  alertas?: Array<{ id: string; tipo: "seba_en_gasto_empresa" | "seba_pago_gasto_empresa"; monto: Clp; texto: string; explicacion: string; gasto_id: string | null; traspaso_id: string | null; asignacion_id: string | null; fuente: string }>;
   /** What each registration of this session changed, so it can be taken out again. */
   efectos?: Record<string, unknown>;
   /** A log of the changes made in this session, newest first. */
@@ -413,6 +433,10 @@ export interface FacturaVentaFila {
   fecha: Iso;
   cliente: string;
   caso: string | null;
+  /** The sale this invoice belongs to (`Venta.caso_id`), its short name and the invoice's legal name (= `cliente`). */
+  caso_id?: string | null;
+  cliente_corto?: string | null;
+  razon_social?: string | null;
   neto: Clp;
   iva: Clp;
   total_con_iva: Clp;
@@ -428,10 +452,10 @@ export interface FacturaVentaFila {
 }
 
 /** A purchase order attached to a sale: the client's OC to us, or our order to the supplier. `fecha` is the day it was attached. */
-export interface OrdenCompra { id: string; tipo: "cliente" | "proveedor"; caso: string; cliente: string; numero: string | null; archivo: string; content_type: string | null; fecha: Iso; fuente: string }
+export interface OrdenCompra { id: string; tipo: "cliente" | "proveedor"; caso: string; cliente: string; cliente_corto?: string; razon_social?: string | null; numero: string | null; archivo: string; content_type: string | null; fecha: Iso; fuente: string }
 
 /** A supplier order of a sale, with its papers (proforma, supplier invoice, customs, payment receipts): the «Otros papeles» view. */
-export interface PedidoProveedor { id: string; proveedor: string; caso: string; cliente: string | null; fecha: Iso | null; moneda: string; monto_original: string; pagado_el: Iso | null; documents: Doc[]; fuente: string }
+export interface PedidoProveedor { id: string; proveedor: string; caso: string; cliente: string | null; cliente_corto?: string | null; razon_social?: string | null; fecha: Iso | null; moneda: string; monto_original: string; pagado_el: Iso | null; documents: Doc[]; fuente: string }
 
 export interface Facturas {
   ocs?: OrdenCompra[];
@@ -452,9 +476,54 @@ export interface Facturas {
     pagado_por: string | null;
     periodo_sii: string | null;
     caso: string | null;
+    /** The sale this purchase was assigned to and its short name. */
+    caso_id?: string | null;
+    cliente_corto?: string | null;
     fuente: string;
   }>;
   notas?: string[];
+}
+
+/** What is from before the accounts' start: out of the partners' figures, visible and workable. */
+export interface Anteriores {
+  desde_antes_de: Iso;
+  /** Whole sales, same shape as `ventas[]` (`estado_reparto`, `repartida_el` and `caso_version` serve «Marcar repartida»), newest first. */
+  ventas: Venta[];
+  /** Invoices older than the ones `facturas` lists (those from October on are there), same shape. */
+  facturas_venta: FacturaVentaFila[];
+  facturas_compra: Facturas["compras"];
+  nota: string;
+}
+
+/** What can be paid to a supplier now: ONE list for «Hay que pagar ahora» and the Registrar's «Pago a proveedor». */
+export interface Pagables {
+  items: Array<{
+    /** The `salidas.rows[].id` of the row (`supplier_order:<id>` / `purchase_document:<id>`). */
+    id: string;
+    tipo: "pedido" | "compra";
+    proveedor: string | null;
+    descripcion: string | null;
+    fecha: Iso | null;
+    caso_id: string | null;
+    cliente_corto: string | null;
+    moneda: string | null;
+    monto_original: number | null;
+    total_con_iva: Clp;
+    pagado_clp: Clp;
+    falta_clp: Clp;
+    supplier_order_id: string | null;
+    purchase_document_id: string | null;
+    pagado_por: string | null;
+    fuente: string;
+  }>;
+  total_con_iva: Clp;
+  n: number;
+  /** Imports Sebastián will have to put money for that nobody gave a day: the copy for him lists them as «por confirmar fecha». */
+  por_confirmar_fecha: Array<{ texto: string; monto: Clp; base: "neto" | "con IVA"; estimado: true; minimo: boolean; evento: string; nota: string | null }>;
+  por_confirmar_fecha_total: Clp;
+  /** Where to pay each supplier of any order and «nosotros» (our account): the door to the payee sheets exists even when nothing is unpaid. */
+  datos_de_pago: { nosotros: { id: string; details: string; version: number } | null; proveedores: Array<{ supplier_key: string; proveedor: string; payee: { id: string; details: string; version: number } | null }> };
+  nota: string;
 }
 
 /** A sale a supplier order serves and what comes back from it (the sale's own figures, con IVA). */
@@ -471,6 +540,9 @@ export interface PedidoFila {
   cotizacion_id: string | null;
   caso_id: string | null;
   cliente: string | null;
+  /** The sale's short name and the legal name on its invoice. */
+  cliente_corto?: string | null;
+  razon_social?: string | null;
   moneda: string;
   monto_original: number;
   monto_clp: Clp | null;
@@ -741,6 +813,9 @@ export interface PanelSnapshot {
   salidas: GastosData;
   calendario: Calendario;
   pendientes: Pendiente[];
+  /** Absent from an older API. */
+  pagables?: Pagables;
+  anteriores?: Anteriores;
 }
 
 export type PanelTab = "resumen" | "ventas" | "movimientos" | "papeles" | "impuestos";

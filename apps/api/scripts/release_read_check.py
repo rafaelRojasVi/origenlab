@@ -244,6 +244,7 @@ SKIPPED_PATTERNS: dict[str, str] = {
     r"^\/v2\/quotes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": "requires existing record UUID",
     r"^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$": "requires existing record UUID + storage",
     r"^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": "requires existing won-case UUID; the same loader runs in the ventas check",
+    r"^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/reparto$": "requires a sale of the panel and an amount; it splits the panel read's own figures, which the panel check runs",
 }
 
 

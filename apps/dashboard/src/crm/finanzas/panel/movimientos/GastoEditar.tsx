@@ -1,0 +1,46 @@
+/** «Editar» a company expense: the same fields as «Registrar › Gasto», filled in with what the row says. Saved with its «Deshacer». */
+import { useState } from "react";
+import { SelectInput } from "../../../ui";
+import { CATEGORY_LABEL } from "../../nueva/gastosCalc";
+import { singlePayer, type GastoRow, type PaidBy } from "../../nueva/gastosApi";
+import { Campo, Hoja, INPUT } from "../kit/Hoja";
+import { FechaInput } from "../registrar/FechaInput";
+import { MontoInput } from "../registrar/MontoInput";
+import { usePanel } from "../shell/store";
+
+const CATEGORIAS = Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }));
+
+export function GastoEditar({ r, onClose }: { r: GastoRow; onClose: () => void }) {
+  const { S, guardar, guardando } = usePanel();
+  const hoy = S.meta.fecha_datos;
+  const idGasto = r.refs.expense_id as string;
+  // shortcut: the read does not carry the category yet (asked of the API as `categoria`); until then a row with notes starts as «Otros».
+  const conocida = (r as { categoria?: string }).categoria ?? (CATEGORY_LABEL[r.description ?? ""] ? r.description : null);
+  const esCategoria = !!CATEGORY_LABEL[r.description ?? ""];
+  const inicial = { fecha: r.date ?? hoy, categoria: conocida ?? "otros", detalle: esCategoria ? "" : r.description ?? "", monto: r.total, pagoCon: singlePayer(r.paid_by) || null };
+  const [fecha, setFecha] = useState(inicial.fecha);
+  const [categoria, setCategoria] = useState(inicial.categoria);
+  const [detalle, setDetalle] = useState(inicial.detalle);
+  const [monto, setMonto] = useState(inicial.monto);
+  const [pagoCon, setPagoCon] = useState<PaidBy | "">(inicial.pagoCon ?? "");
+  const [problema, setProblema] = useState<string | null>(null);
+  const [fechaOk, setFechaOk] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const enviar = () => {
+    if (!fecha || problema) return setError("Escribe un día real, como 10-12-2026.");
+    if (fecha > hoy) return setError("Ese día todavía no ha llegado.");
+    if (!fechaOk) return setError("Marca «Sí, es esa fecha» o corrige el día.");
+    if (!(monto > 0)) return setError("Escribe el monto con IVA, en pesos.");
+    setError(null);
+    void guardar({ k: "gasto_editar", id: idGasto, version: r.version, fecha, categoria, detalle, monto, pagoCon: pagoCon || null, antes: inicial }, { alTerminar: onClose });
+  };
+  return (
+    <Hoja titulo="Editar un gasto de la empresa" subtitulo="Un gasto que no viene de un pedido ni del SII. Queda en el Registro; «Deshacer» devuelve lo de antes." onClose={onClose} onSubmit={enviar} guardando={guardando} error={error}>
+      <Campo label="Categoría" htmlFor="ge-cat"><SelectInput id="ge-cat" value={categoria} onChange={setCategoria} options={CATEGORIAS} />{conocida ? null : <small className="mt-1 block text-xs text-warn">La categoría de este gasto no se lee aquí: si no la cambias, queda «Otros».</small>}</Campo>
+      <Campo label="Detalle (opcional)" htmlFor="ge-det"><input id="ge-det" value={detalle} maxLength={200} onChange={(e) => setDetalle(e.target.value)} className={INPUT} /></Campo>
+      <Campo label="Total con IVA, en pesos" htmlFor="ge-monto"><MontoInput id="ge-monto" label="Total con IVA, en pesos" value={monto} onChange={setMonto} /></Campo>
+      <Campo label="Día del gasto" htmlFor="ge-fecha"><FechaInput id="ge-fecha" label="Día del gasto" value={fecha} onChange={setFecha} hoy={hoy} onConfirmada={setFechaOk} onError={setProblema} /></Campo>
+      <Campo label="Pagado con" htmlFor="ge-pago"><SelectInput id="ge-pago" value={pagoCon} onChange={(v) => setPagoCon(v as PaidBy | "")} options={[{ value: "", label: "Falta dato" }, { value: "sebastian", label: "Sebastián" }, { value: "tatiana", label: "Tatiana" }]} /></Campo>
+    </Hoja>
+  );
+}

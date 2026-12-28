@@ -9,8 +9,9 @@ import { operatorApiUrl } from "../../../../api/operatorClient";
 import { buttonClass, Button, ConfirmDialog, fmtDate, SearchInput, toast } from "../../../ui";
 import { MostrarQuitadas } from "../kit/MostrarQuitadas";
 import { ChipBar } from "../../nueva/ChipBar";
-import { RegistroPanel } from "../../nueva/RegistroPanel";
+import { RegistroCompleto } from "../kit/Historial";
 import { Termino } from "../kit/Glosario";
+import { Plegable } from "../kit/Plegable";
 import { moneyText } from "../kit/Monto";
 import { Mes } from "./Mes";
 import { FinShell } from "../shell/FinShell";
@@ -28,7 +29,6 @@ function Contenido() {
   const yo = useYo();
   const [chip, setChip] = useState<ChipId | "compras">("todo");
   const [q, setQ] = useState("");
-  const [registro, setRegistro] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [quitando, setQuitando] = useState<Unidad | null>(null);
   const [separando, setSeparando] = useState<Unidad | null>(null);
@@ -76,12 +76,12 @@ function Contenido() {
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-[20rem] flex-1 basis-[24rem]">
           <h2 className="text-[22px] font-bold tracking-tight text-ink">Plata que entró y salió</h2>
-          <p className="mt-1 max-w-[60ch] text-[13px] text-ink-muted">Todo lo que pasó por la cuenta de la empresa, y lo que los socios pusieron o sacaron (<Termino id="traspaso">traspasos</Termino>). Cada cosa una vez, por mes, la más nueva arriba.</p>
+          <p className="mt-1 max-w-[60ch] text-[13px] text-ink-muted">Todo lo que pasó por la cuenta de la empresa y lo que los socios pusieron o sacaron: entregas, devoluciones y <Termino id="adelanto">adelantos</Termino>. Cada cosa una vez, por mes.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => setRegistro(true)}>Registro completo</Button>
-          <Button variant="secondary" onClick={descargar}>Descargar lo que se ve (CSV)</Button>
-          <a className={buttonClass("secondary")} href={operatorApiUrl("/v2/workspace/finance/export.xlsx")} download>Descargar Excel</a>
+          <RegistroCompleto />
+          <Button variant="secondary" onClick={descargar}>Descargar esta tabla (CSV)</Button>
+          <a className={buttonClass("secondary")} href={operatorApiUrl("/v2/workspace/finance/export.xlsx")} download>Descargar el libro (Excel)</a>
         </div>
       </div>
       <NotaBanco S={S} />
@@ -89,8 +89,8 @@ function Contenido() {
         <SearchInput label="Buscar movimientos" placeholder="Buscar cliente, monto, fecha…" value={q} onChange={setQ} className="sm:w-72" />
         <span aria-live="polite" className="text-xs text-ink-muted">{rows.length} de {todas.length} movimientos{quitadas ? ` · ${quitadas} ${quitadas === 1 ? "quitado" : "quitados"} (no se muestra ni cuenta)` : ""}</span>
         <span className="flex-1" />
-        <Button variant="secondary" aria-pressed={verQuitadas} onClick={() => setVerQuitadas((v) => !v)}>{verQuitadas ? "Ocultar quitadas" : `Mostrar quitadas (${quitadas})`}</Button>
-        {compras ? <MostrarQuitadas /> : null}
+        {/* One «Mostrar quitadas» per view: the partners' rows, or the purchases and expenses. */}
+        {compras ? <MostrarQuitadas /> : <Button variant="secondary" aria-pressed={verQuitadas} onClick={() => setVerQuitadas((v) => !v)}>{verQuitadas ? "Ocultar quitadas" : `Mostrar quitadas (${quitadas})`}</Button>}
         <span className="text-xs text-ink-muted">Registrando como: <b className="font-semibold text-ink">{yo.nombre}</b></span>
         <Button variant="secondary" disabled={!mias} title={mias ? "Confirma todo lo que tú no anotaste" : "No hay nada pendiente que puedas confirmar"}
           onClick={() => setConfirmando(true)}>Confirmar todas ({mias})</Button>
@@ -102,21 +102,28 @@ function Contenido() {
         meses.length ? (
           <div className="space-y-2" aria-label="Movimientos por mes">
             {meses.map((m, i) => (
-              <Mes key={m.mes} m={m} abierto={abierto(m.mes, i)} alternar={() => setManual((x) => ({ ...x, [m.mes]: !abierto(m.mes, i) }))} acc={acc} abiertas={abiertas}
+              <Mes key={m.mes} m={m} sinTope={filtrando} abierto={abierto(m.mes, i)} alternar={() => setManual((x) => ({ ...x, [m.mes]: !abierto(m.mes, i) }))} acc={acc} abiertas={abiertas}
                 alternarFila={(k) => setAbiertas((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} />
             ))}
           </div>
         ) : <TablaMovimientos rows={[]} acc={acc} abiertas={abiertas} alternar={() => undefined} />
       ) : null}
-      <p className="text-xs text-ink-faint">Fuente: la caja y los <Termino id="traspaso">traspasos</Termino> entre socios, más lo anotado aquí. Los cobros y los pagos a proveedor van <Termino id="con_iva" />; las entregas, devoluciones y adelantos son plata entre socios, sin IVA; un gasto sin factura es el monto pagado, sin IVA aparte; el <Termino id="factoring">financiamiento de factura (factoring)</Termino> muestra lo que depositó la financiera, ya sin su descuento. Haz clic en una fecha o en un monto para cambiarlo; Enter guarda y Escape cancela.</p>
-      {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "traspaso" : "traspasos"}`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
+      <Plegable titulo="De dónde sale cada monto">
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-faint">
+          <li>La caja y los movimientos entre socios, más lo anotado aquí.</li>
+          <li>Los cobros y los pagos a proveedor van <Termino id="con_iva" />. Las entregas, devoluciones y adelantos son plata entre socios, sin IVA.</li>
+          <li>Un gasto sin factura es el monto pagado, sin IVA aparte.</li>
+          <li>El <Termino id="factoring">financiamiento de factura (factoring)</Termino> muestra lo que depositó la financiera, ya sin su descuento.</li>
+          <li>Haz clic en una fecha o en un monto para cambiarlo. Enter guarda y Escape cancela.</li>
+        </ul>
+      </Plegable>
+      {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "movimiento" : "movimientos"} entre socios`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
         onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}
-      {quitando ? <ConfirmDialog title={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : `Quitar ${quitando.label.toLowerCase()}`} lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : quitando.socioRow && quitando.socioRow.asignado > 0 ? "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Queda en el Registro con quién la quitó y por qué. «Deshacer» la devuelve."]} requireReason reasonMax={500} confirmLabel={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}
+      {quitando ? <ConfirmDialog title={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago a proveedor" : `Quitar ${quitando.label.toLowerCase()}`} lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : quitando.socioRow && quitando.socioRow.asignado > 0 ? "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Queda en el Registro con quién la quitó y por qué. «Deshacer» la devuelve."]} requireReason reasonMax={500} confirmLabel={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}
         onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const u = quitando; setQuitando(null); const r = u.socioRow; void guardar(r && (r.pagado_a === "proveedor" || r.asignado > 0) ? { k: "pago_directo_quitar", id: id(u), motivo } : { k: "quitar_traspaso", id: id(u), motivo }); }} /> : null}
-      {corrigiendo ? <ConfirmDialog title="Corregir un traspaso ya confirmado" lines={["La otra persona ya lo confirmó. Al corregirlo vuelve a quedar por confirmar, y «Deshacer» devuelve el día o el monto pero no la confirmación: tendrá que confirmarlo otra vez."]} confirmLabel="Corregir de todos modos"
+      {corrigiendo ? <ConfirmDialog title="Corregir un movimiento ya confirmado" lines={["La otra persona ya lo confirmó. Al corregirlo vuelve a quedar por confirmar, y «Deshacer» devuelve el día o el monto pero no la confirmación: tendrá que confirmarlo otra vez."]} confirmLabel="Corregir de todos modos"
         onCancel={() => setCorrigiendo(null)} onConfirm={() => { const c = corrigiendo; setCorrigiendo(null); void guardar({ k: "editar_traspaso", ...c }); }} /> : null}
       {separando?.socioRow ? <SepararHoja fila={separando.socioRow} onClose={() => setSeparando(null)} /> : null}
-      {registro ? <RegistroPanel title="Registro completo" onClose={() => setRegistro(false)} /> : null}
     </div>
   );
 }

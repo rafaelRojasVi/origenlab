@@ -10,7 +10,8 @@ import { AVISO_IVA_ANTICIPO, CABEZA_SEBASTIAN, CABEZA_TATIANA, PAGO_EMPRESA, PUS
 import { fraseConfirma } from "../shell/yo";
 import type { GastoRow } from "../../nueva/gastosApi";
 import type { PanelSnapshot, PartesDePago } from "../snapshot/types";
-import { eventosF29, impuestosPagables, periodoDe, SIN_IVA, ventaDe, type Form } from "./formulario";
+import type { EstadoReparto } from "./useReparto";
+import { eventosF29, impuestosPagables, lineasDeEntrega, periodoDe, SIN_IVA, ventaDe, type Form } from "./formulario";
 
 const T = `«${CABEZA_TATIANA}»`;
 const S_ = `«${CABEZA_SEBASTIAN}»`;
@@ -38,7 +39,7 @@ const DONDE: Record<Form["tipo"], string> = {
 };
 
 /** The lines to show, first the one that matters. Empty while there is nothing to say yet. */
-export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): string[] {
+export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = [], exacto: EstadoReparto = { estado: "nada", datos: null }): string[] {
   const L: string[] = [];
   const monto = f.monto > 0 ? ` de ${moneyText(f.monto)}` : "";
   switch (f.tipo) {
@@ -51,16 +52,27 @@ export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): 
       if (v && (v.ganancia.neto === null || v.por_socio.tatiana.total === null)) L.push("Esa venta todavía no tiene costo: el cobro se anota pero no se reparte hasta que lo tenga.");
       else L.push(`Sube ${T} con su mitad de la ganancia de este cobro. ${S_} solo cambia con plata que él pone o que se le devuelve. El IVA nunca se reparte.`);
       const partes = partesDelMonto(S, f.ventaId, f.monto);
-      if (partes) L.push(`Como es el cobro que se esperaba (${con(f.monto)}), la API lo reparte así: ${con(partes.tatiana)} a Tatiana, ${con(partes.sebastian)} a Sebastián (su mitad), ${con(partes.capital)} de capital que Sebastián puso y ${con(partes.impuestos)} de impuestos (IVA y PPM).`);
-      else if (v && f.monto > 0) L.push("No es el monto esperado de esta venta: la API calcula el reparto exacto al guardar y lo ves abajo en el aviso.");
+      const d = exacto.estado === "listo" ? exacto.datos : null;
+      if (d?.partes) {
+        const x = d.partes;
+        L.push(`Se reparte así${d.estimado ? " (aproximado, porque la venta aún tiene costos estimados)" : ""}: ${con(x.tatiana)} a Tatiana, ${con(x.sebastian)} a Sebastián (su mitad), ${con(x.capital)} de capital que Sebastián puso y ${con(x.impuestos)} de impuestos (IVA y PPM).`);
+        L.push(d.pasa_de_lo_que_falta ? "Ese monto pasa de lo que falta cobrar de la venta." : `Después de este cobro faltan ${con(d.falta_cobrar_despues)} por cobrar de la venta (antes: ${con(d.falta_cobrar_antes)}).`);
+      } else if (d) L.push(d.texto);
+      else if (partes) L.push(`Es el cobro que se esperaba (${con(f.monto)}). Se reparte así: ${con(partes.tatiana)} a Tatiana, ${con(partes.sebastian)} a Sebastián (su mitad), ${con(partes.capital)} de capital que Sebastián puso y ${con(partes.impuestos)} de impuestos (IVA y PPM).`);
+      else if (v && f.monto > 0) L.push("No es el monto esperado de esta venta: el reparto exacto aparece al guardar, en el aviso.");
+      if (exacto.estado === "calculando") L.push("Calculando el reparto exacto de este monto…");
       if (!f.factura) L.push(AVISO_IVA_ANTICIPO);
       break;
     }
     case "adelanto":
       L.push(`Se guarda como «Adelanto de Tatiana»${monto}. Baja ${T} en lo que escribas: es plata que ya sacó de su mitad. No cambia la ganancia de las ventas ni ${S_}. Cuenta desde ya, marcado «por confirmar». ${fraseConfirma(f.yo, "adelanto")}`);
       break;
-    case "entrega":
+    case "entrega": {
       L.push(`Se guarda como «Entrega de Sebastián»${monto}. Sube ${S_} en lo que escribas: es plata que la empresa le debe devolver. ${T} no cambia. Cuenta desde ya, marcada «por confirmar». ${fraseConfirma(f.yo, "entrega")}`);
+      const n = lineasDeEntrega(f, filas).length;
+      if (f.compras.length) L.push(n ? `Se guarda junto con su reparto: la entrega paga ${n === 1 ? "1 compra" : `${n} compras`}, cada una por lo que le falta, y lo que sobre queda «por separar». Si algo falla, no se guarda nada.` : "Las compras elegidas no tienen saldo por pagar: la entrega se guardaría sin repartir.");
+      break;
+    }
       break;
     case "devolucion":
       L.push(`Se guarda como «Devolución a Sebastián»${monto}. Baja ${S_} en lo que escribas: es plata que se le devuelve de lo que puso. ${T} no cambia. Cuenta desde ya, marcada «por confirmar». ${fraseConfirma(f.yo, "devolucion")}`);
@@ -79,7 +91,7 @@ export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): 
       else if (f.pago === "socio") {
         const ordenes = f.pedidos.length > 0 && f.pedidos.every((id) => filas.find((r) => r.id === id)?.refs.supplier_order_id);
         if (ordenes) L.push(`Se guarda como «Pago a proveedor» (${que}${cuanto}), con plata de Sebastián (${f.pagadoA === "empresa" ? "nos la transfirió y la empresa pagó" : "pagó directo al proveedor"}). Sube ${S_}. ${PUSO_SEBASTIAN} ${fraseConfirma(f.yo, "entrega")}`);
-        else L.push(`Se guarda como «Pago a proveedor» (${que}${cuanto}), anotado como pagado por Sebastián. Lo que él puso solo sube con una Entrega suya por esa plata: si todavía no la registraste, hazla aparte.`);
+        else L.push(`Se guarda como «Pago a proveedor» (${que}${cuanto}), anotado como pagado por Sebastián. Eso NO crea una Entrega suya: lo que él puso solo sube con una «Entrega de Sebastián» por esa plata. Si todavía no la registraste, hazla aparte; ahí puedes elegir esta compra y se guarda todo junto.`);
       } else L.push(`No se paga nada: se anota que ${que} se pagará el día que escribas. ${SOLO_DIA} Ninguna cifra de los socios cambia.`);
       L.push(f.pago === "aun_no" ? "El día queda en Papeles, «Pedidos a proveedor», y en el calendario." : DONDE.pago_proveedor);
       return L;

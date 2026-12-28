@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from origenlab_api.v2.finance.panel import build_panel
+from origenlab_api.v2.finance.panel import build_panel, reparto_de_cobro
 from origenlab_api.v2.finance.routes import finance_read_router, get_finance_read_repository
 from origenlab_api.v2.identity import IdentityPort, IdentityRefused, OperatorIdentity
 from v2_command_harness import build_disposable_database, needs_db, runtime_dsn
@@ -213,6 +213,19 @@ def test_the_calendar_says_who_pays_each_outflow() -> None:
     assert p["calendario"]["aporte_sebastian"]["total"] == 317_000
 
 
+def test_a_sale_row_of_the_calendar_reads_the_short_name_not_the_email_subject() -> None:
+    f, rows = half_paid_sale()
+    move = lambda kind, label, **k: {"date": "2027-01-20", "amount_clp": 100_000, "direction": "entra", "kind": kind, "label": label, "case_id": f["case_id"], "estimated": True, "overdue": False, **k}  # noqa: E731
+    p = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []},
+                          moves=[move("anticipo", "Org Ficticia · RE: Cotización UP400 urgente · anticipo del 50 %"), move("saldo", "Org Ficticia · RE: Cotización UP400 urgente · saldo del 50 %"),
+                                 move("factura", "RAZON SOCIAL FICTICIA SPA · factura 9001", estimated=False), move("saldo", "Org Ficticia · RE: Cotización UP400 urgente"),
+                                 {**move("pedido_proveedor", "Maker Ficticio · pedido a proveedor", direction="sale")}]), TODAY)
+    corto = p["ventas"][0]["cliente"]
+    textos = sorted(e["texto"] for e in p["calendario"]["eventos"])
+    assert textos == sorted([f"{corto} · anticipo del 50 % de la orden de compra", f"{corto} · saldo del 50 %", f"{corto} · factura 9001", f"{corto} · cobro de la venta", "Maker Ficticio · pedido a proveedor"])
+    assert not any("RE: Cotización" in t for t in textos)
+
+
 # ── the facts a person types (`facts.py`), the documents on rows, the left-out sales ─────────────────────────────────────────────────
 
 def giro(folio: int, due: date, *, convenio: str | None = None, tgr: int | None = None) -> dict[str, Any]:
@@ -367,6 +380,106 @@ def test_a_hand_set_import_estimate_beats_the_quotes_counts_once_and_real_docume
     assert all(x["concepto"] != "importacion_estimada" for v in done["ventas"] for x in v["costo"]["lineas"])
 
 
+def test_a_sale_in_a_shipment_says_where_its_freight_estimate_comes_from_and_how_it_differs_from_the_old_ficha() -> None:
+    a_id, b_id, supplier = "55555555-eeee-4eee-8eee-000000000005", "66666666-ffff-4fff-8fff-000000000006", "Maker Ficticio — pedido 2-26"
+    pedido = lambda n: line("pedido", supplier, n, paid_on=date(2026, 12, 3), currency="USD")  # noqa: E731
+    a = ficha(a_id, "Cliente A Ficticio", 3_000_000, [pedido(3_000_000), line("est_import", "Gastos de importación (estimado)", 640_000)], kind="mixto")
+    b = ficha(b_id, "Cliente B Ficticio", 1_000_000, [pedido(1_000_000)])  # the old ficha counts NO freight for this one
+    orders = [{"id": "oa", "case_id": a_id, "supplier_name": supplier, "currency": "USD", "amount_original": Decimal("3000.00"), "amount_clp": 3_000_000},
+              {"id": "ob", "case_id": b_id, "supplier_name": supplier, "currency": "USD", "amount_original": Decimal("1000.00"), "amount_clp": 1_000_000}]
+    p = build_panel(reads(fichas=[a, b], orders=orders), TODAY)
+    va, vb = (next(v for v in p["ventas"] if v["caso_id"] == c) for c in (a_id, b_id))
+    assert "la más alta de las cotizaciones del envío" in va["ganancia"]["fuente"] and "Maker Ficticio" in va["ganancia"]["fuente"]
+    # the old ficha: neto − its own cost − PPM; the new one takes a quarter / three quarters of ONE estimate
+    assert va["ganancia"]["ficha_actual"]["neto"] == 3_000_000 - 3_640_000 - 3_750 and va["ganancia"]["ficha_actual"]["diferencia"] == 160_000
+    assert vb["ganancia"]["ficha_actual"]["neto"] == 1_000_000 - 1_000_000 - 1_250 and vb["ganancia"]["ficha_actual"]["diferencia"] == -160_000
+    assert "cotización de esta venta" in va["ganancia"]["ficha_actual"]["texto"] and "no contaba flete" in vb["ganancia"]["ficha_actual"]["texto"]
+    assert "ficha_actual" not in half_paid_panel_sale()["ganancia"]  # no shipment: nothing differs, nothing to explain
+
+
+def half_paid_panel_sale() -> dict[str, Any]:
+    f, rows = half_paid_sale()
+    return build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}), TODAY)["ventas"][0]
+
+
+def test_what_is_from_before_the_accounts_start_is_its_own_group_with_its_state_and_what_marking_it_needs() -> None:
+    open_id, done_id = "aaaaaaaa-1111-4111-8111-000000000001", "bbbbbbbb-2222-4222-8222-000000000002"
+    pagado = lambda: [line("pedido", "Proveedor Ficticio", 400_000, paid_on=date(2026, 9, 20))]  # noqa: E731
+    vieja = {**ficha(open_id, "Cliente Viejo Ficticio", 1_000_000, pagado(), por_cobrar=0, facturado=1_190_000, closed_on="2026-09-10"), "won_amount": {"case_version": 7, "oc_net": None, "quoted_net": 1_000_000}}
+    repartida = {**ficha(done_id, "Cliente Repartido Ficticio", 500_000, pagado(), por_cobrar=0, facturado=595_000, closed_on="2026-09-12"), "distributed_on": "2026-10-20", "won_amount": {"case_version": 3, "oc_net": None, "quoted_net": 500_000}}
+    nueva, rows_new = half_paid_sale()
+    f_old = {**factura(open_id, "Cliente Viejo Ficticio", 8001, 1_000_000, 1_190_000, paid_on="2026-10-05"), "date": "2026-08-30"}
+    f_done = {**factura(done_id, "Cliente Repartido Ficticio", 8002, 500_000, 595_000, paid_on="2026-10-05"), "date": "2026-10-15"}
+    compra = lambda d, folio: {"id": f"c{folio}", "doc_type": 33, "supplier": "Proveedor Ficticio", "folio": folio, "date": d, "neto": 100_000, "iva": 19_000, "total": 119_000,  # noqa: E731
+                               "classification": "mercaderia", "paid_by": None, "case": None, "documents": []}
+    p = build_panel(reads(fichas=[vieja, repartida, nueva], facturas={"rows": [f_old, f_done, *rows_new], "anticipos_sin_factura": []},
+                          compras=[compra("2026-08-02", 71), compra("2026-11-20", 72)]), TODAY)
+    assert [v["cliente"] for v in p["ventas"]] == ["Instituto Ficticio"]  # the partners' figures see only the sale of the period
+    a = p["anteriores"]
+    assert [(v["cliente"], v["estado_reparto"], v["repartida_el"], v["caso_version"]) for v in a["ventas"]] == [
+        ("Cliente Repartido Ficticio", "repartida", "2026-10-20", 3), ("Cliente Viejo Ficticio", "por_repartir", None, 7)]  # newest sale first
+    viejo = next(v for v in a["ventas"] if v["cliente"] == "Cliente Viejo Ficticio")
+    assert (viejo["estado_reparto"], viejo["repartida_el"], viejo["caso_version"], viejo["cobrado_total_con_iva"], viejo["por_cobrar_con_iva"]) == ("por_repartir", None, 7, 1_190_000, 0)
+    assert viejo["ganancia"]["neto"] == 1_000_000 - 400_000 - 1_250 and "partes_del_cobro" in viejo
+    assert [x["folio"] for x in a["facturas_venta"]] == [8001] and [x["folio"] for x in a["facturas_compra"]] == [71]  # older than the listed window (Oct-Nov are in `facturas`)
+    assert [x["folio"] for x in p["facturas"]["ventas"] if x["folio"] in (8001, 8002)] == [8002] and [x["folio"] for x in p["facturas"]["compras"]] == [72]
+    assert a["facturas_venta"][0]["caso_id"] == open_id and a["facturas_venta"][0]["cliente_corto"] == "Cliente Viejo Ficticio" and a["facturas_venta"][0]["razon_social"] == "CLIENTE VIEJO FICTICIO"
+    assert p["socios"]["tatiana"]["mitad_cobrada"]["clp"] == build_panel(reads(fichas=[nueva], facturas={"rows": rows_new, "anticipos_sin_factura": []}), TODAY)["socios"]["tatiana"]["mitad_cobrada"]["clp"]
+
+
+def test_every_invoice_cession_and_order_names_its_sale_short_and_by_the_legal_name_and_carries_the_sale_id() -> None:
+    case = "11111111-aaaa-4aaa-8aaa-000000000001"
+    f = ficha(case, "Instituto Ficticio", 2_000_000, [line("pedido", "Proveedor Ficticio", 1_000_000, paid_on=date(2026, 12, 3))], por_cobrar=0, facturado=2_380_000)
+    ces = {"id": "ces1", "version": 1, "ceded_on": "2026-12-06", "factor_name": "Financiera Ficticia", "factor_rut": "1-9", "amount_ceded": 2_380_000, "recibido_clp": 2_200_000,
+           "retenido_clp": 0, "descuento_clp": 180_000, "estado": "liquidada", "payouts": [], "documents": []}
+    r = {**factura(case, "Instituto Ficticio", 9001, 2_000_000, 0, cesion=ces), "client": "INSTITUTO FICTICIO SPA"}
+    order = {"id": "o1", "case_id": case, "supplier_name": "Proveedor Ficticio", "currency": "CLP", "amount_original": Decimal("1000000"), "amount_clp": 1_000_000}
+    p = build_panel(reads(fichas=[f], facturas={"rows": [r], "anticipos_sin_factura": []}, orders=[order],
+                          pedidos_rows=[order_row("o1", case, "Proveedor Ficticio", currency="CLP", original="1000000", clp=1_000_000)]), TODAY)
+    [inv] = p["facturas"]["ventas"]
+    assert (inv["caso_id"], inv["cliente_corto"], inv["razon_social"]) == (case, "Instituto Ficticio", "INSTITUTO FICTICIO SPA")
+    [fin] = p["financiamientos"]["items"]
+    assert (fin["cliente_corto"], fin["razon_social"]) == ("Instituto Ficticio", "INSTITUTO FICTICIO SPA")
+    assert (p["ventas"][0]["cliente_corto"], p["ventas"][0]["razon_social"]) == ("Instituto Ficticio", "INSTITUTO FICTICIO SPA")
+    [ped] = p["pedidos"]["items"]
+    assert (ped["cliente_corto"], ped["razon_social"]) == ("Instituto Ficticio", "INSTITUTO FICTICIO SPA")
+
+
+def test_a_bank_reference_typed_inside_a_note_comes_out_apart_and_sebastians_money_in_a_company_expense_is_an_alert() -> None:
+    nota = "BCh Cuenta Vista a Santander, 23-dic, $1.250.000, comentario «50% OC». ID TEF_IPE0000000000000000000001. Archivo origenlab-sii/2026-12-24/banco_ficticio.json"
+    t = {**traspaso("t1", "te_volvio", 1_250_000), "notes": nota}
+    p = build_panel(reads(transfers=[t, traspaso("t2", "entrega", 100_000)],
+                          alertas_mi_plata=[{"kind": "seba_en_gasto_empresa", "allocation_id": "a1", "transfer_id": "t2", "amount_clp": 40_000, "expense_id": "e1", "label": "Software ficticio"},
+                                            {"kind": "seba_pago_gasto_empresa", "expense_id": "e2", "amount_clp": 15_000, "label": "Dominio ficticio"}]), TODAY)
+    [con, sin] = p["movimientos"]["socios"]
+    assert con["referencia_banco"] == {"id": "TEF_IPE0000000000000000000001", "archivo": "origenlab-sii/2026-12-24/banco_ficticio.json"}
+    assert con["notas_sin_referencia"] == "BCh Cuenta Vista a Santander, 23-dic, $1.250.000, comentario «50% OC»." and con["notas"] == nota  # `notas` is untouched
+    assert sin["referencia_banco"] is None and sin["notas_sin_referencia"] is None
+    assert [(a["tipo"], a["monto"], a["texto"], a["gasto_id"]) for a in p["movimientos"]["alertas"]] == [("seba_en_gasto_empresa", 40_000, "Software ficticio", "e1"), ("seba_pago_gasto_empresa", 15_000, "Dominio ficticio", "e2")]
+    assert build_panel(reads(), TODAY)["movimientos"]["alertas"] == []
+
+
+def test_the_split_of_any_payment_is_exact_before_it_is_saved_and_says_when_it_passes_what_is_left() -> None:
+    f, rows = half_paid_sale()  # sale 2.380.000 con IVA, 1.190.000 collected, profit 997.500
+    p = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}), TODAY)
+    r = reparto_de_cobro(p, f["case_id"], 595_000)  # a quarter of the sale
+    assert r["partes"] == {"tatiana": 124_688, "sebastian": 124_688, "impuestos": 95_000 + 625, "capital": 595_000 - 2 * 124_688 - 95_625}  # PPM 2.500 + IVA 380.000, a quarter each
+    assert (r["falta_cobrar_antes"], r["falta_cobrar_despues"], r["pasa_de_lo_que_falta"]) == (1_190_000, 595_000, False)
+    assert reparto_de_cobro(p, f["case_id"], 1_190_000)["partes"]["tatiana"] == 249_375  # all that is left: the rest of her half
+    assert reparto_de_cobro(p, f["case_id"], 2_000_000)["pasa_de_lo_que_falta"] is True
+    assert reparto_de_cobro(p, "00000000-0000-4000-8000-0000000000ff", 1_000) is None
+    nocost = ficha("22222222-bbbb-4bbb-8bbb-000000000002", "Laboratorio Ficticio", 1_000_000, [], kind="sin_costo")
+    sin = reparto_de_cobro(build_panel(reads(fichas=[nocost]), TODAY), nocost["case_id"], 100_000)
+    assert sin["partes"] is None and "sin dato" in sin["texto"]  # a sale with no cost has no split: the screen says «sin dato»
+
+
+def test_a_company_expense_says_its_withholding_and_whether_it_has_no_iva() -> None:
+    honorarios = {**gasto(100_000), "retencion_clp": 15_250, "sin_iva": True}
+    p = build_panel(reads(expenses=[honorarios, gasto(50_000)]), TODAY)
+    [a, b] = p["socios"]["gastos_empresa"]["items"]
+    assert (a["retencion_clp"], a["sin_iva"], b["retencion_clp"], b["sin_iva"]) == (15_250, True, None, False)
+
+
 def test_every_row_that_can_have_files_carries_them() -> None:
     case = "88888888-aaaa-4aaa-8aaa-000000000008"
     f = ficha(case, "Instituto Ficticio", 2_000_000, [line("pedido", "Proveedor Ficticio", 1_000_000, paid_on=date(2026, 12, 3))], por_cobrar=1_190_000, facturado=2_380_000)
@@ -463,8 +576,28 @@ def test_the_panel_route_needs_a_signed_in_operator_and_serves_the_snapshot_shap
     assert client.get("/v2/workspace/finance/panel").status_code == 401
     ok = client.get("/v2/workspace/finance/panel", headers={"x-test-operator": "1"})
     assert ok.status_code == 200
-    assert list(ok.json()) == ["meta", "socios", "reparto", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
+    assert list(ok.json()) == ["meta", "socios", "reparto", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes", "pagables", "anteriores"]
     assert client.post("/v2/workspace/finance/panel", headers={"x-test-operator": "1"}).status_code == 405
+
+
+def test_the_payment_split_route_needs_an_operator_a_uuid_and_a_positive_amount(monkeypatch: pytest.MonkeyPatch) -> None:
+    import origenlab_api.v2.finance.routes as routes
+
+    f, rows = half_paid_sale()
+    panel = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}), TODAY)
+    monkeypatch.setattr(routes, "read_reparto_de_cobro", lambda repo, case, monto: reparto_de_cobro(panel, case, monto))
+    app = FastAPI()
+    app.include_router(finance_read_router)
+    app.state.v2_identity = _Port()
+    app.dependency_overrides[get_finance_read_repository] = lambda: SimpleNamespace()
+    client, h, case = TestClient(app), {"x-test-operator": "1"}, f["case_id"]
+    assert client.get(f"/v2/workspace/finance/venta/{case}/reparto?monto=595000").status_code == 401
+    ok = client.get(f"/v2/workspace/finance/venta/{case}/reparto?monto=595000", headers=h)
+    assert ok.status_code == 200 and ok.json()["partes"]["tatiana"] == 124_688
+    assert client.get(f"/v2/workspace/finance/venta/{case}/reparto", headers=h).status_code == 422
+    assert client.get(f"/v2/workspace/finance/venta/{case}/reparto?monto=0", headers=h).status_code == 422
+    assert client.get("/v2/workspace/finance/venta/no-es-uuid/reparto?monto=1", headers=h).status_code in (404, 422)
+    assert client.get("/v2/workspace/finance/venta/00000000-0000-4000-8000-0000000000ff/reparto?monto=1", headers=h).status_code == 404
 
 
 @needs_db
@@ -474,7 +607,7 @@ def test_the_loader_reads_an_empty_database_without_error(db) -> None:
     from origenlab_api.v2.finance.reads import FinanceReadRepository
 
     p = read_panel(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY))
-    assert list(p) == ["meta", "socios", "reparto", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
+    assert list(p) == ["meta", "socios", "reparto", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes", "pagables", "anteriores"]
     assert p["ventas"] == [] and p["socios"]["tatiana"]["queda_hoy"]["clp"] == 0 and p["calendario"]["eventos"] == []
 
 
@@ -608,6 +741,37 @@ def test_an_estimated_order_counts_in_the_profit_but_is_not_a_payment_to_make() 
     assert p["calendario"]["aporte_sebastian"]["total"] == 1_000_000 and "2 costo(s) estimado(s)" in p["calendario"]["nota"]
     [v] = p["ventas"]
     assert v["ganancia"]["estimado"] and v["costo"]["neto"] == 1_000_000  # the estimate still counts, flagged «≈»
+
+
+def test_one_list_of_what_can_be_paid_feeds_the_block_and_the_registrar_and_names_the_imports_with_no_day() -> None:
+    case = "99999999-aaaa-4aaa-8aaa-000000000009"
+    f = ficha(case, "Cliente Ficticio", 2_000_000, [line("pedido", "Maker Ficticio — pedido 3-26", 1_000_000, currency="USD"), line("est_import", "Gastos de importación (estimado)", 640_000)],
+              kind="mixto", por_cobrar=2_380_000, facturado=2_380_000)
+    real = order_row("or", case, "Maker Ficticio — pedido 3-26", original="1000.00", clp=1_000_000)
+    row = lambda id_, refs, **kw: {"id": id_, "kind": "caso", "estado": "sin_fecha_de_pago", "refs": {"supplier_order_id": None, "purchase_document_ids": [], "expense_id": None, **refs},  # noqa: E731
+                                   "supplier": "Proveedor Ficticio", "total": 100_000, "pagado_clp": 0, "estimado": False, "nota_credito": False, "case": {"id": case, "org_name": "Cliente Ficticio"}, "payments": [], **kw}
+    salidas = {"period": None, "reviews": [], "totals": None, "rows": [
+        row("supplier_order:or", {"supplier_order_id": "or"}, total=1_000_000, currency="USD", amount_original=1000),
+        row("supplier_order:oe", {"supplier_order_id": "oe"}, estado="estimado", estimado=True),  # a cost taken from a quote: nothing to pay
+        row("purchase_document:fl", {"purchase_document_ids": ["fl"]}, total=50_000, pagado_clp=20_000, description="flete folio 1"),  # part paid: 30.000 left
+        row("purchase_document:pa", {"purchase_document_ids": ["pa"]}, total=70_000, pagado_clp=70_000),  # paid
+        row("purchase_document:nc", {"purchase_document_ids": ["nc"]}, nota_credito=True),
+        row("purchase_document:ad", {"purchase_document_ids": ["ad"]}, estado="aduana"),
+        row("expense:g", {"expense_id": "g"}), row("tax_giro:t", {"tax_giro_id": "t"})]}
+    p = build_panel(reads(fichas=[f], pedidos_rows=[real], gastos=salidas, orders=[{"id": "or", "case_id": case, "supplier_name": "Maker Ficticio — pedido 3-26", "currency": "USD",
+                                                                                    "amount_original": Decimal("1000.00"), "amount_clp": 1_000_000}]), TODAY)
+    z = p["pagables"]
+    assert [(i["id"], i["tipo"], i["falta_clp"], i["cliente_corto"]) for i in z["items"]] == [("purchase_document:fl", "compra", 30_000, "Cliente Ficticio"), ("supplier_order:or", "pedido", 1_000_000, "Cliente Ficticio")]
+    assert (z["n"], z["total_con_iva"]) == (2, 1_030_000)
+    # the block's orders ARE the payable orders of this list (one source, not two that can disagree)
+    assert {i["supplier_order_id"] for i in z["items"] if i["tipo"] == "pedido"} == {t["id"] for t in p["pedidos"]["por_pagar"]["transferir"]}
+    # the shipment's freight + customs and its import IVA have no day: Sebastián will have to put them in, «por confirmar fecha»
+    assert [(x["base"], x["monto"], x["estimado"]) for x in z["por_confirmar_fecha"]] == [("neto", 640_000, True), ("con IVA", 190_000, True)] and z["por_confirmar_fecha_total"] == 830_000
+    # where to pay each supplier of any order stays reachable even when nothing is unpaid
+    d = build_panel(reads(pedidos_rows=[real], payees={"maker ficticio": {"id": "py1", "details": "Cuenta ficticia 123", "version": 2}, "nosotros": {"id": "py0", "details": "Nuestra cuenta ficticia", "version": 1}}), TODAY)["pagables"]["datos_de_pago"]
+    assert d["nosotros"]["details"] == "Nuestra cuenta ficticia" and d["proveedores"] == [{"supplier_key": "maker ficticio", "proveedor": "Maker Ficticio", "payee": {"id": "py1", "details": "Cuenta ficticia 123", "version": 2}}]
+    nada = build_panel(reads(), TODAY)["pagables"]
+    assert (nada["items"], nada["n"], nada["total_con_iva"], nada["por_confirmar_fecha"]) == ([], 0, 0, [])
 
 
 def test_a_real_customs_and_freight_document_is_a_real_cost_line_not_an_estimate() -> None:
@@ -798,6 +962,8 @@ def test_the_renta_and_year_end_alerts_use_only_verified_rules_and_name_where_th
     assert "Circular 53/2025" in renta["fuente"] and any("Pro Pyme" in d and "confírmalo" in d for d in renta["detalle"])  # the regime is inferred: it says so
     fin = alertas["cierre_de_ano"]
     assert fin["fecha"] == "2026-12-31" and fin["monto"] >= 400_000 and "3 días" in fin["texto"] and "Sebastián" in fin["texto"]
+    assert fin["montos"]["flete_y_aduana_estimado_neto"] == 400_000 and "≈ $400.000 neto de flete y aduana" in fin["texto"] and "sin documento ni pago" in fin["texto"]
+    assert "sin pagar" not in fin["texto"]  # an estimate is not an unpaid bill
     assert any("sin verificar" in d for d in fin["detalle"])  # the purchase-deduction-by-payment-year rule is secondary: not stated as fact
     jan = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}), date(2027, 1, 5))
     assert "cierre_de_ano" not in {a["tipo"] for a in jan["impuestos"]["alertas_fiscales"]}  # after 31-12 there is nothing left to do this year

@@ -17,7 +17,7 @@ describe("Glosario", () => {
     expect(screen.queryByRole("note")).toBeNull();
     t.focus();
     fireEvent.click(t); // Enter and Space on a button arrive as a click
-    expect(screen.getByRole("note")).toHaveTextContent(/anticipo del impuesto a la renta/);
+    expect(screen.getByRole("note")).toHaveTextContent(/pago a cuenta del impuesto a la renta/);
     expect(t).toHaveAttribute("aria-expanded", "true");
     fireEvent.keyDown(t, { key: "Escape" });
     expect(screen.queryByRole("note")).toBeNull();

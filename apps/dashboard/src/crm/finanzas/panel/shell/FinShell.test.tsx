@@ -33,4 +33,14 @@ describe("FinShell", () => {
     expect(screen.getAllByText(/\$ 102\.750 neto/).length).toBeGreaterThan(0); // Tatiana's «queda hoy», from the fixture's own sales
     expect(screen.getByRole("button", { name: "Registrar" })).toBeEnabled();
   });
+
+  it("dates the data by the OLDEST reading, not by today", () => {
+    const S = structuredClone(fixtureSnapshot);
+    S.meta.fecha_datos = "2026-12-28";
+    S.meta.datos_al = "2026-12-23";
+    render(<PanelProvider initial={S}><ResumenPage /></PanelProvider>);
+    expect(screen.getByText(/el dato más antiguo es del 23 dic/)).toBeInTheDocument();
+    expect(screen.queryByText(/datos al 28 dic/)).toBeNull();
+  });
+
 });

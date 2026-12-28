@@ -12,10 +12,10 @@ export function fechaCorta(iso: string, hoy: string): string {
   return iso.slice(0, 4) === hoy.slice(0, 4) ? full.replace(/\s\d{4}$/, "") : full;
 }
 
-const LINK = "rounded text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600";
+const LINK = "rounded text-accent max-sm:inline-flex max-sm:min-h-11 max-sm:items-center hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600";
 
-/** «Ver venta»: goes through `ir` to the sale's page and does not open the row it sits in. */
-export function LinkVenta({ S, caso, ir, texto = "Ver venta", titulo }: { S: PanelSnapshot; caso: string | null; ir: (tab: PanelTab, id?: string | null) => void; texto?: string; titulo?: string }) {
+/** «Ver la venta»: goes through `ir` to the sale's page and does not open the row it sits in. */
+export function LinkVenta({ S, caso, ir, texto = "Ver la venta", titulo }: { S: PanelSnapshot; caso: string | null; ir: (tab: PanelTab, id?: string | null) => void; texto?: string; titulo?: string }) {
   const v = ventaOf(S, caso);
   if (!v) return null;
   return <a href={crmHash("fn-ventas", v.caso_id)} onClick={(e) => { e.preventDefault(); e.stopPropagation(); ir("ventas", v.caso_id); }} className={LINK} title={titulo ?? `Ver la venta de ${nombreVenta(S, v).texto}`}>{texto}</a>;

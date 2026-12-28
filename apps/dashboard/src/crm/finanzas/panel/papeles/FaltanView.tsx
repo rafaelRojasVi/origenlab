@@ -44,7 +44,7 @@ function Grupo({ g, k, S, ir }: { g: FaltaGrupo } & { k: number } & Pick<PanelAp
         </ul>
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
           {g.venta ? (g.venta.ganancia.estimado ? <Badge tone="neutral">≈ ganancia estimada</Badge> : <Badge tone="good">ganancia real</Badge>) : null}
-          <LinkVenta S={S} caso={g.venta?.caso_id ?? null} ir={ir} texto="Ir a la venta" />
+          <LinkVenta S={S} caso={g.venta?.caso_id ?? null} ir={ir} texto="Ver la venta" />
           <Fuente>{fuentes}</Fuente>
         </div>
       </div>
@@ -64,7 +64,7 @@ export function FaltanView({ S, ir }: Pick<PanelApi, "S" | "ir">) {
       <p className="text-xs text-ink-muted">Cada papel se adjunta en su fila: la OC del cliente en «Órdenes de compra», las facturas en «Facturas de venta» o «Facturas de compra» y los demás en «Otros papeles».</p>
       {grupos.length === 0 ? <EmptyState title="No falta ningún papel">Todo lo que se pidió ya está.</EmptyState> : null}
       {grupos.map((g, k) => <Grupo key={g.key} g={g} k={k} S={S} ir={ir} />)}
-      <p className="text-xs text-ink-faint">Lo que falta de plata, envíos y traspasos va en Movimientos y en el calendario.</p>
+      <p className="text-xs text-ink-faint">Lo que falta de plata, envíos y movimientos entre socios va en Movimientos y en el calendario.</p>
     </div>
   );
 }
