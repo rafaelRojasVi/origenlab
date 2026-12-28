@@ -24,7 +24,7 @@ export function SplitBar({ partes }: { partes: Partial<Record<SplitPart, number>
           <span key={p.id} className="crm-grow-x block h-full" style={{ flexGrow: partes[p.id], flexBasis: 0, background: p.fill }} />
         ))}
       </div>
-      <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-ink-muted">
+      <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-ink-muted">
         {shown.map((p) => (
           <li key={p.id} className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full border border-line" style={{ background: p.fill }} />

@@ -19,8 +19,9 @@ function Escenario({ titulo, base, impuesto }: { titulo: string; base: number; i
 
 export function Renta({ S }: { S: PanelSnapshot }) {
   const r = S.impuestos.renta_at2027;
+  const alerta = (S.impuestos.alertas_fiscales ?? []).find((a) => a.tipo === "renta");
   return (
-    <Plegable titulo="Renta de abril: dos resultados posibles" className="rounded-lg border border-line bg-canvas-raised px-3 py-2.5">
+    <Plegable titulo={r ? "Renta de abril: dos resultados posibles" : "Renta de abril: cuánto impuesto deja la ganancia"} className="rounded-lg border border-line bg-canvas-raised px-3 py-2.5">
       <div className="space-y-2.5 pt-2">
         {r ? (
           <>
@@ -32,7 +33,14 @@ export function Renta({ S }: { S: PanelSnapshot }) {
             </div>
             <Fuente>{`${r.fuente}${S.impuestos.regimen ? `. Régimen según los datos: ${S.impuestos.regimen}` : ""}`}</Fuente>
           </>
-        ) : <p className="text-[13px] text-ink-muted">Todavía no hay una estimación del impuesto de renta.</p>}
+        ) : alerta ? (
+          <div className="space-y-1.5 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-ink">Primera estimación, solo con la ganancia de diciembre</h3><EstBadge kind="estimado">falta el resto del año</EstBadge></div>
+            <p className="text-ink">{alerta.texto}</p>
+            <ul className="list-disc space-y-0.5 pl-5 text-[12px] text-ink-muted">{alerta.detalle.map((d) => <li key={d}>{d}</li>)}</ul>
+            <Fuente>{alerta.fuente}</Fuente>
+          </div>
+        ) : <p className="text-[13px] text-ink-muted">Todavía no hay una estimación del impuesto de renta: faltan ganancias cobradas.</p>}
       </div>
     </Plegable>
   );

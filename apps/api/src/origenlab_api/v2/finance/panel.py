@@ -26,9 +26,10 @@ The new split rule (NOT the reserva / reembolso rule of `reparto.py`):
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
 from origenlab_api.v2.finance._util import _r
@@ -62,6 +63,10 @@ FALTA_PAGO_FACTORA = "nadie ha anotado que el cliente pagó a la financiera"
 _ALERTAS_CESION = ("falta_liquidacion", "pago_podria_ser_la_liquidacion", "pagos_de_cliente_no_cuentan")
 FALTA_FECHA_IMPORT = "falta el día supuesto en que se pagará el flete, la aduana y el IVA de importación: sin día"
 
+LAPSE_AT = 3  # reglas-chile §10: a Tesorería convenio lapses with 3 unpaid instalments
+IDPC_RATE = Decimal("0.125")  # reglas-chile §3 [V]: impuesto de primera categoría 2025-2027, régimen Pro Pyme general
+IDPC_FUENTE = "SII Circular 53/2025 (tasa 12,5 % de 2025 a 2027) y la base «ingresos percibidos menos gastos pagados» del régimen Pro Pyme"
+
 # The statements of the panel itself (the rest are the existing reads').
 _EXPENSES_SQL = _COST_SQL.replace("select e.category,", "select e.id::text as id, e.notes, coalesce(e.paid_on, e.spent_on, e.month) as day, e.category,") + (
     f" and e.month >= date_trunc('month', {_TODO_START}) order by coalesce(e.paid_on, e.spent_on, e.month), e.id")
@@ -71,6 +76,8 @@ _RULE_SQL = "select arriendo_pct_empresa from crm.partner_rule order by valid_fr
 # The facts a person typed (`facts.py`) and the purchase orders / supplier orders of the cases (their files open through the case-document route).
 _BANK_SQL = ("select b.id::text as id, b.read_on, b.account, b.amount_clp, b.note, op.display_name as read_by from crm.bank_balance b "
              "join platform.operator op on op.id = b.recorded_by_operator_id where b.removed_at is null order by b.read_on desc, b.created_at desc limit 1")
+_SII_BY_COMMAND_SQL = ("select command_name, max(completed_at) as read_at from platform.command_receipt "
+                       "where status = 'completed' and command_name = any(%(names)s) group by command_name")
 _TGR_SQL = ("select a.id::text as id, a.resolution, a.agreed_on, a.giro_folios, a.total_clp, a.has_condonacion, a.note from crm.tgr_agreement a "
             "where a.removed_at is null order by a.agreed_on, a.resolution")
 _TGR_INSTALMENTS_SQL = ("select i.id::text as id, i.agreement_id::text as agreement_id, i.number, i.due_on, i.amount_clp, i.paid_on, i.paid_amount_clp, i.version "
@@ -366,6 +373,31 @@ def _gastos(expenses: list[dict[str, Any]], rent_pct: Decimal, docs: dict[tuple[
     return out, sum(i["monto"] for i in items if i["_paid_by"] == "partner_a")
 
 
+def _peso_estimaciones(ventas: list[dict[str, Any]]) -> int:
+    """How much of one partner's cashed half rests on an ESTIMATED freight and customs share: half of the estimate of each sale, by the part already collected.
+    The real cost can be zero or double, so the half can move this much, either way."""
+    return _r(sum(Decimal(v["costo"]["importacion_estimada_neto"] or 0) * Decimal(str(v["pct_cobrado"])) / 100 for v in ventas if v["costo"].get("importacion_estimada_neto")) / 2)
+
+
+def _titular_tatiana(queda: int, est: bool, peso: int, con_saldo: int, est_saldo: bool, sin_confirmar: int) -> dict[str, Any]:
+    """Tatiana's headline as sentences: an advance is not a debt, so «queda_hoy» below zero reads «tu adelanto es mayor», never «retiró de más»."""
+    sign = "a_favor" if queda >= 0 else "adelanto_mayor"
+    dudoso = est and peso > abs(queda)  # the estimated costs alone can flip the sign
+    if sign == "adelanto_mayor":
+        frase = f"Tu adelanto es mayor que tu mitad cobrada por ≈ ${_es(-queda)}. Un adelanto no es una deuda: se descuenta de lo que aún te corresponde."
+    else:
+        frase = f"Tu mitad cobrada supera el adelanto que tomaste en ≈ ${_es(queda)}."
+    if dudoso:
+        frase += f" Con el flete y la aduana estimados, esta diferencia puede cambiar de signo: su peso en tu mitad es de hasta ≈ ${_es(peso)}."
+    cuando = f"Cuando se cobre lo que falta: ≈ ${_es(abs(con_saldo))} {'a tu favor' if con_saldo >= 0 else 'de adelanto sobre tu mitad'}"
+    motivos = ["la ganancia de lo cobrado usa un flete y una aduana estimados (aún sin documento)" if est else None,
+               "lo que falta cobrar son ventas todavía abiertas" if est_saldo else None,
+               f"hay ${_es(sin_confirmar)} de adelantos aún sin confirmar" if sin_confirmar else None]
+    return {"sentido": sign, "diferencia": abs(queda), "estimado": est, "puede_cambiar_de_signo": dudoso, "peso_de_las_estimaciones": peso, "frase": frase,
+            "cuando_se_cobre": {"clp": con_saldo, "estimado": True, "frase": cuando}, "por_que_aproximado": [m for m in motivos if m],
+            "fuente": "su mitad cobrada menos el adelanto que tomó, de los traspasos registrados"}
+
+
 def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expenses: list[dict[str, Any]], rent_pct: Decimal, inicio: date,
            capital_por_poner: int, docs: dict[tuple[str, str], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     live = [t for t in transfers if t["status"] != "quitada" and t["cuenta"]]
@@ -394,7 +426,10 @@ def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expens
         if who == "tatiana":
             retiros = _confirmable(kind("retiro"), "retiros de Tatiana registrados (confirmados y por confirmar)")
             queda = cobrada["clp"] - retiros["clp"]
-            out[who] = {"falta": falta, "mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "adelanto_tomado": retiros,
+            sin_conf = sum(t["amount_clp"] for t in kind("retiro") if t["status"] == "por_confirmar")
+            peso = _peso_estimaciones(ventas)
+            titular = _titular_tatiana(queda, est_g, peso, queda + saldo, est_g or est_s, sin_conf)
+            out[who] = {"falta": falta, "titular": titular, "mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "adelanto_tomado": retiros,
                         "queda_hoy": _money(queda, est_g, "su mitad cobrada menos el adelanto que tomó"),
                         "queda_con_el_saldo": _money(queda + saldo, est_g or est_s, "lo que le queda hoy más su mitad de lo que falta cobrar"),
                         "gastos_empresa_que_pago": _money(tati_pago, False, "gastos de la empresa pagados desde su cuenta; ya restados, no se reembolsan"),
@@ -404,7 +439,15 @@ def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expens
                 _confirmable(kind("te_volvio"), "devoluciones a Sebastián registradas (confirmadas y por confirmar)")
             neto_puesto = puso["clp"] - volvio["clp"]
             debemos = neto_puesto + cobrada["clp"]
+            solo_conf = puso["confirmado"] - volvio["confirmado"]
+            sin_conf = (puso["por_confirmar"] - volvio["por_confirmar"])
+            cerrar = debemos + saldo
             out[who] = {"falta": falta, "mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "capital_puesto": puso, "devuelto": volvio,
+                        "puso_menos_le_volvio_confirmado": _money(solo_conf, False, "solo entregas y devoluciones que la otra persona ya confirmó"),
+                        "puso_menos_le_volvio_sin_confirmar": _money(sin_conf, False, "entregas menos devoluciones aún sin confirmar (la otra persona no las ha confirmado)"),
+                        "le_debemos_hoy_confirmado": _money(solo_conf + cobrada["clp"], est_g, "solo lo confirmado que puso menos lo que le volvió, más su mitad cobrada"),
+                        "si_se_cierra_todo": _money(cerrar, est_g or est_s, "lo que se le debe hoy más su mitad de lo que falta cobrar: lo que recibiría si hoy se cobrara todo lo pendiente y se pagara todo lo debido",
+                                                    "no incluye el flete, la aduana y el IVA de importación que aún no se pagan: esos los pondría él y se le devolverían"),
                         "le_debemos_hoy": _money(debemos, est_g, "lo que puso menos lo que le volvió, más su mitad cobrada"),
                         "le_debemos_con_el_saldo": _money(debemos + saldo, est_g or est_s, "lo que se le debe hoy más su mitad de lo que falta cobrar"),
                         "capital_por_poner": _money(capital_por_poner, True, "flete, aduana y arancel estimados de los envíos sin documento", neto=True),
@@ -464,10 +507,39 @@ def reparto(ventas: list[dict[str, Any]], expenses: list[dict[str, Any]], rent_p
             "meses": meses, "por_venta": sorted(por_venta.values(), key=lambda r: -r["cobrado"])}
 
 
-def fuentes(sii_leido: Any, banco: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """How fresh each source is: the SII is read by a robot (when it last imported), the bank balance is typed by a person (when and by whom), the rest has no source."""
-    leido = sii_leido.isoformat() if hasattr(sii_leido, "isoformat") else sii_leido
-    return [{"clave": "sii", "nombre": "SII (facturas, compras y giros)", "estado": "leido" if leido else "sin_lectura", "leido_el": leido, "por": None},
+def puente_iva(rep: dict[str, Any], imp: dict[str, Any], ventas: list[dict[str, Any]]) -> None:
+    """Two correct IVA figures for one month, both kept: «IVA de las ventas cobradas» (`reparto`, each sale when the client pays) and the F29's débito (the
+    facturas issued in the month). Adds `puente_iva` to each month that has both, with the pieces that explain the difference and one plain sentence."""
+    debito = {p["periodo"]: p["debito"] for p in imp["periodos_f29"] if p["debito"] is not None}
+    if imp["proximo_f29"]:
+        debito.setdefault(imp["proximo_f29"]["periodo"], imp["proximo_f29"]["debito"])
+    by_id = {v["caso_id"]: v for v in ventas}
+    for m in rep["meses"]:
+        d = debito.get(m["mes"])
+        if d is None or d == m["iva"]:
+            continue
+        fuera = [r for r in m["ventas"] if r["iva"] and not any(f["fecha"][:7] == m["mes"] for f in by_id.get(r["caso_id"], {}).get("facturas", []) if f["tipo"] != 61)]
+        partidas = [{"texto": f"{r['cliente']}: cobrado en el mes, sin factura de este mes", "monto": -r["iva"]} for r in fuera]
+        resto = d - (m["iva"] - sum(r["iva"] for r in fuera))
+        m["puente_iva"] = {"iva_de_lo_cobrado": m["iva"], "debito_f29": d, "diferencia": m["iva"] - d, "partidas": partidas,
+                           "otras_diferencias": resto, "texto": (
+            f"El IVA de lo cobrado en el mes (${_es(m['iva'])}) cuenta cada venta cuando el cliente paga; el débito del F29 (${_es(d)}) cuenta las facturas emitidas en el mes. "
+            f"Diferencia: ${_es(abs(m['iva'] - d))}. " + (f"${_es(-sum(p['monto'] for p in partidas))} son cobros de ventas sin factura de este mes (factura de otro mes o aún sin factura). " if partidas else "")
+            + f"El resto (${_es(abs(resto))}) {'es IVA de facturas del mes aún no cobradas del todo' if resto >= 0 else 'es IVA cobrado de facturas ya declaradas antes'}.")}
+
+
+def fuentes(sii_leido: Any, banco: dict[str, Any] | None, giros: list[dict[str, Any]] | None = None, por_orden: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """How fresh each source is, each with ITS OWN day: the SII robot's three reads (sales invoices, purchases, giros), the Tesorería read (typed from its
+    page: the newest day a giro total was recorded), the bank balance (typed by a person) and DHL. `por_orden`: import command -> when it last completed;
+    without it (older callers) one «SII» line with the newest of them."""
+    iso = lambda v: v.isoformat() if hasattr(v, "isoformat") else v  # noqa: E731
+    tgr = max((g["tgr_leido_el"] for g in giros or [] if g.get("tgr_leido_el")), default=None)
+    sii = ([{"clave": "sii_ventas", "nombre": "SII · facturas emitidas", "estado": "leido" if por_orden.get("import_invoices") else "sin_lectura", "leido_el": iso(por_orden.get("import_invoices")), "por": None},
+            {"clave": "sii_compras", "nombre": "SII · facturas de compra", "estado": "leido" if por_orden.get("import_sii_purchases") else "sin_lectura", "leido_el": iso(por_orden.get("import_sii_purchases")), "por": None},
+            {"clave": "sii_giros", "nombre": "SII · giros", "estado": "leido" if por_orden.get("import_sii_giros") else "sin_lectura", "leido_el": iso(por_orden.get("import_sii_giros")), "por": None}]
+           if por_orden else [{"clave": "sii", "nombre": "SII (facturas, compras y giros)", "estado": "leido" if sii_leido else "sin_lectura", "leido_el": iso(sii_leido), "por": None}])
+    return [*sii,
+            {"clave": "tesoreria", "nombre": "Tesorería (deuda y convenios)", "estado": "a_mano" if tgr else "sin_lectura", "leido_el": tgr, "por": None},
             {"clave": "banco", "nombre": "Saldo del banco", "estado": "a_mano" if banco else "sin_dato", "leido_el": _iso(banco["read_on"]) if banco else None,
              "por": banco["read_by"] if banco else None},
             {"clave": "dhl", "nombre": "DHL (flete)", "estado": "sin_conectar", "leido_el": None, "por": None}]
@@ -535,7 +607,7 @@ def movimientos(transfers: list[dict[str, Any]], ledger: dict[str, Any], banco: 
             "asignaciones": [{"id": a["id"], "monto": a["amount_clp"], "nota": a.get("note"), "destino": {"tipo": a["target"]["kind"], "id": a["target"]["id"], "etiqueta": a["target"]["label"]}}
                              for a in t.get("allocations") or []],
             "notas": t["notes"], "quitada_por": ({"at": t["removed"]["at"], "by": t["removed"]["by"], "reason": t["removed"]["reason"]} if t["removed"] else None),
-            "fuente": "traspaso registrado en el panel", "confirma": _OTHER[who], "documents": _docs(t["documents"]), "version": t.get("version"),
+            "fuente": "traspaso registrado en el panel", "confirma": who if t["kind"] == "te_volvio" else _OTHER[who], "documents": _docs(t["documents"]), "version": t.get("version"),
             # the API refuses a confirmation by the one who registered it or edited it last: the screen offers «Confirmar» to nobody else
             "registrada_por": t.get("registered_by"), "editada_por_id": t.get("updated_by_id")})
     caja_rows = [{"fecha": i["date"], "tipo": i["kind"], "tipo_texto": _TIPO_CAJA.get(i["kind"], i["kind"]), "texto": i["label"], "entra": i["entra"], "sale": i["sale"],
@@ -676,12 +748,24 @@ def convenios(agreements: list[dict[str, Any]], instalments: list[dict[str, Any]
         open_ = [c for c in cuotas if c["estado"] != "pagada"]
         late = [c for c in cuotas if c["estado"] == "atrasada"]
         nxt = open_[0] if open_ else None
+        ahead = [c for c in open_ if c["estado"] == "por_pagar"]
+        third = ahead[LAPSE_AT - len(late) - 1] if late and len(late) < LAPSE_AT and len(ahead) >= LAPSE_AT - len(late) else None
+        caducidad = None
+        if len(late) >= LAPSE_AT:
+            caducidad = {"nivel": "caducado", "atrasadas": len(late), "limite": LAPSE_AT, "tercera_impaga": None,
+                         "texto": f"{len(late)} cuotas impagas: con {LAPSE_AT} el convenio caduca. Mira su estado en Tesorería y regulariza las cuotas."}
+        elif late:
+            caducidad = {"nivel": "riesgo", "atrasadas": len(late), "limite": LAPSE_AT, "tercera_impaga": third["vence"] if third else None,
+                         "texto": f"{'Hay 1 cuota impaga (la ' + str(late[0]['numero']) + ')' if len(late) == 1 else 'Hay ' + str(len(late)) + ' cuotas impagas (las ' + ', '.join(str(c['numero']) for c in late) + ')'}. Con {LAPSE_AT} cuotas impagas el convenio caduca"
+                                  + (f"; si no se paga ninguna, la tercera impaga sería la {third['numero']}, del {third['vence'][8:]}-{third['vence'][5:7]}-{third['vence'][:4]}." if third else ".")}
+        if caducidad:
+            caducidad["nota"] = "Regla general de Tesorería (código «MORA 3 CUOTAS» en su listado). Si la tercera cuota cuenta desde su vencimiento o con plazo de gracia: sin verificar."
         out.append({
             "id": a["id"], "resolucion": a["resolution"], "acordado_el": _iso(a["agreed_on"]), "giros": [int(f) for f in a["giro_folios"]], "total_clp": int(a["total_clp"]),
             "con_condonacion": bool(a["has_condonacion"]), "nota": a["note"], "cuotas": cuotas,
             "pagadas": sum(1 for c in cuotas if c["estado"] == "pagada"), "atrasadas": len(late), "por_pagar": len(open_) - len(late),
             "monto_pagado": sum(c["pagado"] or 0 for c in cuotas if c["estado"] == "pagada"), "monto_atrasado": sum(c["monto"] for c in late),
-            "monto_que_falta": sum(c["monto"] for c in open_),
+            "monto_que_falta": sum(c["monto"] for c in open_), "caducidad": caducidad,
             "cuota": nxt["monto"] if nxt else None, "impagas": len(open_),
             "impaga_detalle": f"{len(late)} atrasada(s), {len(open_) - len(late)} por pagar" if open_ else None,
             "proxima": nxt["vence"] if nxt else None, "proxima_n": nxt["numero"] if nxt else None, "ultima": cuotas[-1]["vence"] if cuotas else None,
@@ -689,9 +773,23 @@ def convenios(agreements: list[dict[str, Any]], instalments: list[dict[str, Any]
     return out
 
 
+def _dia_chile(v: str) -> str:
+    """The Chilean calendar day of a moment (`2026-12-23T20:18:55+00:00` -> `2026-12-23`) or of a plain day."""
+    return datetime.fromisoformat(v).astimezone(ZoneInfo("America/Santiago")).date().isoformat() if len(v) > 10 else v
+
+
+def _dmy(iso: Any) -> str:
+    d = _iso(iso) or ""
+    return f"{d[8:10]}-{d[5:7]}-{d[:4]}"
+
+
 def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today: date, net_by_month: dict[str, int], ppm_rate: float | None,
-              convs: list[dict[str, Any]] | None = None, docs: dict[tuple[str, str], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
-    convs, docs = convs or [], docs or {}
+              convs: list[dict[str, Any]] | None = None, docs: dict[tuple[str, str], list[dict[str, Any]]] | None = None,
+              proyecciones: dict[str, int] | None = None) -> dict[str, Any]:
+    """The tax block. A giro says what is KNOWN about its agreement: `con_convenio` (a live agreement covers it), `sin_convenio` (Tesorería was read and no
+    agreement covers it) or `sin_lectura` (nobody has read Tesorería for it: «sin convenio» is never said as a fact then). `proyecciones` (period -> the
+    calendar's IVA projection, which counts the won sales not yet invoiced) is shown next to the F29 figure of the registered documents, with the bridge."""
+    convs, docs, proyecciones = convs or [], docs or {}, proyecciones or {}
     in_agreement: dict[int, list[str]] = {}
     for c in convs:
         for f in c["giros"]:
@@ -707,11 +805,20 @@ def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today
                          "ppm": rec.get("ppm_amount"), "total_f29": int(rec.get("f29_total") or 0), "pagado_el": _iso(rec.get("paid_on")),
                          "pagado": int(rec.get("paid_amount") or 0), **({"nota": rec["notes"]} if rec.get("notes") else {}),
                          "fuente": "declaraciones de IVA (F29) registradas en el panel"})
-    giros_out = [{"id": g.get("id"), "folio": g["folio"], "periodo": g["period"].strftime("%Y-%m"), "emitido": _iso(g["issued_on"]), "vence": _iso(g["due_on"]), "saldo_sii": int(g["balance"]),
-                  "estado": g["status"], "convenio": ", ".join(in_agreement[int(g["folio"])]) if int(g["folio"]) in in_agreement else g.get("convenio") or None,
-                  "en_convenio_anotado": int(g["folio"]) in in_agreement, "vencido": g["due_on"] < today, "total_con_recargos_tgr": None,
-                  "total_nota": "la Tesorería cobra con recargos: ese total no se guarda", "fuente": "giros registrados en el panel",
-                  "documents": _docs(docs.get(("tax_giro", g.get("id"))))} for g in giros]
+    giros_out = []
+    for g in giros:
+        folio, read, total = int(g["folio"]), g.get("tgr_read_on"), g.get("tgr_total_clp")
+        estado = "con_convenio" if folio in in_agreement else "sin_convenio" if read else "sin_lectura"
+        giros_out.append({
+            "id": g.get("id"), "folio": folio, "periodo": g["period"].strftime("%Y-%m"), "emitido": _iso(g["issued_on"]), "vence": _iso(g["due_on"]), "saldo_sii": int(g["balance"]),
+            "estado": g["status"], "convenio": ", ".join(in_agreement[folio]) if folio in in_agreement else g.get("convenio") or None,
+            "en_convenio_anotado": folio in in_agreement, "vencido": g["due_on"] < today, "estado_convenio": estado,
+            "total_con_recargos_tgr": int(total) if total else None, "tgr_leido_el": _iso(read),
+            "total_fuente": f"Tesorería, certificado de deuda leído el {_dmy(read)}" if read else None,
+            "total_nota": (f"con reajuste, interés y multa, según Tesorería el {_dmy(read)}; el saldo del SII no los incluye" if read
+                           else "sin lectura de Tesorería: el saldo del SII no incluye reajuste, interés ni multa, y no sabemos si hay convenio"),
+            "sii_leido_el": _iso(g.get("last_seen_on")), "fuente": "giros registrados en el panel",
+            "documents": _docs(docs.get(("tax_giro", g.get("id"))))})
     upcoming = [r for r in iva_rows if r["due_on"] >= today.isoformat() and r["status"] != "pagado"]
     cur = upcoming[0] if upcoming else (iva_rows[-1] if iva_rows else None)
     proximo = siguiente = None
@@ -720,17 +827,90 @@ def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today
         proximo = {"periodo": cur["period"], "vence": cur["due_on"], "debito": cur["vat_debit"], "credito": cur["vat_credit"], "remanente_anterior": cur["carried_credit"],
                    "ppm": ppm, "a_pagar": cur["to_pay"] + ppm, "estimado": True,
                    "fuente": "IVA de las facturas y compras registradas del mes, más el PPM de sus ventas; no incluye el IVA de importaciones aún sin documento"}
+        proy = proyecciones.get(cur["period"])
+        if proy is not None and proy != cur["to_pay"]:
+            proximo["puente"] = {"iva_registrado": cur["to_pay"], "iva_con_ventas_sin_facturar": proy, "diferencia": proy - cur["to_pay"],
+                                 "texto": (f"Esta cifra cuenta lo ya facturado y comprado. El calendario suma además el IVA de las ventas ganadas que se facturarían este mes, "
+                                           f"menos el IVA de importación estimado: IVA ≈ ${_es(proy)} en vez de ${_es(cur['to_pay'])}, "
+                                           f"≈ ${_es(abs(proy - cur['to_pay']))} {'más' if proy > cur['to_pay'] else 'menos'}; con el PPM de ${_es(ppm)} serían ≈ ${_es(proy + ppm)} en total.")}
         nxt = date.fromisoformat(cur["period"] + "-01")
         nxt = date(nxt.year + (nxt.month == 12), nxt.month % 12 + 1, 1)
-        siguiente = {"periodo": nxt.strftime("%Y-%m"), "vence": iva_due_on(nxt).isoformat(), "a_pagar": None,
-                     "falta": "depende de las ventas y del IVA de importación del mes: aún no hay con qué estimarlo", "rango": None}
-    # the oldest overdue giro whose folio is in no live agreement (the SII robot's own «convenio» text does not count: the agreement is typed once)
-    sin_convenio = next(iter(sorted((g for g in giros_out if g["vencido"] and not g["en_convenio_anotado"]), key=lambda g: g["vence"])), None)
-    return {"periodos_f29": periodos, "giros": giros_out, "convenios": convs, "convenios_falta": None if convs else FALTA_TGR, "deuda_tgr": None,
-            "giro_sin_convenio": ({"folio": sin_convenio["folio"], "saldo_sii": sin_convenio["saldo_sii"], "total_tgr": None, "vencido_desde": sin_convenio["vence"],
-                                   "fuente": "giros registrados en el panel y convenios anotados; el total con recargos de la Tesorería no se guarda"}
-                                  if sin_convenio else None),
-            "proximo_f29": proximo, "siguiente_f29": siguiente, "renta_at2027": None, "regimen": None}
+        key = nxt.strftime("%Y-%m")
+        proy_next = proyecciones.get(key)
+        siguiente = {"periodo": key, "vence": iva_due_on(nxt).isoformat(), "a_pagar": proy_next, "solo_iva": proy_next is not None,
+                     "falta": ("proyección solo del IVA: ventas ganadas aún sin facturar con entrega supuesta ese mes, menos el IVA de importación estimado; "
+                               "falta el PPM y las ventas que aún no se ganan" if proy_next is not None
+                               else "depende de las ventas y del IVA de importación del mes: aún no hay con qué estimarlo"), "rango": None}
+    overdue = [g for g in giros_out if g["vencido"]]
+    sin_convenio = next(iter(sorted((g for g in overdue if g["estado_convenio"] == "sin_convenio"), key=lambda g: g["vence"])), None)
+    sin_lectura = sorted((g for g in overdue if g["estado_convenio"] == "sin_lectura"), key=lambda g: g["vence"])
+    leidos = [g for g in giros_out if g["total_con_recargos_tgr"]]
+    deuda = None
+    if leidos:
+        deuda = {"total_con_recargos": sum(g["total_con_recargos_tgr"] for g in leidos), "saldo_sii": sum(g["saldo_sii"] for g in leidos), "leido_el": min(g["tgr_leido_el"] for g in leidos),
+                 "giros_leidos": len(leidos), "giros_total": len(giros_out),
+                 "fuente": f"Tesorería, certificado de deuda leído el {_dmy(min(g['tgr_leido_el'] for g in leidos))}",
+                 "nota": "El saldo del SII no incluye reajuste, interés ni multa, y no descuenta lo que ya se pagó en convenios: la deuda real es la de Tesorería."}
+    return {"periodos_f29": periodos, "giros": giros_out, "convenios": convs, "convenios_falta": None if convs else FALTA_TGR, "deuda_tgr": deuda,
+            "giro_sin_convenio": ({"folio": sin_convenio["folio"], "saldo_sii": sin_convenio["saldo_sii"], "total_tgr": sin_convenio["total_con_recargos_tgr"],
+                                   "vencido_desde": sin_convenio["vence"], "tgr_leido_el": sin_convenio["tgr_leido_el"],
+                                   "fuente": f"Tesorería leída el {_dmy(sin_convenio['tgr_leido_el'])}: ningún convenio cubre este giro"} if sin_convenio else None),
+            "giros_sin_lectura": [{"folio": g["folio"], "periodo": g["periodo"], "vencido_desde": g["vence"], "saldo_sii": g["saldo_sii"], "sii_leido_el": g["sii_leido_el"],
+                                   "convenio_sii": g["convenio"], "texto": "sin lectura de Tesorería: no sabemos si tiene convenio"} for g in sin_lectura],
+            "proximo_f29": proximo, "siguiente_f29": siguiente, "renta_at2027": None, "regimen": None, "alertas_fiscales": []}
+
+
+def alertas_fiscales(imp: dict[str, Any], meses: list[dict[str, Any]], ships: dict[str, dict[str, Any]], por_pagar_pedidos: int, today: date, caja: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a contadora flags and a person would not see: a convenio near its lapse, the April renta, the year end. Each says whether its rule is verified
+    (`reglas-chile.md`: only [V] rules are shown as fact), the figure, the day, and where the cash is (it is with Sebastián, who pays suppliers himself)."""
+    out: list[dict[str, Any]] = []
+    for c in imp["convenios"]:
+        k = c.get("caducidad")
+        if k:
+            out.append({"id": f"convenio-{c['resolucion']}", "tipo": "convenio", "nivel": "bad" if k["nivel"] == "caducado" else "warn", "titulo": f"Convenio {c['resolucion']}: riesgo de caducar",
+                        "texto": k["texto"], "monto": c["monto_atrasado"], "base": "impuesto", "estimado": False, "fecha": k["tercera_impaga"], "verificado": True,
+                        "fuente": "reglas de Tesorería (convenio general: caduca con 3 cuotas impagas) y las cuotas leídas en su página", "detalle": [k["nota"]]})
+    m = next((x for x in reversed(meses) if x["ganancia_repartida"] > 0), None)
+    if m:
+        base, ppm = int(m["ganancia_repartida"]), int(m["ppm"])
+        tax = _r(Decimal(base) * IDPC_RATE)
+        mes = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"][int(m["mes"][5:7]) - 1]
+        out.append({"id": "renta", "tipo": "renta", "nivel": "warn", "titulo": "Renta de abril: el PPM no la cubre",
+                    "texto": f"La ganancia cobrada en {mes} (≈ ${_es(base)} neto) pagaría ≈ ${_es(tax)} de impuesto de primera categoría (12,5 %) en abril de 2027; "
+                             f"el PPM de esas ventas es ${_es(ppm)}. La caja está con Sebastián: la caja de la empresa el {_dmy(caja['banco']['fecha']) if caja.get('banco') else 'día de la lectura'} era "
+                             f"${_es(caja['inicial'])}.",
+                    "monto": tax, "base": "neto", "estimado": True, "fecha": None, "verificado": True, "fuente": IDPC_FUENTE,
+                    "detalle": [f"Tasa 12,5 % de 2025 a 2027 (régimen Pro Pyme). 12,5 % de ${_es(base)} = ${_es(tax)}; se descuenta el PPM pagado en el año.",
+                                "La base real es todo lo cobrado en 2026 menos lo realmente pagado en 2026; aquí solo se mide lo cobrado desde el 1-dic y no se restan los gastos de la empresa ni el costo ya pagado.",
+                                "El régimen Pro Pyme se infiere de la tasa de PPM (0,125 %): confírmalo en SII › Mis datos. La fecha de abril de 2027 aún no está publicada.",
+                                "Lo que la dueña retire paga además impuesto global complementario, con el de primera categoría como crédito: no está calculado."]})
+    if today.month == 12 and today.day <= 31:
+        dias = (date(today.year, 12, 31) - today).days
+        nombre = lambda sh: "una compra estimada, aún sin pedido" if sh.get("sin_pedido_real") else f"el envío «{sh['supplier']}»"  # noqa: E731
+        flete = [{"texto": f"Flete y aduana de {nombre(sh)}", "monto": int(sh["estimate"])} for sh in ships.values() if sh["estimate"]]
+        costo = [{"texto": f"Costo de {nombre(sh)}", "monto": int(sh["goods_clp"])} for sh in ships.values() if sh.get("sin_pedido_real") and sh["goods_clp"]]
+        pedidos_ = [{"texto": "Pedidos a proveedores sin pagar", "monto": int(por_pagar_pedidos)}] if por_pagar_pedidos else []
+        f, c = sum(i["monto"] for i in flete), sum(i["monto"] for i in costo) + sum(i["monto"] for i in pedidos_)
+        if f + c:
+            out.append({"id": "cierre_de_ano", "tipo": "cierre_de_ano", "nivel": "warn", "titulo": "Fin de año: un gasto baja el impuesto de 2026 solo si se paga antes del 31-12",
+                        "texto": f"Quedan {dias} días. Siguen sin pagarse ≈ ${_es(f)} neto de fletes y aduana" + (f" y ≈ ${_es(c)} con IVA de costo de compras" if c else "")
+                                 + ". Lo pagado hasta el 31-12 cuenta en el impuesto de 2026; lo pagado después, en 2027. Hoy lo paga Sebastián con su plata.",
+                        "monto": f + c, "base": "estimado", "estimado": True, "fecha": date(today.year, 12, 31).isoformat(), "verificado": True,
+                        "fuente": "SII, régimen Pro Pyme: la base es lo percibido menos los gastos efectivamente pagados en el año",
+                        "detalle": [f"{i['texto']}: ≈ ${_es(i['monto'])} {'neto' if i in flete else 'con IVA'}" for i in [*flete, *costo, *pedidos_]]
+                                   + ["Que una compra de mercadería se descuente en el año en que se paga, la venda o no, viene de una fuente secundaria (Circular 62/2020): sin verificar en el sitio del SII.",
+                                      "Pagar antes solo para bajar el impuesto de este año es decisión de los socios: el IVA de importación es crédito y la caja también cuenta.",
+                                      "Si un pago hecho por Sebastián desde su cuenta vale como gasto de la empresa: sin verificar."]})
+    return out
+
+
+def _running(start: int, day: dict[str, int]) -> dict[str, int]:
+    """The company cash after each day of `day` (day -> net movement), from `start`."""
+    run, out = start, {}
+    for d in sorted(day):
+        run += day[d]
+        out[d] = run
+    return out
 
 
 def caja_empresa(ledger: dict[str, Any], banco: dict[str, Any] | None, today: date) -> dict[str, Any]:
@@ -785,10 +965,14 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         if m["direction"] == "entra":
             # an expected collection whose (assumed) day went by is late forever unless somebody registers it: say so, and the «+» registers it
             late_est = m["estimated"] and m["overdue"]
+            adv = k == "anticipo"  # the 50 % the client owes when the OC arrives: no factura exists (it is NOT «factura emitida»)
             e = ev(m, "factura" if k == "factura" else "saldo_cliente", "entra", None,
-                   "factura emitida; el cliente paga a los 30 días" if not m["estimated"] else "plazo de pago de la venta; el día se supone",
+                   ("anticipo del 50 % al recibir la orden de compra; todavía no hay factura" if adv else
+                    "factura emitida; el cliente paga a los 30 días" if not m["estimated"] else "plazo de pago de la venta; el día se supone"),
                    (f"se esperaba hacia el {m['date'][8:]}-{m['date'][5:7]}, un día supuesto, y nadie ha anotado el cobro: anótalo con «+» cuando llegue" if late_est
-                    else "el día depende de la factura y la entrega: aún no hay documento") if m["estimated"] else None, fecha_supuesta=bool(m["estimated"]))
+                    else "el día depende de la factura y la entrega: aún no hay documento") if m["estimated"] else
+                   (f"el día es el de la orden de compra ({m['date'][8:]}-{m['date'][5:7]}) y nadie ha anotado que el anticipo llegó: anótalo con «+» si ya pagó" if adv else None),
+                   fecha_supuesta=bool(m["estimated"]) or adv)
         elif k == "costo_estimado" or (k == "pedido_proveedor" and m.get("order_id") in (estimados or set())):
             sin_pedido_real += 1
             continue
@@ -801,7 +985,10 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
             if int(m.get("folio") or 0) in covered:
                 convenio_giros += 1
                 continue  # covered by a Tesorería convenio: what falls due is an instalment
-            e = ev(m, "giro_vencido" if m["overdue"] else "giro_sii", "sale", "empresa", "giro del SII registrado en el panel", None)
+            read = m.get("tgr_read_on")
+            e = ev(m, "giro_vencido" if m["overdue"] else "giro_sii", "sale", "empresa", "giro del SII registrado en el panel", None,
+                   monto_nota=(f"total con reajuste, interés y multa según Tesorería al {_dmy(read)}; sin convenio" if read
+                               else "saldo del SII, sin recargos; nadie ha leído la Tesorería para este giro"))
         elif k == "iva":
             period = (re.search(r"período (\d{4}-\d{2})", m["label"]) or [None, ""])[1]
             if not m["amount_clp"] and m["overdue"] and period in (f29_anotados or set()):
@@ -888,6 +1075,24 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         if low is None or run < low["monto"]:
             low = {"fecha": d, "monto": run}
     con_fecha = [e for e in eventos if e["monto"]]
+    # what the line above leaves out: the company's overdue bills (giros, instalments) it still has to pay, and how much of what comes in is only an assumed day
+    vencido = [e for e in atrasados if e["direccion"] == "sale" and e.get("paga") == "empresa" and e["monto"]]
+    vencido_total = sum(e["monto"] for e in vencido)
+    entradas = [e for e in eventos if e["direccion"] == "entra" and e["monto"] and e["tipo"] != "retencion_por_liberar"]
+    supuestas = [e for e in entradas if e.get("fecha_supuesta")]
+    hoy_iso = today.isoformat()
+    bajo_pagando = min([int(caja["inicial"]) - vencido_total, *[v - vencido_total for v in _running(int(caja["inicial"]), day).values()]])
+    pronostico = {
+        "vencido_a_pagar": vencido_total, "vencido_n": len(vencido),
+        "vencido_texto": "; ".join(f"{e['texto']} (${_es(e['monto'])})" for e in vencido),
+        "punto_mas_bajo_pagando_lo_vencido": bajo_pagando,
+        "entradas_total": sum(e["monto"] for e in entradas), "entradas_n": len(entradas),
+        "entradas_con_dia_supuesto_total": sum(e["monto"] for e in supuestas), "entradas_con_dia_supuesto_n": len(supuestas),
+        "entradas_que_llegan_hoy_o_antes": [{"texto": e["texto"], "monto": e["monto"], "fecha": e["fecha"]} for e in supuestas if e["fecha"] <= hoy_iso],
+        "sin_supuestos": not supuestas and not vencido_total,
+        "nota": ("el mínimo parte del saldo del banco, resta lo ya vencido que la empresa debe pagar (giros y cuotas de convenio) y cuenta lo que entra en el día que se supone, "
+                 "no en el día en que de verdad pagará el cliente"),
+    }
     notas = []
     if convenio_giros:
         notas.append(f"{convenio_giros} giro(s) cubiertos por un convenio de la Tesorería no se listan" + ("; en su lugar van las cuotas del convenio." if convs else ": sus cuotas no están anotadas."))
@@ -900,7 +1105,7 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
     return {
         "hoy": today.isoformat(), "hasta": hasta.isoformat(), "eventos": eventos, "atrasados": atrasados, "sin_fecha": sin_fecha,
         "caja_empresa": caja,
-        "primer_deficit": deficit, "punto_mas_bajo": low,
+        "primer_deficit": deficit, "punto_mas_bajo": low, "pronostico": pronostico,
         "aporte_sebastian": {"total": sum(i["monto"] for i in aporte_items), "total_con_fecha": sum(i["monto"] for i in aporte_items if i["fecha"]), "items": aporte_items,
                              "nota": "Lo que Sebastián paga con su plata y se le devuelve; los envíos sin día supuesto no tienen fecha."},
         "totales": {"entra_con_fecha": sum(e["monto"] for e in con_fecha if e["direccion"] == "entra"),
@@ -1031,7 +1236,8 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     ppm_rate = next((f["renta"]["rate"] for f in fichas if f["renta"]["rate"] is not None), None)
     soc = socios(ventas, transfers, reads.get("expenses") or [], rent_pct, inicio, por_poner, docs)
     convs = convenios(reads.get("tgr") or [], reads.get("tgr_instalments") or [], today)
-    imp = impuestos(reads.get("iva_rows") or [], reads.get("giros") or [], today, net_by_month, ppm_rate, convs, docs)
+    proyecciones = {m["period"]: m["amount_clp"] for m in reads.get("moves") or [] if m.get("kind") == "iva" and m.get("period") and not m["label"].startswith("Giro SII")}
+    imp = impuestos(reads.get("iva_rows") or [], reads.get("giros") or [], today, net_by_month, ppm_rate, convs, docs, proyecciones)
     cal = calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, caja_empresa(ledger, banco, today),
                      {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"],
                      estimated_orders((reads.get("gastos") or {}).get("rows") or []), {p["periodo"] for p in imp["periodos_f29"]})
@@ -1043,20 +1249,25 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     for v in ventas:
         nxt = next((e for e in cal["eventos"] if e["direccion"] == "entra" and e["tipo"] != "retencion_por_liberar" and e["fecha"] and e.get("caso") == v["id"]), None)
         v["partes_del_cobro"] = parts_of_the_collection(v, nxt["monto"] if nxt else None)
+    rep = reparto(ventas, reads.get("expenses") or [], rent_pct, inicio)
+    ped = pedidos(reads.get("pedidos_rows") or [], ventas, ships, reads.get("order_facts") or {}, (reads.get("gastos") or {}).get("rows") or [], docs,
+                  reads.get("payees") or {}, today)
+    puente_iva(rep, imp, ventas)
+    imp["alertas_fiscales"] = alertas_fiscales(imp, rep["meses"], ships, ped["por_pagar"]["total"], today, cal["caja_empresa"])
+    fts = fuentes(reads.get("sii_leido"), reads.get("banco"), imp["giros"], reads.get("sii_leido_por_orden"))
     return {
-        "meta": {"fecha_datos": today.isoformat(), "inicio_cuentas": inicio.isoformat(),
+        "meta": {"fecha_datos": today.isoformat(), "inicio_cuentas": inicio.isoformat(), "datos_al": min((_dia_chile(f["leido_el"]) for f in fts if f.get("leido_el")), default=None),
                  "moneda": "CLP enteros; cada monto dice «neto» o «con IVA» (o su nota) y de dónde sale; «≈» es estimado",
-                 "fuentes": fuentes(reads.get("sii_leido"), reads.get("banco"))},
+                 "fuentes": fts},
         "socios": soc,
-        "reparto": reparto(ventas, reads.get("expenses") or [], rent_pct, inicio),
+        "reparto": rep,
         "ventas": ventas,
         "financiamientos": financ,
         "movimientos": movimientos(transfers, ledger, reads.get("banco"), docs),
         "facturas": facturas(rows, fichas, reads.get("compras") or [], inicio, sale_ids, ordenes_de_compra(reads.get("oc_docs") or [], ventas),
                           pedidos_proveedor(orders, docs, {v["caso_id"]: v["cliente"] for v in ventas})),
         "impuestos": imp,
-        "pedidos": pedidos(reads.get("pedidos_rows") or [], ventas, ships, reads.get("order_facts") or {}, (reads.get("gastos") or {}).get("rows") or [], docs,
-                           reads.get("payees") or {}, today),
+        "pedidos": ped,
         "salidas": reads.get("gastos") or {"period": None, "rows": [], "reviews": [], "totals": None},
         "calendario": cal,
         "pendientes": pendientes(ventas, skipped, transfers, financ["items"], imp, ships, soc["gastos_empresa"]["total"], banco),
@@ -1072,11 +1283,11 @@ def read_panel(repo: Any) -> dict[str, Any]:
     at = lambda sql: sql.replace("%(desde)s::date", _TODO_START)  # noqa: E731  (the movements since the accounts' start, read in the same batch)
     own = [(_EXPENSES_SQL, None), (_CASE_META_SQL, None), (_RULE_SQL, None), (at(_MOVEMENTS_SQL), None), (_POR_PAGAR_SQL, None),
            (_BANK_SQL, None), (_TGR_SQL, None), (_TGR_INSTALMENTS_SQL, None), (_CESSION_FACTS_SQL, None), (_ORDER_FACTS_SQL, None), (_OC_DOCS_SQL, None),
-           (_PEDIDOS_SQL, None), (_PAYEES_SQL, None), (_SII_READ_SQL, {"names": list(SII_COMMANDS)})]
+           (_PEDIDOS_SQL, None), (_PAYEES_SQL, None), (_SII_READ_SQL, {"names": list(SII_COMMANDS)}), (_SII_BY_COMMAND_SQL, {"names": list(SII_COMMANDS)})]
     vq, fq, cq = venta_queries(today, None, False, SALES_DAYS), FACTURAS_VENTA_QUERIES, calendar_queries(today)
     with repo.one_connection():
         mp, gastos_loaded, extra = mi_plata_with(repo, None, extra=[*vq, *fq, *cq, *own])
-    venta_rows, fv_rows, cal_rows, (expenses, case_meta, rule, movements, owed, bank, tgr, tgr_instalments, cession_facts, order_facts, oc_docs, pedidos_rows, payee_rows, sii_read) = \
+    venta_rows, fv_rows, cal_rows, (expenses, case_meta, rule, movements, owed, bank, tgr, tgr_instalments, cession_facts, order_facts, oc_docs, pedidos_rows, payee_rows, sii_read, sii_by_command) = \
         extra[:len(vq)], extra[len(vq):len(vq) + len(fq)], extra[len(vq) + len(fq):len(vq) + len(fq) + len(cq)], extra[len(vq) + len(fq) + len(cq):]
     inicio = date.fromisoformat(mp["desde"]) if mp.get("desde") else None
     fichas = venta_from(today, False, venta_rows)
@@ -1088,7 +1299,7 @@ def read_panel(repo: Any) -> dict[str, Any]:
         docs.setdefault((d["subject_kind"], d["subject_id"]), []).append(document_item(d))
     gastos_read, compras_read = build_gastos_and_compras(tuple(gastos_loaded), None)
     return build_panel({
-        "sii_leido": sii_read[0]["read_at"] if sii_read else None, "docs": docs, "oc_docs": oc_docs, "pedidos_rows": pedidos_rows, "gastos": gastos_read,
+        "sii_leido": sii_read[0]["read_at"] if sii_read else None, "sii_leido_por_orden": {r["command_name"]: r["read_at"] for r in sii_by_command}, "docs": docs, "oc_docs": oc_docs, "pedidos_rows": pedidos_rows, "gastos": gastos_read,
         "payees": {r["supplier_key"]: {"id": r["id"], "details": r["details"], "version": int(r["version"])} for r in payee_rows}, "banco": bank[0] if bank else None, "tgr": tgr, "tgr_instalments": tgr_instalments,
         "cession_facts": {r["id"]: {"client_due_on": r["client_due_on"], "client_paid_on": r["client_paid_on"], "client_paid_by": r["client_paid_by"]} for r in cession_facts},
         "order_facts": {r["id"]: r for r in order_facts},

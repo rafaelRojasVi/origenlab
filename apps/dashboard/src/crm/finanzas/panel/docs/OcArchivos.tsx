@@ -10,7 +10,7 @@ import { usePanel } from "../shell/store";
 import type { OrdenCompra } from "../snapshot/types";
 
 const ctype = (f: string) => (/\.png$/i.test(f) ? "image/png" : /\.jpe?g$/i.test(f) ? "image/jpeg" : "application/pdf");
-export const ocComoDoc = (o: OrdenCompra): FinDocument => ({ id: o.id, kind: "oc", filename: o.archivo, content_type: o.content_type ?? ctype(o.archivo), byte_size: 0, attached_at: o.fecha, attached_by: "" });
+export const ocComoDoc = (o: OrdenCompra): FinDocument => ({ id: o.id, kind: "orden de compra", filename: o.archivo, content_type: o.content_type ?? ctype(o.archivo), byte_size: 0, attached_at: o.fecha, attached_by: "" });
 
 export function OcArchivos({ casoId, cliente, ocs }: { casoId: string; cliente: string; ocs: OrdenCompra[] }) {
   const { guardar, guardando } = usePanel();

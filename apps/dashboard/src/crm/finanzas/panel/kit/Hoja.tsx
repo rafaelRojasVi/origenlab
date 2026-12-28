@@ -9,7 +9,7 @@ export function Campo({ label, ayuda, children, htmlFor }: { label: string; ayud
     <div className="space-y-1">
       <label htmlFor={htmlFor} className="block text-xs font-medium text-ink">{label}</label>
       {children}
-      {ayuda ? <p className="text-[11px] text-ink-muted">{ayuda}</p> : null}
+      {ayuda ? <p className="text-xs text-ink-muted">{ayuda}</p> : null}
     </div>
   );
 }

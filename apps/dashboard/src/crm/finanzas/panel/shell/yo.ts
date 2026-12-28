@@ -31,3 +31,13 @@ export const puedeConfirmar = (t: Pick<MovimientoSocio, "estado" | "registrada_p
 
 /** Who confirms what this person registers, in words. */
 export const quienConfirmaLo = (yo: Pick<Yo, "socio">): string => (yo.socio === "tatiana" ? "Sebastián" : yo.socio === "sebastian" ? "Tatiana" : "otra persona");
+
+const SOCIO_NOMBRE: Record<Socio, string> = { tatiana: "Tatiana", sebastian: "Sebastián" };
+/** Who confirms a transfer when nobody is excluded by being the one who registers it: the one who did not move the money (Sebastián receives a devolución and an adelanto's cash leaves Tatiana's half; an entrega is his, so Tatiana confirms it). */
+const CONFIRMA_POR_DEFECTO: Record<"entrega" | "devolucion" | "adelanto", Socio> = { entrega: "tatiana", devolucion: "sebastian", adelanto: "sebastian" };
+
+/** The ONE sentence about who confirms a transfer, shown before saving and in the toast after: the other partner when a partner registers it; by kind when an administrator (neither partner) does. */
+export function fraseConfirma(registra: { socio: Socio | null; nombre: string }, tipo: "entrega" | "devolucion" | "adelanto"): string {
+  if (registra.socio) return `Lo confirma ${SOCIO_NOMBRE[registra.socio === "tatiana" ? "sebastian" : "tatiana"]} desde su sesión: quien lo anota no puede confirmarlo.`;
+  return `Entraste como ${registra.nombre}, que no es uno de los socios, y no puedes confirmarlo. Lo confirma ${SOCIO_NOMBRE[CONFIRMA_POR_DEFECTO[tipo]]} desde su sesión.`;
+}

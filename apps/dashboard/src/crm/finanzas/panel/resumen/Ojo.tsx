@@ -1,4 +1,4 @@
-/** «Ojo esta semana»: at most four alerts, each with a working link (`ir()`, or the calendar column for the cash alert). */
+/** «Ojo esta semana»: at most seven alerts, each with a working link (`ir()`, or the calendar column for the cash alert). */
 import { useId, useState, type CSSProperties } from "react";
 import { Panel, buttonClass } from "../../../ui";
 import { usePanel } from "../shell/store";

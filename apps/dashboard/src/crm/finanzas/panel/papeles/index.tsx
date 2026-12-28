@@ -6,7 +6,8 @@
  */
 import { useState, type ReactNode } from "react";
 import { Button, fmtDate, toast } from "../../../ui";
-import { ChipBar } from "../../nueva/ChipBar";
+import { nombreVenta, ventaDeFactura } from "../kit/cliente";
+import { Termino } from "../kit/Glosario";
 import { Monto } from "../kit/Monto";
 import { CederFactura, loQueFalta, PagosDeFactura } from "../ventas/CicloFactoring";
 import { CesionAcciones } from "../ventas/CesionAcciones";
@@ -15,10 +16,11 @@ import type { Panel } from "../shell/store";
 import { CompraTable, SIN_NO_INCLUIR } from "./CompraTable";
 import { OtrosTable } from "./OtrosTable";
 import { LigarAnticipo } from "../kit/LigarAnticipo";
+import { Chips } from "./Chips";
 import { DocDrawer } from "./DocDrawer";
 import { EmitirTable } from "./EmitirTable";
 import { FaltanView } from "./FaltanView";
-import { compraKey, conIva, contar, csvFilas, csvTexto, estadoFactura, facturaKey, mesLabel, quienPago, TIPO_COMPRA, ventaAnterior, ventaOf } from "./papelesView";
+import { compraKey, conIva, contar, csvFilas, csvTexto, estadoFactura, facturaKey, mesLabel, nombreDeFactura, quienPago, TIPO_COMPRA, ventaAnterior, ventaOf } from "./papelesView";
 import { OcTable } from "./OcTable";
 import { PedidosView } from "./PedidosView";
 import { ImportacionesView } from "./ImportacionesView";
@@ -26,7 +28,9 @@ import { LinkVenta } from "./Piezas";
 import { facturasCompra, facturasVenta, type Modo } from "./tipos";
 import { VentaTable } from "./VentaTable";
 
-const MODOS: Array<{ id: Modo; label: string }> = [{ id: "venta", label: "Facturas de venta" }, { id: "compra", label: "Facturas de compra" }, { id: "emitir", label: "Por emitir" }, { id: "oc", label: "Órdenes de compra" }, { id: "pedidos", label: "Pedidos a proveedor" }, { id: "otros", label: "Otros papeles" }, { id: "faltan", label: "Faltan" }, { id: "importaciones", label: "Importaciones" }];
+/** In the order a partner uses them: what is owed to us, what is missing, then the rest. The first ones stay in view on a phone; «Más» opens the others. */
+const MODOS: Array<{ id: Modo; label: string }> = [{ id: "venta", label: "Facturas de venta" }, { id: "faltan", label: "Faltan" }, { id: "compra", label: "Facturas de compra" }, { id: "emitir", label: "Por emitir" }, { id: "oc", label: "Órdenes de compra" }, { id: "pedidos", label: "Pedidos a proveedor" }, { id: "otros", label: "Otros papeles" }, { id: "importaciones", label: "Importaciones" }];
+const VISIBLES_EN_CELULAR = 3;
 
 function descargar(S: Panel["S"], modo: Modo) {
   const nombre = `papeles-${modo}-${S.calendario.hoy.replace(/-/g, "")}.csv`;
@@ -51,11 +55,11 @@ function PapelesBody({ S, ir, guardar, guardando, refrescar, registrarAbrir }: P
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[22px] font-bold tracking-tight text-ink">Papeles</h2>
-          <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Todos los documentos en un solo lugar: las facturas que emitimos, las que recibimos, las que faltan emitir, las órdenes de compra, los pedidos a proveedor (con su costo, su pago y lo que vuelve de cada venta), los otros papeles de los pedidos a proveedor (DIN, flete, comprobantes) y lo que falta para cerrar cada venta, más las importaciones (DIN, flete y agente de cada envío). Una factura «financiada» es una que cedimos a una financiera: financiamiento de factura (factoring).</p>
+          <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Todos los documentos en un solo lugar: las facturas que emitimos y las que recibimos, las que faltan emitir, las órdenes de compra (<Termino id="oc" />), los pedidos a proveedor y sus papeles, lo que falta para cerrar cada venta y las importaciones (<Termino id="din" />, flete y agente de cada envío). Una factura «financiada» es una que cedimos a una <Termino id="financiera" /> (<Termino id="factoring">financiamiento de factura, factoring</Termino>): ella adelantó la plata y el cliente le paga a ella.</p>
         </div>
         {modo === "importaciones" ? null : <Button variant="secondary" onClick={() => descargar(S, modo)}>Descargar para Excel</Button>}
       </div>
-      <ChipBar label="Qué papeles ver" value={modo} onChange={setModo} options={MODOS.map((m) => ({ ...m, ...(m.id === "importaciones" ? {} : { count: cuenta[m.id] }) }))} />
+      <Chips label="Qué papeles ver" value={modo} onChange={setModo} options={MODOS.map((m) => ({ ...m, ...(m.id === "importaciones" ? {} : { count: cuenta[m.id] }) }))} visibles={VISIBLES_EN_CELULAR} />
       {modo === "venta" ? <VentaTable S={S} ir={ir} onOpen={(f) => setAbierto({ tipo: "venta", key: facturaKey(f) })} /> : null}
       {modo === "compra" ? <CompraTable S={S} ir={ir} refrescar={refrescar} onOpen={(c) => setAbierto({ tipo: "compra", key: compraKey(c) })} /> : null}
       {modo === "emitir" ? <EmitirTable S={S} ir={ir} refrescar={refrescar} onOpen={(x) => setAbierto({ tipo: "emitir", key: x.caso })} /> : null}
@@ -78,19 +82,20 @@ function Abierta({ S, ir, abierto, cerrar }: Pick<Panel, "S" | "ir"> & { abierto
     if (!f) return null;
     const e = estadoFactura(S, f);
     const fi = f.cedida ? S.financiamientos.items.find((x) => x.factura === f.folio) : undefined;
+    const nom = nombreDeFactura(S, f), vta = ventaDeFactura(S, f);
     return (
-      <DocDrawer onClose={cerrar} titulo={f.folio ? `Factura N.º ${f.folio}` : "Factura nueva"} subtitulo={`${f.cliente} · ${fmtDate(f.fecha)}`} archivos={{ sujeto: { tipo: "invoice", id: f.id }, docs: f.documents, tipo: "factura" }}
-        campos={[["Razón social de la factura", f.cliente], ["Neto", <Monto clp={f.neto} />], ["IVA", <Monto clp={f.iva} />], ["Total con IVA", <Monto clp={f.total_con_iva} />], [f.cedida ? "Depositado por la financiera (con IVA)" : "Cobrado (con IVA)", <Monto clp={f.pagado} />], ["Saldo (con IVA)", <Monto clp={f.saldo} />], ["Estado", e.label],
+      <DocDrawer onClose={cerrar} titulo={f.folio ? `Factura N.º ${f.folio}` : "Factura nueva"} subtitulo={`${nom.texto} · ${fmtDate(f.fecha)}`} archivos={{ sujeto: { tipo: "invoice", id: f.id }, docs: f.documents, tipo: "factura" }}
+        campos={[["Factura a nombre de", f.cliente], ["Neto", <Monto clp={f.neto} base="neto" />], ["IVA (19 %)", <Monto clp={f.iva} base="iva" />], ["Total", <Monto clp={f.total_con_iva} base="con_iva" />], [f.cedida ? "Depositado por la financiera" : "Cobrado", <Monto clp={f.pagado} base="con_iva" />], ["Saldo", <Monto clp={f.saldo} base="con_iva" />], ["Estado", e.label],
           ...(e.nota ? [["Detalle", <span className="whitespace-normal text-left">{e.nota}</span>] as [string, ReactNode]] : []),
           ...(fi ? [["Financiada por", `${fi.factora}, el ${fmtDate(fi.cedida_el)}`] as [string, ReactNode], ["Cedido (con IVA)", <Monto clp={fi.monto_cedido_con_iva} base="con_iva" />] as [string, ReactNode],
             ["Depositado (con IVA)", fi.falta_liquidacion ? "todavía no" : <Monto clp={fi.depositado} base="con_iva" />] as [string, ReactNode], ["Retenido (con IVA)", <Monto clp={fi.retenido} base="con_iva" />] as [string, ReactNode],
-            ["Descuento (costo de la venta)", fi.falta_liquidacion ? "se sabe al depositar" : <Monto clp={fi.descuento_perdido} base="con_iva" />] as [string, ReactNode],
+            ["Descuento (costo de la venta)", fi.falta_liquidacion ? "se sabe al depositar" : <span><Monto clp={fi.descuento_perdido} base="con_iva" /> ({String(fi.descuento_pct).replace(".", ",")} % de lo cedido)</span>] as [string, ReactNode],
             ...(loQueFalta(fi) ? [["Lo que todavía se espera", <span className="whitespace-normal text-left">{loQueFalta(fi)}</span>] as [string, ReactNode]] : [])] : []),
-          ["Venta", ventaOf(S, f.caso) ? enlace(f.caso ?? "") : ventaAnterior(S, f) ? `anterior al ${fmtDate(S.meta.inicio_cuentas)}` : "sin venta ligada"]]}
+          ["Venta", vta ? enlace(vta.caso_id) : ventaAnterior(S, f) ? `anterior al ${fmtDate(S.meta.inicio_cuentas)}` : "sin venta ligada"]]}
         extra={<div className="space-y-3">
           {fi ? <section aria-label="Financiamiento de factura (factoring)" className="rounded-lg border border-line bg-canvas-sunken p-3 text-[13px]"><h3 className="text-xs font-semibold text-ink-muted">Financiamiento de factura (factoring)</h3><CesionAcciones i={fi} /></section> : <div className="flex flex-wrap gap-2"><CederFactura f={f} quiet={false} /></div>}
           <PagosDeFactura f={f} />
-          {ventaOf(S, f.caso) ? <div className="flex flex-wrap gap-2"><LigarAnticipo v={ventaOf(S, f.caso)!} folio={f.folio} /></div> : null}
+          {vta ? <div className="flex flex-wrap gap-2"><LigarAnticipo v={vta} folio={f.folio} /></div> : null}
         </div>}
         fuente={`${f.fuente || "sin dato"}. Montos de la factura: neto, IVA y total con IVA.`} />
     );
@@ -100,20 +105,21 @@ function Abierta({ S, ir, abierto, cerrar }: Pick<Panel, "S" | "ir"> & { abierto
     if (!c) return null;
     return (
       <DocDrawer onClose={cerrar} titulo={c.proveedor} subtitulo={`${c.tipo === 34 ? "Factura exenta" : "Factura"} N.º ${c.folio} · ${fmtDate(c.fecha)}`} archivos={{ sujeto: { tipo: "purchase_document", id: c.id }, docs: c.documents, tipo: "factura" }}
-        campos={[["Tipo", TIPO_COMPRA[c.clasificacion] ?? c.clasificacion], ["Neto", <Monto clp={c.neto} />], ["IVA recuperable", <Monto clp={c.iva_recuperable} />], ["Total con IVA", <Monto clp={c.total_con_iva} />], ["Pagó", quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? "no aplica" : "falta dato")], ["Mes del SII", mesLabel(c.periodo_sii) ?? "sin mes"], ["Venta", ventaOf(S, c.caso) ? enlace(c.caso ?? "") : c.clasificacion === "personal" ? "ninguna" : "sin venta"]]}
+        campos={[["Tipo", TIPO_COMPRA[c.clasificacion] ?? c.clasificacion], ["Neto", <Monto clp={c.neto} base="neto" />], ["IVA recuperable", <Monto clp={c.iva_recuperable} base="iva" />], ["Total", <Monto clp={c.total_con_iva} base="con_iva" />], ["Pagó", quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? "no aplica" : "falta dato: nadie ha anotado quién la pagó")], ["Mes del SII", mesLabel(c.periodo_sii) ?? "sin mes"], ["Venta", ventaOf(S, c.caso) ? enlace(ventaOf(S, c.caso)!.caso_id) : c.clasificacion === "personal" ? "ninguna" : c.caso ? `${c.caso} (hay más de una venta con ese nombre)` : "sin venta"]]}
         fuente={`${c.fuente || "sin dato"}.`}
         extra={c.clasificacion === "personal" ? (
           <section className="space-y-2 rounded-lg border border-line bg-canvas-sunken p-3 text-[13px] text-ink-muted">
-            <p>Una compra personal debe quedar como «No incluir» en el Registro de Compras del SII, antes de presentar el F29 de su mes: no da crédito ni es gasto de la empresa.</p>
+            <p>Una compra personal debe quedar como <Termino id="no_incluir" /> en el Registro de Compras del SII, antes de presentar el <Termino id="f29" /> de su mes: no da crédito de IVA ni es gasto de la empresa.</p>
             {conIva(c) || c.no_incluir ? <p className="text-[12px]"><b>Qué hacer:</b> {SIN_NO_INCLUIR}</p> : null}
           </section>) : null} />
     );
   }
   const x = S.facturas.por_emitir.find((y) => y.caso === abierto.key);
   if (!x) return null;
+  const vx = ventaOf(S, x.caso);
   return (
-    <DocDrawer onClose={cerrar} titulo={x.cliente} subtitulo={x.cotizacion ? `Cotización ${x.cotizacion}` : undefined}
-      campos={[["Venta con IVA", <Monto clp={x.venta_con_iva} />], ["Ya facturado con IVA", <Monto clp={x.ya_facturado_con_iva} />], ["Falta facturar con IVA", <Monto clp={x.falta_facturar_con_iva} />], ["Venta", enlace(x.caso)]]}
+    <DocDrawer onClose={cerrar} titulo={vx ? nombreVenta(S, vx).texto : x.cliente} subtitulo={x.cotizacion ? `Cotización ${x.cotizacion}` : undefined}
+      campos={[["Venta", <Monto clp={x.venta_con_iva} base="con_iva" />], ["Ya facturado", <Monto clp={x.ya_facturado_con_iva} base="con_iva" />], ["Falta facturar", <Monto clp={x.falta_facturar_con_iva} base="con_iva" />], ["Ver la venta", enlace(x.caso)]]}
       fuente={`${x.fuente}.`} />
   );
 }

@@ -47,7 +47,7 @@ describe("Ventas tab", () => {
     expect(within(d).getByRole("button", { name: "Cambiar la fecha en que el cliente le paga a la financiera" })).toBeEnabled();
     // the invoice is already ceded: no «Financiar» button for it, but a sale with an uncollected invoice that is not ceded has one
     expect(within(d).queryByRole("button", { name: /^Financiar la factura/ })).not.toBeInTheDocument();
-    expect(within(d).getByText("financiada")).toBeInTheDocument();
+    expect(within(d).getByText("adelantada por la financiera")).toBeInTheDocument();
   });
 
   it("«El cliente ya pagó a la financiera» saves the day with the cession's version (its undo is tested with the actions)", async () => {
@@ -86,5 +86,41 @@ describe("Ventas tab", () => {
     render(<PanelProvider initial={S} ctx={ctx}><VentasTab id={S.ventas[2].caso_id} /></PanelProvider>);
     const d = screen.getByRole("dialog");
     expect(within(d).getAllByText(/sin dato/i).length).toBeGreaterThan(0);
+  });
+
+  describe("one name per client, plain words, one statement per paper", () => {
+    const conRazon = () => { const S = structuredClone(fixtureSnapshot); S.facturas.ventas.find((f) => f.folio === 104)!.cliente = "Razón Demo Limitada"; return S; };
+    const montar = (S = conRazon(), id: string | null = null) => render(<PanelProvider initial={S} ctx={ctx}><VentasTab id={id} /></PanelProvider>);
+
+    it("the row, the drawer and the search use «Corto (factura a nombre de Razón Social)»", () => {
+      const { unmount } = montar();
+      const fila = within(screen.getByRole("table", { name: "Ventas: abiertas" }));
+      expect(fila.getByText("Cliente Demo S.A.")).toBeInTheDocument();
+      expect(fila.getByText(/factura a nombre de Razón Demo Limitada/)).toBeInTheDocument();
+      fireEvent.change(screen.getByRole("searchbox", { name: "Buscar una venta" }), { target: { value: "razón demo" } }); // the legal name finds the sale
+      expect(screen.queryByText("Laboratorio Ficticio")).not.toBeInTheDocument();
+      unmount();
+      montar(conRazon(), V4);
+      expect(screen.getByRole("dialog", { name: /Cliente Demo S\.A\. \(factura a nombre de Razón Demo Limitada\) · cotización/ })).toBeInTheDocument();
+    });
+
+    it("a financed sale says the financing company advanced the money and the client has not paid it", () => {
+      montar();
+      const fila = within(screen.getByRole("table", { name: "Ventas: abiertas" }));
+      expect(fila.getAllByText(/adelantad[ao] por la financiera/).length).toBeGreaterThan(0);
+      expect(fila.getAllByText(/el cliente aún no le paga/).length).toBeGreaterThan(0);
+      expect(fila.queryByText(/^\d+ plata/)).toBeNull();
+    });
+
+    it("an estimate says why next to its «≈», and the papers read está / falta / no aplica once each", () => {
+      const S = conRazon();
+      montar(S, S.ventas[1].caso_id); // V2: no client OC, an import
+      const d = within(screen.getByRole("dialog"));
+      expect(d.getByText("no hay una OC del cliente guardada en esta venta")).toBeInTheDocument();
+      expect(d.getAllByText("falta").length).toBeGreaterThan(0);
+      expect(d.getByText(/es una importación: sus papeles son la DIN/)).toBeInTheDocument();
+      expect(d.getByText("no aplica")).toBeInTheDocument();
+      expect(d.queryByText(/no se sabe/i)).toBeNull();
+    });
   });
 });

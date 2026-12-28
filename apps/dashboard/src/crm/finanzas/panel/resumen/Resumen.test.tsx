@@ -112,4 +112,43 @@ describe("Resumen", () => {
     fireEvent.click(screen.getByRole("link", { name: /^Laboratorio Ficticio: 50 % cobrado/ }));
     expect(window.location.hash).toContain("00000000-0000-4000-8000-000000000002");
   });
+
+  it("Sebastián's card shows what is confirmed and what is not apart, never «real», and a way to reach it", () => {
+    const S = snapshotDePrueba();
+    const d = (clp: number) => ({ clp, estimado: false, fuente: "prueba" });
+    S.socios.sebastian = { ...S.socios.sebastian, puso_menos_le_volvio: d(1000000), puso_menos_le_volvio_confirmado: d(1500000), puso_menos_le_volvio_sin_confirmar: d(-500000),
+      si_se_cierra_todo: { ...d(2000000), estimado: true, nota: "no incluye lo que aún no se paga" } };
+    montar(S);
+    const card = screen.getByRole("region", { name: /Sebastián · falta devolverle/ });
+    expect(card).toHaveTextContent("Contando solo lo confirmado: $ 1.500.000");
+    expect(card).toHaveTextContent("Lo que aún no confirma la otra persona: −$ 500.000");
+    expect(within(card).queryByText("real")).toBeNull();
+    expect(within(card).getByText(/incluye .* sin confirmar/)).toBeInTheDocument();
+    expect(card).toHaveTextContent("Si se cierra todo hoy");
+    expect(screen.getByRole("button", { name: "la tarjeta de Sebastián" })).toBeInTheDocument();
+  });
+
+  it("Tatiana's headline says an advance is not a debt, what comes after the rest is collected, and why it is approximate", () => {
+    const S = snapshotDePrueba();
+    S.socios.tatiana = { ...S.socios.tatiana, queda_hoy: { clp: -100000, estimado: true, fuente: "prueba" }, titular: { sentido: "adelanto_mayor", diferencia: 100000, estimado: true, puede_cambiar_de_signo: true, peso_de_las_estimaciones: 150000,
+      frase: "Tu adelanto es mayor que tu mitad cobrada por ≈ $ 100.000. Un adelanto no es una deuda: se descuenta de lo que aún te corresponde.", cuando_se_cobre: { clp: 700000, estimado: true, frase: "Cuando se cobre lo que falta: ≈ $ 700.000 a tu favor" },
+      por_que_aproximado: ["la ganancia de lo cobrado usa un flete y una aduana estimados"], fuente: "prueba" } };
+    montar(S);
+    const card = screen.getByRole("region", { name: /Tatiana · su adelanto es mayor/ });
+    expect(card).toHaveTextContent("Un adelanto no es una deuda");
+    expect(card).toHaveTextContent("Cuando se cobre lo que falta: ≈ $ 700.000 a tu favor");
+    expect(card).toHaveTextContent("Es aproximado porque: la ganancia de lo cobrado usa un flete");
+    expect(document.body.textContent).not.toMatch(/retiró de más/i);
+  });
+
+  it("«Confirmar los N traspasos» lists each transfer with its date, kind, amount, receipt and who confirms before it asks", async () => {
+    montar(snapshotDePrueba());
+    fireEvent.click(await screen.findByRole("button", { name: /Confirmar los \d+ traspasos/ }));
+    const dialogo = await screen.findByRole("alertdialog");
+    expect(dialogo).toHaveTextContent(/entrega de \$\s520\.000/);
+    expect(dialogo).toHaveTextContent(/SIN comprobante/);
+    expect(dialogo).toHaveTextContent(/la confirma (Tatiana|Sebastián)/);
+    expect(dialogo).toHaveTextContent(/Total: \$\s/);
+  });
 });
+

@@ -4,15 +4,17 @@
  * tier 3 «Cobrado» and «Qué falta» go under the sale). A sale with a missing cost shows «≈» figures and a «falta un costo» badge.
  */
 import type { ReactNode } from "react";
-import { Badge, fmtDate } from "../../../ui";
+import { fmtDate } from "../../../ui";
+import { Badge } from "../kit/Etiqueta";
 import { FinTable, type Col } from "../../nueva/FinTable";
+import { Cliente } from "../kit/cliente";
 import { EstBadge } from "../kit/EstBadge";
 import { Monto, moneyText } from "../kit/Monto";
 import { TERMS, TERMS_CORTO, porTipo, totales, vencimiento, type VentaVM } from "./ventasView";
 import { pctCobrado } from "../snapshot/pct";
 
 export type Tier = 1 | 2 | 3;
-const pequeno = "block whitespace-normal text-[11px] font-normal leading-4 text-ink-muted";
+const pequeno = "block whitespace-normal text-xs font-normal leading-4 text-ink-muted";
 
 /** Wraps a figure that is provisional because a cost is missing: the reason shows on hover and is in the badge. */
 const Prov = ({ m, children }: { m: VentaVM; children: ReactNode }) => (m.inc ? <span title={m.why}>{children}</span> : <>{children}</>);
@@ -26,7 +28,8 @@ function Cobrado({ m }: { m: VentaVM }) {
       <div role="img" aria-label={`${p} % cobrado (con IVA)`} className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-canvas-sunken">
         <i className="crm-grow-x block h-full origin-left bg-ink-muted" style={{ width: `${Math.min(100, p)}%` }} />
       </div>
-      {antes ? <span tabIndex={0} title={`${moneyText(antes, { base: "con_iva" })} se cobraron antes del 1 dic y no entran en las cuentas de los socios`} className={pequeno}>+ antes de dic</span> : null}
+      {m.fin.length ? <span className={pequeno}>adelantado por la financiera (factoring); el cliente aún no le paga</span> : null}
+      {antes ? <span className={pequeno}>+ {moneyText(antes, { base: "con_iva" })} cobrados antes del 1 dic: no entran en las cuentas de los socios</span> : null}
     </div>
   );
 }
@@ -42,31 +45,32 @@ function VentaCell({ m, hoy, tier }: { m: VentaVM; hoy: string; tier: Tier }) {
   const f = m.fin[0];
   const t = f ? vencimiento(f, hoy) : null;
   return (
-    <span className="block min-w-[9rem] max-w-[24rem] whitespace-normal py-1.5 text-left leading-snug">
-      <span className="font-semibold text-ink">{v.cliente}</span>
+    <span className="block min-w-[9rem] max-w-[24rem] whitespace-normal py-1.5 text-left font-normal leading-snug">
+      <Cliente n={m.nombre} />
       <span className={pequeno} title={`Condiciones de cobro: ${TERMS[v.condiciones_pago ?? ""] ?? "sin dato"}`}>
         Cot. {v.cotizacion ?? "sin número"} · {TERMS_CORTO[v.condiciones_pago ?? ""] ?? "cobro sin dato"}
       </span>
       {m.inc ? (
         <span className="mt-0.5 block" title={m.why}>
           <EstBadge kind="falta">falta un costo</EstBadge>
-          <span className="mt-0.5 line-clamp-2 block text-[11px] text-warn">{m.porque}</span>
+          <span className="mt-0.5 line-clamp-2 block text-xs text-warn">{m.porque}</span>
         </span>
       ) : null}
       {f && t ? (
-        <span className={`mt-0.5 block text-[11px] ${t.tarde ? "text-bad" : "text-ink-muted"}`} title={m.fin.map((x) => `Factura ${x.factura}: ${vencimiento(x, hoy).largo}`).join("\n")}>
-          <span aria-hidden="true">{t.tarde ? "✕ " : "● "}</span>financiada (factura {f.factura}): {t.corto}{m.fin.length > 1 ? ` · +${m.fin.length - 1} más` : ""}
+        <span className={`mt-0.5 block text-xs ${t.tarde ? "text-bad" : "text-ink-muted"}`}>
+          <span aria-hidden="true">{t.tarde ? "✕ " : "● "}</span>factura {f.factura} {t.corto}{m.fin.length > 1 ? ` · y ${m.fin.length - 1} más financiada${m.fin.length > 2 ? "s" : ""}` : ""}
         </span>
       ) : null}
+      {m.razonAprox ? <span className={pequeno}>{m.razonAprox}</span> : null}
       {m.fin.some((x) => x.falta_liquidacion) ? (
-        <span className="mt-0.5 block text-[11px] text-warn">
+        <span className="mt-0.5 block text-xs text-warn">
           cedida sin liquidar: <Monto clp={m.fin.filter((x) => x.falta_liquidacion).reduce((a, x) => a + x.monto_cedido_con_iva, 0)} base="con_iva" /> esperados de la financiera
         </span>
       ) : null}
       {v.repartida_el ? <span className={pequeno}>repartida el {fmtDate(v.repartida_el)}</span> : null}
       {tier === 3 ? (
         <span className="mt-1 flex items-center gap-2">
-          <span className="text-[11px] text-ink-muted">Cobrado {pctCobrado(v)} % (con IVA)</span>
+          <span className="text-xs text-ink-muted">{m.fin.length ? "Adelantado por la financiera" : "Cobrado"} {pctCobrado(v)} % (con IVA)</span>
           <Falta m={m} />
         </span>
       ) : null}
@@ -89,18 +93,18 @@ export function VentasTable({ ms, etiqueta, tier, hoy, onOpen }: { ms: VentaVM[]
   ];
   if (tier === 1) {
     cols.push({
-      key: "ganado", label: "Ya ganado", align: "right",
+      key: "ganado", label: "Ya ganado (neto)", align: "right",
       cell: (m) => (
         <div title={partTip(m, "ganado")} className="whitespace-normal">
           <Prov m={m}><Monto clp={m.T.ganado} estimado={m.T.estimado || m.inc} contar /></Prov>
-          <span className={pequeno}>+ <Monto clp={m.T.con_el_saldo} estimado={m.T.estimado || m.inc} className="whitespace-nowrap" /> con el saldo</span>
+          <span className={pequeno}>+ <Monto clp={m.T.con_el_saldo} estimado={m.T.estimado || m.inc} className="whitespace-nowrap" /> neto con el saldo</span>
         </div>
       ),
       total: <div className="whitespace-normal"><Monto clp={t.ganado} estimado={t.estimado} contar /><span className={pequeno}>+ <Monto clp={t.saldo} estimado={t.estimado} className="whitespace-nowrap" /> con el saldo</span></div>,
     });
   }
   cols.push({
-    key: "total", label: "Total de cada uno", align: "right",
+    key: "total", label: "Total de cada uno (neto)", align: "right",
     cell: (m) => (
       <div title={partTip(m, "total")} className="whitespace-normal">
         <Prov m={m}><Monto clp={m.T.total} estimado={m.T.estimado || m.inc} contar /></Prov>
@@ -110,7 +114,7 @@ export function VentasTable({ ms, etiqueta, tier, hoy, onOpen }: { ms: VentaVM[]
     total: <div className="whitespace-normal"><Monto clp={t.total} estimado={t.estimado} contar />{tier > 1 ? <span className={pequeno}>ya ganado <Monto clp={t.ganado} estimado={t.estimado} className="whitespace-nowrap" /></span> : null}</div>,
   });
   if (tier < 3) {
-    cols.push({ key: "cobrado", label: "Cobrado", align: "right", cell: (m) => <Cobrado m={m} />, total: <div className="ml-auto w-24 text-right">{t.pct} %</div> });
+    cols.push({ key: "cobrado", label: "Cobrado (con IVA)", align: "right", cell: (m) => <Cobrado m={m} />, total: <div className="ml-auto w-24 text-right">{t.pct} %</div> });
     cols.push({ key: "falta", label: "Qué falta", align: "right", cell: (m) => <Falta m={m} />, total: t.falta });
   }
   return <FinTable label={`Ventas: ${etiqueta.toLowerCase()}`} cols={cols} rows={ms} rowKey={(m) => m.v.caso_id} onOpen={onOpen} maxHeight="none" empty="No hay ventas con ese filtro." />;

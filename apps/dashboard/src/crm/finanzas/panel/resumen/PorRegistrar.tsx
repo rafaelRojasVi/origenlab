@@ -11,7 +11,8 @@ import { prefersReducedMotion, useLeave } from "../../../useLeave";
 import { usePanel } from "../shell/store";
 import { puedeConfirmar, useYo } from "../shell/yo";
 import { IrLink } from "./IrLink";
-import { SHOW, porConfirmar, propuestas, textoPropuesta, type Propuesta } from "./resumenView";
+import { moneyText } from "../kit/Monto";
+import { SHOW, dia, porConfirmar, propuestas, quienConfirma, textoPropuesta, textoTraspaso, type Propuesta } from "./resumenView";
 
 const LEAVE_MS = 180;
 
@@ -56,7 +57,8 @@ export function PorRegistrar() {
   const confirmar = (p: Propuesta) => {
     if (p.accion.tipo === "confirmar") void guardar({ k: "confirmar", ids: [p.accion.mv.id] });
   };
-  const confirmarTodos = () => { setTodos(false); void guardar({ k: "confirmar", ids: porConfirmar(S).filter((x) => !ocultas.has(`tr-${x.id}`) && puedeConfirmar(x, yo)).map((x) => x.id) }); };
+  const aConfirmar = porConfirmar(S).filter((x) => !ocultas.has(`tr-${x.id}`) && puedeConfirmar(x, yo));
+  const confirmarTodos = () => { setTodos(false); void guardar({ k: "confirmar", ids: aConfirmar.map((x) => x.id) }); };
   const ocultar = (p: Propuesta) => {
     setOcultas((prev) => new Set(prev).add(p.id));
     toast("Propuesta oculta solo en esta pantalla: no se guardó nada y vuelve al recargar.", "good", {
@@ -99,7 +101,9 @@ export function PorRegistrar() {
           ) : null}
         </Panel>
       )}
-      {todos ? <ConfirmDialog title={`Confirmar ${nTr} traspasos`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí."]} confirmLabel={`Confirmar ${nTr}`} onCancel={() => setTodos(false)} onConfirm={confirmarTodos} /> : null}
+      {todos ? <ConfirmDialog title={`Confirmar ${nTr} traspasos`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí.",
+        ...aConfirmar.map((x) => `${dia(x.fecha)} · ${textoTraspaso(x)} de ${moneyText(x.monto)} (pesos, sin IVA) · ${x.comprobante ? "con comprobante" : "SIN comprobante"} · la confirma ${quienConfirma(x)}${x.notas ? ` · ${x.notas.slice(0, 60)}${x.notas.length > 60 ? "…" : ""}` : ""}`),
+        `Total: ${moneyText(aConfirmar.reduce((a, x) => a + x.monto, 0))}; ${aConfirmar.filter((x) => !x.comprobante).length} sin comprobante.`]} confirmLabel={`Confirmar ${nTr}`} onCancel={() => setTodos(false)} onConfirm={confirmarTodos} /> : null}
     </section>
   );
 }

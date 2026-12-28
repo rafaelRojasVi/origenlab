@@ -11,7 +11,10 @@ import { niceTicks, tickLabel } from "../../hoyChart";
 import { useWidth } from "../../useWidth";
 import { moneyText } from "../kit/Monto";
 import { Plegable } from "../kit/Plegable";
+import type { Calendario } from "../snapshot/types";
 import { addDays, diffDays, dow, keyOf, lineScale, type CalModel } from "./calendarioModel";
+
+type Pron = Calendario["pronostico"];
 
 const H = 118, PL = 46, PR = 8, PT = 16, PB = 20;
 const INK = "var(--color-ink)", MUTED = "var(--color-ink-muted)", LINE = "var(--color-line)", RAISED = "var(--color-canvas-raised)";
@@ -30,7 +33,25 @@ export function lowText(m: CalModel): string {
   return `Lo más bajo de la caja de la empresa en estos ${m.n} días: ${low}${m.negI >= 0 ? `; primer día bajo cero: ${dayName(addDays(m.today, m.negI))}, ${money(m.bal[m.negI], m.est[m.negI])}.` : "; nunca queda bajo cero."}`;
 }
 
-export function CashLine({ m }: { m: CalModel }) {
+/**
+ * The one-line verdict under the cash line. It never says «✓ no baja de cero» when that rests on something assumed: the lowest point is named,
+ * then what the line leaves out (the overdue bills the company still owes) and how many of the entries only have an assumed day.
+ */
+export function veredictoDe(m: CalModel, pron: Pron): { marca: "✓" | "!" | "✕"; texto: string } {
+  const cuando = (i: number) => (i ? ` el ${dayLabel(addDays(m.today, i))}` : " hoy");
+  if (m.negI >= 0) return { marca: "✕", texto: `La caja de la empresa baja de cero el ${dayLabel(addDays(m.today, m.negI))}` };
+  const vencido = pron?.vencido_a_pagar ?? 0, supuestas = pron?.entradas_con_dia_supuesto_n ?? 0;
+  const piso = Math.min(m.open, ...m.bal);
+  let t = `Con lo ya registrado, el mínimo es ${money(m.bal[m.lowI], m.est[m.lowI])}${cuando(m.lowI)}`;
+  if (vencido > 0) {
+    const pagando = piso - vencido;
+    t += `. Pero la empresa debe ${moneyText(vencido)} ya vencidos (${pron?.vencido_n} giros o cuotas); si los paga, el mínimo es ${pagando < 0 ? `${moneyText(pagando, { estimado: true })}: bajo cero` : moneyText(pagando, { estimado: true })}`;
+  }
+  if (supuestas > 0) t += `. ${supuestas} de ${pron?.entradas_n} entradas tienen un día supuesto${pron?.entradas_que_llegan_hoy_o_antes.length ? `, y ${pron.entradas_que_llegan_hoy_o_antes.length === 1 ? "una se supone para hoy" : `${pron.entradas_que_llegan_hoy_o_antes.length} se suponen para hoy o antes`}` : ""}`;
+  return { marca: vencido > 0 && piso - vencido < 0 ? "✕" : vencido > 0 || supuestas > 0 ? "!" : "✓", texto: t };
+}
+
+export function CashLine({ m, pron }: { m: CalModel; pron?: Pron }) {
   const [ref, W] = useWidth<HTMLDivElement>(288);
   const [hi, setHi] = useState<number | null>(null);
   const uid = useId().replace(/:/g, "");
@@ -76,14 +97,15 @@ export function CashLine({ m }: { m: CalModel }) {
     setHi(Math.max(0, Math.min(m.n, Math.round(((e.clientX - r.left) / r.width) * m.n))));
   };
   const evs = at === null ? [] : m.byDay.get(addDays(m.today, at)) ?? [];
-  const summary = `Caja de la empresa, con IVA, los próximos ${m.n} días. ${dayText(m, 0)}. ${lowText(m)}${sc.clipped ? ` Una entrada grande sube la línea a ${money(sc.peak, true)} el ${dayName(addDays(m.today, sc.peakI))}; el gráfico la corta arriba.` : ""}`;
+  const summary = `Caja de la empresa (pesos en cuenta), los próximos ${m.n} días. ${dayText(m, 0)}. ${lowText(m)}${sc.clipped ? ` Una entrada grande sube la línea a ${money(sc.peak, true)} el ${dayName(addDays(m.today, sc.peakI))}; el gráfico la corta arriba.` : ""}`;
   const moved = (d: string) => (m.byDay.get(d) ?? []).filter((e) => m.after.has(keyOf(e)));
   const rows = [0, ...[...m.byDay.keys()].filter((d) => moved(d).length).map((d) => diffDays(m.today, d))];
 
+  const v = veredictoDe(m, pron);
   const veredicto = (
     <span className="text-left text-[11px] leading-snug text-ink">
-      <span aria-hidden="true" className={m.negI >= 0 ? "text-bad" : "text-good"}>{m.negI >= 0 ? "✕ " : "✓ "}</span>
-      {m.negI >= 0 ? `La caja de la empresa baja de cero el ${dayLabel(addDays(m.today, m.negI))}` : `No baja de cero · mínimo ${moneyText(m.bal[m.lowI], { estimado: m.est[m.lowI] })}${m.lowI ? ` el ${dayLabel(addDays(m.today, m.lowI))}` : " hoy"}`}
+      <span aria-hidden="true" className={v.marca === "✕" ? "text-bad" : v.marca === "!" ? "text-warn" : "text-good"}>{v.marca} </span>
+      {v.texto}
     </span>
   );
 
@@ -150,7 +172,7 @@ export function CashLine({ m }: { m: CalModel }) {
               : { left: Math.max(70, Math.min(W - 70, X(at))), top: Y(m.bal[at]) - 8, transform: "translate(-50%, -100%)" }}
           >
             <b>{dayName(addDays(m.today, at))}</b>
-            <br />Caja de la empresa <b className="tabular-nums">{money(m.bal[at], m.est[at])}</b> (con IVA)
+            <br />Caja de la empresa <b className="tabular-nums">{money(m.bal[at], m.est[at])}</b>
             {evs.slice(0, 3).map((e) => (
               <span key={e.id} className="block text-canvas-raised/80">
                 {e.direccion === "entra" ? "+ " : e.direccion === "sale" ? "− " : "· "}{e.texto.length > 38 ? `${e.texto.slice(0, 38)}…` : e.texto}{e.monto != null ? ` ${money(e.monto)}` : ""}{e.paga === "sebastian" ? " (Sebastián)" : ""}
@@ -164,7 +186,7 @@ export function CashLine({ m }: { m: CalModel }) {
       <Plegable titulo="Ver la línea en texto y tabla" className="mt-1">
         <p className="mb-1 text-[11px] text-ink-muted">{lowText(m)}</p>
         <table className="w-full text-[11px]">
-          <caption className="sr-only">Caja de la empresa (con IVA) en los días con movimientos</caption>
+          <caption className="sr-only">Caja de la empresa en los días con movimientos</caption>
           <thead>
             <tr className="text-left text-ink-faint">
               <th scope="col" className="py-0.5 pr-2 font-medium">Día</th>

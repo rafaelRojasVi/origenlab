@@ -28,6 +28,20 @@ describe("«Reparto del mes» y «En qué se fue, por venta»", () => {
   });
 });
 
+describe("«IVA de lo cobrado» y el F29", () => {
+  it("keeps both IVA figures and explains the gap in the month, instead of two unexplained «IVA al SII»", () => {
+    const S = structuredClone(fixtureSnapshot);
+    const m = S.reparto!.meses[S.reparto!.meses.length - 1];
+    m.puente_iva = { iva_de_lo_cobrado: m.iva, debito_f29: m.iva - 50000, diferencia: 50000, partidas: [{ texto: "Cliente Ficticio: cobrado en el mes, sin factura de este mes", monto: -30000 }], otras_diferencias: 20000,
+      texto: "El IVA de lo cobrado en el mes cuenta cada venta cuando el cliente paga; el débito del F29 cuenta las facturas emitidas en el mes." };
+    render(<ComoPersona><PanelProvider initial={S}><ResumenPage /></PanelProvider></ComoPersona>);
+    fireEvent.click(screen.getByRole("button", { name: /Reparto del mes/ }));
+    expect(screen.getByText(/Por qué este IVA no es el del F29/)).toBeInTheDocument();
+    expect(screen.getAllByText(/IVA de lo cobrado/).length).toBeGreaterThan(0);
+    expect(screen.queryByText("IVA al SII")).toBeNull();
+  });
+});
+
 describe("De cuándo son los datos", () => {
   it("says who typed the bank balance and when, when the SII was read, and «sin conectar» for DHL", () => {
     const f = fixtureSnapshot.meta.fuentes!;

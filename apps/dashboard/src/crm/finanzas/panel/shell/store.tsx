@@ -14,6 +14,7 @@ import { moneyText } from "../kit/Monto";
 import { loadPanelSnapshot } from "../snapshot/loader";
 import type { PanelSnapshot, PanelTab, RegistrarPreset } from "../snapshot/types";
 import { AccionError, ctxReal, ejecutar, type Accion, type Ctx } from "./acciones";
+import { CABEZA_SEBASTIAN, CABEZA_TATIANA } from "./palabras";
 
 export type PanelCarga = ResourceState<PanelSnapshot>;
 
@@ -58,7 +59,7 @@ const TAB_SECTION: Record<PanelTab, CrmSection> = {
 /** The two partner headlines of Resumen (Tatiana's «queda hoy», Sebastián's «puso − le volvió») before → after, from two snapshots the API produced. */
 export function cambioDeCifras(antes: PanelSnapshot, despues: PanelSnapshot): string {
   const par = (a: number | null, b: number | null) => (a === b ? `${moneyText(b)} (igual)` : `${moneyText(a)} → ${moneyText(b)}`);
-  return `A Tatiana le queda hoy ${par(antes.socios.tatiana.queda_hoy.clp, despues.socios.tatiana.queda_hoy.clp)}. A Sebastián (lo que puso menos lo que le volvió) ${par(antes.socios.sebastian.puso_menos_le_volvio.clp, despues.socios.sebastian.puso_menos_le_volvio.clp)}.`;
+  return `${CABEZA_TATIANA} ${par(antes.socios.tatiana.queda_hoy.clp, despues.socios.tatiana.queda_hoy.clp)}. ${CABEZA_SEBASTIAN} ${par(antes.socios.sebastian.puso_menos_le_volvio.clp, despues.socios.sebastian.puso_menos_le_volvio.clp)}.`;
 }
 
 /** The outcome is known: the server refused (nothing was saved) or the action itself said what it did and did not do. Anything else is a doubt. */

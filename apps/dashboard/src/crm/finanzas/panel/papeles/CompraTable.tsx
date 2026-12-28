@@ -1,5 +1,9 @@
 /** «Facturas de compra»: supplier, type, neto, IVA recuperable, who paid, the SII month, the sale and its files; «No incluir» is a note on what to do on the SII's site. */
-import { Badge, fmtDate } from "../../../ui";
+import { fmtDate } from "../../../ui";
+import { Badge } from "../kit/Etiqueta";
+import { nombreVenta } from "../kit/cliente";
+import { Termino } from "../kit/Glosario";
+import { textoPlano } from "../kit/plano";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { SiiUpload } from "../../nueva/SiiUpload";
 import { Archivos } from "../docs/Archivos";
@@ -10,7 +14,7 @@ import { LinkVenta } from "./Piezas";
 import { facturasCompra, type Compra } from "./tipos";
 
 /** Where «No incluir» is set: the SII's Registro de Compras. No command does it from here, so the screen says what to do there instead of offering a button. */
-export const SIN_NO_INCLUIR = "«No incluir» se marca en el Registro de Compras del SII (sii.cl), en la línea de esa factura.";
+export const SIN_NO_INCLUIR = "«No incluir» se marca en el Registro de Compras del SII (sii.cl), en la línea de esa factura, antes de presentar el F29 del mes.";
 
 export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir" | "refrescar"> & { onOpen: (c: Compra) => void }) {
   const lista = facturasCompra(S), periodo = S.impuestos.proximo_f29?.periodo ?? null, iva = ivaDelMes(S, periodo);
@@ -18,27 +22,27 @@ export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
   const cols: Col<Compra>[] = [
     { key: "prov", label: "Proveedor", cell: (c) => <span className="block max-w-[6.5rem] truncate" title={`${c.proveedor} · N.º ${c.folio} · ${fmtDate(c.fecha)}`}>{c.proveedor}</span> },
     { key: "tipo", label: "Tipo", cell: (c) => (c.no_incluir ? <Badge tone="good">No incluida</Badge> : <span className="text-ink-muted">{TIPO_COMPRA[c.clasificacion] ?? c.clasificacion}</span>) },
-    { key: "neto", label: "Neto", align: "right", cell: (c) => <Monto clp={c.neto} /> },
-    { key: "iva", label: "IVA recup.", align: "right", cell: (c) => <Monto clp={c.iva_recuperable} /> },
+    { key: "neto", label: "Neto", align: "right", cell: (c) => <Monto clp={c.neto} base="neto" /> },
+    { key: "iva", label: "IVA recuperable", align: "right", cell: (c) => <Monto clp={c.iva_recuperable} base="iva" /> },
     { key: "pago", label: "Pagó", cell: (c) => quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? <span className="text-ink-faint">no aplica</span> : <Badge tone="warn">falta dato</Badge>) },
     { key: "mes", label: "Mes del SII", cell: (c) => mesLabel(c.periodo_sii) ?? <span className="text-ink-faint">sin mes</span> },
     { key: "archivos", label: "Archivos", cell: (c) => <Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /> },
     { key: "venta", label: "Venta", align: "right", cell: (c) => (conIva(c)
-        ? <span className="text-[11px] text-ink-muted" title={SIN_NO_INCLUIR}>{c.no_incluir ? "ya no incluida" : "pasar a «No incluir» en el SII"}</span>
-        : ventaOf(S, c.caso) ? <LinkVenta S={S} caso={c.caso} ir={ir} /> : c.clasificacion === "personal" ? <span className="text-ink-faint">ninguna</span> : <Badge tone="warn">sin venta</Badge>) },
+        ? <span className="text-xs text-ink-muted" title={SIN_NO_INCLUIR}>{c.no_incluir ? "ya no incluida" : "pasar a «No incluir» en el SII"}</span>
+        : ventaOf(S, c.caso) ? <LinkVenta S={S} caso={ventaOf(S, c.caso)!.caso_id} ir={ir} texto={nombreVenta(S, ventaOf(S, c.caso)!).corto} /> : c.clasificacion === "personal" ? <span className="text-ink-faint">ninguna</span> : c.caso ? <span title="Hay más de una venta con ese nombre: abre la factura para ver cuál">{c.caso}</span> : <Badge tone="warn">sin venta</Badge>) },
   ];
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13px] text-ink-muted">
-          Facturas de compra desde el {fmtDate(desde)}: <b className="text-ink">{lista.length}</b> · IVA recuperable de {mesLabel(periodo) ?? "este mes"} (alimenta el F29): <b className="text-ink"><Monto clp={iva.credito} /></b>
-          {iva.personal ? <>, con <Monto clp={iva.personal} /> de una compra personal que falta pasar a «No incluir»</> : null}
+          Facturas de compra desde el {fmtDate(desde)}: <b className="text-ink">{lista.length}</b> · <Termino id="iva" /> recuperable de {mesLabel(periodo) ?? "este mes"} (es el <Termino id="credito" /> que se descuenta en el <Termino id="f29" />): <b className="text-ink"><Monto clp={iva.credito} base="iva" /></b>
+          {iva.personal ? <>, de los cuales <Monto clp={iva.personal} base="iva" /> son de una compra personal que falta pasar a «No incluir»</> : null}
         </p>
         <SiiUpload side="compra" onDone={() => void refrescar()} />
       </div>
       <FinTable label="Facturas de compra, montos en pesos" cols={cols} rows={comprasOrdenadas(S)} rowKey={compraKey} maxHeight="none" empty="Todavía no hay facturas de compra." onOpen={onOpen} />
-      <p className="text-[11px] text-ink-faint">
-        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie lo ha anotado. {SIN_NO_INCLUIR} Los papeles de importación (DIN, flete, aduana) y los de cada pedido al proveedor están en «Otros papeles».{dinNota ? ` ${dinNota}` : ""}
+      <p className="text-xs text-ink-faint">
+        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie ha anotado quién pagó. {SIN_NO_INCLUIR} Los papeles de importación (<Termino id="din" />, flete, aduana) y los de cada pedido al proveedor están en «Otros papeles».{dinNota ? ` ${textoPlano(dinNota)}` : ""}
       </p>
     </div>
   );

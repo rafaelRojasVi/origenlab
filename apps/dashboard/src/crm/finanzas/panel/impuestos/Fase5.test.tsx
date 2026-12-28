@@ -63,7 +63,7 @@ describe("Giros y convenios", () => {
     const g = screen.getByRole("region", { name: /Giro de IVA de agosto/i });
     expect(g).toHaveTextContent(/emitido el .*venció el .*estado en el SII: Vencido/);
     expect(within(g).getByText("vencido")).toBeInTheDocument();
-    expect(within(g).getByText("sin convenio")).toBeInTheDocument();
+    expect(within(g).getByText(/^sin convenio \(Tesorería/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: /Giro de IVA de julio/i })).toHaveTextContent(/convenio R-1001/);
     expect(within(g).getByRole("button", { name: /Adjuntar|Archivos|Sin archivo/i })).toBeInTheDocument();
   });

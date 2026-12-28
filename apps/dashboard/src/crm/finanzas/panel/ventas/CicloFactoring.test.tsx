@@ -69,7 +69,7 @@ describe("a financed sale says in plain words what was deposited, held back and 
     const S = snap();
     S.financiamientos.totales.sin_liquidar = { n: 2, total_con_iva: 1500000 };
     montar(S, <VentasTab />);
-    expect(screen.getByTestId("cedido-sin-liquidar")).toHaveTextContent(/Cedido sin liquidar: \$\s?1\.500\.000 con IVA en 2 facturas/);
+    expect(screen.getByTestId("cedido-sin-liquidar")).toHaveTextContent(/Cedido sin liquidar \(cesión\): \$\s?1\.500\.000 con IVA en 2 facturas/);
   });
 });
 

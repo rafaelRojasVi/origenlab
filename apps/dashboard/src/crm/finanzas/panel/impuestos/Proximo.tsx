@@ -42,7 +42,7 @@ export function Proximo({ S, registrarAbrir }: Pick<PanelApi, "S" | "registrarAb
               <p className="min-w-0 text-[13px] text-ink">{x.texto}</p>
               <div className="flex items-center justify-end gap-2 text-right">
                 <b className={`tabular-nums ${i === 0 ? "text-[17px]" : "text-[14px]"} text-ink`}>
-                  {x.monto !== null ? <Monto clp={x.monto} estimado={x.estimado} base="con_iva" /> : x.rango ? <>≈ <Monto clp={x.rango.min} /> a <Monto clp={x.rango.max} /></> : "sin monto todavía"}
+                  {x.monto !== null ? <Monto clp={x.monto} estimado={x.estimado} /> : x.rango ? <>≈ <Monto clp={x.rango.min} /> a <Monto clp={x.rango.max} /></> : "sin monto todavía"}
                 </b>
                 <EstBadge kind={x.estimado ? "estimado" : "real"} />
               </div>
@@ -52,8 +52,9 @@ export function Proximo({ S, registrarAbrir }: Pick<PanelApi, "S" | "registrarAb
         </ol>
       )}
       <div className="border-t border-line py-2.5 text-[12px] text-ink-muted">
-        {banco ? <>El {fmtDate(banco.fecha)} la caja de la empresa tenía <Monto clp={banco.clp} base="con_iva" /> (banco, real). </> : <>Caja de la empresa anotada: <Monto clp={S.movimientos.resumen.saldo_caja_en_la_base} base="con_iva" />. </>}
+        {banco ? <>El {fmtDate(banco.fecha)} la caja de la empresa tenía <Monto clp={banco.clp} /> en el banco (leído, no estimado). </> : <>Caja de la empresa anotada: <Monto clp={S.movimientos.resumen.saldo_caja_en_la_base} /> (suma de los movimientos, no del banco). </>}
         {f ? <>Hasta el {fmtDate(f.vence)} salen <Monto clp={hastaF29} estimado /> de impuestos; el calendario muestra qué entra antes.</> : null}
+        {f?.puente ? <span className="mt-1 block text-ink">{f.puente.texto}</span> : null}
         <Fuente>{banco?.fuente ?? "movimientos anotados en el panel"}; fechas de vencimiento del calendario de Finanzas.</Fuente>
       </div>
     </Panel>

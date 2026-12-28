@@ -45,7 +45,7 @@ export interface DineroConfirmable extends Dinero {
 
 /** How fresh one source of the numbers is: the SII is read by a robot, the bank balance is typed by a person, DHL has no source. */
 export interface Fuente {
-  clave: "sii" | "banco" | "dhl";
+  clave: "sii" | "sii_ventas" | "sii_compras" | "sii_giros" | "tesoreria" | "banco" | "dhl";
   nombre: string;
   estado: "leido" | "sin_lectura" | "a_mano" | "sin_dato" | "sin_conectar";
   /** When it was read (a day or a moment), `null` when never. */
@@ -55,7 +55,10 @@ export interface Fuente {
 }
 
 export interface Meta {
+  /** Today (the day the page was built): what «hoy», lateness and the calendar use. NOT the age of the data. */
   fecha_datos: Iso;
+  /** The age of the data: the OLDEST day among the reads the page rests on (each one is in `fuentes`). Absent on an older API. */
+  datos_al?: Iso | null;
   inicio_cuentas: Iso;
   moneda: string;
   fuentes?: Fuente[];
@@ -91,8 +94,22 @@ export interface RepartoMes {
   estimado: boolean;
   ventas: RepartoFila[];
   sin_ficha: RepartoFila[];
+  /** Why «IVA de lo cobrado» differs from the F29's débito of that month. Absent when they agree or the month has no F29 figure. */
+  puente_iva?: PuenteIva;
 }
 export interface Reparto { regla: string; meses: RepartoMes[]; por_venta: RepartoFila[] }
+
+export interface TitularTatiana {
+  sentido: "a_favor" | "adelanto_mayor";
+  diferencia: Clp;
+  estimado: boolean;
+  puede_cambiar_de_signo: boolean;
+  peso_de_las_estimaciones: Clp;
+  frase: string;
+  cuando_se_cobre: { clp: Clp; estimado: true; frase: string };
+  por_que_aproximado: string[];
+  fuente: string;
+}
 
 export interface SociosBloque {
   desde: Iso;
@@ -104,6 +121,8 @@ export interface SociosBloque {
     adelanto_tomado: DineroConfirmable;
     queda_hoy: Dinero;
     queda_con_el_saldo: Dinero;
+    /** The headline as sentences (an advance is not a debt). Absent on an older API. */
+    titular?: TitularTatiana;
     gastos_empresa_que_pago: Dinero;
     gastos_empresa_su_mitad: Dinero & { neto: true; por_confirmar_con_los_socios: boolean };
   };
@@ -117,6 +136,12 @@ export interface SociosBloque {
     le_debemos_con_el_saldo: Dinero;
     capital_por_poner: Dinero & { neto: true };
     puso_menos_le_volvio: Dinero;
+    /** Only what the other person already confirmed / what still waits for confirmation (entregas menos devoluciones). Absent on an older API. */
+    puso_menos_le_volvio_confirmado?: Dinero;
+    puso_menos_le_volvio_sin_confirmar?: Dinero;
+    le_debemos_hoy_confirmado?: Dinero;
+    /** What he would receive if everything pending were collected and everything owed paid today. */
+    si_se_cierra_todo?: Dinero;
     gastos_empresa_su_mitad: Dinero & { neto: true; por_confirmar_con_los_socios: boolean };
   };
   gastos_empresa: {
@@ -506,6 +531,33 @@ export interface Convenio {
   proxima_n: number | null;
   ultima: Iso | null;
   fuente: string;
+  /** A late instalment puts the agreement at risk of lapsing (3 unpaid). `null` when none is late. Absent on an older API. */
+  caducidad?: { nivel: "riesgo" | "caducado"; atrasadas: number; limite: number; tercera_impaga: Iso | null; texto: string; nota: string } | null;
+}
+
+export interface AlertaFiscal {
+  id: string;
+  tipo: "convenio" | "renta" | "cierre_de_ano";
+  nivel: "warn" | "bad";
+  titulo: string;
+  texto: string;
+  monto: Clp | null;
+  base: string;
+  estimado: boolean;
+  fecha: Iso | null;
+  /** The rule behind it is read on an official page (reglas-chile.md [V]); what is not is said in `detalle`. */
+  verificado: boolean;
+  fuente: string;
+  detalle: string[];
+}
+
+export interface PuenteIva {
+  iva_de_lo_cobrado: Clp;
+  debito_f29: Clp;
+  diferencia: Clp;
+  partidas: Array<{ texto: string; monto: Clp }>;
+  otras_diferencias: Clp;
+  texto: string;
 }
 
 export interface Impuestos {
@@ -539,12 +591,20 @@ export interface Impuestos {
     total_con_recargos_tgr: Clp | null;
     total_nota?: string;
     fuente: string;
+    /** `con_convenio`: a live agreement covers it · `sin_convenio`: Tesorería was read and none does · `sin_lectura`: nobody read Tesorería for it (unknown). Absent on an older API. */
+    estado_convenio?: "con_convenio" | "sin_convenio" | "sin_lectura";
+    tgr_leido_el?: Iso | null;
+    total_fuente?: string | null;
+    sii_leido_el?: Iso | null;
   }>;
   /** Why `convenios` is empty, when nothing stores the agreements yet. */
   convenios_falta?: string;
   convenios: Convenio[];
-  deuda_tgr: { total_con_recargos: Clp; neta: Clp; reajuste: Clp; interes: Clp; multa: Clp; cuotas_a_pagar_31_dic: Clp; cuota_mensual: Clp; fuente: string } | null;
-  giro_sin_convenio: { folio: number; saldo_sii: Clp; total_tgr: Clp | null; vencido_desde: Iso; fuente: string } | null;
+  deuda_tgr: { total_con_recargos: Clp; saldo_sii?: Clp; leido_el?: Iso; giros_leidos?: number; giros_total?: number; nota?: string; fuente: string } | null;
+  giro_sin_convenio: { folio: number; saldo_sii: Clp; total_tgr: Clp | null; vencido_desde: Iso; tgr_leido_el?: Iso; fuente: string } | null;
+  /** Overdue giros nobody has read Tesorería for: whether they have an agreement is unknown. */
+  giros_sin_lectura?: Array<{ folio: number; periodo: string; vencido_desde: Iso; saldo_sii: Clp; sii_leido_el: Iso | null; convenio_sii: string | null; texto: string }>;
+  alertas_fiscales?: AlertaFiscal[];
   proximo_f29: {
     periodo: string;
     vence: Iso;
@@ -559,8 +619,10 @@ export interface Impuestos {
     guia_sin_factura_debito?: Clp;
     a_pagar_sin_compra_personal?: Clp;
     a_pagar_nota?: string;
+    /** The calendar counts the IVA of won sales not yet invoiced; this figure does not: the two, with the gap explained. */
+    puente?: { iva_registrado: Clp; iva_con_ventas_sin_facturar: Clp; diferencia: Clp; texto: string };
   } | null;
-  siguiente_f29: { periodo: string; vence: Iso; a_pagar: Clp | null; falta: string | null; rango: { min: Clp; max: Clp; fuente: string } | null } | null;
+  siguiente_f29: { periodo: string; vence: Iso; a_pagar: Clp | null; solo_iva?: boolean; falta: string | null; rango: { min: Clp; max: Clp; fuente: string } | null } | null;
   renta_at2027: { estimado: true; base_si_pagos_dic_se_deducen: Clp; impuesto_aprox: Clp; base_si_no: Clp; impuesto_aprox_si_no: Clp; fuente: string } | null;
   regimen: string | null;
 }
@@ -633,6 +695,20 @@ export interface Calendario {
   /** Company cash only. `null` = the company account stays above zero. */
   primer_deficit: { fecha: Iso; monto: Clp } | null;
   punto_mas_bajo: { fecha: Iso; monto: Clp } | null;
+  /** What the line above leaves out: overdue company bills and how much of what comes in rests on an assumed day. Absent on an older API. */
+  pronostico?: {
+    vencido_a_pagar: Clp;
+    vencido_n: number;
+    vencido_texto: string;
+    punto_mas_bajo_pagando_lo_vencido: Clp;
+    entradas_total: Clp;
+    entradas_n: number;
+    entradas_con_dia_supuesto_total: Clp;
+    entradas_con_dia_supuesto_n: number;
+    entradas_que_llegan_hoy_o_antes: Array<{ texto: string; monto: Clp; fecha: Iso }>;
+    sin_supuestos: boolean;
+    nota: string;
+  };
   aporte_sebastian: { total: Clp; total_con_fecha: Clp; items: Array<{ evento?: string; fecha: Iso | null; monto: Clp; texto: string; estimado: boolean }>; nota?: string };
   totales: { entra_con_fecha: Clp; sale_con_fecha: Clp; sale_empresa_con_fecha: Clp; sale_sebastian_con_fecha: Clp };
   nota?: string;

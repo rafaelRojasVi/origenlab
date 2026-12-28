@@ -1,11 +1,13 @@
 /** «Facturas de venta»: one row per invoice with its state, credit notes under their invoice and subtracted. */
 import { useMediaQuery } from "../../../motion";
-import { Badge, fmtDate } from "../../../ui";
+import { fmtDate } from "../../../ui";
+import { Badge } from "../kit/Etiqueta";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { Archivos } from "../docs/Archivos";
+import { Termino } from "../kit/Glosario";
 import { Monto } from "../kit/Monto";
 import type { Panel } from "../shell/store";
-import { estadoFactura, facturaKey, filasVenta, porCobrar, type FilaVenta } from "./papelesView";
+import { estadoFactura, facturaKey, filasVenta, nombreDeFactura, porCobrar, type FilaVenta } from "./papelesView";
 import { fechaCorta, VentaDeFactura } from "./Piezas";
 import { facturasVenta, type FacturaVenta } from "./tipos";
 
@@ -18,9 +20,11 @@ export function VentaTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen
     { key: "folio", label: "Factura", cell: (r) => r.kind === "nc"
         ? <span className="pl-3 text-ink-muted" title={`Nota de crédito N.º ${r.n.folio} del ${fmtDate(r.n.fecha)}`}>↳ Nota de crédito {r.n.folio}</span>
         : <span><span className="font-semibold text-ink">{r.f.folio ? `N.º ${r.f.folio}` : "Nueva"}</span> <span className="text-ink-faint">{fechaCorta(r.f.fecha, hoy)}</span></span> },
-    { key: "cliente", label: "Razón social", cell: (r) => r.kind === "nc"
-        ? <span className="text-ink-muted">resta de la factura {r.de}</span>
-        : <span className="block max-w-[6rem] truncate min-[1440px]:max-w-[8.5rem]"><VentaDeFactura S={S} f={r.f} ir={ir} texto={r.f.cliente} /></span> },
+    { key: "cliente", label: "Cliente", cell: (r) => {
+        if (r.kind === "nc") return <span className="text-ink-muted">resta de la factura {r.de}</span>;
+        const n = nombreDeFactura(S, r.f);
+        return <span className="block max-w-[11rem] whitespace-normal py-1 leading-snug min-[1440px]:max-w-[15rem]"><VentaDeFactura S={S} f={r.f} ir={ir} texto={n.corto} />{n.razon ? <small className="block text-xs text-ink-muted">factura a nombre de {n.razon}</small> : null}</span>;
+      } },
     { key: "neto", label: "Neto", align: "right", cell: (r) => (r.kind === "nc" ? <span className="text-bad"><Monto clp={-Math.abs(r.n.neto)} /></span> : <Monto clp={r.neto} />) },
     { key: "total", label: "Total con IVA", align: "right", cell: (r) => (r.kind === "nc" ? <span className="text-bad"><Monto clp={-Math.abs(r.n.total_con_iva)} /></span> : <Monto clp={r.total} />) },
     ...(ancho ? [{ key: "cobrado", label: "Cobrado con IVA", align: "right" as const, cell: (r: FilaVenta) => (r.kind === "nc" ? null : <Monto clp={r.f.pagado} />) }] : []),
@@ -35,8 +39,8 @@ export function VentaTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen
       <FinTable label="Facturas de venta, montos en pesos" cols={cols} rows={filasVenta(S)} rowKey={(r) => (r.kind === "nc" ? `nc${r.n.folio}` : facturaKey(r.f))}
         rowClass={(r) => (r.kind === "nc" ? "bg-canvas-sunken text-ink-muted" : "")} maxHeight="none" empty="Todavía no hay facturas de venta."
         onOpen={(r) => onOpen(r.kind === "nc" ? r.n : r.f)} />
-      <p className="text-[11px] text-ink-faint">
-        Neto y total son de cada factura; cobrado, con IVA. En una factura financiada (factoring), «cobrado» es lo que depositó la financiera: el descuento es costo de la venta, por confirmar con los socios. Una nota de crédito se muestra bajo su factura y se resta.
+      <p className="text-xs text-ink-faint">
+        <Termino id="neto" /> es el monto sin IVA; el total es <Termino id="con_iva" />. En una factura financiada (<Termino id="factoring">factoring</Termino>), «cobrado» es lo que depositó la <Termino id="financiera" />, no lo que pagó el cliente; el descuento es un costo de la venta y los socios aún no confirman cómo se reparte. Una nota de crédito se muestra bajo su factura y se resta.
       </p>
     </div>
   );

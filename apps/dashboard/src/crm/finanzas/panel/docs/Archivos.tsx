@@ -12,8 +12,12 @@ import type { FinDocument } from "../../nueva/plataApi";
 import { usePanel } from "../shell/store";
 import type { Doc, Sujeto } from "../snapshot/types";
 
+/** What kind of paper a file is, in words a partner reads (the viewer and the file chip show it); an unknown kind is «papel», never «null». */
+const TIPO_DE_PAPEL: Record<string, string> = { factura: "factura", comprobante: "comprobante de pago", oc: "orden de compra", otro: "otro papel", din: "DIN", flete: "factura de flete", proforma: "proforma", cesion: "cesión", nota_credito: "nota de crédito" };
+export const tipoDePapel = (k: string | null | undefined): string => (k && k !== "null" && k !== "undefined" ? TIPO_DE_PAPEL[k.toLowerCase()] ?? k : "papel");
+
 /** A snapshot file as the viewer wants it (the API sends only what it needs to list it). */
-export const comoFinDocument = (d: Doc): FinDocument => ({ id: d.id, kind: d.kind ?? "otro", filename: d.filename ?? "archivo", content_type: d.content_type ?? "application/pdf", byte_size: 0, attached_at: "", attached_by: "", subject_kind: d.subject_kind ?? undefined, subject_id: d.subject_id ?? undefined });
+export const comoFinDocument = (d: Doc): FinDocument => ({ id: d.id, kind: tipoDePapel(d.kind), filename: d.filename ?? "archivo", content_type: d.content_type ?? "application/pdf", byte_size: 0, attached_at: "", attached_by: "", subject_kind: d.subject_kind ?? undefined, subject_id: d.subject_id ?? undefined });
 
 export function Archivos({ titulo, sujeto, docs, tipo = "comprobante", soloVer }: {
   /** What the viewer calls the row («Factura N.º 12», «Entrega del 10 dic»). */

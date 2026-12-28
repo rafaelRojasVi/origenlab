@@ -49,7 +49,7 @@ describe("ImpuestosTab", () => {
   it("shows the next obligations and opens the registrar with the amount, date and month", () => {
     montar();
     const primero = screen.getAllByRole("listitem").find((li) => /cuota 3 de 4 del convenio R-1001/.test(li.textContent ?? ""))!;
-    expect(within(primero).getByText("$ 20.000 con IVA")).toBeInTheDocument();
+    expect(within(primero).getByText("$ 20.000")).toBeInTheDocument(); // an instalment is not «con IVA»: it is a tax debt in pesos
     fireEvent.click(within(primero).getByRole("button", { name: "Ya lo pagamos" }));
     expect(JSON.parse(screen.getByTestId("registrar").textContent!)).toEqual({ tipo: "impuesto", eventoId: "cuota:conv-1-q3", fecha: "2026-12-31", monto: 20000 });
   });
@@ -66,8 +66,33 @@ describe("ImpuestosTab", () => {
 
   it("calls out the giro with no agreement and gives each agreement a text alternative", () => {
     montar();
-    expect(screen.getByLabelText("Giro sin convenio")).toHaveTextContent("no tiene convenio anotado");
+    expect(screen.getByLabelText("Giro sin convenio")).toHaveTextContent("Tesorería no lo tiene en ningún convenio");
+    expect(screen.getByLabelText("Giro sin convenio")).toHaveTextContent("$ 452.000 con recargos según Tesorería al 24 dic 2026");
     expect(screen.getByRole("img", { name: "1 cuota pagada, 1 atrasada, 2 por pagar" })).toBeInTheDocument();
+  });
+
+  it("never says «sin convenio» about a giro nobody read Tesorería for, and puts both totals side by side with their day", () => {
+    montar();
+    const g = screen.getByRole("region", { name: /Giro de IVA de septiembre/i });
+    expect(within(g).getByText("sin lectura de Tesorería")).toBeInTheDocument();
+    expect(within(g).queryByText(/^sin convenio/)).toBeNull();
+    expect(g).toHaveTextContent(/no sabemos el total con recargos ni si hay convenio/);
+    expect(screen.getByLabelText("Giro 9003 sin lectura de Tesorería")).toHaveTextContent("no sabemos si tiene convenio");
+    expect(screen.getByText(/Total con recargos según Tesorería al 24 dic 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Hoy la caja está con Sebastián/)).toBeInTheDocument();
+  });
+
+  it("warns on the agreement that has an unpaid instalment, without saying a lapse day as a fact, and lists the tax alerts with their detail folded", () => {
+    montar();
+    const alerta = screen.getAllByRole("alert").find((a) => /puede caducar/.test(a.textContent ?? ""))!;
+    expect(alerta).toHaveTextContent("Con 3 cuotas impagas el convenio caduca");
+    expect(alerta).toHaveTextContent("sin verificar");
+    const panel = screen.getByRole("region", { name: "Renta de abril: el PPM no la cubre" });
+    expect(panel).toHaveTextContent("pagaría ≈ $ 500.000");
+    const detalle = within(panel).getByRole("button", { name: /De dónde sale y qué no está verificado/ });
+    expect(detalle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("region", { name: /Fin de año/ })).toHaveTextContent("Quedan 3 días");
+    expect(document.body.textContent).not.toMatch(/consulta a tu contador/i);
   });
 
   it("offers the IVA chart as a table too", () => {

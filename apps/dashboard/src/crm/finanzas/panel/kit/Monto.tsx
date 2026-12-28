@@ -7,8 +7,9 @@
 import { clp } from "../../nueva/plataCalc";
 import { useCountUp } from "./useCountUp";
 
-export type MontoBase = "neto" | "con_iva";
-const BASE_TEXT: Record<MontoBase, string> = { neto: "neto", con_iva: "con IVA" };
+/** `iva` / `ppm` name a tax line as the tax («de IVA»), never «con IVA»; `pagado` is a sum paid with no invoice (no IVA to split). */
+export type MontoBase = "neto" | "con_iva" | "iva" | "ppm" | "pagado";
+const BASE_TEXT: Record<MontoBase, string> = { neto: "neto", con_iva: "con IVA", iva: "de IVA", ppm: "de PPM", pagado: "pagado" };
 
 export function moneyText(n: number | null, opts: { estimado?: boolean; base?: MontoBase } = {}): string {
   if (n === null) return "sin dato";

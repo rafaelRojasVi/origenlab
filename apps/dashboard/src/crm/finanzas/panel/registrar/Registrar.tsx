@@ -11,7 +11,8 @@ import { usePanel } from "../shell/store";
 import { useYo } from "../shell/yo";
 import type { RegistrarPreset } from "../snapshot/types";
 import { Campos } from "./Campos";
-import { accionDe, formularioInicial, normalizarPreset, problemas, quienConfirma, TIPOS, type Form } from "./formulario";
+import { accionDe, formularioInicial, normalizarPreset, problemas, SIN_IVA, TIPOS, type Form } from "./formulario";
+import { queVaAPasar } from "./queVaAPasar";
 
 const ids = new WeakMap<object, number>();
 let siguiente = 0;
@@ -28,6 +29,9 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
   const p = useMemo<RegistrarPreset>(() => normalizarPreset(preset) ?? {}, [preset]);
   const [f, setF] = useState<Form | null>(() => (p.tipo ? formularioInicial(S, p.tipo, p, yo) : null));
   const [errores, setErrores] = useState<Array<[string, string]>>([]);
+  /** What the form looked like when it opened: typed data is whatever differs, and only that is asked about before closing. */
+  const base = useRef(f ? clave(f) : "");
+  const [descartar, setDescartar] = useState<null | (() => void)>(null);
   const filas = S.salidas.rows; // what is left to pay comes with the panel read: no second read, and it moves with every save
   const cuerpo = useRef<HTMLDivElement>(null);
   const ff = f ? { ...f, yo } : null;
@@ -36,13 +40,20 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
   useEffect(() => {
     // the drawer focuses its ✕ first; move to the first useful control right after
     const t = window.setTimeout(() => {
-      const el = f ? ["r-cliente", "r-ced", "r-monto"].map((i) => document.getElementById(i)).find((x) => x && (x.tagName !== "SELECT" ? x.id === "r-monto" || !(x as HTMLInputElement).value : !(x as HTMLSelectElement).value || (x as HTMLSelectElement).value === "|")) : cuerpo.current?.querySelector<HTMLElement>("[data-tipo]");
+      // the first thing still to fill in: an empty choice, the first order to tick, else the amount
+      const vacio = (x: HTMLElement | null) => !!x && (x.tagName === "SELECT" ? !(x as HTMLSelectElement).value || (x as HTMLSelectElement).value === "|" : (x as HTMLInputElement).type === "checkbox" ? !(x as HTMLInputElement).checked : x.id === "r-monto" || !(x as HTMLInputElement).value);
+      const el = f ? ["r-cliente", "r-ced", "r-imp", "r-pedido-0", "r-monto", "r-fecha"].map((i) => document.getElementById(i)).find(vacio) : cuerpo.current?.querySelector<HTMLElement>("[data-tipo]");
       el?.focus();
     }, 90);
     return () => window.clearTimeout(t);
   }, [f === null, f?.tipo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const elegir = (tipo: Form["tipo"]) => { setErrores([]); setF(formularioInicial(S, tipo, p, yo)); };
+  const elegir = (tipo: Form["tipo"]) => { setErrores([]); const nuevo = formularioInicial(S, tipo, p, yo); base.current = clave(nuevo); setF(nuevo); };
+  const sucio = !!ff && clave(ff) !== base.current;
+  /** Closing or going back with typed data asks first; Escape while asking means «seguir editando». */
+  const intentar = (hacer: () => void) => { if (sucio && !guardando) setDescartar(() => hacer); else hacer(); };
+  const cerrar = () => { if (descartar) setDescartar(null); else intentar(registrarCerrar); };
+  useEffect(() => { if (descartar) document.getElementById("r-seguir")?.focus(); }, [descartar]);
   const alTeclear = (e: KeyboardEvent<HTMLDivElement>) => {
     const L = [...(cuerpo.current?.querySelectorAll<HTMLElement>("[data-tipo]") ?? [])];
     const i = L.indexOf(e.target as HTMLElement);
@@ -56,20 +67,27 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
     if (!ff) return;
     const P = problemas(S, ff, filas);
     setErrores(P);
-    if (P.length) { document.getElementById(P[0][0])?.focus(); return; }
+    if (P.length) { document.getElementById(P[0][0] === "r-pedidos" ? "r-pedido-0" : P[0][0])?.focus(); return; }
     const accion = accionDe(S, ff, filas);
     if (accion) void guardar(accion, { alTerminar: registrarCerrar });
   };
   const pista = ff ? pistaDe(ff) : "";
+  const pasara = ff ? queVaAPasar(S, ff, filas) : [];
   const sinComando = ff?.tipo === "impuesto" && !!ff.nota && !ff.impEv;
 
   return (
-    <Drawer open onClose={registrarCerrar} title={titulo} label="Registrar" busy={guardando}
+    <Drawer open onClose={cerrar} title={titulo} label="Registrar" busy={guardando}
       actions={<p className="text-xs text-ink-muted">Registrando como: <b className="font-semibold text-ink">{yo.nombre}</b></p>}
       footer={ff
-        ? <div className="flex items-center gap-2"><Button variant="quiet" className="mr-auto" onClick={() => { setErrores([]); setF(null); }} disabled={guardando}>Elegir otra cosa</Button><Button variant="primary" type="submit" form="r-form" disabled={guardando || sinComando}>{guardando ? "Guardando…" : "Guardar"}</Button></div>
-        : <div className="flex justify-end"><Button variant="secondary" onClick={registrarCerrar}>Cancelar</Button></div>}>
+        ? <div className="flex items-center gap-2"><Button variant="quiet" className="mr-auto" onClick={() => intentar(() => { setErrores([]); setF(null); })} disabled={guardando}>Elegir otra cosa</Button><Button variant="primary" type="submit" form="r-form" disabled={guardando || sinComando}>{guardando ? "Guardando…" : "Guardar"}</Button></div>
+        : <div className="flex justify-end"><Button variant="secondary" onClick={cerrar}>Cancelar</Button></div>}>
       <div ref={cuerpo}>
+        {descartar ? (
+          <div role="alert" className="mb-3 space-y-2 rounded-md border border-warn/40 bg-warn-bg px-3 py-2 text-[13px] text-ink">
+            <p>Escribiste datos que no se han guardado. Si sales, se pierden.</p>
+            <div className="flex gap-2"><Button id="r-seguir" variant="secondary" onClick={() => setDescartar(null)}>Seguir editando</Button><Button variant="quiet" onClick={() => { const h = descartar; setDescartar(null); h(); }}>Descartar lo escrito</Button></div>
+          </div>
+        ) : null}
         {p.nota ? <p className="mb-3 rounded-md bg-canvas-sunken px-3 py-2 text-[13px] text-ink-muted">Viene de: {p.nota}</p> : null}
         {!ff ? (
           <div className="space-y-2" onKeyDown={alTeclear}>
@@ -83,9 +101,12 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
           </div>
         ) : (
           <form id="r-form" noValidate onSubmit={alGuardar} className="space-y-4">
-            <Campos S={S} f={ff} setF={(g) => setF((prev) => (prev ? g(prev) : prev))} malos={errores.map((x) => x[0])} filas={filas} />
+            <Campos S={S} f={ff} setF={(g) => setF((prev) => (prev ? g(prev) : prev))} malos={errores.map((x) => x[0])} errores={errores} filas={filas} />
             <p id="r-hint" className="text-xs text-ink-muted">{pista}</p>
-            {errores.length ? <div role="alert" className="rounded-md border border-bad/30 bg-bad-bg px-3 py-2 text-[13px] text-bad">{errores.map((x) => x[1]).join(" ")}</div> : null}
+            <section aria-label="Qué va a pasar" id="r-pasara" className="space-y-1 rounded-md border border-line bg-canvas-sunken px-3 py-2 text-[13px] text-ink">
+              <h3 className="text-xs font-semibold text-ink-muted">Qué va a pasar al guardar</h3>
+              {pasara.map((l, i) => <p key={i}>{l}</p>)}
+            </section>
             {ff.tipo !== "impuesto" ? <Adjuntar archivo={ff.archivo} onChange={(archivo) => setF((prev) => (prev ? { ...prev, archivo } : prev))} /> : null}
           </form>
         )}
@@ -110,10 +131,17 @@ function Adjuntar({ archivo, onChange }: { archivo: File | null; onChange: (f: F
   );
 }
 
+/** What the form's identity is: everything typed, to know whether closing would lose something. */
+function clave(f: Form): string {
+  return JSON.stringify({ ...f, archivo: f.archivo?.name ?? null, yo: null, tocado: null, nota: null });
+}
+
 /** The line under the amount: what the figure means. */
 function pistaDe(f: Form): string {
-  if (f.tipo === "cobro" || f.tipo === "pago_proveedor" || f.tipo === "gasto") return "Monto con IVA, en pesos.";
+  if (f.tipo === "gasto" && SIN_IVA[f.categoria]) return `Pesos, bruto, tal como sale en ${f.categoria === "sueldos" ? "la liquidación" : "la boleta"}. No es «con IVA».`;
+  if (f.tipo === "cobro" || f.tipo === "gasto") return "Monto con IVA, en pesos.";
+  if (f.tipo === "pago_proveedor") return f.pago === "aun_no" ? "No se escribe monto: solo el día." : "Monto con IVA, en pesos.";
   if (f.tipo === "factoring") return "Lo que depositó la financiera, en pesos, sin IVA. La cesión y el depósito se guardan juntos.";
   if (f.tipo === "impuesto") return "Pesos. Un impuesto pagado no lleva IVA.";
-  return `Pesos. Es un movimiento de plata entre socios: no lleva IVA. Lo confirma ${quienConfirma(f.yo)}, con su propio acceso: quien lo registra no puede confirmarlo.`;
+  return "Pesos. Es un movimiento de plata entre socios: no lleva IVA.";
 }

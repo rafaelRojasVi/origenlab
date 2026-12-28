@@ -8,24 +8,28 @@ import { clp } from "../../nueva/plataCalc";
 import { payable, remaining } from "../../nueva/paymentCalc";
 import type { GastoRow } from "../../nueva/gastosApi";
 import { docSubject } from "../../nueva/gastosCalc";
-import { type Accion, type TraspasoTipo } from "../shell/acciones";
+import { type Accion, type PedidoRef, type TraspasoTipo } from "../shell/acciones";
 import { quienConfirmaLo, type Yo } from "../shell/yo";
-import type { CalendarioEvento, Clp, Iso, PanelSnapshot, RegistrarPreset, RegistrarTipo, Socio, Venta } from "../snapshot/types";
+import type { CalendarioEvento, Clp, Iso, PanelSnapshot, PedidoFila, RegistrarPreset, RegistrarTipo, Socio, Venta } from "../snapshot/types";
 
 export { NOMBRE, otro } from "../shell/acciones";
 
 export const TIPOS: Array<{ id: RegistrarTipo; titulo: string; ayuda: string }> = [
-  { id: "cobro", titulo: "Cobro", ayuda: "Un cliente nos pagó una factura o un anticipo" },
-  { id: "pago_proveedor", titulo: "Pago a proveedor", ayuda: "Ej.: Sebastián pagó un pedido a un proveedor" },
-  { id: "gasto", titulo: "Gasto de la empresa", ayuda: "Ej.: arriendo, software, un envío" },
-  { id: "entrega", titulo: "Entrega de Sebastián", ayuda: "Sebastián puso plata en la cuenta de la empresa" },
-  { id: "devolucion", titulo: "Devolución a Sebastián", ayuda: "Le mandamos plata a Sebastián de lo que puso" },
-  { id: "adelanto", titulo: "Adelanto de Tatiana", ayuda: "Tatiana sacó plata del banco a cuenta de su mitad" },
-  { id: "factoring", titulo: "Financiamiento de factura (factoring)", ayuda: "Cedimos una factura y la financiera depositó lo cedido, menos su descuento" },
-  { id: "impuesto", titulo: "Impuesto", ayuda: "Se pagó el F29 de un mes" },
+  { id: "cobro", titulo: "Cobro", ayuda: "Cuando un cliente nos pagó una factura o un anticipo" },
+  { id: "pago_proveedor", titulo: "Pago a proveedor", ayuda: "Cuando se pagó (o se va a pagar) un pedido o una compra a un proveedor" },
+  { id: "gasto", titulo: "Gasto de la empresa", ayuda: "Cuando la empresa gastó en algo que no es de una venta: arriendo, software, honorarios" },
+  { id: "entrega", titulo: "Entrega de Sebastián", ayuda: "Cuando Sebastián puso plata en la cuenta de la empresa" },
+  { id: "devolucion", titulo: "Devolución a Sebastián", ayuda: "Cuando le mandamos plata a Sebastián de lo que puso" },
+  { id: "adelanto", titulo: "Adelanto de Tatiana", ayuda: "Cuando Tatiana sacó plata del banco, a cuenta de su mitad" },
+  { id: "factoring", titulo: "Financiamiento de factura (factoring)", ayuda: "Cuando cedimos una factura y la financiera depositó lo cedido, menos su descuento" },
+  { id: "impuesto", titulo: "Impuesto", ayuda: "Cuando se pagó el F29 de un mes o una cuota de un convenio con Tesorería" },
 ];
 export const ROTULO: Record<RegistrarTipo, string> = { cobro: "Cobro", pago_proveedor: "Pago a proveedor", gasto: "Gasto", entrega: "Entrega", devolucion: "Devolución", adelanto: "Adelanto", factoring: "Financiamiento", impuesto: "Impuesto" };
 export const CATEGORIAS = Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }));
+/** Honorarios and sueldos have no «con IVA»: the form asks for the bruto and the retención/descuentos as the boleta or liquidación shows them. */
+export const SIN_IVA: Record<string, { bruto: string; retencion: string }> = { honorarios: { bruto: "Monto bruto de la boleta", retencion: "Retención de la boleta" }, sueldos: { bruto: "Sueldo bruto", retencion: "Descuentos de la liquidación" } };
+/** «Pago a proveedor»: the three cases in the form's words. */
+export type PagoModo = "empresa" | "socio" | "aun_no";
 
 export interface Form {
   tipo: RegistrarTipo;
@@ -38,6 +42,10 @@ export interface Form {
   /** Folio of the invoice (cobro / factoring), or "": a cobro with no invoice is an «anticipo recibido». */
   factura: string;
   pagoCon: Socio;
+  /** «Pago a proveedor»: the company paid from its account / Sebastián paid with his own money / not paid yet, only the day it will be. */
+  pago: PagoModo;
+  /** Honorarios and sueldos: the retención or descuentos as typed from the boleta or liquidación (0 = none). */
+  retencion: Clp;
   /** «Pago a proveedor»: the ids of the picked rows (the Gastos read). */
   pedidos: string[];
   /** Sebastián paying orders: he transferred to the company, or paid the supplier himself. */
@@ -93,7 +101,20 @@ function facturaInfo(S: PanelSnapshot, folio: string | number): { v: Venta; cedi
 }
 
 /** The rows a «Pago a proveedor» can cover: orders and purchases with something left to pay. */
-export const pagables = (rows: GastoRow[]): GastoRow[] => rows.filter((r) => payable(r) && remaining(r) > 0 && docSubject(r)!.kind !== "expense");
+export const pagables = (rows: GastoRow[], pedidos: PedidoFila[] = []): GastoRow[] => rows.filter((r) => payable(r) && remaining(r) > 0 && docSubject(r)!.kind !== "expense" && !esEstimado(r, pedidos));
+/** A cost taken from a quote (no proforma, no payment): it counts in the profit as «≈» but there is nothing to pay. */
+export const esEstimado = (r: GastoRow, pedidos: PedidoFila[] = []): boolean => r.estimado || r.estado === "estimado" || (!!r.refs.supplier_order_id && pedidos.some((o) => o.id === r.refs.supplier_order_id && o.estimado));
+/** The orders of the picked rows, as the day-only saving needs them; `null` when one of them is not a supplier order of the read. */
+export function pedidosDe(S: PanelSnapshot, filas: GastoRow[], ids: string[]): PedidoRef[] | null {
+  const L: PedidoRef[] = [];
+  for (const id of ids) {
+    const oid = filas.find((r) => r.id === id)?.refs.supplier_order_id;
+    const o = oid ? S.pedidos.items.find((x) => x.id === oid) : undefined;
+    if (!o) return null;
+    L.push({ id: o.id, version: o.version, fecha_supuesta: o.fecha_supuesta, import_estimate_clp: null });
+  }
+  return L;
+}
 
 /** Sets the sale (and its invoice and amount) on a form. */
 export function elegirVenta(S: PanelSnapshot, f: Form, v: Venta | null, p: RegistrarPreset = {}): Form {
@@ -117,6 +138,7 @@ export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset:
   const f: Form = {
     tipo, yo, fecha: preset.fecha && preset.fecha <= hoy ? preset.fecha : hoy, monto: preset.monto && preset.monto > 0 ? Math.round(preset.monto) : 0,
     ventaId: "", factura: "", pagoCon: preset.socio === "tatiana" || preset.socio === "sebastian" ? preset.socio : tipo === "gasto" ? "tatiana" : "sebastian",
+    pago: preset.socio === "tatiana" ? "empresa" : "socio", retencion: 0,
     pedidos: [], pagadoA: "empresa", categoria: "otros", detalle: "", factora: "", factoraRut: "", archivo: null, impEv: "", reemplaza: false, tocado: !!(preset.monto && preset.monto > 0),
   };
   const v = preset.ventaId ? ventaDe(S, preset.ventaId) : null;
@@ -145,8 +167,8 @@ export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset:
   }
   if (tipo === "pago_proveedor" && preset.pedidoId) {
     // The row of that order (it can have a part paid already): ticked, with what it still lacks.
-    const r = pagables(S.salidas.rows).find((x) => x.refs.supplier_order_id === preset.pedidoId);
-    return r ? { ...f, pedidos: [r.id], monto: f.tocado ? f.monto : remaining(r) } : { ...f, nota: "Ese pedido ya no tiene saldo por pagar. Elige otro de la lista." };
+    const r = pagables(S.salidas.rows, S.pedidos.items).find((x) => x.refs.supplier_order_id === preset.pedidoId);
+    return r ? { ...f, pedidos: [r.id], monto: f.tocado ? f.monto : remaining(r) } : { ...f, nota: S.pedidos.items.find((x) => x.id === preset.pedidoId)?.estimado ? "Ese pedido es un costo estimado de una cotización: todavía no hay nada que pagar. Elige otro de la lista." : "Ese pedido ya no tiene saldo por pagar. Elige otro de la lista." };
   }
   return f;
 }
@@ -163,17 +185,20 @@ export function normalizarPreset(p: RegistrarPreset | null | undefined): Registr
 /** What is wrong with the form: [field id, plain message]. Empty = can save. */
 export function problemas(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Array<[string, string]> {
   const P: Array<[string, string]> = [];
-  if (!/^\d{4}-\d\d-\d\d$/.test(f.fecha) || f.fecha > hoyDe(S)) P.push(["r-fecha", "La fecha no puede ser futura ni estar vacía."]);
-  if (!(f.monto > 0)) P.push(["r-monto", "Escribe el monto en pesos."]);
+  const soloDia = f.tipo === "pago_proveedor" && f.pago === "aun_no"; // nothing is paid: the day is the future one
+  if (!/^\d{4}-\d\d-\d\d$/.test(f.fecha) || (!soloDia && f.fecha > hoyDe(S))) P.push(["r-fecha", soloDia ? "Escribe el día en que se pagará." : "La fecha no puede ser futura ni estar vacía."]);
+  if (!soloDia && !(f.monto > 0)) P.push(["r-monto", "Escribe el monto en pesos."]);
+  if (f.tipo === "gasto" && SIN_IVA[f.categoria] && f.retencion > f.monto) P.push(["r-retencion", "La retención no puede ser mayor que el monto bruto."]);
   const v = ventaDe(S, f.ventaId);
   if ((f.tipo === "cobro" || f.tipo === "factoring") && !v) P.push([f.tipo === "cobro" ? "r-cliente" : "r-ced", `Elige la venta${f.tipo === "factoring" ? " y la factura que se cede." : "."}`]);
   if (f.tipo === "cobro" && v && !(v.por_cobrar_con_iva > 0)) P.push(["r-cliente", "Esa venta ya no tiene saldo por cobrar."]);
   if (f.tipo === "factoring" && v && (!f.factura || !cedibles(S).some((x) => x.v.caso_id === f.ventaId && String(x.folio) === String(f.factura)))) P.push(["r-ced", "Elige una factura que se pueda ceder."]);
   if (f.tipo === "factoring" && f.factora.trim().length < 2) P.push(["r-factora", "Escribe el nombre de la financiera."]);
   if (f.tipo === "pago_proveedor" && !f.pedidos.length) P.push(["r-pedidos", "Elige qué se pagó."]);
-  if (f.tipo === "pago_proveedor" && f.pedidos.length === 1) {
+  if (soloDia && f.pedidos.length && !pedidosDe(S, filas, f.pedidos)) P.push(["r-pedidos", "Solo se puede anotar el día de un pedido a proveedor, no de una compra."]);
+  if (f.tipo === "pago_proveedor" && !soloDia && f.pedidos.length === 1) {
     const r = filas.find((x) => x.id === f.pedidos[0]);
-    if (r && f.monto > remaining(r) && !(f.pagoCon === "sebastian" && r.refs.supplier_order_id)) P.push(["r-monto", "El monto pasa de lo que falta pagar de esa fila."]);
+    if (r && f.monto > remaining(r) && !(f.pago === "socio" && r.refs.supplier_order_id)) P.push(["r-monto", "El monto pasa de lo que falta pagar de esa fila."]);
   }
   if (f.tipo === "impuesto" && !impuestosPagables(S).some((e) => e.id === f.impEv)) P.push(["r-imp", "Elige el F29 o la cuota que se pagó."]);
   if (f.tipo === "cobro" && v && !f.factura && v.anticipo && !f.reemplaza) P.push(["r-reemplaza", `Esta venta ya tiene un anticipo de ${clp(v.anticipo.clp)} (anotado el ${v.anticipo.on.split("-").reverse().join("-")}): una venta tiene un solo anticipo. Marca «cambiar el anticipo» o elige una factura.`]);
@@ -191,16 +216,22 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
       return f.ventaId ? { k: "anticipo", casoId: f.ventaId, fecha: f.fecha, monto: f.monto, reemplaza: f.reemplaza } : null;
     case "factoring":
       return f.factura ? { k: "cesion", folio: Number(f.factura), fecha: f.fecha, factora: f.factora, factoraRut: f.factoraRut, deposito: f.monto, comprobante } : null;
-    case "gasto":
-      return { k: "gasto", fecha: f.fecha, categoria: f.categoria, detalle: f.detalle, monto: f.monto, pagoCon: f.pagoCon, comprobante };
+    case "gasto": {
+      // The API has no field for a retención: it travels in the detail, as typed from the boleta.
+      const sin = SIN_IVA[f.categoria];
+      const detalle = sin && f.retencion > 0 ? `${f.detalle.trim() ? `${f.detalle.trim()}. ` : ""}${sin.bruto}: ${clp(f.monto)}; ${sin.retencion.toLowerCase()}: ${clp(f.retencion)}.` : f.detalle;
+      return { k: "gasto", fecha: f.fecha, categoria: f.categoria, detalle, monto: f.monto, pagoCon: f.pagoCon, comprobante };
+    }
     case "pago_proveedor": {
+      if (f.pago === "aun_no") { const refs = pedidosDe(S, filas, f.pedidos); return refs?.length ? { k: "pedido_fecha", pedidos: refs, dia: f.fecha } : null; }
+      const pagoCon: Socio = f.pago === "empresa" ? "tatiana" : "sebastian";
       const L = f.pedidos.map((id) => filas.find((r) => r.id === id)).filter((r): r is GastoRow => !!r);
       if (!L.length) return null;
       const ordenes = L.every((r) => r.refs.supplier_order_id);
-      if (f.pagoCon === "sebastian" && ordenes) {
-        return { k: "pago_pedidos", pedidoIds: L.map((r) => r.refs.supplier_order_id as string), pagadoA: f.pagadoA, fecha: f.fecha, monto: f.monto, proveedor: L[0].supplier ?? "el proveedor", comprobante };
+      if (pagoCon === "sebastian" && ordenes) {
+        return { k: "pago_pedidos", pedidoIds: L.map((r) => r.refs.supplier_order_id as string), pagadoA: f.pagadoA, fecha: f.fecha, monto: f.monto, proveedor: L[0].supplier ?? "el proveedor", comprobante, registra: f.yo.nombre };
       }
-      return { k: "pago_filas", fecha: f.fecha, pagoCon: f.pagoCon, comprobante, lineas: L.map((r) => ({ subject_kind: docSubject(r)!.kind as "supplier_order" | "purchase_document", subject_id: docSubject(r)!.id, amount_clp: L.length === 1 ? f.monto : remaining(r) })) };
+      return { k: "pago_filas", fecha: f.fecha, pagoCon, comprobante, lineas: L.map((r) => ({ subject_kind: docSubject(r)!.kind as "supplier_order" | "purchase_document", subject_id: docSubject(r)!.id, amount_clp: L.length === 1 ? f.monto : remaining(r) })) };
     }
     case "impuesto": {
       const x = impuestosPagables(S).find((y) => y.id === f.impEv);

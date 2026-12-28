@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from origenlab_api.v2.finance._util import _next_month
+from origenlab_api.v2.finance._util import _next_month, business_day
 from origenlab_api.v2.finance.reads import run_batch
 
 _DEBIT_SQL = """
@@ -38,7 +38,7 @@ select period, vat_debit, vat_credit, carried_credit, ppm_rate::float8 as ppm_ra
   from crm.tax_period
 """
 _GIROS_SQL = """
-select id::text as id, folio, period, form, issued_on, due_on, balance, status, convenio from crm.tax_giro order by due_on, folio
+select id::text as id, folio, period, form, issued_on, due_on, balance, status, convenio, last_seen_on, tgr_total_clp, tgr_read_on from crm.tax_giro order by due_on, folio
 """
 
 
@@ -81,10 +81,8 @@ def giros_from(rows: list[dict[str, Any]], read_rows: list[dict[str, Any]]) -> t
 
 
 def iva_due_on(month: date) -> date:
-    """The day the IVA of `month` is due: the 20th of the next month, or the Monday after when that is a weekend.
-    shortcut: public holidays are not handled; upgrade when a due date lands on one and the owner is misled."""
-    due = _next_month(month).replace(day=20)
-    return due + timedelta(days=(7 - due.weekday()) % 7 if due.weekday() >= 5 else 0)
+    """The day the IVA of `month` is due: the 20th of the next month, or the next business day when that is a weekend or a holiday."""
+    return business_day(_next_month(month).replace(day=20))
 
 
 def iva_paid_part(recorded: dict[str, Any] | None) -> int:

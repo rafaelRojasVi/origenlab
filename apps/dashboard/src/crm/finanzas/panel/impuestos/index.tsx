@@ -5,6 +5,7 @@
  */
 import { FinShell } from "../shell/FinShell";
 import type { Panel } from "../shell/store";
+import { AlertasFiscales } from "./AlertasFiscales";
 import { F29Suma } from "./F29Suma";
 import { IvaChart } from "./IvaChart";
 import { Meses } from "./Meses";
@@ -17,8 +18,9 @@ function ImpuestosBody({ S, registrarAbrir }: Panel) {
     <div className="space-y-3">
       <div>
         <h2 className="text-[22px] font-bold tracking-tight text-ink">Impuestos</h2>
-        <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Qué hay que pagar al SII y a Tesorería, y cuándo. Montos en pesos; cada uno dice si es real o ≈ estimado.</p>
+        <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Qué hay que pagar al SII y a Tesorería, y cuándo. Montos en pesos; cada uno dice qué es (IVA, PPM, neto…) y si es ≈ estimado.</p>
       </div>
+      <AlertasFiscales S={S} />
       <QuienPaga S={S} />
       <Proximo S={S} registrarAbrir={registrarAbrir} />
       <F29Suma S={S} />

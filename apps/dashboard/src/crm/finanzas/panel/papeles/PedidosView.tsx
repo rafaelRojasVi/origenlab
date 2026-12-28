@@ -5,12 +5,15 @@
  * use the sheet of the current Finanzas; the saves go through the store. A row opens its detail: payments (each can be taken off), pay, edit, remove.
  */
 import { useState } from "react";
-import { Badge, Button, ConfirmDialog, Drawer, fmtDate, SearchInput } from "../../../ui";
+import { Button, ConfirmDialog, Drawer, fmtDate, SearchInput } from "../../../ui";
+import { Badge } from "../kit/Etiqueta";
 import { ChipBar } from "../../nueva/ChipBar";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import type { PedidoInit } from "../../nueva/PedidoSheet";
 import { Archivos } from "../docs/Archivos";
+import { nombreDeCaso } from "../kit/cliente";
 import { EstBadge } from "../kit/EstBadge";
+import { Termino } from "../kit/Glosario";
 import { MostrarQuitadas } from "../kit/MostrarQuitadas";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
@@ -26,25 +29,25 @@ export const montoOriginal = (p: PedidoFila) => `${p.moneda} ${p.moneda === "CLP
 const dolarTexto = (p: PedidoFila) => (p.dolar ? `dólar $${num(p.dolar.tasa)}${p.dolar.estimado ? " (estimado hasta pagar)" : ""}` : null);
 
 function Pago({ p, hoy }: { p: PedidoFila; hoy: string }) {
-  if (p.pagado_el) return <span><Badge tone="good">pagado el {fechaCorta(p.pagado_el, hoy)}</Badge><small className="block text-[11px] text-ink-muted">{p.pagado_por ? `pagó ${QUIEN[p.pagado_por]}` : "falta dato de quién pagó"}</small></span>;
-  if (p.estimado) return <span><Badge tone="warn">costo estimado</Badge><small className="block text-[11px] text-ink-muted">sin pedido real: no hay nada que pagar todavía</small></span>;
+  if (p.pagado_el) return <span><Badge tone="good">pagado el {fechaCorta(p.pagado_el, hoy)}</Badge><small className="block text-xs text-ink-muted">{p.pagado_por ? `pagó ${QUIEN[p.pagado_por]}` : "falta dato de quién pagó"}</small></span>;
+  if (p.estimado) return <span><Badge tone="warn">costo estimado</Badge><small className="block text-xs text-ink-muted">sin pedido real: no hay nada que pagar todavía</small></span>;
   return (
     <span><Badge tone="warn">{p.pagado_clp > 0 ? "pagado en parte" : "sin pagar"}</Badge>
-      <small className="block text-[11px] text-ink-muted">{p.fecha_supuesta ? `día supuesto: ${fechaCorta(p.fecha_supuesta, hoy)}` : "sin día supuesto"}{p.pagado_clp > 0 && p.debe_clp !== null ? ` · falta $${p.debe_clp.toLocaleString("es-CL")}` : ""}</small></span>
+      <small className="block text-xs text-ink-muted">{p.fecha_supuesta ? `día supuesto (solo ubica el pago en el calendario): ${fechaCorta(p.fecha_supuesta, hoy)}` : "sin día supuesto: no está en el calendario"}{p.pagado_clp > 0 && p.debe_clp !== null ? ` · falta $${p.debe_clp.toLocaleString("es-CL")}` : ""}</small></span>
   );
 }
 
 function Vuelve({ p, ir, S }: { p: PedidoFila; ir: Panel["ir"]; S: Panel["S"] }) {
-  if (!p.ventas.length) return <span><Badge tone="bad">sin venta</Badge><small className="block text-[11px] text-ink-muted">{p.cliente ?? "ninguna venta ligada"}</small></span>;
+  if (!p.ventas.length) return <span><Badge tone="bad">sin venta</Badge><small className="block text-xs text-ink-muted">{p.cliente ?? "ninguna venta ligada"}</small></span>;
   return (
     <ul className="space-y-1">
       {p.ventas.slice(0, 2).map((v) => (
         <li key={v.caso_id} className="leading-tight">
-          <span className="block truncate"><LinkVenta S={S} caso={v.caso_id} ir={ir} texto={v.cliente} /></span>
-          <small className="block text-[11px] text-ink-muted">vendido <Monto clp={v.vendido_con_iva} /> · cobrado <Monto clp={v.cobrado_con_iva} /> · falta <Monto clp={v.por_cobrar_con_iva} /></small>
+          <span className="block whitespace-normal"><LinkVenta S={S} caso={v.caso_id} ir={ir} texto={nombreDeCaso(S, v.caso_id, v.cliente).texto} /></span>
+          <small className="block text-xs text-ink-muted">con IVA: vendido <Monto clp={v.vendido_con_iva} /> · cobrado <Monto clp={v.cobrado_con_iva} /> · falta cobrar <Monto clp={v.por_cobrar_con_iva} /></small>
         </li>
       ))}
-      {p.ventas.length > 2 ? <li className="text-[11px] text-ink-muted">y {p.ventas.length - 2} más: ábrelo</li> : null}
+      {p.ventas.length > 2 ? <li className="text-xs text-ink-muted">y {p.ventas.length - 2} más: abre el pedido</li> : null}
     </ul>
   );
 }
@@ -66,17 +69,17 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
   // Four columns, so the table fits next to the calendar at 1280 px without a sideways scroll: what it is (and its files), how much, how it stands, which sales.
   const cols: Col<PedidoFila>[] = [
     { key: "prov", label: "Pedido", cell: (p) => (
-      <span className="block w-[11rem] whitespace-normal leading-tight"><b className="block truncate font-semibold text-ink" title={p.proveedor}>{p.proveedor}</b><small className="block truncate text-[11px] text-ink-muted" title={p.referencia ?? undefined}>{p.referencia ?? "sin referencia"}</small>
-        <small className="block text-[11px] text-ink-faint">del {fechaCorta(p.pedido_el, hoy)}</small>
+      <span className="block w-[11rem] whitespace-normal leading-tight"><b className="block truncate font-semibold text-ink" title={p.proveedor}>{p.proveedor}</b><small className="block truncate text-xs text-ink-muted" title={p.referencia ?? undefined}>{p.referencia ?? "sin referencia"}</small>
+        <small className="block text-xs text-ink-faint">del {fechaCorta(p.pedido_el, hoy)}</small>
         <span className="mt-1 block" onClick={(e) => e.stopPropagation()}><Archivos titulo={`Pedido a ${p.proveedor}`} sujeto={{ tipo: "supplier_order", id: p.id }} docs={p.documents} tipo="oc" /></span></span>) },
     { key: "monto", label: "Monto", cell: (p) => (
       <span className="block w-[8rem] whitespace-normal leading-tight"><b className="block font-semibold tabular-nums text-ink">{montoOriginal(p)}</b>
-        {p.monto_clp !== null ? <small className="block text-[11px] text-ink-muted"><Monto clp={p.monto_clp} estimado={!!p.dolar?.estimado} /> {p.moneda === "CLP" ? "con IVA" : "sin IVA"}</small> : <small className="block text-[11px] text-warn">sin pesos: falta el dólar</small>}
-        {dolarTexto(p) ? <small className="block text-[11px] text-ink-faint">{dolarTexto(p)}</small> : null}
-        {p.envio ? <small className="mt-1 block text-[11px] text-ink-muted">flete y aduana: {p.envio.estimacion_neto === null ? <EstBadge kind="falta">sin estimar</EstBadge> : <><EstBadge kind="estimado" /> <Monto clp={p.envio.estimacion_neto} base="neto" /> todo el envío ({p.envio.ventas} {p.envio.ventas === 1 ? "venta" : "ventas"})</>}</small> : null}</span>) },
+        {p.monto_clp !== null ? <small className="block text-xs text-ink-muted"><Monto clp={p.monto_clp} estimado={!!p.dolar?.estimado} /> {p.moneda === "CLP" ? "con IVA" : "sin IVA"}</small> : <small className="block text-xs text-warn">sin pesos: falta el dólar</small>}
+        {dolarTexto(p) ? <small className="block text-xs text-ink-faint">{dolarTexto(p)}</small> : null}
+        {p.envio ? <small className="mt-1 block text-xs text-ink-muted">flete y aduana: {p.envio.estimacion_neto === null ? <EstBadge kind="falta">sin estimar</EstBadge> : <><EstBadge kind="estimado">estimado: aún no hay factura del flete ni DIN</EstBadge> <Monto clp={p.envio.estimacion_neto} base="neto" /> todo el envío ({p.envio.ventas} {p.envio.ventas === 1 ? "venta" : "ventas"})</>}</small> : null}</span>) },
     { key: "pago", label: "Pago y llegada", cell: (p) => (
       <span className="block w-[7rem] whitespace-normal leading-tight"><Pago p={p} hoy={hoy} />
-        <small className="mt-1 block text-[11px] text-ink-muted">{p.recibido_el ? `recibido el ${fechaCorta(p.recibido_el, hoy)}` : p.esperado_el ? `llega el ${fechaCorta(p.esperado_el, hoy)}` : "sin fecha de llegada"}</small></span>) },
+        <small className="mt-1 block text-xs text-ink-muted">{p.recibido_el ? `recibido el ${fechaCorta(p.recibido_el, hoy)}` : p.esperado_el ? `llega el ${fechaCorta(p.esperado_el, hoy)}` : "sin fecha de llegada"}</small></span>) },
     { key: "vuelve", label: "Ventas y lo que vuelve", cell: (p) => <span className="block w-[9rem] whitespace-normal"><Vuelve p={p} ir={ir} S={S} /></span> },
   ];
   return (
@@ -104,7 +107,7 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
       ) : null}
       <FinTable label="Pedidos a proveedor" cols={cols} rows={filas} rowKey={(p) => p.id} maxHeight="none" onOpen={(p) => setAbierto(p.id)}
         empty={<><b className="text-ink">{S.pedidos.items.length ? "Ningún pedido con ese filtro." : "Todavía no hay pedidos a proveedor."}</b> Con «Agregar pedido» se anota uno.</>} />
-      <p className="text-[11px] text-ink-faint">Un pedido en dólares o euros no lleva IVA; sus pesos son ≈ estimados con el último dólar guardado hasta que se paga. El flete y la aduana son una sola estimación por envío (neto), repartida entre sus ventas: no se cuenta en cada pedido. «Vendido», «cobrado» y «falta» son de la venta, con IVA. La base de datos no guarda un número de pedido aparte: la referencia es la nota del pedido.</p>
+      <p className="text-xs text-ink-faint">Un pedido en dólares o euros no lleva IVA; sus pesos son ≈ estimados (<Termino id="aprox" />) con el último dólar guardado hasta que se paga. El flete y la aduana son una sola estimación por envío (neto), repartida entre sus ventas: no se cuenta en cada pedido. «Vendido», «cobrado» y «falta» son de la venta, con IVA. La base de datos no guarda un número de pedido aparte: la referencia es la nota del pedido.</p>
       {detalle ? (
         <Drawer open onClose={() => setAbierto(null)} title={detalle.proveedor} subtitle={`Pedido del ${fmtDate(detalle.pedido_el)}${detalle.referencia ? ` · ${detalle.referencia}` : ""}`}
           footer={<div className="flex flex-wrap gap-2">
@@ -123,14 +126,14 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
           <section aria-label="Ventas que sirve" className="space-y-1">
             <h3 className="text-[13px] font-bold text-ink">Ventas que sirve y lo que vuelve</h3>
             {detalle.ventas.length ? <ul className="divide-y divide-line rounded-md border border-line text-[13px]">{detalle.ventas.map((v) => (
-              <li key={v.caso_id} className="px-3 py-1.5"><LinkVenta S={S} caso={v.caso_id} ir={(t, i) => { setAbierto(null); ir(t, i); }} texto={v.cliente} /><small className="block text-[11px] text-ink-muted">vendido <Monto clp={v.vendido_con_iva} /> · ya cobrado <Monto clp={v.cobrado_con_iva} /> · falta cobrar <Monto clp={v.por_cobrar_con_iva} /> (con IVA)</small></li>))}</ul>
+              <li key={v.caso_id} className="px-3 py-1.5"><LinkVenta S={S} caso={v.caso_id} ir={(t, i) => { setAbierto(null); ir(t, i); }} texto={nombreDeCaso(S, v.caso_id, v.cliente).texto} /><small className="block text-xs text-ink-muted">vendido <Monto clp={v.vendido_con_iva} /> · ya cobrado <Monto clp={v.cobrado_con_iva} /> · falta cobrar <Monto clp={v.por_cobrar_con_iva} /> (con IVA)</small></li>))}</ul>
               : <p className="text-[12px] text-ink-faint">Ninguna venta ligada: edita el pedido y elige la venta.</p>}
           </section>
           <section aria-label="Pagos del pedido" className="space-y-1">
             <h3 className="text-[13px] font-bold text-ink">Pagos registrados</h3>
             {detalle.pagos.length ? <ul className="divide-y divide-line rounded-md border border-line text-[13px]">{detalle.pagos.map((g) => (
               <li key={g.grupo} className="flex items-center gap-2 px-3 py-1.5"><span className="min-w-0 flex-1">{fmtDate(g.fecha)} · <Monto clp={g.monto} /> · <span className="text-ink-muted">{g.pagado_por === "sebastian" ? "Sebastián" : g.pagado_por === "tatiana" ? "Tatiana" : "falta dato"}</span></span>
-                <button type="button" disabled={guardando} aria-label={`Quitar el pago del ${fmtDate(g.fecha)}`} onClick={() => setQuitandoPago({ p: detalle, grupo: g.grupo, texto: `${fmtDate(g.fecha)} · $${g.monto.toLocaleString("es-CL")}` })} className="h-8 w-8 shrink-0 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button></li>))}</ul>
+                <button type="button" disabled={guardando} aria-label={`Quitar el pago del ${fmtDate(g.fecha)}`} onClick={() => setQuitandoPago({ p: detalle, grupo: g.grupo, texto: `${fmtDate(g.fecha)} · $${g.monto.toLocaleString("es-CL")}` })} className="h-11 w-11 shrink-0 sm:h-8 sm:w-8 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button></li>))}</ul>
               : <p className="text-[12px] text-ink-faint">{detalle.pagado_el ? "Marcado pagado sin una transferencia registrada: para quitarlo, edita el pedido y borra «Pagado el»." : "Sin pagos registrados."}</p>}
             {pagosDirectosDe(S, detalle.id).length ? (
               <ul aria-label="Pagos enviados directo al proveedor" className="divide-y divide-line rounded-md border border-line text-[13px]">{pagosDirectosDe(S, detalle.id).map((m) => (

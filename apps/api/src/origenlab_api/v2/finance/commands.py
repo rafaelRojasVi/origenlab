@@ -20,6 +20,7 @@
 | `attach_finance_document` (multipart) / `remove_finance_document` | a PDF, JPEG or PNG on any finance row, and its removal |
 | `record_bank_balance` / `remove_bank_balance` | the bank balance a person read on a day, and its removal with a reason |
 | `record_tgr_agreement` / `remove_tgr_agreement` | a Tesorería convenio with its instalments, and its removal with a reason |
+| `record_tgr_giro_totals` | what Tesorería says each giro costs today with its surcharges, and the day it was read |
 | `record_tgr_instalment_payment` / `remove_tgr_instalment_payment` | an instalment marked paid (day and amount), and unmarked |
 | `set_cession_client_due` | the day the client must pay the factoring company (null clears it) |
 | `record_cession_client_payment` / `remove_cession_client_payment` | «el cliente ya pagó a la financiera», and its undo |
@@ -100,6 +101,7 @@ RECORD_TGR_AGREEMENT = "record_tgr_agreement"
 REMOVE_TGR_AGREEMENT = "remove_tgr_agreement"
 RECORD_TGR_INSTALMENT_PAYMENT = "record_tgr_instalment_payment"
 REMOVE_TGR_INSTALMENT_PAYMENT = "remove_tgr_instalment_payment"
+RECORD_TGR_GIRO_TOTALS = "record_tgr_giro_totals"
 SET_CESSION_CLIENT_DUE = "set_cession_client_due"
 RECORD_CESSION_CLIENT_PAYMENT = "record_cession_client_payment"
 REMOVE_CESSION_CLIENT_PAYMENT = "remove_cession_client_payment"
@@ -172,6 +174,7 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     REMOVE_TGR_AGREEMENT,
     RECORD_TGR_INSTALMENT_PAYMENT,
     REMOVE_TGR_INSTALMENT_PAYMENT,
+    RECORD_TGR_GIRO_TOTALS,
     SET_CESSION_CLIENT_DUE,
     RECORD_CESSION_CLIENT_PAYMENT,
     REMOVE_CESSION_CLIENT_PAYMENT,
@@ -655,6 +658,21 @@ class RecordTgrAgreementBody(DecisionBody):
     instalments: Annotated[list[TgrInstalment], Field(min_length=1, max_length=120)]
 
 
+class TgrGiroTotal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folio: Annotated[StrictInt, Field(gt=0)]
+    total_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+
+
+class RecordTgrGiroTotalsBody(DecisionBody):
+    """What Tesorería says each giro costs on `read_on` WITH reajuste, interés and multa (its Certificado de Deuda Fiscal). Each folio must be a giro
+    the SII read stored; a read older than the one stored for a giro is refused (409 `tgr_read_older`). The SII balance is not touched."""
+
+    read_on: PastDate
+    giros: Annotated[list[TgrGiroTotal], Field(min_length=1, max_length=20)]
+
+
 class RemoveTgrAgreementBody(DecisionBody):
     """Take an agreement out (the row stays); `note` is the reason. 409 while one of its instalments is marked paid: unmark it first."""
 
@@ -1038,6 +1056,12 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         fields.update({"resolution": resolution, "agreed_on": body.agreed_on, "giro_folios": list(body.giro_folios), "total_clp": body.total_clp,
                        "has_condonacion": body.has_condonacion, "agreement_note": (body.agreement_note or "").strip() or None,
                        "instalments": [{"number": i.number, "due_on": i.due_on, "amount_clp": i.amount_clp} for i in sorted(body.instalments, key=lambda i: i.number)]})
+
+    elif isinstance(body, RecordTgrGiroTotalsBody):
+        folios = [g.folio for g in body.giros]
+        if len(set(folios)) != len(folios):
+            raise CommandRefused(422, "giro_folio_repeated", "a giro folio may appear once")
+        fields.update({"read_on": body.read_on, "giros": [{"folio": g.folio, "total_clp": g.total_clp} for g in body.giros]})
 
     elif isinstance(body, RemoveTgrAgreementBody):
         fields.update({"agreement_id": str(as_uuid(body.agreement_id, "agreement_id"))})

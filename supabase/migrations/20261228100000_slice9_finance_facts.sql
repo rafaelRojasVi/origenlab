@@ -16,8 +16,10 @@
 --   * crm.supplier_order.is_estimate: the row is a cost estimated from a quote («Costo estimado de la cotización …»), not an order placed with the
 --     supplier. Said by the person (or script) that creates it, cleared when the order is saved as the real one. Until then it is a cost in the
 --     profit (≈) and never a payment to make. Rows named that way before the flag are backfilled here.
+--   * crm.tax_giro.tgr_total_clp / tgr_read_on: what Tesorería says a giro costs today WITH its surcharges (reajuste, interés, multa), and the
+--     day a person read it (the Certificado de Deuda Fiscal). The SII balance of a giro carries none of them. Set together, overwritten by a newer read.
 --   * crm.domain_event: aggregate kinds bank_balance and tgr_agreement; events bank_balance.recorded / .removed,
---     tgr_agreement.recorded / .removed / .instalment_paid / .instalment_unpaid, invoice_cession.client_due_set / .client_paid /
+--     tgr_agreement.recorded / .removed / .instalment_paid / .instalment_unpaid, tax_giro.tgr_total_read, invoice_cession.client_due_set / .client_paid /
 --     .client_paid_undone. (A supplier order's assumed day and import estimate travel in the existing supplier_order.updated.)
 
 set role origenlab_owner;
@@ -163,6 +165,16 @@ alter table crm.supplier_order
 comment on column crm.supplier_order.import_estimate_clp is 'Freight + customs + clearance estimate for the whole shipment of this order, in whole CLP neto, entered by a person; null = none. Replaced by the real documents (DIN, freight invoice) when they exist. Set together with import_estimate_by_operator_id and import_estimate_at; cleared together. Table-level update grant already covers it.';
 create index supplier_order_import_estimate_by_idx on crm.supplier_order (import_estimate_by_operator_id);
 
+-- ── crm.tax_giro: Tesorería's total with surcharges, and the day it was read ───────────────────
+alter table crm.tax_giro
+  add column tgr_total_clp bigint,
+  add column tgr_read_on date,
+  add constraint tax_giro_tgr_total_together check ((tgr_total_clp is null) = (tgr_read_on is null)),
+  add constraint tax_giro_tgr_total_positive check (tgr_total_clp is null or tgr_total_clp > 0);
+comment on column crm.tax_giro.tgr_total_clp is 'What Tesorería says this giro costs on tgr_read_on, WITH reajuste, interés and multa, in whole CLP (the Certificado de Deuda Fiscal); null = never read. The SII balance (`balance`) has none of them. Set together with tgr_read_on; a newer read overwrites it.';
+comment on column crm.tax_giro.tgr_read_on is 'The day a person read tgr_total_clp on Tesorería''s site; null = never read.';
+grant update (tgr_total_clp, tgr_read_on) on crm.tax_giro to origenlab_api;
+
 -- One rewrite of the three lists (function, aggregate kinds, event types); each replace must really change the text.
 do $$
 declare
@@ -185,7 +197,7 @@ begin
 
   select pg_get_constraintdef(oid) into def from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass;
   prev := def;
-  def := replace(def, '''supplier_payee.saved''::text', '''supplier_payee.saved''::text, ''bank_balance.recorded''::text, ''bank_balance.removed''::text, ''tgr_agreement.recorded''::text, ''tgr_agreement.removed''::text, ''tgr_agreement.instalment_paid''::text, ''tgr_agreement.instalment_unpaid''::text, ''invoice_cession.client_due_set''::text, ''invoice_cession.client_paid''::text, ''invoice_cession.client_paid_undone''::text');
+  def := replace(def, '''supplier_payee.saved''::text', '''supplier_payee.saved''::text, ''bank_balance.recorded''::text, ''bank_balance.removed''::text, ''tgr_agreement.recorded''::text, ''tgr_agreement.removed''::text, ''tgr_agreement.instalment_paid''::text, ''tgr_agreement.instalment_unpaid''::text, ''tax_giro.tgr_total_read''::text, ''invoice_cession.client_due_set''::text, ''invoice_cession.client_paid''::text, ''invoice_cession.client_paid_undone''::text');
   if def = prev then raise exception 'slice9: domain_event_type_check was not changed (finance facts events)'; end if;
   alter table crm.domain_event drop constraint domain_event_type_check;
   execute 'alter table crm.domain_event add constraint domain_event_type_check ' || def;

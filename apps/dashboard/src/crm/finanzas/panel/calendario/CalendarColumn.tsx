@@ -32,7 +32,7 @@ function Sebastian({ m }: { m: Ctx["m"] }) {
   return (
     <div className="mt-1 rounded-md bg-person-s/15 px-2 py-0.5">
       <Plegable
-        titulo={<span className="inline-flex items-start gap-1.5 text-left text-[11px] font-semibold text-ink"><span aria-hidden="true" className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full bg-person-s" /><span title={`Sebastián tiene que poner, con su plata, lo de las importaciones${when}`}>Sebastián pone <Monto clp={total} estimado />{und ? ` (+ ${und} sin día)` : ""}</span></span>}
+        titulo={<span className="inline-flex items-start gap-1.5 text-left text-[11px] font-semibold text-ink"><span aria-hidden="true" className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full bg-person-s" /><span title={`Sebastián tiene que poner, con su plata, lo de las importaciones${when}`}>Sebastián pone <Monto clp={total + sinDia} estimado /> en total{und ? ` (con día ${moneyText(total, { estimado: true })} · sin día ${moneyText(sinDia, { estimado: true })})` : ""}</span></span>}
       >
         <ul className="grid gap-1 pt-1 text-[11px] text-ink">
           {items.map((x, i) => (
@@ -42,7 +42,7 @@ function Sebastian({ m }: { m: Ctx["m"] }) {
             </li>
           ))}
         </ul>
-        <p className="mt-1 text-[11px] text-ink-muted">{(nota && `${nota.split(". ")[0].replace(/\.$/, "")}.`) || "No sale de la cuenta de la empresa: lo paga él con su plata y se le devuelve como capital."}{sinDia ? ` Sin día: ${moneyText(sinDia, { estimado: true })}, no está en el total de arriba.` : ""}</p>
+        <p className="mt-1 text-[11px] text-ink-muted">{(nota && `${nota.split(". ")[0].replace(/\.$/, "")}.`) || "No sale de la cuenta de la empresa: lo paga él con su plata y se le devuelve como capital."}{sinDia ? ` Sin día: ${moneyText(sinDia, { estimado: true })}; ya está en el total de arriba.` : ""}</p>
       </Plegable>
     </div>
   );
@@ -95,7 +95,7 @@ export function CalendarColumn({ S }: { S: PanelSnapshot }) {
           <h3 className="text-xs font-semibold text-ink-muted">Caja de la empresa hoy</h3>
           <span className="text-lg font-bold leading-tight tracking-tight text-ink" aria-live="polite"><Monto clp={m.open} contar /></span>
         </div>
-        <Plegable titulo={`banco al ${dayLabel(bank?.fecha ?? S.calendario.caja_empresa.al)}${m.session ? ` ${m.session < 0 ? "−" : "+"} ${moneyText(Math.abs(m.session))} anotados` : ""} · con IVA · ¿Cómo se calcula?`}>
+        <Plegable titulo={`banco al ${dayLabel(bank?.fecha ?? S.calendario.caja_empresa.al)}${m.session ? ` ${m.session < 0 ? "−" : "+"} ${moneyText(Math.abs(m.session))} anotados` : ""} · ¿Cómo se calcula?`}>
           <div className="grid gap-1.5 text-[11px] text-ink-muted">
             <p>La línea sigue <b className="text-ink">solo la cuenta de la empresa</b>: el saldo del banco más lo que anotas hoy en «Registrar», los cobros que entran y los impuestos (F29, Tesorería) que salen. Lo que paga Sebastián de importación va aparte, abajo.</p>
             <p>Regla: lo que anotas hoy se suma a la caja de hoy y deja de contarse como futuro; así anotar un cobro no empeora el pronóstico.</p>
@@ -104,13 +104,13 @@ export function CalendarColumn({ S }: { S: PanelSnapshot }) {
               <li className="inline-flex items-center gap-1.5"><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="var(--color-accent-strong)" strokeWidth="2" /></svg>Con lo real</li>
               <li className="inline-flex items-center gap-1.5"><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="var(--color-accent-strong)" strokeWidth="2" strokeDasharray="5 4" /></svg>Desde lo estimado</li>
             </ul>
-            <p>Cobros con IVA; impuestos en pesos, tal como vienen. El botón «i» de cada fila dice de dónde sale el dato.</p>
+            <p>Cobros de clientes con IVA; impuestos y cuotas en pesos, tal como vienen (los giros, con los recargos de Tesorería cuando se leyó). Un día supuesto nunca cae en fin de semana ni feriado. El botón «i» de cada fila dice de dónde sale el dato.</p>
           </div>
         </Plegable>
       </section>
 
       <div className="mt-1"><BancoBoton variant="quiet" etiqueta={bank ? "Anotar un saldo más nuevo" : "Anotar el saldo del banco"} /></div>
-      <div className="mt-0.5"><CashLine m={m} /></div>
+      <div className="mt-0.5"><CashLine m={m} pron={S.calendario.pronostico} /></div>
       <Sebastian m={m} />
 
       <div className="mt-1.5">{mode === "mes" ? <MonthView c={c} day={day} setDay={setDay} /> : <CalList c={c} />}</div>

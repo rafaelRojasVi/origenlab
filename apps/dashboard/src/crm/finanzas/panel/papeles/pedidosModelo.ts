@@ -6,6 +6,7 @@ import type { SupplierOrder } from "../../financeApi";
 import { payText } from "../../HoyColumns";
 import { casosDe, type VentaCobro } from "../../nueva/PagarSheet";
 import type { GastoRow } from "../../nueva/gastosApi";
+import { nombreDeCaso, nombreVenta } from "../kit/cliente";
 import type { MovimientoSocio, PanelSnapshot, PedidoFila } from "../snapshot/types";
 
 export type PedidoChip = "todos" | "sin_pagar" | "pagados" | "sin_venta";
@@ -21,7 +22,7 @@ export const ventasCobro = (S: PanelSnapshot): VentaCobro[] => S.ventas.map((v) 
 
 /** The sales a person can pick for an order: every sale of the panel, the ones with no cost line first. */
 export const ventasParaPedido = (S: PanelSnapshot): Array<{ id: string; label: string }> =>
-  [...S.ventas].sort((a, b) => Number(b.costo.neto === null) - Number(a.costo.neto === null)).map((v) => ({ id: v.caso_id, label: `${v.cliente}${v.cotizacion ? ` · ${v.cotizacion}` : ""}${v.costo.neto === null ? " (sin costo)" : ""}` }));
+  [...S.ventas].sort((a, b) => Number(b.costo.neto === null) - Number(a.costo.neto === null)).map((v) => ({ id: v.caso_id, label: `${nombreVenta(S, v).texto}${v.cotizacion ? ` · ${v.cotizacion}` : ""}${v.costo.neto === null ? " (sin costo)" : ""}` }));
 
 /** The order as the form of an edit wants it (`paid_on` is the day a person typed, not the one derived from payments). */
 export const comoPedido = (p: PedidoFila): SupplierOrder => ({
@@ -52,7 +53,7 @@ export function textoEnvio(p: PedidoFila): string | null {
 export const pedidosVisibles = (S: PanelSnapshot, chip: PedidoChip, q: string): PedidoFila[] => {
   const pred = PEDIDO_CHIPS.find((c) => c.id === chip)?.pred ?? (() => true);
   const t = q.trim().toLowerCase();
-  return S.pedidos.items.filter((p) => pred(p) && (!t || t.split(/\s+/).every((w) => [p.proveedor, p.referencia ?? "", p.cliente ?? "", p.moneda, ...p.ventas.map((v) => v.cliente)].join(" ").toLowerCase().includes(w))));
+  return S.pedidos.items.filter((p) => pred(p) && (!t || t.split(/\s+/).every((w) => [p.proveedor, p.referencia ?? "", p.cliente ?? "", p.moneda, ...p.ventas.map((v) => nombreDeCaso(S, v.caso_id, v.cliente).buscar)].join(" ").toLowerCase().includes(w))));
 };
 export const contarPedidos = (S: PanelSnapshot): Record<PedidoChip, number> => Object.fromEntries(PEDIDO_CHIPS.map((c) => [c.id, S.pedidos.items.filter(c.pred).length])) as Record<PedidoChip, number>;
 

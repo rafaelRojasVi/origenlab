@@ -141,6 +141,7 @@ from origenlab_api.v2.finance.commands import (
     RECORD_BANK_BALANCE,
     REMOVE_BANK_BALANCE,
     RECORD_TGR_AGREEMENT,
+    RECORD_TGR_GIRO_TOTALS,
     REMOVE_TGR_AGREEMENT,
     RECORD_TGR_INSTALMENT_PAYMENT,
     REMOVE_TGR_INSTALMENT_PAYMENT,
@@ -154,6 +155,7 @@ from origenlab_api.v2.finance.commands import (
     RecordBankBalanceBody,
     RemoveBankBalanceBody,
     RecordTgrAgreementBody,
+    RecordTgrGiroTotalsBody,
     RemoveTgrAgreementBody,
     RecordTgrInstalmentPaymentBody,
     RemoveTgrInstalmentPaymentBody,
@@ -871,6 +873,12 @@ def remove_bank_balance(body: RemoveBankBalanceBody, operator: Deciding, repo: F
 def record_tgr_agreement(body: RecordTgrAgreementBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """A Tesorería convenio de pago with its instalments."""
     return _run(command_name=RECORD_TGR_AGREEMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tgr-giro-totals")
+def record_tgr_giro_totals(body: RecordTgrGiroTotalsBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """What Tesorería says each giro costs today with its surcharges, and the day it was read."""
+    return _run(command_name=RECORD_TGR_GIRO_TOTALS, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
 
 
 @finance_command_router.post("/remove-tgr-agreement")

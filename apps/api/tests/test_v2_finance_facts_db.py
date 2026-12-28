@@ -13,6 +13,7 @@ from origenlab_api.v2.finance.commands import (
     RECORD_BANK_BALANCE,
     RECORD_CESSION_CLIENT_PAYMENT,
     RECORD_TGR_AGREEMENT,
+    RECORD_TGR_GIRO_TOTALS,
     RECORD_TGR_INSTALMENT_PAYMENT,
     REMOVE_BANK_BALANCE,
     REMOVE_CESSION_CLIENT_PAYMENT,
@@ -26,6 +27,8 @@ from origenlab_api.v2.finance.commands import (
     RecordBankBalanceBody,
     RecordCessionClientPaymentBody,
     RecordTgrAgreementBody,
+    RecordTgrGiroTotalsBody,
+    TgrGiroTotal,
     RecordTgrInstalmentPaymentBody,
     RemoveBankBalanceBody,
     RemoveCessionClientPaymentBody,
@@ -227,3 +230,18 @@ def test_an_import_estimate_is_set_with_who_and_when_cleared_at_the_orders_versi
     assert _refused(world, SET_IMPORT_ESTIMATE, SetImportEstimateBody(order_id=str(uuid.uuid4()), expected_version=1, import_estimate_clp=1, note="x")) == (404, "supplier_order_not_found")
     _run(world, REMOVE_SUPPLIER_ORDER, RemoveSupplierOrderBody(order_id=o, expected_version=4, note="duplicado"))
     assert _refused(world, SET_IMPORT_ESTIMATE, est(5, 1)) == (409, "supplier_order_removed")
+
+
+@needs_db
+def test_the_total_with_surcharges_of_a_giro_is_stored_with_its_day_and_an_older_read_is_refused(world) -> None:
+    giro = _owner(world["db"], "insert into crm.tax_giro (folio, period, form, issued_on, due_on, balance, first_seen_on, last_seen_on) "
+                               "values (7101, date '2026-08-01', 21, date '2026-09-22', date '2026-11-20', 1000000, date '2026-12-11', date '2026-12-11') returning id::text")[0][0]
+    out = _run(world, RECORD_TGR_GIRO_TOTALS, RecordTgrGiroTotalsBody(read_on=date(2026, 12, 24), giros=[TgrGiroTotal(folio=7101, total_clp=1_130_000)], note="certificado de deuda"))
+    assert out["folios"] == [7101] and len(out["event_ids"]) == 1
+    assert _owner(world["db"], "select tgr_total_clp, tgr_read_on, balance from crm.tax_giro where id = %s", giro) == [(1_130_000, date(2026, 12, 24), 1_000_000)]  # the SII balance is untouched
+    assert _refused(world, RECORD_TGR_GIRO_TOTALS, RecordTgrGiroTotalsBody(read_on=date(2026, 12, 20), giros=[TgrGiroTotal(folio=7101, total_clp=1)], note="vieja")) == (409, "tgr_read_older")
+    assert _refused(world, RECORD_TGR_GIRO_TOTALS, RecordTgrGiroTotalsBody(read_on=date(2026, 12, 24), giros=[TgrGiroTotal(folio=7999, total_clp=1)], note="no existe")) == (404, "giro_not_found")
+    again = _run(world, RECORD_TGR_GIRO_TOTALS, RecordTgrGiroTotalsBody(read_on=date(2026, 12, 26), giros=[TgrGiroTotal(folio=7101, total_clp=1_131_000)], note="otra lectura"))
+    assert again["folios"] == [7101]
+    events = _events(world, "tax_giro", giro)
+    assert [e[0] for e in events] == ["tax_giro.tgr_total_read", "tax_giro.tgr_total_read"] and events[1][1]["before"] == {"total_clp": 1_130_000, "read_on": "2026-12-24"}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { PanelSnapshot } from "../snapshot/types";
-import { agrupar, csvDe, filtrar, ordenar, partesDelCobro, totales, vistasDe } from "./ventasView";
+import { agrupar, csvDe, filtrar, ordenar, partesDelCobro, porTipo, totales, vencimiento, vistasDe } from "./ventasView";
 
 const fresh = (): PanelSnapshot => structuredClone(fixtureSnapshot);
 const nombres = (ms: ReturnType<typeof vistasDe>) => ms.map((m) => m.v.cliente);
@@ -55,8 +55,32 @@ describe("the bar of a sale's payment", () => {
 describe("download", () => {
   it("is a CSV Excel opens: BOM, «;», one line per sale", () => {
     const csv = csvDe(agrupar(vistasDe(fresh())));
-    expect(csv.startsWith("\ufeffVenta;Cotización;")).toBe(true);
+    expect(csv.startsWith("\ufeffVenta;Factura a nombre de;Cotización;")).toBe(true);
     expect(csv.split("\r\n")).toHaveLength(5);
-    expect(csv.split("\r\n")[1].split(";")).toHaveLength(12);
+    expect(csv.split("\r\n")[1].split(";")).toHaveLength(13);
+  });
+});
+
+describe("plain words", () => {
+  it("counts pending items by what they are, never «2 plata»", () => {
+    const m = vistasDe(fresh()).find((x) => x.v.id === "V4")!;
+    expect(porTipo([{ tipo: "plata", texto: "a", fuente: "f" }, { tipo: "plata", texto: "b", fuente: "f" }, { tipo: "papel", texto: "c", fuente: "f" }])).toBe("2 cobros o pagos, 1 papel");
+    expect(m.items.length).toBeGreaterThan(0);
+  });
+  it("says a financed invoice was advanced by the financing company and the client has not paid it, with the reason beside the date", () => {
+    const i = fresh().financiamientos.items[0];
+    expect(vencimiento({ ...i, vence_cliente_a_factora: null }, "2026-12-28").corto).toMatch(/adelantada por la financiera; el cliente aún no le paga \(sin fecha de vencimiento\)/);
+    expect(vencimiento({ ...i, vence_cliente_a_factora: "2026-12-20" }, "2026-12-28")).toMatchObject({ tarde: true, corto: expect.stringMatching(/hace 8 días y no sabemos si pagó/) });
+  });
+  it("gives the reason of a «≈» that is not a missing cost", () => {
+    const S = fresh();
+    S.ventas[1].costo.importacion_estimada_neto = 500000;
+    expect(vistasDe(S)[1].razonAprox).toBe("≈ porque el flete y la aduana son una estimación del envío");
+    expect(vistasDe(fresh()).find((m) => m.inc)?.razonAprox).toBeNull(); // a missing cost has its own badge
+  });
+  it("searches the name on the invoice too", () => {
+    const S = fresh();
+    S.facturas.ventas.find((f) => f.folio === 104)!.cliente = "Razón Demo Limitada";
+    expect(nombres(filtrar(vistasDe(S), "razón demo"))).toEqual(["Cliente Demo S.A."]);
   });
 });

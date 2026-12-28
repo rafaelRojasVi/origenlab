@@ -4,6 +4,8 @@
  * read from the snapshot (a figure the API does not know is `null`: it shows «sin dato», is never summed as 0 and is
  * counted in `sinDato`); nothing here recomputes a partner's half. Saving is `guardar(accion)`.
  */
+import { nombreVenta, type NombreCliente } from "../kit/cliente";
+import { faltasDePapeles } from "../papeles/papelesView";
 import { pctCobrado } from "../snapshot/pct";
 import type { EnvioAlSocio, Financiamiento, Iso, PanelSnapshot, ParteDelCobro, ParteSocio, Venta } from "../snapshot/types";
 
@@ -19,7 +21,7 @@ export const TERMS: Record<string, string> = {
 };
 export const TERMS_CORTO: Record<string, string> = { factura_30: "100 % a 30 días", anticipo_50_entrega: "50 % + 50 % al entregar", anticipo_50_factura_30: "50 % + 50 % a 30 días" };
 export const GRUPO_TEXTO: Record<Grupo, string> = { abierta: "Abiertas", cobrada_en_diciembre: "Cerradas (cobradas en diciembre)", anterior: "Anteriores al 1 de diciembre" };
-const TIPO_N: Record<string, [string, string]> = { plata: ["plata", "plata"], papel: ["papel", "papeles"], envio: ["envío", "envíos"], costo: ["costo", "costos"], dato: ["dato", "datos"] };
+const TIPO_N: Record<string, [string, string]> = { plata: ["cobro o pago", "cobros o pagos"], papel: ["papel", "papeles"], envio: ["envío", "envíos"], costo: ["costo", "costos"], dato: ["dato", "datos"] };
 
 /** Whole days from `iso` to `hoy` (positive = `iso` is in the past). */
 export function diasDesde(iso: Iso, hoy: Iso): number {
@@ -29,13 +31,13 @@ export function diasDesde(iso: Iso, hoy: Iso): number {
 }
 export const diasTexto = (n: number) => `${n} ${n === 1 ? "día" : "días"}`;
 
-/** What is said about when the client must pay the financing company (the sale stays open until then). */
+/** What is said about when the client must pay the financing company (the sale stays open until then): the financing company has already advanced the money; the client has not paid it yet. */
 export function vencimiento(i: Financiamiento, hoy: Iso): { tarde: boolean; corto: string; largo: string } {
-  if (!i.vence_cliente_a_factora) return { tarde: false, corto: "sin fecha de vencimiento", largo: "no sabemos cuándo vence" };
+  if (!i.vence_cliente_a_factora) return { tarde: false, corto: "adelantada por la financiera; el cliente aún no le paga (sin fecha de vencimiento)", largo: "adelantada por la financiera: el cliente todavía no le paga y no sabemos cuándo vence" };
   const d = diasDesde(i.vence_cliente_a_factora, hoy);
   return d > 0
-    ? { tarde: true, corto: `vencida hace ${diasTexto(d)}, no sabemos si pagó`, largo: `venció el ${i.vence_cliente_a_factora} (hace ${diasTexto(d)}), no sabemos si el cliente pagó` }
-    : { tarde: false, corto: "el cliente paga a la financiera pronto", largo: "el cliente le paga a la financiera en la fecha de vencimiento" };
+    ? { tarde: true, corto: `adelantada por la financiera; el cliente debía pagarle hace ${diasTexto(d)} y no sabemos si pagó`, largo: `adelantada por la financiera: el cliente debía pagarle el ${i.vence_cliente_a_factora} (hace ${diasTexto(d)}) y no sabemos si pagó` }
+    : { tarde: false, corto: `adelantada por la financiera; el cliente aún no le paga (vence en ${diasTexto(-d)})`, largo: `adelantada por la financiera: el cliente le paga a ella en la fecha de vencimiento (${i.vence_cliente_a_factora})` };
 }
 
 /** Where a deposit went (the real data gives a list or `null`). */
@@ -48,6 +50,10 @@ export const financiamientosDe = (S: PanelSnapshot, v: Venta) => S.financiamient
 
 export interface VentaVM {
   v: Venta;
+  /** The one name of the client: the short name and, when it differs, the name on the invoice. */
+  nombre: NombreCliente;
+  /** Why the figures carry «≈» when no cost is missing (null when they are firm). */
+  razonAprox: string | null;
   /** A cost line has no price yet (or the sale says «falta el costo»): every figure of the sale is provisional («≈»). */
   inc: boolean;
   /** The cost of the equipment alone, as the snapshot gives it (`null` with no cost line). */
@@ -71,16 +77,19 @@ export function vistaDe(S: PanelSnapshot, v0: Venta): VentaVM {
   const fin = financiamientosDe(S, v).filter((i) => i.cliente_pago_a_la_factora == null).sort((a, b) => String(a.vence_cliente_a_factora).localeCompare(String(b.vence_cliente_a_factora)));
   const items: FaltaItem[] = [
     ...v.falta,
+    ...faltasDePapeles(S, v, v.falta.map((x) => x.texto)),
     ...fin.map((i): FaltaItem => ({ tipo: "plata", fin: i.factura, texto: `Factura ${i.factura} financiada: ${vencimiento(i, hoy).largo}`, fuente: "Cesión de la factura en el SII" })),
   ];
   const faltaCosto = sinPrecio.length > 0 || v.estado === "falta_costo";
   const lista = sinPrecio.length ? sinPrecio.map((l) => `${l.proveedor} (${l.falta ?? "sin precio"})`).join("; ") : v.falta.filter((f) => f.tipo === "costo").map((f) => f.texto).join("; ");
+  const est = v.costo.importacion_estimada_neto != null || v.costo.lineas.some((l) => l.estimado);
   return {
-    v, inc: faltaCosto, eq: v.costo.neto, fin, items, n: items.length,
+    v, nombre: nombreVenta(S, v), inc: faltaCosto,
+    razonAprox: faltaCosto || !(est || v.ganancia.estimado) ? null : v.costo.importacion_estimada_neto != null ? "≈ porque el flete y la aduana son una estimación del envío" : "≈ porque un costo todavía es una estimación", eq: v.costo.neto, fin, items, n: items.length,
     grp: v.grupo === "abierta" || fin.length ? "abierta" : v.grupo,
     why: faltaCosto ? `Falta un costo: ${lista || "sin precio"}. Las cifras son provisorias (≈) hasta que llegue.` : "",
     porque: lista,
-    est: v.costo.importacion_estimada_neto != null || v.costo.lineas.some((l) => l.estimado),
+    est,
     T: v.por_socio.tatiana, Sb: v.por_socio.sebastian,
   };
 }
@@ -99,7 +108,7 @@ export const ORDEN_TEXTO: Array<{ value: Orden; label: string }> = [
   { value: "ganado", label: "Ya ganado" }, { value: "total", label: "Total de cada uno" }, { value: "cobrado", label: "Cobrado" }, { value: "falta", label: "Qué falta" },
 ];
 const VALOR: Record<Exclude<Orden, "">, (m: VentaVM) => number | string | null> = {
-  venta: (m) => m.v.cliente.toLowerCase(), neta: (m) => m.v.venta.neto, ganancia: (m) => m.v.ganancia.neto, ganado: (m) => m.T.ganado,
+  venta: (m) => m.nombre.corto.toLowerCase(), neta: (m) => m.v.venta.neto, ganancia: (m) => m.v.ganancia.neto, ganado: (m) => m.T.ganado,
   total: (m) => m.T.total, cobrado: (m) => pctCobrado(m.v), falta: (m) => m.n,
 };
 
@@ -113,7 +122,7 @@ export function ordenar(ms: VentaVM[], orden: Orden, dir: 1 | -1): VentaVM[] {
 export function filtrar(ms: VentaVM[], q: string): VentaVM[] {
   const t = q.trim().toLowerCase();
   if (!t) return ms;
-  return ms.filter((m) => `${m.v.cliente} ${m.v.cotizacion ?? ""} ${TERMS[m.v.condiciones_pago ?? ""] ?? ""} ${m.v.estado_texto}`.toLowerCase().includes(t));
+  return ms.filter((m) => `${m.nombre.buscar} ${m.v.cotizacion ?? ""} ${TERMS[m.v.condiciones_pago ?? ""] ?? ""} ${m.v.estado_texto}`.toLowerCase().includes(t));
 }
 
 /** Open first, then finished, then the rest; empty groups are left out. */
@@ -147,8 +156,8 @@ export function proximoCobro(S: PanelSnapshot, v: Venta) {
 
 /* ---------- download (CSV that Excel opens: «;» and a BOM) ---------- */
 export function csvDe(ms: Array<{ grupo: Grupo; ms: VentaVM[] }>): string {
-  const L: Array<Array<string | number>> = [["Venta", "Cotización", "Grupo", "Venta neta", "Ganancia neta", "Ya ganado de cada uno", "Con el saldo de cada uno", "Total de cada uno", "Cobrado % (con IVA)", "Qué falta", "Provisoria (falta un costo)", "Estado"]];
-  for (const g of ms) for (const m of g.ms) L.push([m.v.cliente, m.v.cotizacion ?? "", GRUPO_TEXTO[g.grupo], m.v.venta.neto, m.v.ganancia.neto ?? "sin dato", m.T.ganado ?? "sin dato", m.T.con_el_saldo ?? "sin dato", m.T.total ?? "sin dato", pctCobrado(m.v), m.n, m.inc ? "sí" : "no", m.v.estado_texto]);
+  const L: Array<Array<string | number>> = [["Venta", "Factura a nombre de", "Cotización", "Grupo", "Venta neta", "Ganancia neta", "Ya ganado de cada uno", "Con el saldo de cada uno", "Total de cada uno", "Cobrado % (con IVA)", "Qué falta", "Provisoria (falta un costo)", "Estado"]];
+  for (const g of ms) for (const m of g.ms) L.push([m.nombre.corto, m.nombre.razon ?? "", m.v.cotizacion ?? "", GRUPO_TEXTO[g.grupo], m.v.venta.neto, m.v.ganancia.neto ?? "sin dato", m.T.ganado ?? "sin dato", m.T.con_el_saldo ?? "sin dato", m.T.total ?? "sin dato", pctCobrado(m.v), m.n, m.inc ? "sí" : "no", m.v.estado_texto]);
   const celda = (x: string | number) => { const s = String(x); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return "\ufeff" + L.map((r) => r.map(celda).join(";")).join("\r\n");
 }

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, ConfirmDialog, FormField, Panel, TextInput, fmtDate } from "../../../ui";
 import { amountEcho } from "../../nueva/TransferSheet";
 import { EstBadge } from "../kit/EstBadge";
+import { Termino } from "../kit/Glosario";
 import { Monto, moneyText } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import { EnvioBoton } from "../importacion/EnvioAjustes";
@@ -16,7 +17,7 @@ function LineaCosto({ l, pagado }: { l: Linea; pagado: string | null }) {
   const fuente = l.fuente + (pagado ? ` · pagado el ${fmtDate(pagado)}` : "");
   if (l.neto === null) return <Fila label={`− ${etiqueta(l)}`} fuente={fuente}><Monto clp={null} /> <EstBadge kind="falta">falta este costo</EstBadge></Fila>;
   if (l.neto === 0 && /reemplazad/.test(l.fuente)) return <Fila label={<span className="text-ink-muted">{etiqueta(l)}</span>} fuente="Ya cubierto por su factura de compra"><span className="text-ink-muted">no suma</span></Fila>;
-  return <Fila label={`− ${etiqueta(l)}`} fuente={fuente}><Monto clp={l.neto} estimado={l.estimado} /> <EstBadge kind={l.estimado ? "estimado" : "real"} /></Fila>;
+  return <Fila label={`− ${etiqueta(l)}`} fuente={fuente}><Monto clp={l.neto} estimado={l.estimado} base="neto" /> <EstBadge kind={l.estimado ? "estimado" : "real"} /></Fila>;
 }
 
 /** «Monto según la OC»: notes what the client's purchase order says (a real save, with «Deshacer»); the sale's own figures come back recalculated by the API. */
@@ -36,8 +37,8 @@ function MontoOc({ m }: { m: VentaVM }) {
   return (
     <div className="border-t border-line py-2 text-[13px]">
       {o ? (
-        <p className="mb-1.5">Monto según la OC (neto): <Monto clp={o.neto} /> <EstBadge kind="real">anotado</EstBadge>
-          <span className="block text-[11px] text-ink-faint">{o.motivo ? `${o.motivo} · ` : ""}La cotización decía <Monto clp={o.antes} base="neto" />. </span></p>
+        <p className="mb-1.5">Monto según la OC: <Monto clp={o.neto} base="neto" /> <EstBadge kind="real">anotado</EstBadge>
+          <span className="block text-xs text-ink-faint">{o.motivo ? `${o.motivo} · ` : ""}La cotización decía <Monto clp={o.antes} base="neto" />. </span></p>
       ) : null}
       <details>
         <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-accent underline underline-offset-2">Monto según la OC</summary>
@@ -68,23 +69,23 @@ export function CalculoBlock({ m }: { m: VentaVM }) {
   return (
     <Panel title="Cómo se calcula" note="neto, sin IVA" bodyClassName="px-3 pb-2">
       <dl>
-        <Fila label="Venta neta" fuente={v.venta.fuente}><Monto clp={v.venta.neto} /> <EstBadge kind="real" /></Fila>
+        <Fila label="Venta neta" fuente={v.venta.fuente}><Monto clp={v.venta.neto} base="neto" /> <EstBadge kind="real" /></Fila>
       </dl>
       <MontoOc m={m} />
       <dl>
         {lineas.map((l, i) => <LineaCosto key={`${l.concepto}-${l.proveedor}-${i}`} l={l} pagado={l.pagado_el} />)}
         {ajuste !== 0 ? (
-          <Fila label={`${ajuste > 0 ? "−" : "+"} Ajuste del dólar`} fuente="El reparto usa el costo del equipo con el dólar de la lista; el pedido pagado difiere en pesos"><Monto clp={Math.abs(ajuste)} estimado /> <EstBadge kind="estimado" /></Fila>
+          <Fila label={`${ajuste > 0 ? "−" : "+"} Ajuste del dólar`} fuente="El reparto usa el costo del equipo con el dólar de la lista; el pedido pagado difiere en pesos"><Monto clp={Math.abs(ajuste)} estimado base="neto" /> <EstBadge kind="estimado" /></Fila>
         ) : null}
-        {imp != null ? <Fila label="− Flete y aduana (una estimación por envío)" fuente={`${c.importacion_fuente ?? ""}${c.envio?.estimacion_anotada ? ` · estimación anotada${c.envio.estimacion_anotada.por ? ` por ${c.envio.estimacion_anotada.por}` : ""} el ${fmtDate(c.envio.estimacion_anotada.el)}` : ""}`}><Monto clp={imp} estimado /> <EstBadge kind="estimado" /></Fila> : null}
-        <Fila label={`− PPM (${String(c.ppm_tasa * 100).replace(".", ",")} % de la venta neta)`} fuente="Regla de renta: se descuenta antes de repartir"><Monto clp={c.ppm_neto} /></Fila>
+        {imp != null ? <Fila label="− Flete y aduana (una estimación por envío)" fuente={`${c.importacion_fuente ?? ""}${c.envio?.estimacion_anotada ? ` · estimación anotada${c.envio.estimacion_anotada.por ? ` por ${c.envio.estimacion_anotada.por}` : ""} el ${fmtDate(c.envio.estimacion_anotada.el)}` : ""}`}><Monto clp={imp} estimado base="neto" /> <EstBadge kind="estimado" /></Fila> : null}
+        <Fila label={<>− <Termino id="ppm" /> ({String(c.ppm_tasa * 100).replace(".", ",")} % de la venta neta)</>} fuente="Anticipo del impuesto a la renta: se descuenta antes de repartir"><Monto clp={c.ppm_neto} base="ppm" /></Fila>
         <Fila total label="= Ganancia neta" fuente={`${g.formula}. Fuente: ${g.fuente}.${redondeo}`}>
-          <Monto clp={g.neto} estimado={g.estimado || inc} contar />
+          <Monto clp={g.neto} estimado={g.estimado || inc} base="neto" contar />
           {inc ? <EstBadge kind="falta">falta un costo</EstBadge> : <EstBadge kind={g.estimado ? "estimado" : "real"} />}
         </Fila>
         {([["tatiana", "Tatiana", m.T], ["sebastian", "Sebastián", m.Sb]] as const).map(([k, nombre, p]) => (
-          <Fila key={k} tono={k === "tatiana" ? "t" : "s"} label={`÷ 2 · mitad de ${nombre}`} fuente={<>ya ganado <Monto clp={p.ganado} estimado={p.estimado} /> · con el saldo <Monto clp={p.con_el_saldo} estimado={p.estimado} /> (neto)</>}>
-            <Monto clp={v.mitad_cada_uno[k]} estimado={p.estimado || inc} contar />{inc ? <EstBadge kind="falta">provisoria</EstBadge> : null}
+          <Fila key={k} tono={k === "tatiana" ? "t" : "s"} label={`÷ 2 · mitad de ${nombre}`} fuente={<>ya ganado <Monto clp={p.ganado} estimado={p.estimado} base="neto" /> · con el saldo <Monto clp={p.con_el_saldo} estimado={p.estimado} base="neto" /></>}>
+            <Monto clp={v.mitad_cada_uno[k]} estimado={p.estimado || inc} base="neto" contar />{inc ? <EstBadge kind="falta">provisoria</EstBadge> : null}
           </Fila>
         ))}
       </dl>

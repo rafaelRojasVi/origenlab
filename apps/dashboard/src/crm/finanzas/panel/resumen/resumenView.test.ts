@@ -57,15 +57,37 @@ describe("alertas", () => {
     expect(a?.destino).toBe("ventas");
   });
 
-  it("shows at most four, and nothing for a company account that stays above zero", () => {
+  it("shows at most seven, and nothing for a company account that stays above zero", () => {
     const S = snapshotDePrueba();
     S.calendario.primer_deficit = { fecha: "2027-01-05", monto: -100000 };
     S.calendario.eventos.push({ ...S.calendario.eventos[1], id: "c", tipo: "cuota_convenio_tgr", fecha: "2026-12-30" });
     S.calendario.atrasados.push({ ...S.calendario.atrasados[0], tipo: "factoring_vence", texto: "Vence la factura 104" });
     const A = alertas(S);
-    expect(A).toHaveLength(4);
+    expect(A.length).toBeLessThanOrEqual(7);
+    expect(A.map((x) => x.id)).toEqual(expect.arrayContaining(["deficit", "cuota", "aporte", "factoring"]));
     expect(A[0].id).toBe("deficit");
     expect(alertas(snapshotDePrueba()).some((x) => x.id === "deficit")).toBe(false);
+  });
+});
+
+describe("alertas de impuestos y de caja que antes no se veían", () => {
+  it("shows the overdue giro with Tesorería's total and day, the giros nobody read, a convenio near lapse, the renta and the year end", () => {
+    const S = snapshotDePrueba();
+    S.impuestos.giro_sin_convenio = { folio: 9002, saldo_sii: 400000, total_tgr: 452000, vencido_desde: "2026-11-20", tgr_leido_el: "2026-12-24", fuente: "prueba" };
+    S.impuestos.giros_sin_lectura = [{ folio: 9003, periodo: "2026-09", vencido_desde: "2026-12-01", saldo_sii: 150000, sii_leido_el: "2026-12-11", convenio_sii: null, texto: "sin lectura" }];
+    const base = { nivel: "warn" as const, base: "neto", estimado: true, fecha: null, verificado: true, fuente: "prueba", detalle: ["detalle"] };
+    S.impuestos.alertas_fiscales = [{ ...base, id: "convenio-R-1", tipo: "convenio", titulo: "Convenio R-1: riesgo de caducar", texto: "1 cuota impaga", monto: 20000 },
+      { ...base, id: "renta", tipo: "renta", titulo: "Renta de abril: el PPM no la cubre", texto: "pagaría ≈ $ 500.000", monto: 500000 },
+      { ...base, id: "cierre_de_ano", tipo: "cierre_de_ano", titulo: "Fin de año", texto: "Quedan 3 días", monto: 900000 }];
+    S.calendario.pronostico = { vencido_a_pagar: 600000, vencido_n: 2, vencido_texto: "un giro y una cuota", punto_mas_bajo_pagando_lo_vencido: -410000, entradas_total: 1, entradas_n: 1, entradas_con_dia_supuesto_total: 1, entradas_con_dia_supuesto_n: 1,
+      entradas_que_llegan_hoy_o_antes: [], sin_supuestos: false, nota: "parte del saldo del banco" };
+    const A = alertas(S);
+    expect(A.map((x) => x.id)).toEqual(expect.arrayContaining(["deficit", "giro", "giro-sin-lectura", "convenio-R-1", "renta", "cierre_de_ano"]));
+    expect(sp(A.find((x) => x.id === "giro")?.monto)).toBe("$ 452.000 con recargos, según Tesorería");
+    expect(A.find((x) => x.id === "giro")?.texto).toContain("Tesorería no lo tiene en ningún convenio");
+    expect(A.find((x) => x.id === "giro-sin-lectura")?.texto).toContain("no sabemos si tiene convenio");
+    expect(sp(A.find((x) => x.id === "deficit")?.texto)).toBe("Si se paga lo vencido, la caja de la empresa queda bajo cero");
+    expect(A.some((x) => /consulta a tu contador/i.test(`${x.texto} ${x.sub}`))).toBe(false);
   });
 });
 

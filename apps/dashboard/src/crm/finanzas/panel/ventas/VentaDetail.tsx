@@ -20,7 +20,7 @@ export function VentaDetail({ m, onClose }: { m: VentaVM; onClose: () => void })
       open={registrar === null}
       onClose={onClose}
       width="wide"
-      title={`${v.cliente} · cotización ${v.cotizacion ?? "sin número"}`}
+      title={`${m.nombre.texto} · cotización ${v.cotizacion ?? "sin número"}`}
       subtitle={`${v.ganada_el ? `Ganada el ${fmtDate(v.ganada_el)}. ` : ""}Condición de cobro: ${TERMS[v.condiciones_pago ?? ""] ?? "sin dato"}. ${v.estado_texto}`}
       actions={
         <div className="flex flex-wrap gap-1">

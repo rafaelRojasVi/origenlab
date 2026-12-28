@@ -4,6 +4,7 @@
  */
 import { fmtDate } from "../../../ui";
 import { FinTable, type Col } from "../../nueva/FinTable";
+import { nombreCliente } from "../kit/cliente";
 import { EstBadge } from "../kit/EstBadge";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
@@ -12,7 +13,7 @@ import { CesionAcciones } from "./CesionAcciones";
 import { diasDesde, diasTexto, financiadasAnteriores } from "./ventasView";
 import type { Financiamiento } from "../snapshot/types";
 
-const pequeno = "block whitespace-normal text-[11px] font-normal leading-4 text-ink-muted";
+const pequeno = "block whitespace-normal text-xs font-normal leading-4 text-ink-muted";
 const fecha = (iso: string | null) => (iso ? fmtDate(iso) : "sin fecha");
 
 export function FinanciamientosBlock() {
@@ -22,10 +23,10 @@ export function FinanciamientosBlock() {
   if (!its.length) return null;
   const sum = (f: (i: Financiamiento) => number) => its.reduce((a, i) => a + f(i), 0);
   const cols: Col<Financiamiento>[] = [
-    { key: "factura", label: "Factura", cell: (i) => <span className="block whitespace-normal py-1"><b>Factura {i.factura}</b><span className={pequeno}>{i.venta || i.cliente}</span></span>, total: "Total" },
+    { key: "factura", label: "Factura", cell: (i) => <span className="block whitespace-normal py-1"><b>Factura {i.factura}</b><span className={pequeno}>{nombreCliente(i.venta, i.cliente).texto}</span></span>, total: "Total" },
     { key: "cedida", label: "Cedida (con IVA)", align: "right", cell: (i) => <div><Monto clp={i.monto_cedido_con_iva} /><span className={pequeno}>cedida el {fecha(i.cedida_el)}</span></div>, total: <Monto clp={sum((i) => i.monto_cedido_con_iva)} /> },
     { key: "dep", label: "Depositó (con IVA)", align: "right", cell: (i) => <div><Monto clp={i.depositado} /><span className={pequeno}>el {fecha(i.depositado_el)}</span></div>, total: <Monto clp={sum((i) => i.depositado)} /> },
-    { key: "desc", label: "Descuento", align: "right", cell: (i) => <div><Monto clp={i.descuento_perdido} /><span className={pequeno}>{String(i.descuento_pct).replace(".", ",")} % · costo de esa venta</span></div>, total: <Monto clp={sum((i) => i.descuento_perdido)} /> },
+    { key: "desc", label: "Descuento", align: "right", cell: (i) => <div><Monto clp={i.descuento_perdido} /><span className={pequeno}>{String(i.descuento_pct).replace(".", ",")} % de lo cedido · costo de esa venta</span></div>, total: <Monto clp={sum((i) => i.descuento_perdido)} /> },
     { key: "vence", label: "Vence", align: "right", cell: (i) => {
       const d = i.vence_cliente_a_factora ? diasDesde(i.vence_cliente_a_factora, hoy) : null;
       return <div className="whitespace-normal">{fecha(i.vence_cliente_a_factora)}<span className={pequeno} title={i.vence_aviso ?? undefined}>{d === null ? "" : d > 0 ? `hace ${diasTexto(d)}` : `en ${diasTexto(-d)}`}{i.vence_aviso ? " · ver nota" : ""}</span></div>;

@@ -12,6 +12,7 @@ from origenlab_api.v2.finance.commands import (
     RECORD_BANK_BALANCE,
     RECORD_CESSION_CLIENT_PAYMENT,
     RECORD_TGR_AGREEMENT,
+    RECORD_TGR_GIRO_TOTALS,
     RECORD_TGR_INSTALMENT_PAYMENT,
     REMOVE_BANK_BALANCE,
     REMOVE_CESSION_CLIENT_PAYMENT,
@@ -97,6 +98,24 @@ class FactCommands:
         self._append_event(cur, aggregate_kind="tgr_agreement", aggregate_id=fields["agreement_id"], event_type="tgr_agreement.removed",
                            payload={"before": {"resolution": row[0], "total_clp": int(row[1])}, "after": None, "reason": fields["note"]}, operator=operator, receipt_id=receipt_id)
         return {"command": REMOVE_TGR_AGREEMENT, "agreement_id": fields["agreement_id"], "event_type": "tgr_agreement.removed"}
+
+    def _record_tgr_giro_totals(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
+        self._not_in_future(cur, fields["read_on"])
+        cur.execute("select pg_advisory_xact_lock(hashtextextended('tax_giro', 0))")
+        event_ids: list[str] = []
+        for g in fields["giros"]:
+            cur.execute("select id::text, tgr_total_clp, tgr_read_on from crm.tax_giro where folio = %s for update", (g["folio"],))
+            row = cur.fetchone()
+            if row is None:
+                raise CommandRefused(404, "giro_not_found", f"no giro with folio {g['folio']} is stored: the SII read must bring it first", {"folio": g["folio"]})
+            if row[2] is not None and fields["read_on"] < row[2]:
+                raise CommandRefused(409, "tgr_read_older", f"a Tesorería read of {row[2].isoformat()} is already stored for giro {g['folio']}; this one is older", {"folio": g["folio"]})
+            cur.execute("update crm.tax_giro set tgr_total_clp = %s, tgr_read_on = %s where id = %s", (g["total_clp"], fields["read_on"], row[0]))
+            event_ids.append(self._append_event(cur, aggregate_kind="tax_giro", aggregate_id=row[0], event_type="tax_giro.tgr_total_read",
+                                                payload={"folio": g["folio"], "before": None if row[1] is None else {"total_clp": int(row[1]), "read_on": _day(row[2])},
+                                                         "after": {"total_clp": g["total_clp"], "read_on": fields["read_on"].isoformat()}, "note": fields["note"]},
+                                                operator=operator, receipt_id=receipt_id))
+        return {"command": RECORD_TGR_GIRO_TOTALS, "read_on": fields["read_on"].isoformat(), "folios": [g["folio"] for g in fields["giros"]], "event_ids": event_ids}
 
     def _lock_instalment(self, cur: Any, fields: dict[str, Any]) -> tuple[Any, ...]:
         cur.execute("select i.agreement_id::text, i.number, i.due_on, i.version, i.paid_on, i.paid_amount_clp, a.removed_at "

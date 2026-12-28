@@ -5,6 +5,7 @@
 import { Panel, fmtDate } from "../../../ui";
 import { EstBadge } from "../kit/EstBadge";
 import { Fuente } from "../kit/Fuente";
+import { Termino } from "../kit/Glosario";
 import { Monto } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import { CesionAcciones } from "./CesionAcciones";
@@ -22,7 +23,7 @@ export function FinanciamientoBlock({ m }: { m: VentaVM }) {
   if (!its.length) return null;
   return (
     <Panel title="Financiamiento de factura (factoring)" bodyClassName="px-3 pb-3">
-      <p className="pt-2 text-[11px] text-ink-faint">La financiera nos paga hoy y le cobra al cliente. Hasta que el cliente le pague, la venta sigue abierta.</p>
+      <p className="pt-2 text-xs text-ink-faint">La <Termino id="financiera" /> nos paga hoy y le cobra al cliente. Hasta que el cliente le pague, la venta sigue abierta: la plata está adelantada, no cobrada.</p>
       {its.map((i) => {
         const pago = i.cliente_pago_a_la_factora;
         const t = vencimiento(i, hoy);
@@ -30,23 +31,23 @@ export function FinanciamientoBlock({ m }: { m: VentaVM }) {
         const falta = loQueFalta(i);
         return (
           <div key={i.factura} className="mt-2 border-t border-line pt-2 first:border-t-0">
-            <h4 className="text-[13px] font-semibold text-ink">Factura {i.factura} · cedida el {fecha(i.cedida_el)} a {i.factora}</h4>
+            <h4 className="text-[13px] font-semibold text-ink">Factura {i.factura} · <Termino id="cesion">cedida</Termino> el {fecha(i.cedida_el)} a {i.factora}</h4>
             <dl>
-              <Fila label="Cedido (con IVA)"><Monto clp={i.monto_cedido_con_iva} base="con_iva" /></Fila>
+              <Fila label="Cedido a la financiera (con IVA)"><Monto clp={i.monto_cedido_con_iva} base="con_iva" /></Fila>
               <Fila label="Depositado por la financiera" fuente={i.falta_liquidacion ? "Todavía no se anota ningún depósito" : `Con IVA, ya sin el descuento y sin lo retenido · el ${fecha(i.depositado_el)}`}>
                 {i.falta_liquidacion ? <EstBadge kind="falta">sin liquidación</EstBadge> : <><Monto clp={i.depositado} base="con_iva" /> <EstBadge kind="real" /></>}
               </Fila>
               {i.retenido > 0 ? <Fila label="Retenido por la financiera" fuente="Lo libera después: «Liberar retención»"><Monto clp={i.retenido} base="con_iva" /></Fila> : null}
-              {i.falta_liquidacion ? null : <Fila label="Descuento que se perdió" fuente={`${i.descuento_nota ?? "Costo de esta venta"} (por confirmar con los socios)`}><Monto clp={i.descuento_perdido} base="con_iva" /> <span className="text-ink-muted">({pct(i.descuento_pct)} %)</span></Fila>}
+              {i.falta_liquidacion ? null : <Fila label="Descuento que se perdió" fuente={`${(i.descuento_nota ?? "costo de esta venta").replace(/exento de IVA/i, "se supone sin IVA, por confirmar con la contadora")} (los socios aún no confirman cómo se reparte)`}><Monto clp={i.descuento_perdido} base="con_iva" /> <span className="text-ink-muted">({pct(i.descuento_pct)} % de lo cedido)</span></Fila>}
               {falta ? <Fila label="Lo que todavía se espera"><span className="text-right text-warn">{falta}</span></Fila> : null}
-              <Fila label="Vence: el cliente debe pagar a la financiera" fuente={`${i.vence_fuente ?? ""}${i.vence_aviso ? ` · ${i.vence_aviso}` : ""}`}>{fecha(i.vence_cliente_a_factora)}</Fila>
-              <Fila label="¿El cliente ya pagó a la financiera?" fuente={pago ? undefined : i.cliente_pago_falta}>
+              <Fila label="Vence: el cliente debe pagarle a la financiera" fuente={`${i.vence_fuente ?? ""}${i.vence_aviso ? ` · ${i.vence_aviso}` : ""}`}>{fecha(i.vence_cliente_a_factora)}</Fila>
+              <Fila label="¿El cliente ya pagó a la financiera?" fuente={pago ? undefined : i.cliente_pago_falta ?? "Nadie lo ha anotado todavía."}>
                 {pago ? <EstBadge kind="real">sí, anotado el {fecha(pago.fecha)}</EstBadge> : (
                   <>{t.tarde && i.vence_cliente_a_factora ? <EstBadge kind="vencido">vencida hace {diasTexto(diasDesde(i.vence_cliente_a_factora, hoy))}</EstBadge> : null}<EstBadge kind="estimado">no sabemos</EstBadge></>
                 )}
               </Fila>
               <Fila label="¿A dónde fue el depósito?" fuente={env.length ? undefined : i.enviado_falta}>
-                {env.length ? <span className="text-right">{env.map((e) => <span key={`${e.fecha}-${e.monto}`} className="block"><Monto clp={e.monto} /> · {fecha(e.fecha)} · {e.a}</span>)}</span> : <Monto clp={null} />}
+                {env.length ? <span className="text-right">{env.map((e) => <span key={`${e.fecha}-${e.monto}`} className="block"><Monto clp={e.monto} base="con_iva" /> · {fecha(e.fecha)} · {e.a}</span>)}</span> : <Monto clp={null} />}
               </Fila>
             </dl>
             <CesionAcciones i={i} />

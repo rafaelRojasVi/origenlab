@@ -31,6 +31,7 @@ WHAT = {
     "supplier_order_document.linked": "Enlazó un pedido con una factura",
     "supplier_order_document.unlinked": "Quitó el enlace pedido-factura",
     "tax_giro.recorded": "Registró un giro del SII", "tax_giro.closed": "Cerró un giro del SII",
+    "tax_giro.tgr_total_read": "Anotó lo que cobra la Tesorería por un giro, con recargos",
     "bank_balance.recorded": "Anotó el saldo del banco", "bank_balance.removed": "Quitó una lectura del saldo del banco",
     "tgr_agreement.recorded": "Registró un convenio de la Tesorería", "tgr_agreement.removed": "Quitó un convenio de la Tesorería",
     "tgr_agreement.instalment_paid": "Marcó una cuota de convenio como pagada", "tgr_agreement.instalment_unpaid": "Desmarcó una cuota de convenio",

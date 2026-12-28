@@ -2,6 +2,8 @@
 import { useMediaQuery } from "../../../motion";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { SiiUpload } from "../../nueva/SiiUpload";
+import { nombreDeCaso } from "../kit/cliente";
+import { Termino } from "../kit/Glosario";
 import { Monto } from "../kit/Monto";
 import type { Panel } from "../shell/store";
 import { ventaOf } from "./papelesView";
@@ -14,10 +16,10 @@ export function EmitirTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
   const ancho = useMediaQuery("(min-width: 1440px)"); // narrower: «Venta con IVA» is the sum of the next two columns
   const lista = S.facturas.por_emitir, total = lista.reduce((a, x) => a + x.falta_facturar_con_iva, 0);
   const cols: Col<PorEmitir>[] = [
-    { key: "venta", label: "Venta", cell: (x) => <span className="block max-w-[11rem] truncate" title={`${x.cliente}${x.cotizacion ? ` · cotización ${x.cotizacion}` : ""}`}><LinkVenta S={S} caso={x.caso} ir={ir} texto={x.cliente} titulo="Ver la venta" />{ventaOf(S, x.caso) ? null : x.cliente}{x.cotizacion ? <span className="text-ink-faint"> · {x.cotizacion}</span> : null}</span> },
-    ...(ancho ? [{ key: "venta_iva", label: "Venta con IVA", align: "right" as const, cell: (x: PorEmitir) => <Monto clp={x.venta_con_iva} /> }] : []),
-    { key: "ya", label: "Facturado con IVA", align: "right", cell: (x) => <Monto clp={x.ya_facturado_con_iva} /> },
-    { key: "falta", label: "Falta con IVA", align: "right", cell: (x) => <b><Monto clp={x.falta_facturar_con_iva} /></b> },
+    { key: "venta", label: "Venta", cell: (x) => { const n = nombreDeCaso(S, x.caso, x.cliente); return <span className="block max-w-[16rem] whitespace-normal py-1 leading-snug"><LinkVenta S={S} caso={x.caso} ir={ir} texto={n.corto} titulo="Ver la venta" />{ventaOf(S, x.caso) ? null : n.corto}{x.cotizacion ? <span className="text-ink-faint"> · {x.cotizacion}</span> : null}{n.razon ? <small className="block text-xs text-ink-muted">factura a nombre de {n.razon}</small> : null}</span>; } },
+    ...(ancho ? [{ key: "venta_iva", label: "Venta (con IVA)", align: "right" as const, cell: (x: PorEmitir) => <Monto clp={x.venta_con_iva} /> }] : []),
+    { key: "ya", label: "Facturado (con IVA)", align: "right", cell: (x) => <Monto clp={x.ya_facturado_con_iva} /> },
+    { key: "falta", label: "Falta (con IVA)", align: "right", cell: (x) => <b><Monto clp={x.falta_facturar_con_iva} /></b> },
   ];
   return (
     <div className="space-y-2">
@@ -27,7 +29,7 @@ export function EmitirTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
       </div>
       <FinTable label="Ventas por facturar, montos con IVA" cols={cols} rows={lista} rowKey={(x) => x.caso} maxHeight="none" onOpen={onOpen}
         empty={<><b className="text-ink">No hay facturas por emitir.</b> Todo lo vendido ya tiene factura.</>} />
-      <p className="text-[11px] text-ink-faint">Montos con IVA. {COMO_SE_EMITE}</p>
+      <p className="text-xs text-ink-faint"><Termino id="con_iva">Montos con IVA</Termino>. {COMO_SE_EMITE}</p>
     </div>
   );
 }

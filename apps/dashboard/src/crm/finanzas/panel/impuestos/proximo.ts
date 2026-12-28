@@ -30,6 +30,6 @@ export function proximoImpuesto(S: PanelSnapshot): Obligacion[] {
   }
   const f = I.proximo_f29, s = I.siguiente_f29;
   if (f) out.push({ fecha: f.vence, texto: `F29 de ${mesLabel(f.periodo)} (IVA y PPM)`, monto: f.a_pagar, estimado: !!f.estimado, tipo: "f29", periodo: f.periodo, rango: null });
-  if (s) out.push({ fecha: s.vence, texto: `F29 de ${mesLabel(s.periodo)} (IVA y PPM)`, monto: s.a_pagar ?? null, estimado: true, tipo: "f29", periodo: s.periodo, rango: s.rango ? { min: s.rango.min, max: s.rango.max } : null });
+  if (s) out.push({ fecha: s.vence, texto: `F29 de ${mesLabel(s.periodo)} (${s.solo_iva ? "solo el IVA proyectado; falta el PPM" : "IVA y PPM"})`, monto: s.a_pagar ?? null, estimado: true, tipo: "f29", periodo: s.periodo, rango: s.rango ? { min: s.rango.min, max: s.rango.max } : null });
   return out.filter((x) => (x.fecha >= hoy || x.atrasada) && (!hasta || x.fecha <= hasta)).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
 }

@@ -41,9 +41,9 @@ describe("CalendarColumn", () => {
     fireEvent.click(how);
     expect(screen.getByText(/Regla: lo que anotas hoy/)).toBeVisible();
     // the verdict is one line; the 90-day line is folded under it
-    expect(screen.queryByRole("img", { name: /Caja de la empresa, con IVA, los próximos 90 días/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /No baja de cero/ }));
-    expect(screen.getByRole("img", { name: /Caja de la empresa, con IVA, los próximos 90 días/ })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Caja de la empresa \(pesos en cuenta\), los próximos 90 días/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /el mínimo es/ }));
+    expect(screen.getByRole("img", { name: /Caja de la empresa \(pesos en cuenta\), los próximos 90 días/ })).toBeInTheDocument();
   });
 
   it("lists Atrasado first, then the weeks; a sale row goes to the sale and «+» opens a cobro preset", () => {

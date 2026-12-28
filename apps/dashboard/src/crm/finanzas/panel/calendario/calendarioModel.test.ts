@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { CalendarioEvento, PanelSnapshot } from "../snapshot/types";
+import { veredictoDe } from "./CashLine";
 import { buildModel, lineScale, presetOf, sessionNet, splitOf, visible, weeksOf, type Ev } from "./calendarioModel";
 
 const ev = (p: Partial<Ev> & { id: string }): Ev => ({ fecha: "2026-12-30", direccion: "sale", tipo: "f29", monto: 100000, texto: "F29 de prueba", estimado: false, caso: null, fuente: "prueba", falta: null, ...p });
@@ -103,5 +104,29 @@ describe("rows", () => {
     expect(visible(ev({ id: "d", direccion: "informativo" }), f)).toBe(true);
     const w = weeksOf([ev({ id: "1", fecha: "2026-12-28" }), ev({ id: "2", fecha: "2027-01-03" }), ev({ id: "3", fecha: "2027-01-04" })]);
     expect(w.map((x) => [x.start, x.rows.length])).toEqual([["2026-12-28", 2], ["2027-01-04", 1]]);
+  });
+});
+
+
+describe("the one-line verdict under the cash line", () => {
+  const pron = (o: Partial<NonNullable<PanelSnapshot["calendario"]["pronostico"]>> = {}) => ({ vencido_a_pagar: 0, vencido_n: 0, vencido_texto: "", punto_mas_bajo_pagando_lo_vencido: 190000, entradas_total: 0, entradas_n: 0, entradas_con_dia_supuesto_total: 0, entradas_con_dia_supuesto_n: 0,
+    entradas_que_llegan_hoy_o_antes: [], sin_supuestos: true, nota: "", ...o });
+
+  it("says ✓ only when nothing is overdue and no incoming day is assumed", () => {
+    const m = buildModel(snap([ev({ id: "a", fecha: "2026-12-28", monto: 50000 })]));
+    expect(veredictoDe(m, pron()).marca).toBe("✓");
+    expect(veredictoDe(m, undefined).marca).toBe("✓");
+  });
+
+  it("drops the ✓ and says what rests on an assumption: overdue bills and assumed days (including one for today)", () => {
+    const m = buildModel(snap([ev({ id: "a", fecha: "2026-12-28", direccion: "entra", tipo: "saldo_cliente", monto: 100000, estimado: true })]));
+    const v = veredictoDe(m, pron({ vencido_a_pagar: 400000, vencido_n: 3, entradas_n: 9, entradas_con_dia_supuesto_n: 8, entradas_que_llegan_hoy_o_antes: [{ texto: "Cliente Ficticio", monto: 100000, fecha: "2026-12-28" }] }));
+    expect(v.marca).toBe("✕"); // paying what is overdue takes the cash below zero (190.000 of cash, 400.000 overdue)
+    expect(v.texto.replace(/\s/g, " ")).toContain("$ 400.000 ya vencidos (3 giros o cuotas)");
+    expect(v.texto).toContain("bajo cero");
+    expect(v.texto).toContain("8 de 9 entradas tienen un día supuesto, y una se supone para hoy");
+    const sinVencido = veredictoDe(m, pron({ entradas_n: 9, entradas_con_dia_supuesto_n: 8 }));
+    expect(sinVencido.marca).toBe("!");
+    expect(sinVencido.texto).not.toMatch(/No baja de cero/);
   });
 });

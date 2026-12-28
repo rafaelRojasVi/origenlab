@@ -11,7 +11,7 @@ import type { PanelSnapshot } from "../snapshot/types";
 import { facturasCompra } from "../papeles/tipos";
 import type { F29 } from "./tipos";
 
-export interface LineaF29 { op: "" | "+" | "−"; texto: string; nota: string; monto: number; estimado: boolean }
+export interface LineaF29 { op: "" | "+" | "−"; texto: string; nota: string; monto: number; estimado: boolean; base?: "iva" | "ppm" }
 
 /** The lines of the next F29 and what they add up to (the data's `a_pagar` is shown beside it, so a mismatch is visible). */
 export function lineasF29(S: PanelSnapshot): { lineas: LineaF29[]; suma: number } | null {
@@ -25,11 +25,11 @@ export function lineasF29(S: PanelSnapshot): { lineas: LineaF29[]; suma: number 
   const guia = f.guia_sin_factura_debito ?? 0;
   const notaCredito = `facturas de compra de ${mesLabel(f.periodo)}${personal ? `; incluye ${moneyText(personal, { base: "con_iva" })} de una compra personal que hay que pasar a «No incluir» (en Papeles)` : ""}${ya ? `; ${moneyText(ya, { base: "con_iva" })} de una compra personal ya pasada a «No incluir»` : ""}; el IVA de importación aún no está (falta la DIN)`;
   const lineas: LineaF29[] = [
-    { op: "", texto: "IVA de las ventas del mes (débito)", nota: f.debito_nota ?? "", monto: f.debito, estimado: true },
-    ...(guia ? [{ op: "+", texto: "IVA de una guía de despacho que aún no tiene factura", nota: "el cálculo la cuenta como venta del mes", monto: guia, estimado: true } as LineaF29] : []),
-    { op: "−", texto: "IVA de compras e importación (crédito)", nota: notaCredito, monto: f.credito, estimado: true },
-    { op: "−", texto: "Remanente del mes anterior", nota: `sobró de ${mesLabel(prevKey)}${pv ? `: ${pv.fuente}` : ""}`, monto: f.remanente_anterior, estimado: false },
-    { op: "+", texto: "PPM", nota: f.ppm_nota ?? "", monto: f.ppm, estimado: true },
+    { op: "", texto: "IVA de las ventas del mes (débito)", nota: f.debito_nota ?? "", monto: f.debito, estimado: true, base: "iva" },
+    ...(guia ? [{ op: "+", texto: "IVA de una guía de despacho que aún no tiene factura", nota: "el cálculo la cuenta como venta del mes", monto: guia, estimado: true, base: "iva" } as LineaF29] : []),
+    { op: "−", texto: "IVA de compras e importación (crédito)", nota: notaCredito, monto: f.credito, estimado: true, base: "iva" },
+    { op: "−", texto: "Remanente del mes anterior", nota: `sobró de ${mesLabel(prevKey)}${pv ? `: ${pv.fuente}` : ""}`, monto: f.remanente_anterior, estimado: false, base: "iva" },
+    { op: "+", texto: "PPM", nota: f.ppm_nota ?? "", monto: f.ppm, estimado: true, base: "ppm" },
   ];
   return { lineas, suma: lineas.reduce((a, l) => a + (l.op === "−" ? -l.monto : l.monto), 0) };
 }
@@ -46,18 +46,19 @@ export function F29Suma({ S }: { S: PanelSnapshot }) {
             <Fragment key={l.texto}>
               <span aria-hidden="true" className={`border-t border-line py-2 text-center font-bold text-ink-faint ${i === 0 ? "border-t-0" : ""}`}>{l.op}</span>
               <span className={`border-t border-line py-2 ${i === 0 ? "border-t-0" : ""}`}><span className="text-ink">{l.texto}</span>{l.nota ? <small className="block text-[11px] text-ink-faint">{l.nota}</small> : null}</span>
-              <b className={`border-t border-line py-2 text-right tabular-nums ${i === 0 ? "border-t-0" : ""}`}><Monto clp={l.monto} estimado={l.estimado} base="con_iva" /></b>
+              <b className={`border-t border-line py-2 text-right tabular-nums ${i === 0 ? "border-t-0" : ""}`}><Monto clp={l.monto} estimado={l.estimado} base={l.base} /></b>
               <span className={`border-t border-line py-2 text-right ${i === 0 ? "border-t-0" : ""}`}><EstBadge kind={l.estimado ? "estimado" : "real"} /></span>
             </Fragment>
           ))}
           <span aria-hidden="true" className="border-t-2 border-ink py-2 text-center font-bold">=</span>
-          <b className="border-t-2 border-ink py-2 text-ink">A pagar</b>
-          <b className="border-t-2 border-ink py-2 text-right text-[15px] tabular-nums text-ink"><Monto clp={f.a_pagar} estimado={f.estimado} base="con_iva" /></b>
+          <b className="border-t-2 border-ink py-2 text-ink">A pagar (IVA + PPM)</b>
+          <b className="border-t-2 border-ink py-2 text-right text-[15px] tabular-nums text-ink"><Monto clp={f.a_pagar} estimado={f.estimado} /></b>
           <span className="border-t-2 border-ink py-2 text-right"><EstBadge kind={f.estimado ? "estimado" : "real"} /></span>
         </div>
         {calc.suma !== f.a_pagar ? <p role="note" className="rounded-md border border-warn/30 bg-warn-bg px-3 py-2 text-[12px] text-warn">Aviso: las partes suman <Monto clp={calc.suma} /> y el dato dice <Monto clp={f.a_pagar} />.</p> : null}
         <Fuente>{f.fuente}</Fuente>
-        {sig ? <p className="text-[12px] text-ink-muted">Después viene el F29 de {mesLabel(sig.periodo)}, que vence el {fmtDate(sig.vence)}: todavía sin monto{sig.rango ? <> (entre <Monto clp={sig.rango.min} estimado /> y <Monto clp={sig.rango.max} estimado />)</> : null}.</p> : null}
+        {f.puente ? <p role="note" className="rounded-md border border-line bg-canvas-sunken px-3 py-1.5 text-[12px] text-ink">{f.puente.texto}</p> : null}
+        {sig ? <p className="text-[12px] text-ink-muted">Después viene el F29 de {mesLabel(sig.periodo)}, que vence el {fmtDate(sig.vence)}: {sig.a_pagar !== null ? <>proyección <Monto clp={sig.a_pagar} estimado base={sig.solo_iva ? "iva" : undefined} />{sig.solo_iva ? " (sin PPM, sin ventas que aún no se ganan)" : ""}</> : "todavía sin monto"}{sig.rango ? <> (entre <Monto clp={sig.rango.min} estimado /> y <Monto clp={sig.rango.max} estimado />)</> : null}.</p> : null}
       </div>
     </Plegable>
   );

@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_owed_original, order_paid_clp, order_paid_on
+from origenlab_api.v2.finance._util import _next_month, _r, _rows, business_day, order_owed_original, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, personales_from, read_giros
 from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
@@ -147,12 +147,12 @@ def expected_movements(
             rest, rest_kind = max(total - int(w["advance_received_clp"]), 0), "saldo"
         elif terms.startswith("anticipo_50"):
             half = total // 2
-            out.append(_move(w["won_on"], half, "entra", "anticipo", label, w["case_id"], False, today))
+            out.append(_move(w["won_on"], half, "entra", "anticipo", f"{label} · anticipo del 50 %", w["case_id"], False, today))
             rest, rest_kind = total - half, "saldo"
         # The factura is assumed on the delivery day; the client pays PAYMENT_GAP_DAYS later, or on delivery.
-        pay_on = delivery if terms == "anticipo_50_entrega" else delivery + timedelta(days=PAYMENT_GAP_DAYS)
+        pay_on = business_day(delivery if terms == "anticipo_50_entrega" else delivery + timedelta(days=PAYMENT_GAP_DAYS))  # an assumed day is never a weekend or a holiday
         if rest > INVOICE_TOLERANCE:
-            out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
+            out.append(_move(pay_on, rest, "entra", rest_kind, f"{label} · saldo del 50 %" if rest_kind == "saldo" and terms.startswith("anticipo_50") and not w.get("invoiced") and not w.get("advance_received_clp") else label, w["case_id"], True, today))
     for o in orders:
         foreign = o.get("currency", "CLP") != "CLP"  # the peso amount of a foreign order is an estimate at some day's rate
         assumed = o.get("assumed_pay_on")  # a person's assumed pay day (`set-assumed-pay-on`) replaces the day the order was placed
@@ -221,9 +221,9 @@ def iva_movements(
         month = max(_month(date.fromisoformat(c["date"])), current)
         credit[month] = credit.get(month, 0) + c["iva_credit"]
     out: list[dict[str, Any]] = [
-        {**_move(g["due_on"], int(g["balance"]), "sale", "iva",
+        {**_move(g["due_on"], int(g.get("tgr_total_clp") or g["balance"]), "sale", "iva",
                  f"Giro SII folio {g['folio']} · período {g['period'].strftime('%Y-%m')}", None, False, today),
-         "folio": g["folio"]} for g in giros or []]  # a convenio typed by hand does not change the SII's saldo: every giro vigente is owed
+         "folio": g["folio"], "tgr_read_on": g.get("tgr_read_on").isoformat() if g.get("tgr_total_clp") and g.get("tgr_read_on") else None} for g in giros or []]  # a convenio typed by hand does not change the SII's saldo: every giro vigente is owed
     carry = 0
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
@@ -243,15 +243,14 @@ def iva_movements(
             n = row.get("personales") or 0
             if n:
                 label += f" · antes: «No incluir» en {n} compra{'s' if n > 1 else ''} personal{'es' if n > 1 else ''}"
-            out.append(_move(date.fromisoformat(row["due_on"]), max(0, amount), "sale", "iva", label, None, estimated, today))
+            out.append({**_move(date.fromisoformat(row["due_on"]), max(0, amount), "sale", "iva", label, None, estimated, today), "period": row["period"]})
     last = _month(today + timedelta(days=horizon_days))
     month = _next_month(current)
     while month <= last:
         net = debit.get(month, 0) - credit.get(month, 0) - carry
         carry = max(0, -net)
         if month not in paid_months and net > 0 and not (giro_cutoff is not None and month <= giro_cutoff):
-            out.append(_move(iva_due_on(month), net, "sale", "iva",
-                             f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today))
+            out.append({**_move(iva_due_on(month), net, "sale", "iva", f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today), "period": month.strftime("%Y-%m")})
         month = _next_month(month)
     return out
 

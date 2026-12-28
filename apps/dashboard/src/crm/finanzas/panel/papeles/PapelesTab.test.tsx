@@ -23,7 +23,7 @@ describe("PapelesTab", () => {
     expect(chip(/^Facturas de venta/)).toHaveTextContent("(2)");
     expect(chip(/^Facturas de compra/)).toHaveTextContent("(1)");
     expect(chip(/^Por emitir/)).toHaveTextContent("(1)");
-    expect(chip(/^Faltan/)).toHaveTextContent("(1)");
+    expect(chip(/^Faltan/)).toHaveTextContent("(4)"); // the missing cost, plus a client OC missing on three sales
     expect(screen.getAllByRole("table", { name: /Facturas de venta/ })).toHaveLength(1);
     fireEvent.click(chip(/^Facturas de compra/));
     expect(screen.getByRole("table", { name: /Facturas de compra/ })).toBeInTheDocument();
@@ -100,5 +100,25 @@ describe("PapelesTab", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Quitar" }));
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-finance-document", expect.objectContaining({ document_id: "d3", note: "Era de otra venta" })));
     vi.unstubAllGlobals();
+  });
+
+  it("orders the chips by use and, on a phone, shows the first ones with a clear «Más (n)» for the rest", () => {
+    montar();
+    const nombres = within(screen.getByRole("group", { name: "Qué papeles ver" })).getAllByRole("button").map((b) => b.textContent ?? "").filter((t) => /\(\d+\)|Importaciones/.test(t));
+    expect(nombres[0]).toMatch(/^Facturas de venta/); // the most used first
+    expect(nombres.findIndex((t) => /^Faltan/.test(t))).toBeLessThan(nombres.findIndex((t) => /^Importaciones/.test(t)));
+    const mas = screen.getByRole("button", { name: /^Más \(\d+\)$/ });
+    expect(mas).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(mas);
+    expect(screen.getByRole("button", { name: "Menos" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("the open view stays visible on a phone even when it is one of the «Más»", () => {
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: "Más (5)" }));
+    fireEvent.click(chip(/^Importaciones/));
+    fireEvent.click(screen.getByRole("button", { name: "Menos" }));
+    expect(chip(/^Importaciones/)).toHaveAttribute("aria-pressed", "true");
+    expect(chip(/^Importaciones/).className).not.toMatch(/\bhidden\b/);
   });
 });

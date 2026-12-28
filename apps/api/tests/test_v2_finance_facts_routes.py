@@ -11,6 +11,7 @@ COMMANDS = {
     "remove-bank-balance": ("remove_bank_balance", {"balance_id": ROW}),
     "record-tgr-agreement": ("record_tgr_agreement", {"resolution": "RES-FICTICIA-1", "agreed_on": "2026-11-20", "giro_folios": [7001], "total_clp": 600_000,
                                                        "instalments": [{"number": 1, "due_on": "2026-12-15", "amount_clp": 300_000}]}),
+    "record-tgr-giro-totals": ("record_tgr_giro_totals", {"read_on": "2026-12-24", "giros": [{"folio": 7001, "total_clp": 270_000}]}),
     "remove-tgr-agreement": ("remove_tgr_agreement", {"agreement_id": ROW}),
     "record-tgr-instalment-payment": ("record_tgr_instalment_payment", {"instalment_id": ROW, "expected_version": 1, "paid_on": "2026-12-14", "paid_amount_clp": 300_000}),
     "remove-tgr-instalment-payment": ("remove_tgr_instalment_payment", {"instalment_id": ROW, "expected_version": 2}),
@@ -54,6 +55,8 @@ def test_a_negative_amount_a_future_day_a_missing_version_and_a_repeated_number_
     assert post("record-tgr-instalment-payment", paid_amount_clp=0) == 422 and post("record-tgr-instalment-payment", paid_on="2999-01-01") == 422
     assert post("record-tgr-agreement", total_clp=-5) == 422 and post("record-tgr-agreement", instalments=[]) == 422
     assert post("record-tgr-agreement", instalments=[{"number": 1, "due_on": "2026-12-15", "amount_clp": -1}]) == 422
+    assert post("record-tgr-giro-totals", giros=[{"folio": 7001, "total_clp": 0}]) == 422 and post("record-tgr-giro-totals", read_on="2999-01-01") == 422
+    assert post("record-tgr-giro-totals", giros=[{"folio": 7001, "total_clp": 5}, {"folio": 7001, "total_clp": 6}]) == 422  # the same folio twice
     two = [{"number": 1, "due_on": "2026-12-15", "amount_clp": 1}, {"number": 1, "due_on": "2027-01-15", "amount_clp": 1}]
     assert post("record-tgr-agreement", instalments=two) == 422  # the same number twice: refused before it reaches the database
     assert post("set-import-estimate", import_estimate_clp=-1) == 422 and post("set-import-estimate", import_estimate_clp=1.5) == 422

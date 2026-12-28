@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { PanelSnapshot } from "../snapshot/types";
-import { compraKey, contar, csvFilas, csvTexto, estadoFactura, faltanGrupos, filasOc, filasVenta, porCobrar } from "./papelesView";
+import { compraKey, contar, csvFilas, csvTexto, estadoFactura, faltanGrupos, filasOc, filasVenta, papelesDeVenta, porCobrar } from "./papelesView";
 import { facturasCompra, facturasVenta } from "./tipos";
 
 const fuente = "Fixture de prueba";
@@ -50,9 +50,28 @@ describe("compras and attachments", () => {
     const S = datos();
     S.pendientes.push({ id: "pp", tipo: "papel", texto: "Comprobante de prueba", caso: null, fuente, bloquea_cifras: true });
     const g = faltanGrupos(S);
-    expect(g.map((x) => x.titulo)).toEqual(["Universidad Ejemplo", "Sin una venta en particular"]);
-    const item = g[1].items[0];
+    expect(g.map((x) => x.titulo)).toEqual(["Laboratorio Ficticio", "Universidad Ejemplo", "Cliente Demo S.A.", "Sin una venta en particular"]);
+    const item = g[3].items[0];
     expect(item.bloquea).toBe(true);
+  });
+
+  it("lists a missing client OC and a missing purchase invoice, once, and not a paper the sale has", () => {
+    const S = datos();
+    const v = S.ventas.find((x) => x.id === "V3")!;
+    v.costo.importacion_estimada_neto = null; // a local purchase, not an import: the SII purchase invoice applies
+    const textos = faltanGrupos(S).find((g) => g.venta?.id === "V3")!.items.map((i) => i.texto);
+    expect(textos.filter((t) => /OC del cliente/.test(t))).toHaveLength(1);
+    expect(textos.filter((t) => /factura de compra/.test(t))).toHaveLength(1);
+    expect(faltanGrupos(S).find((g) => g.venta?.id === "V1")).toBeUndefined(); // V1 has its OC and its purchase invoice
+  });
+
+  it("says each paper once — está / falta / no aplica — from the files themselves", () => {
+    const S = datos();
+    const por = (id: string) => Object.fromEntries(papelesDeVenta(S, S.ventas.find((x) => x.id === id)!).map((p) => [p.id, p.estado]));
+    expect(por("V1")).toEqual({ oc: "esta", pedido: "esta", factura_venta: "esta", factura_compra: "esta" });
+    expect(por("V2")).toMatchObject({ oc: "falta", factura_compra: "no_aplica" }); // an import: its papers are the DIN and the supplier's invoice
+    S.facturas.ocs = [...(S.facturas.ocs ?? []), { id: "oc-v2", tipo: "cliente", caso: S.ventas.find((x) => x.id === "V2")!.caso_id, cliente: "Laboratorio Ficticio", numero: "4500", archivo: "oc.pdf", content_type: "application/pdf", fecha: "2026-12-03", fuente: "prueba" }];
+    expect(por("V2").oc).toBe("esta");
   });
 });
 

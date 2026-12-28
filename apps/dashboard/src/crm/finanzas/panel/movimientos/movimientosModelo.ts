@@ -3,6 +3,8 @@
  * joined), the filters, the search, the month totals of the rows shown and the CSV. It only READS the snapshot: what a
  * button saves is an `Accion` (`shell/acciones.ts`). Only a row that is a partner transfer has an id the API can change.
  */
+import { nombreVenta } from "../kit/cliente";
+import { plano } from "../kit/plano";
 import { NOMBRE } from "../shell/acciones";
 import { puedeConfirmar as puedeConfirmarFila, type Yo } from "../shell/yo";
 import type { Doc, Iso, MovimientoCaja, MovimientoSocio, PanelSnapshot, RegistrarTipo, Socio, Sujeto } from "../snapshot/types";
@@ -17,6 +19,8 @@ export interface Unidad {
   texto: string;
   full: string;
   long: boolean;
+  /** The bank's own reference of the transfer (an id): shown only inside the folded detail, as «Referencia del banco». */
+  referencia: string | null;
   antes: boolean;
   who: string | null;
   monto: number;
@@ -71,12 +75,13 @@ export function unidades(S: PanelSnapshot): Unidad[] {
     const row = (c ?? s) as MovimientoCaja | MovimientoSocio;
     const monto = s ? s.monto : (c as MovimientoCaja).entra || (c as MovimientoCaja).sale;
     const who = s ? NOMBRE[s.socio] : null;
-    const t = palabras(c ? c.texto : s?.notas);
+    const crudo = palabras(c ? c.texto : s?.notas), pl = plano(crudo), t = pl.texto;
+    const llana = plano(palabras(s && c ? s.notas : crudo));
     const base = `${s?.id ?? ""}|${row.fecha}|${monto}|${k}`;
     const dup = vistas.get(base) ?? 0;
     vistas.set(base, dup + 1);
     return {
-      key: `${base}|${dup}`, kind: k, label: ROTULO[k], fecha: row.fecha, texto: t.length > 84 ? `${t.slice(0, 82).replace(/[ ,.:;]+$/, "")}…` : t, long: t.length > 84, full: palabras(s && c ? s.notas : t),
+      key: `${base}|${dup}`, kind: k, label: ROTULO[k], fecha: row.fecha, texto: t.length > 84 ? `${t.slice(0, 82).replace(/[ ,.:;]+$/, "")}…` : t, long: t.length > 84 || !!(pl.referencia ?? llana.referencia), referencia: pl.referencia ?? llana.referencia, full: llana.texto,
       antes: !!s?.antes_del_inicio, who, monto, cajaRow: c, socioRow: s, entra: c ? c.entra : 0, sale: c ? c.sale : monto, saldo: c ? c.saldo_corrido : null, fuera: !c,
       ventaId: c ? ventaDeFila(S, c) : null, ord,
       estado: s ? (s.estado === "confirmada" ? "confirmada" : "por_confirmar") : "registrado",
@@ -127,7 +132,7 @@ export function coincide(u: Unidad, S: PanelSnapshot, q: string): boolean {
   const t = q.trim().toLowerCase();
   if (!t) return true;
   const v = ventaDe(S, u.ventaId);
-  const hay = [u.label, u.texto, u.full, u.who ?? "", v?.cliente ?? "", u.fecha, dia(u.fecha), String(u.monto), puntos(u.monto)].join(" ").toLowerCase();
+  const hay = [u.label, u.texto, u.full, u.who ?? "", v ? nombreVenta(S, v).buscar : "", u.referencia ?? "", u.fecha, dia(u.fecha), String(u.monto), puntos(u.monto)].join(" ").toLowerCase();
   return t.split(/\s+/).every((w) => hay.includes(w));
 }
 
@@ -153,12 +158,20 @@ export function totalesPorMes(rows: Unidad[]): TotalMes[] {
   return [...by.values()].sort((a, b) => (a.mes < b.mes ? 1 : -1));
 }
 
+export interface MesDeMovimientos extends TotalMes { filas: Unidad[] }
+/** The rows of each month (newest month first, rows keep their order) with the month's count and totals: the folds of the screen. */
+export function porMes(rows: Unidad[]): MesDeMovimientos[] {
+  const filas = new Map<string, Unidad[]>();
+  for (const u of rows) { const m = u.fecha.slice(0, 7); (filas.get(m) ?? filas.set(m, []).get(m)!).push(u); }
+  return totalesPorMes(rows).map((t) => ({ ...t, filas: filas.get(t.mes) ?? [] }));
+}
+
 /** The CSV of the rows shown, semicolon-separated with a BOM so Excel opens it with accents. */
 export function csvDe(rows: Unidad[], S: PanelSnapshot): string {
   const L: Array<Array<string | number>> = [["Fecha", "Qué", "Detalle", "Quién", "Venta", "Entra", "Sale", "Caja después", "Estado", "Comprobante"]];
   for (const u of rows) {
     const v = ventaDe(S, u.ventaId);
-    L.push([u.fecha, u.label, u.full, u.who ?? "", v?.cliente ?? "", u.fuera ? "" : u.entra || "", u.sale || "", u.fuera ? "fuera de la caja" : u.saldo ?? "", u.estado === "por_confirmar" ? "por confirmar" : u.estado === "confirmada" ? "confirmado" : "registrado", u.comprobante === false ? "sin comprobante" : u.comprobante ? "sí" : ""]);
+    L.push([u.fecha, u.label, u.full, u.who ?? "", v ? nombreVenta(S, v).texto : "", u.fuera ? "" : u.entra || "", u.sale || "", u.fuera ? "fuera de la caja" : u.saldo ?? "", u.estado === "por_confirmar" ? "por confirmar" : u.estado === "confirmada" ? "confirmado" : "registrado", u.comprobante === false ? "sin comprobante" : u.comprobante ? "sí" : ""]);
   }
   const celda = (x: string | number) => { const s = String(x); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return `\ufeff${L.map((r) => r.map(celda).join(";")).join("\r\n")}`;

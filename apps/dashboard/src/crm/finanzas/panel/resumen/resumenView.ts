@@ -56,7 +56,7 @@ export const textoTraspaso = (x: Pick<MovimientoSocio, "tipo">): string => TIPO_
 
 export const porConfirmar = (S: PanelSnapshot): MovimientoSocio[] => S.movimientos.socios.filter((x) => x.estado === "por_confirmar");
 
-/* ───────────── «Ojo esta semana»: at most four alerts ───────────── */
+/* ───────────── «Ojo esta semana»: at most seven alerts ───────────── */
 
 export type AlertaDestino = PanelTab | "calendario";
 export interface Alerta {
@@ -68,22 +68,34 @@ export interface Alerta {
   enlace: string;
 }
 
-const MAX_ALERTAS = 4;
+const MAX_ALERTAS = 7;
+const sinEstimado = (n: number) => moneyText(n, { estimado: true });
 
 export function alertas(S: PanelSnapshot): Alerta[] {
   const C = S.calendario;
   const hoy = C.hoy;
   const A: Alerta[] = [];
+  const F = C.pronostico;
   if (C.primer_deficit) {
     const d = C.primer_deficit;
-    A.push({ id: "deficit", texto: `La caja de la empresa baja de cero el ${dia(d.fecha)} (${relativo(d.fecha, hoy)})`, monto: `${moneyText(d.monto, { estimado: true })} con IVA`, destino: "calendario", enlace: "Ver el calendario" });
-  }
-  const cuota = C.eventos.filter((e) => e.tipo === "cuota_convenio_tgr" && e.fecha && e.fecha >= hoy).sort((a, b) => ((a.fecha ?? "") < (b.fecha ?? "") ? -1 : 1))[0];
-  if (cuota?.fecha) {
-    A.push({ id: "cuota", texto: `Cuotas de Tesorería el ${dia(cuota.fecha)} (${relativo(cuota.fecha, hoy)})`, sub: [cuota.detalle, cuota.fuente && `Fuente: ${cuota.fuente}.`].filter(Boolean).join(". "), monto: `${moneyText(cuota.monto)} sin IVA`, destino: "impuestos", enlace: "Ver Impuestos" });
+    A.push({ id: "deficit", texto: `La caja de la empresa baja de cero el ${dia(d.fecha)} (${relativo(d.fecha, hoy)})`, monto: sinEstimado(d.monto), destino: "calendario", enlace: "Ver el calendario" });
+  } else if (F && F.punto_mas_bajo_pagando_lo_vencido < 0) {
+    A.push({ id: "deficit", texto: "Si se paga lo vencido, la caja de la empresa queda bajo cero", sub: `Lo vencido: ${F.vencido_texto}. ${F.nota}.`, monto: `${sinEstimado(F.punto_mas_bajo_pagando_lo_vencido)} en el punto más bajo`, destino: "calendario", enlace: "Ver el calendario" });
   }
   const g = S.impuestos.giro_sin_convenio;
-  if (g) A.push({ id: "giro", texto: `Giro de Tesorería vencido el ${dia(g.vencido_desde)}, sin convenio`, sub: `Giro ${g.folio}. Fuente: ${g.fuente}.`, monto: `${moneyText(g.total_tgr)} con recargos`, destino: "impuestos", enlace: "Ver Impuestos" });
+  if (g) A.push({ id: "giro", texto: `Giro de IVA vencido el ${dia(g.vencido_desde)}: Tesorería no lo tiene en ningún convenio${g.tgr_leido_el ? ` (leída el ${dia(g.tgr_leido_el)})` : ""}`, sub: `Giro ${g.folio}. Saldo del SII ${moneyText(g.saldo_sii)}. Fuente: ${g.fuente}.`, monto: g.total_tgr !== null ? `${moneyText(g.total_tgr)} con recargos, según Tesorería` : undefined, destino: "impuestos", enlace: "Ver Impuestos" });
+  const sl = S.impuestos.giros_sin_lectura ?? [];
+  if (sl.length) A.push({ id: "giro-sin-lectura", texto: `${sl.length === 1 ? "Un giro de IVA vencido" : `${sl.length} giros de IVA vencidos`} sin lectura de Tesorería: no sabemos si ${sl.length === 1 ? "tiene" : "tienen"} convenio`, sub: sl.map((x) => `Giro ${x.folio}: saldo del SII ${moneyText(x.saldo_sii)}${x.sii_leido_el ? `, visto en el SII el ${dia(x.sii_leido_el)}` : ""}`).join(". ") + ".", destino: "impuestos", enlace: "Ver Impuestos" });
+  const fiscales = S.impuestos.alertas_fiscales ?? [];
+  for (const a of fiscales.filter((x) => x.tipo === "convenio")) A.push({ id: a.id, texto: a.titulo, sub: [a.texto, ...a.detalle].join(" "), monto: a.monto ? `${moneyText(a.monto)} atrasados` : undefined, destino: "impuestos", enlace: "Ver Impuestos" });
+  const primera = C.eventos.filter((e) => e.tipo === "cuota_convenio_tgr" && e.fecha && e.fecha >= hoy).sort((a, b) => ((a.fecha ?? "") < (b.fecha ?? "") ? -1 : 1))[0];
+  if (primera?.fecha) {
+    const delDia = C.eventos.filter((e) => e.tipo === "cuota_convenio_tgr" && e.fecha === primera.fecha);
+    A.push({ id: "cuota", texto: `${delDia.length === 1 ? "Cuota" : `${delDia.length} cuotas`} de convenio con Tesorería el ${dia(primera.fecha)} (${relativo(primera.fecha, hoy)})`, sub: delDia.map((e) => e.texto).join(". ") + `. Fuente: ${primera.fuente}.`, monto: moneyText(delDia.reduce((a, e) => a + (e.monto ?? 0), 0)), destino: "impuestos", enlace: "Ver Impuestos" });
+  }
+  for (const a of fiscales.filter((x) => x.tipo === "cierre_de_ano" || x.tipo === "renta")) {
+    A.push({ id: a.id, texto: a.titulo, sub: [a.texto, ...a.detalle, `Fuente: ${a.fuente}.`].join(" "), monto: a.monto ? `${moneyText(a.monto, { estimado: a.estimado })} ${a.base === "neto" ? "neto" : ""}`.trim() : undefined, destino: "impuestos", enlace: "Ver Impuestos" });
+  }
   const ap = C.aporte_sebastian;
   if (ap && ap.total > 0) {
     const meses = [...new Set(ap.items.filter((x) => x.fecha).map((x) => mes(x.fecha as Iso)))];
@@ -99,7 +111,7 @@ export function alertas(S: PanelSnapshot): Alerta[] {
   const fv = C.atrasados.filter((e) => e.tipo === "factoring_vence");
   if (fv.length) {
     const folios = fv.map((e) => /factura (\d+)/.exec(e.texto)?.[1] ?? "?").join(", ");
-    A.push({ id: "factoring", texto: `${fv.length} ${fv.length === 1 ? "factura financiada ya venció" : "facturas financiadas ya vencieron"}`, sub: `Financiamiento de factura (factoring), ${fv.length === 1 ? "factura" : "facturas"} ${folios}: no sabemos si el cliente pagó a la financiera.`, monto: `${moneyText(fv.reduce((s, e) => s + (e.monto ?? 0), 0))} con IVA`, destino: "papeles", enlace: "Ver Papeles" });
+    A.push({ id: "factoring", texto: `${fv.length} ${fv.length === 1 ? "factura financiada ya venció" : "facturas financiadas ya vencieron"}`, sub: `Financiamiento de factura (factoring), ${fv.length === 1 ? "factura" : "facturas"} ${folios}: no sabemos si el cliente pagó a la financiera.`, monto: `${moneyText(fv.reduce((s, e) => s + (e.monto ?? 0), 0), { base: "con_iva" })}`, destino: "papeles", enlace: "Ver Papeles" });
   }
   return A.slice(0, MAX_ALERTAS);
 }

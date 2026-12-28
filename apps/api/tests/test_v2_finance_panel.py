@@ -215,8 +215,10 @@ def test_the_calendar_says_who_pays_each_outflow() -> None:
 
 # ── the facts a person types (`facts.py`), the documents on rows, the left-out sales ─────────────────────────────────────────────────
 
-def giro(folio: int, due: date, *, convenio: str | None = None) -> dict[str, Any]:
-    return {"id": f"g{folio}", "folio": folio, "period": date(2026, 9, 1), "issued_on": date(2026, 10, 1), "due_on": due, "balance": 400_000, "status": "vigente", "convenio": convenio}
+def giro(folio: int, due: date, *, convenio: str | None = None, tgr: int | None = None) -> dict[str, Any]:
+    """`tgr`: what Tesorería says the giro costs with surcharges, read on 2026-12-24 (None: nobody has read Tesorería for it)."""
+    return {"id": f"g{folio}", "folio": folio, "period": date(2026, 9, 1), "issued_on": date(2026, 10, 1), "due_on": due, "balance": 400_000, "status": "vigente", "convenio": convenio,
+            "last_seen_on": date(2026, 12, 11), "tgr_total_clp": tgr, "tgr_read_on": date(2026, 12, 24) if tgr else None}
 
 
 def ledger_item(day: str, entra: int, sale: int, saldo: int, link: dict | None = None) -> dict[str, Any]:
@@ -245,7 +247,7 @@ def test_a_tesoreria_agreement_shows_paid_late_and_left_and_covers_its_giros() -
     agreement = {"id": "a1", "resolution": "RES-0001", "agreed_on": date(2026, 11, 20), "giro_folios": [111, 222], "total_clp": 900_000, "has_condonacion": True, "note": None}
     inst = lambda n, due, paid=None: {"id": f"i{n}", "agreement_id": "a1", "number": n, "due_on": due, "amount_clp": 300_000, "paid_on": paid,  # noqa: E731
                                       "paid_amount_clp": 300_000 if paid else None, "version": 1 + bool(paid)}
-    giros = [giro(111, date(2026, 11, 20)), giro(222, date(2026, 11, 25), convenio="texto del SII"), giro(333, date(2026, 12, 1))]
+    giros = [giro(111, date(2026, 11, 20)), giro(222, date(2026, 11, 25), convenio="texto del SII"), giro(333, date(2026, 12, 1), tgr=452_000)]
     p = build_panel(reads(tgr=[agreement], tgr_instalments=[inst(1, date(2026, 12, 10), date(2026, 12, 9)), inst(2, date(2026, 12, 20)), inst(3, date(2027, 1, 10))], giros=giros), TODAY)
     [c] = p["impuestos"]["convenios"]
     assert (c["pagadas"], c["atrasadas"], c["por_pagar"], c["proxima"], c["proxima_n"], c["monto_que_falta"], c["monto_atrasado"], c["monto_pagado"]) == (
@@ -254,13 +256,17 @@ def test_a_tesoreria_agreement_shows_paid_late_and_left_and_covers_its_giros() -
     assert p["impuestos"]["convenios_falta"] is None
     by = {g["folio"]: g for g in p["impuestos"]["giros"]}
     assert (by[111]["convenio"], by[111]["en_convenio_anotado"], by[333]["convenio"]) == ("RES-0001", True, None)
-    assert p["impuestos"]["giro_sin_convenio"]["folio"] == 333  # in no live agreement (222 is in one even though the SII text says something else)
+    assert p["impuestos"]["giro_sin_convenio"]["folio"] == 333  # in no live agreement AND Tesorería was read for it (222 is in one even though the SII text says something else)
+    assert (p["impuestos"]["giro_sin_convenio"]["total_tgr"], by[333]["estado_convenio"], by[111]["estado_convenio"]) == (452_000, "sin_convenio", "con_convenio")
+    assert (by[333]["total_con_recargos_tgr"], by[333]["tgr_leido_el"]) == (452_000, "2026-12-24") and "24-12-2026" in by[333]["total_nota"]
+    assert p["impuestos"]["deuda_tgr"]["total_con_recargos"] == 452_000 and p["impuestos"]["deuda_tgr"]["giros_leidos"] == 1
     cal = p["calendario"]
     assert [(e["tipo"], e["paga"], e["monto"], e["atrasado"]) for e in cal["atrasados"]] == [("cuota_convenio_tgr", "empresa", 300_000, True)]
     assert [(e["tipo"], e["fecha"], e["cuota"]["id"]) for e in cal["eventos"]] == [("cuota_convenio_tgr", "2027-01-10", "i3")]
     assert cal["totales"]["sale_empresa_con_fecha"] == 300_000
-    gone = build_panel(reads(giros=giros), TODAY)  # a removed agreement is not read: no agreement, the giro is flagged again
-    assert gone["impuestos"]["convenios"] == [] and gone["impuestos"]["convenios_falta"] and gone["impuestos"]["giro_sin_convenio"]["folio"] == 111
+    gone = build_panel(reads(giros=giros), TODAY)  # a removed agreement is not read: giro 111 has no Tesorería read, so «sin convenio» is NOT said as a fact for it
+    assert gone["impuestos"]["convenios"] == [] and gone["impuestos"]["convenios_falta"] and gone["impuestos"]["giro_sin_convenio"]["folio"] == 333
+    assert [g["folio"] for g in gone["impuestos"]["giros_sin_lectura"]] == [111, 222] and "sin lectura" in gone["impuestos"]["giros_sin_lectura"][0]["texto"]
 
 
 def test_a_cession_carries_its_client_due_day_and_whether_the_client_paid() -> None:
@@ -755,3 +761,81 @@ def test_a_factoring_discount_is_not_part_of_what_a_payment_can_split() -> None:
     half = p["ventas"][0]["mitad_cada_uno"]["tatiana"]
     assert e["reparto"]["tatiana"] == round(half * 1_071_000 / 2_142_000)  # half of what the sale can bring, never of the 2.380.000 that includes the discount
     assert sum(e["reparto"].values()) == 1_071_000
+
+
+def _agreement_with(late: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    agreement = {"id": "a1", "resolution": "RES-0002", "agreed_on": date(2026, 10, 20), "giro_folios": [111], "total_clp": 600_000, "has_condonacion": False, "note": None}
+    due = [date(2026, 10, 31), date(2026, 11, 30), date(2026, 12, 31), date(2027, 1, 31), date(2027, 2, 28)]
+    inst = [{"id": f"i{n}", "agreement_id": "a1", "number": n, "due_on": d, "amount_clp": 10_000, "paid_on": date(2026, 10, 30) if n == 1 else None,
+             "paid_amount_clp": 10_000 if n == 1 else None, "version": 1} for n, d in enumerate(due, 1)]
+    return agreement, inst[:1 + late + 3]
+
+
+def test_an_agreement_with_unpaid_instalments_warns_before_it_lapses_and_says_which_day_would_be_the_third() -> None:
+    agreement, inst = _agreement_with(1)  # instalment 2 (30-11) is unpaid: one late, two more ahead
+    p = build_panel(reads(tgr=[agreement], tgr_instalments=inst, giros=[giro(111, date(2026, 11, 20), tgr=300_000)]), TODAY)
+    [c] = p["impuestos"]["convenios"]
+    assert c["caducidad"]["nivel"] == "riesgo" and (c["caducidad"]["atrasadas"], c["caducidad"]["limite"], c["caducidad"]["tercera_impaga"]) == (1, 3, "2027-01-31")  # unpaid: 2 (late), 3 (31-12), 4 (31-01): the third unpaid one is the 4th
+    assert "sin verificar" in c["caducidad"]["nota"]  # how Tesorería counts the third is not verified: it never says «caduca el …» as a fact
+    [a] = [x for x in p["impuestos"]["alertas_fiscales"] if x["tipo"] == "convenio"]
+    assert (a["monto"], a["fecha"], a["nivel"]) == (10_000, "2027-01-31", "warn")
+    ok = build_panel(reads(tgr=[agreement], tgr_instalments=[{**i, "paid_on": date(2026, 12, 1), "paid_amount_clp": 10_000} if i["number"] == 2 else i for i in inst]), TODAY)
+    assert ok["impuestos"]["convenios"][0]["caducidad"] is None and not [x for x in ok["impuestos"]["alertas_fiscales"] if x["tipo"] == "convenio"]
+    gone = build_panel(reads(tgr=[agreement], tgr_instalments=[{**i, "due_on": date(2026, 11, 30)} if i["number"] in (3, 4) else i for i in inst]), TODAY)
+    assert gone["impuestos"]["convenios"][0]["caducidad"]["nivel"] == "caducado"  # three unpaid and past due
+
+
+def test_the_renta_and_year_end_alerts_use_only_verified_rules_and_name_where_the_cash_is() -> None:
+    f, rows = half_paid_sale()
+    ship_case = "33333333-cccc-4ccc-8ccc-000000000003"
+    open_ = ficha(ship_case, "Cliente Ficticio Dos", 3_000_000, [line("pedido", "Maker Ficticio", 1_000, currency="USD", fx={"kind": "estimado"})], kind="estimado")
+    order = {"id": "o1", "case_id": ship_case, "supplier_name": "Maker Ficticio", "currency": "USD", "amount_original": "1000", "amount_clp": 900_000, "paid_on": None}
+    p = build_panel(reads(fichas=[f, open_], orders=[order], facturas={"rows": rows, "anticipos_sin_factura": []},
+                          order_facts={"o1": {"version": 1, "assumed_pay_on": None, "is_estimate": False, "import_estimate_clp": 400_000, "import_estimate_at": datetime(2026, 12, 20), "import_estimate_by": "Operadora Uno"}}), TODAY)
+    alertas = {a["tipo"]: a for a in p["impuestos"]["alertas_fiscales"]}
+    renta = alertas["renta"]
+    assert renta["monto"] == round(p["reparto"]["meses"][-1]["ganancia_repartida"] * 0.125) and renta["estimado"] and "12,5 %" in renta["texto"]
+    assert "Circular 53/2025" in renta["fuente"] and any("Pro Pyme" in d and "confírmalo" in d for d in renta["detalle"])  # the regime is inferred: it says so
+    fin = alertas["cierre_de_ano"]
+    assert fin["fecha"] == "2026-12-31" and fin["monto"] >= 400_000 and "3 días" in fin["texto"] and "Sebastián" in fin["texto"]
+    assert any("sin verificar" in d for d in fin["detalle"])  # the purchase-deduction-by-payment-year rule is secondary: not stated as fact
+    jan = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}), date(2027, 1, 5))
+    assert "cierre_de_ano" not in {a["tipo"] for a in jan["impuestos"]["alertas_fiscales"]}  # after 31-12 there is nothing left to do this year
+
+
+def test_sebastians_figure_shows_confirmed_and_unconfirmed_apart_and_tatianas_advance_is_not_a_debt() -> None:
+    f, rows = half_paid_sale()
+    p = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}, expenses=[gasto(96_000)],
+                          transfers=[traspaso("t1", "retiro", 400_000), traspaso("t3", "entrega", 800_000), traspaso("t4", "te_volvio", 210_000, "por_confirmar")]), TODAY)
+    s, t = p["socios"]["sebastian"], p["socios"]["tatiana"]
+    assert (s["puso_menos_le_volvio"]["clp"], s["puso_menos_le_volvio_confirmado"]["clp"], s["puso_menos_le_volvio_sin_confirmar"]["clp"]) == (590_000, 800_000, -210_000)
+    assert s["le_debemos_hoy_confirmado"]["clp"] == s["le_debemos_hoy"]["clp"] + 210_000 and s["si_se_cierra_todo"]["clp"] == s["le_debemos_con_el_saldo"]["clp"]
+    assert t["queda_hoy"]["clp"] < 0 and t["titular"]["sentido"] == "adelanto_mayor" and "no es una deuda" in t["titular"]["frase"] and "retiró de más" not in t["titular"]["frase"]
+    assert t["titular"]["cuando_se_cobre"]["clp"] == t["queda_con_el_saldo"]["clp"] and "Cuando se cobre lo que falta: ≈" in t["titular"]["cuando_se_cobre"]["frase"]
+    # a devolución to Sebastián is confirmed by Sebastián (he receives it); an entrega by Tatiana; an adelanto by Sebastián
+    who = {m["tipo"]: m["confirma"] for m in p["movimientos"]["socios"]}
+    assert who == {"retiro": "sebastian", "entrega": "tatiana", "te_volvio": "sebastian"}
+
+
+def test_the_cash_forecast_names_the_overdue_bills_and_the_assumed_days_it_rests_on() -> None:
+    mv = lambda kind, label, amount, direction, due, **k: {"date": due, "amount_clp": amount, "direction": direction, "kind": kind, "label": label, "case_id": None,  # noqa: E731
+                                                           "estimated": False, "overdue": due < TODAY.isoformat(), **k}
+    moves = [mv("iva", "Giro SII folio 111 · período 2026-08", 400_000, "sale", "2026-11-20", folio=111, tgr_read_on="2026-12-24"),
+             mv("saldo", "Cliente Ficticio · saldo", 250_000, "entra", "2026-12-28", estimated=True), mv("saldo", "Otro Ficticio · saldo", 100_000, "entra", "2027-01-15", estimated=True)]
+    p = build_panel(reads(moves=moves, ledger={"items": [], "saldo": 500_000}), TODAY)
+    f = p["calendario"]["pronostico"]
+    assert (f["vencido_a_pagar"], f["entradas_con_dia_supuesto_n"], f["entradas_n"]) == (400_000, 2, 2)
+    assert f["entradas_que_llegan_hoy_o_antes"][0]["monto"] == 250_000
+    assert f["punto_mas_bajo_pagando_lo_vencido"] == 500_000 - 400_000  # the overdue giro comes off first: 100.000 left before anything comes in
+    [g] = p["calendario"]["atrasados"]
+    assert (g["monto"], g["tipo"]) == (400_000, "giro_vencido") and "24-12-2026" in g["monto_nota"]
+    assert "anticipo" in build_panel(reads(moves=[mv("anticipo", "Cliente Ficticio · anticipo del 50 %", 100_000, "entra", "2026-11-25")]), TODAY)["calendario"]["atrasados"][0]["fuente"]
+    assert "factura emitida" not in build_panel(reads(moves=[mv("anticipo", "x", 1, "entra", "2026-11-25")]), TODAY)["calendario"]["atrasados"][0]["fuente"]
+
+
+def test_every_source_has_its_own_day_and_the_page_date_is_the_oldest() -> None:
+    banco = {"id": "b1", "read_on": date(2026, 12, 24), "account": "todas", "amount_clp": 5_000_000, "note": None, "read_by": "Operadora Uno"}
+    read = {"import_invoices": datetime(2026, 12, 23, 20, 18), "import_sii_purchases": datetime(2026, 12, 17, 19, 56), "import_sii_giros": datetime(2026, 12, 11, 12, 50)}
+    m = build_panel(reads(banco=banco, sii_leido_por_orden=read, giros=[giro(111, date(2026, 12, 1), tgr=300_000)]), TODAY)["meta"]
+    assert {x["clave"]: x["leido_el"][:10] for x in m["fuentes"] if x["leido_el"]} == {"sii_ventas": "2026-12-23", "sii_compras": "2026-12-17", "sii_giros": "2026-12-11", "tesoreria": "2026-12-24", "banco": "2026-12-24"}
+    assert m["datos_al"] == "2026-12-11" and m["fecha_datos"] == "2026-12-28"

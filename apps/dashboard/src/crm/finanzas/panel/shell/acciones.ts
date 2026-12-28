@@ -13,6 +13,8 @@ import type { PaidBy, PaidSubject, PaymentLine } from "../../nueva/gastosApi";
 import { plainError } from "../../nueva/plainError";
 import { fxReceiptText } from "../../nueva/PedidoSheet";
 import { moneyText } from "../kit/Monto";
+import { PAGO_EMPRESA, PUSO_SEBASTIAN, SOLO_DIA } from "./palabras";
+import { fraseConfirma, socioDe } from "./yo";
 import type { AllocationLine } from "../../nueva/plataApi";
 import type { Asignacion, Clp, Convenio, Financiamiento, Iso, Liquidacion, MovimientoSocio, PanelSnapshot, PedidoFila, Socio } from "../snapshot/types";
 
@@ -20,10 +22,10 @@ export const NOMBRE: Record<Socio, string> = { tatiana: "Tatiana", sebastian: "S
 export const otro = (w: Socio): Socio => (w === "tatiana" ? "sebastian" : "tatiana");
 
 export type TraspasoTipo = "entrega" | "devolucion" | "adelanto";
-const TRASPASO: Record<TraspasoTipo, { partner: Socio; direction: "in" | "out"; palabra: string }> = {
-  entrega: { partner: "sebastian", direction: "in", palabra: "Entrega de Sebastián" },
-  devolucion: { partner: "sebastian", direction: "out", palabra: "Devolución a Sebastián" },
-  adelanto: { partner: "tatiana", direction: "out", palabra: "Adelanto de Tatiana" },
+const TRASPASO: Record<TraspasoTipo, { partner: Socio; direction: "in" | "out"; palabra: string; guardado: string }> = {
+  entrega: { partner: "sebastian", direction: "in", palabra: "Entrega de Sebastián", guardado: "guardada" },
+  devolucion: { partner: "sebastian", direction: "out", palabra: "Devolución a Sebastián", guardado: "guardada" },
+  adelanto: { partner: "tatiana", direction: "out", palabra: "Adelanto de Tatiana", guardado: "guardado" },
 };
 /** The direction of an existing partner transfer, from its kind (the snapshot says the kind). */
 const DIRECCION = { entrega: "in", aporte: "in", te_volvio: "out", retiro: "out" } as const;
@@ -41,7 +43,7 @@ export type Accion =
   /** The sale's standalone advance becomes the first payment of one of its invoices (`link-advance-to-invoice`); «Deshacer» puts it back as the advance (`unlink-advance-from-invoice`). */
   | { k: "anticipo_ligar"; casoId: string; folio: number }
   /** Sebastián paid one or several supplier orders (`pay-orders-by-partner`). */
-  | { k: "pago_pedidos"; pedidoIds: string[]; pagadoA: "empresa" | "proveedor"; fecha: Iso; monto: Clp; proveedor: string; comprobante?: File | null }
+  | { k: "pago_pedidos"; pedidoIds: string[]; pagadoA: "empresa" | "proveedor"; fecha: Iso; monto: Clp; proveedor: string; comprobante?: File | null; /** Who is signed in, to name who confirms Sebastián's entrega. */ registra?: string }
   /** One payment over purchase rows or orders (`add-row-payment`). */
   | { k: "pago_filas"; fecha: Iso; pagoCon: Socio; lineas: PaymentLine[]; comprobante?: File | null }
   /** A company expense (`upsert-expense`). */
@@ -259,7 +261,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const d = await conComprobante(c, "partner_transfer", str(r, "transfer_id"), a.comprobante);
       const volver = a.pagadoA === "proveedor" ? antes.filter((x): x is PedidoFila => !!x) : [];
       return {
-        mensaje: `Pago a ${a.proveedor} guardado: la entrega de Sebastián queda por confirmar.${d.aviso}`,
+        mensaje: `Pago a ${a.proveedor} guardado. ${PUSO_SEBASTIAN} ${a.registra ? fraseConfirma({ socio: socioDe(a.registra), nombre: a.registra }, "entrega") : "La confirma otra persona con su propio acceso."}${d.aviso}`,
         deshacer: a.pagadoA === "proveedor" && volver.length !== antes.length ? null : async () => {
           await quitarDoc(c, d.docId);
           const sep = await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(r, "version"), allocations: [], note: DESHECHO });
@@ -283,7 +285,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         throw err;
       }
       return {
-        mensaje: `Pago a proveedor guardado en ${a.lineas.length} ${a.lineas.length === 1 ? "fila" : "filas"}.${aviso}`,
+        mensaje: `Pago a proveedor guardado en ${a.lineas.length} ${a.lineas.length === 1 ? "fila" : "filas"}. ${a.pagoCon === "tatiana" ? PAGO_EMPRESA : "Anotado como pagado por Sebastián."}${aviso}`,
         deshacer: async () => { await c.send("/v2/commands/remove-row-payment", { payment_group: str(r, "payment_group"), note: DESHECHO }); await quitarDoc(c, docId); },
       };
     }
@@ -300,7 +302,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const r = await c.send("/v2/commands/upsert-partner-transfer", { partner: t.partner, direction: t.direction, transferred_on: a.fecha, amount_clp: a.monto, paid_to: "empresa", note: `${t.palabra}, registrada por ${a.registra}. ${DESDE}` });
       const d = await conComprobante(c, "partner_transfer", str(r, "transfer_id"), a.comprobante);
       return {
-        mensaje: `${t.palabra} guardada: la confirma otra persona con su propio acceso.${d.aviso}`,
+        mensaje: `${t.palabra} ${t.guardado}. ${fraseConfirma({ socio: socioDe(a.registra), nombre: a.registra }, a.tipo)}${d.aviso}`,
         deshacer: async () => { await quitarDoc(c, d.docId); await c.send("/v2/commands/remove-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(r, "version"), reason: DESHECHO, note: DESHECHO }); },
       };
     }
@@ -483,7 +485,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         hechos.push({ p, version: num(r, "version") });
       }
       return {
-        mensaje: a.dia ? `Día supuesto de pago anotado: ${a.dia}. Es solo para el calendario: no cuenta como pagado.` : "Se quitó el día supuesto de pago.",
+        mensaje: a.dia ? `Día supuesto de pago anotado: ${a.dia}. ${SOLO_DIA}` : "Se quitó el día supuesto de pago.",
         deshacer: async () => { for (const h of hechos) await c.send("/v2/commands/set-assumed-pay-on", { order_id: h.p.id, expected_version: h.version, assumed_pay_on: h.p.fecha_supuesta, note: DESHECHO }); },
       };
     }

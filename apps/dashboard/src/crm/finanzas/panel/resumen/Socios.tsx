@@ -123,28 +123,56 @@ const Aparte = ({ titulo, children }: { titulo: string; children: ReactNode }) =
   </div>
 );
 
+/** Jump to the other partner's card: below `lg` the two cards stack and Sebastián's sits under all of Tatiana's lines. */
+function irA(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ block: "start" });
+  el.focus({ preventScroll: true });
+}
+
+/** Tatiana's headline as the API words it: an advance is not a debt, the sign can depend on estimates, and what comes once the rest is collected. */
+function TitularTatiana({ T }: { T: PanelSnapshot["socios"]["tatiana"] }) {
+  const t = T.titular;
+  if (!t) return null;
+  return (
+    <div className="mt-1.5 space-y-1 text-[12px] text-ink">
+      <p>{t.frase}</p>
+      <p className="font-semibold">{t.cuando_se_cobre.frase}</p>
+      {t.por_que_aproximado.length ? <p className="text-ink-muted">Es aproximado porque: {t.por_que_aproximado.join("; ")}.</p> : null}
+    </div>
+  );
+}
+
 export function Socios({ S }: { S: PanelSnapshot }) {
   const T = S.socios.tatiana;
   const B = S.socios.sebastian;
   const tFalta = T.queda_hoy.clp >= 0;
   const bFalta = B.puso_menos_le_volvio.clp >= 0;
-  const bPendiente = B.capital_puesto.por_confirmar + B.devuelto.por_confirmar > 0;
+  const bSinConfirmar = B.capital_puesto.por_confirmar + B.devuelto.por_confirmar;
+  const bPendiente = bSinConfirmar > 0;
+  const bConf = B.puso_menos_le_volvio_confirmado;
+  const bSin = B.puso_menos_le_volvio_sin_confirmar;
   const provisorio = S.ventas.filter(incompleta).reduce((s, v) => s + (v.por_socio.tatiana.ganado ?? 0), 0);
   return (
     <section aria-labelledby="rs-socios" className="grid items-start gap-4 lg:grid-cols-2">
       <h2 id="rs-socios" className="sr-only">De quién es la plata</h2>
+      <p className="text-xs text-ink-muted lg:hidden">
+        Ir a: <button type="button" className="font-medium text-brand-700 underline" onClick={() => irA("rs-sebastian")}>la tarjeta de Sebastián</button>
+      </p>
       <div className="crm-rise" style={{ "--i": 1 } as CSSProperties}>
         <PartnerCard
           socio="tatiana"
-          titulo={`Tatiana · ${tFalta ? "le queda por recibir de su mitad ya cobrada" : "retiró de más: adelanto sobre su mitad ya cobrada"}`}
+          titulo={`Tatiana · ${tFalta ? "le queda por recibir de su mitad ya cobrada" : "su adelanto es mayor que su mitad ya cobrada (un adelanto no es una deuda)"}`}
           cifra={{ clp: Math.abs(T.queda_hoy.clp), estimado: T.queda_hoy.estimado, base: "neto" }}
           fuente={T.queda_hoy.fuente}
         >
           <div className="mt-1.5 flex flex-wrap gap-1">
-            <EstBadge kind={T.queda_hoy.estimado ? "estimado" : "real"} />
-            {T.adelanto_tomado.por_confirmar > 0 ? <Badge tone="info">incluye adelantos por confirmar</Badge> : null}
+            {T.queda_hoy.estimado ? <EstBadge kind="estimado" /> : null}
+            {T.adelanto_tomado.por_confirmar > 0 ? <Badge tone="info">incluye {moneyText(T.adelanto_tomado.por_confirmar)} de adelantos por confirmar</Badge> : !T.queda_hoy.estimado ? <EstBadge kind="real">todo confirmado</EstBadge> : null}
             {provisorio > 0 ? <EstBadge kind="falta">incluye {moneyText(provisorio, { estimado: true })} provisorios</EstBadge> : null}
           </div>
+          <TitularTatiana T={T} />
           <SinCosto falta={T.falta} />
           <div className="mt-1.5">
             <Linea etiqueta="Su mitad ya cobrada (neto)" valor={<Monto clp={T.mitad_cobrada.clp} estimado={T.mitad_cobrada.estimado} base="neto" contar />}>
@@ -161,17 +189,22 @@ export function Socios({ S }: { S: PanelSnapshot }) {
           </div>
         </PartnerCard>
       </div>
-      <div className="crm-rise" style={{ "--i": 2 } as CSSProperties}>
+      <div id="rs-sebastian" tabIndex={-1} className="crm-rise outline-none" style={{ "--i": 2 } as CSSProperties}>
         <PartnerCard
           socio="sebastian"
-          titulo={`Sebastián · ${bFalta ? "falta devolverle de lo que puso (puso − le volvió)" : "ya se le devolvió de más"}`}
+          titulo={`Sebastián · ${bFalta ? "falta devolverle de lo que puso (puso − le volvió, pesos sin IVA)" : "ya se le devolvió de más"}`}
           cifra={{ clp: Math.abs(B.puso_menos_le_volvio.clp), estimado: B.puso_menos_le_volvio.estimado }}
           fuente={B.puso_menos_le_volvio.fuente}
         >
           <div className="mt-1.5 flex flex-wrap gap-1">
-            <EstBadge kind={B.puso_menos_le_volvio.estimado ? "estimado" : "real"} />
-            {bPendiente ? <Badge tone="info">incluye traspasos por confirmar</Badge> : null}
+            {B.puso_menos_le_volvio.estimado ? <EstBadge kind="estimado" /> : null}
+            {bPendiente ? <Badge tone="warn">incluye {moneyText(bSinConfirmar)} sin confirmar</Badge> : !B.puso_menos_le_volvio.estimado ? <EstBadge kind="real">todo confirmado</EstBadge> : null}
           </div>
+          {bPendiente && bConf && bSin ? (
+            <p className="mt-1.5 text-[12px] text-ink">
+              Contando solo lo confirmado: <b className="tabular-nums"><Monto clp={bConf.clp} /></b>. Lo que aún no confirma la otra persona: <b className="tabular-nums"><Monto clp={bSin.clp} /></b> (entregas menos devoluciones sin confirmar). Los dos números valen; el primero es el seguro.
+            </p>
+          ) : null}
           <SinCosto falta={B.falta} />
           <div className="mt-1.5">
             <Linea etiqueta="Puso (entregas)" sub={<PorConfirmar d={B.capital_puesto} />} valor={<Monto clp={B.capital_puesto.clp} estimado={B.capital_puesto.estimado} contar />}>
@@ -180,6 +213,13 @@ export function Socios({ S }: { S: PanelSnapshot }) {
             <Linea etiqueta="Le volvió (devoluciones)" sub={<PorConfirmar d={B.devuelto} />} valor={<Monto clp={B.devuelto.clp} estimado={B.devuelto.estimado} contar />}>
               <PorTraspasos S={S} tipo="te_volvio" fuente={B.devuelto} />
             </Linea>
+            {B.si_se_cierra_todo ? (
+              <Aparte titulo="Si se cierra todo hoy">
+                <Linea etiqueta="Se le debería, si hoy se cobrara todo lo pendiente y se pagara todo lo debido" valor={<Monto clp={B.si_se_cierra_todo.clp} estimado={B.si_se_cierra_todo.estimado} contar />}>
+                  <p className="text-ink-muted">Lo que puso menos lo que le volvió, más su mitad de lo ya cobrado y de lo que falta cobrar. {B.si_se_cierra_todo.nota ? `${B.si_se_cierra_todo.nota}. ` : ""}Fuente: {B.si_se_cierra_todo.fuente}.</p>
+                </Linea>
+              </Aparte>
+            ) : null}
             <Aparte titulo="Aparte: su mitad de la ganancia">
               <Linea etiqueta="Su mitad ya cobrada (neto)" valor={<Monto clp={B.mitad_cobrada.clp} estimado={B.mitad_cobrada.estimado} base="neto" contar />}>
                 <PorVentas S={S} socio="sebastian" campo="ganado" fuente={B.mitad_cobrada} />

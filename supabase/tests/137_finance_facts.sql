@@ -2,7 +2,7 @@
 -- columns on crm.invoice_cession and crm.supplier_order.assumed_pay_on / import_estimate_*. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(59);
 
 grant origenlab_api to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -29,6 +29,8 @@ insert into crm.invoice_cession (id, invoice_id, ceded_on, factor_name, amount_c
   values ('99000000-0000-4000-8000-0000000000e2', '99000000-0000-4000-8000-0000000000e1', date '2026-11-06', 'Factoring Ficticio', 1190000, '99000000-0000-4000-8000-0000000000e0');
 insert into crm.supplier_order (id, supplier_name, ordered_on, amount_original, currency)
   values ('99000000-0000-4000-8000-0000000000e3', 'Proveedor Ficticio', date '2026-11-01', 1000, 'USD');
+insert into crm.tax_giro (id, folio, period, form, issued_on, due_on, balance, first_seen_on, last_seen_on)
+  values ('99000000-0000-4000-8000-0000000000e7', 1111111, date '2026-05-01', 21, date '2026-06-08', date '2026-08-20', 240000, date '2026-12-11', date '2026-12-11');
 reset role;
 
 -- shape
@@ -91,6 +93,18 @@ select is(left(pg_temp.run_as('origenlab_api', $$ update crm.tgr_agreement_insta
 select is(left(pg_temp.run_as('origenlab_api', $$ delete from crm.tgr_agreement_instalment $$), 5), '42501', 'an instalment is never deleted');
 select is(pg_temp.run_as('origenlab_api', $$ update crm.tgr_agreement set removed_at = now(), removed_by_operator_id = '99000000-0000-4000-8000-0000000000e0', remove_reason = 'mal copiado' $$), 'ok', 'an agreement is removed with its reason');
 
+-- a second agreement may cover a giro that another live agreement already covers (Tesorería lists both)
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.tgr_agreement (resolution, agreed_on, giro_folios, total_clp, created_by_operator_id)
+  values ('RES-FICTICIA-3', date '2026-11-10', array[1111111], 200000, '99000000-0000-4000-8000-0000000000e0') $$), 'ok', 'two live agreements may cover the same giro');
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.tgr_agreement (resolution, agreed_on, giro_folios, total_clp, created_by_operator_id)
+  values ('RES-FICTICIA-4', date '2026-11-11', array[1111111], 200000, '99000000-0000-4000-8000-0000000000e0') $$), 'ok', 'and a third one');
+
+-- giro: Tesorería's total with surcharges and the day it was read
+select has_column('crm', 'tax_giro', 'tgr_total_clp', 'a giro carries Tesorería''s total with surcharges');
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.tax_giro set tgr_total_clp = 270000 $$), 5), '23514', 'the total needs the day it was read');
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.tax_giro set tgr_total_clp = 0, tgr_read_on = date '2026-12-24' $$), 5), '23514', 'a total of zero is refused');
+select is(pg_temp.run_as('origenlab_api', $$ update crm.tax_giro set tgr_total_clp = 270000, tgr_read_on = date '2026-12-24' where folio = 1111111 $$), 'ok', 'the API records the total with surcharges');
+
 -- cession: when the client must pay the factor, and that it did
 select is(pg_temp.run_as('origenlab_api', $$ update crm.invoice_cession set client_due_on = date '2027-01-10', version = version + 1 $$), 'ok', 'the API sets the day the client must pay the factor');
 select is(left(pg_temp.run_as('origenlab_api', $$ update crm.invoice_cession set client_paid_on = date '2027-01-09' $$), 5), '23514', 'the client''s payment needs who and when');
@@ -124,6 +138,9 @@ select ok(crm.domain_event_is_valid('bank_balance', 'bank_balance.recorded', 1::
       and crm.domain_event_is_valid('tgr_agreement', 'tgr_agreement.instalment_paid', 1::smallint, '{}'::jsonb)
       and not crm.domain_event_is_valid('tgr_agreement', 'bank_balance.recorded', 1::smallint, '{}'::jsonb),
   'domain_event accepts the two new aggregate families and keeps the family match');
+select ok(crm.domain_event_is_valid('tax_giro', 'tax_giro.tgr_total_read', 1::smallint, '{}'::jsonb)
+      and not crm.domain_event_is_valid('tgr_agreement', 'tax_giro.tgr_total_read', 1::smallint, '{}'::jsonb),
+  'domain_event accepts the Tesorería total read of a giro, only on a giro');
 select ok((select pg_get_constraintdef(oid) from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass)
       like all (array['%invoice_cession.client_paid_undone%', '%tgr_agreement.instalment_unpaid%', '%bank_balance.removed%', '%supplier_payee.saved%']),
   'the new event types are listed and the older ones kept');
