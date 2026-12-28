@@ -422,7 +422,7 @@ def test_the_panel_route_needs_a_signed_in_operator_and_serves_the_snapshot_shap
     assert client.get("/v2/workspace/finance/panel").status_code == 401
     ok = client.get("/v2/workspace/finance/panel", headers={"x-test-operator": "1"})
     assert ok.status_code == 200
-    assert list(ok.json()) == ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
+    assert list(ok.json()) == ["meta", "socios", "reparto", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
     assert client.post("/v2/workspace/finance/panel", headers={"x-test-operator": "1"}).status_code == 405
 
 
@@ -433,7 +433,7 @@ def test_the_loader_reads_an_empty_database_without_error(db) -> None:
     from origenlab_api.v2.finance.reads import FinanceReadRepository
 
     p = read_panel(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY))
-    assert list(p) == ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
+    assert list(p) == ["meta", "socios", "reparto", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
     assert p["ventas"] == [] and p["socios"]["tatiana"]["queda_hoy"]["clp"] == 0 and p["calendario"]["eventos"] == []
 
 
@@ -588,3 +588,69 @@ def test_a_transfer_that_paid_a_supplier_lists_what_it_was_split_to_so_it_can_be
     assert (m["pagado_a"], m["asignado"], m["version"]) == ("proveedor", 500_000, 4)
     assert m["asignaciones"] == [{"id": "al1", "monto": 500_000, "nota": None, "destino": {"tipo": "supplier_order", "id": "oa", "etiqueta": "Maker Ficticio"}}]
     assert build_panel(reads(transfers=[traspaso("t8", "entrega", 1)]), TODAY)["movimientos"]["socios"][0]["asignaciones"] == []
+
+
+# ── «Reparto del mes», «En qué se fue», the freshness of the sources, the live-data leftovers of the calendar ──────────────────────────────
+
+def test_the_month_split_follows_the_partner_rule_and_adds_up_to_the_headline() -> None:
+    f, rows = half_paid_sale()
+    rows[0]["payments"] = [{"paid_on": "2026-12-10", "amount_clp": 700_000}, {"paid_on": "2027-01-05", "amount_clp": 490_000}]
+    rows[0]["cobrado"] = 1_190_000
+    p = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}, expenses=[{**gasto(96_000), "day": date(2026, 12, 14)}]), TODAY)
+    dic, ene = p["reparto"]["meses"]
+    assert (dic["mes"], ene["mes"]) == ("2026-12", "2027-01")
+    # December: 700.000 of the 2.380.000 total → half 498.750 × 700/2380 = 146.691; IVA 380.000 and PPM 2.500 × the same share
+    assert (dic["entro"], dic["tatiana"] + dic["gastos_cada_uno"], dic["sebastian"] + dic["gastos_cada_uno"]) == (700_000, 146_691, 146_691)
+    assert dic["iva"] + dic["ppm"] + dic["capital"] + dic["ganancia_repartida"] == dic["entro"]
+    assert (dic["gastos_empresa"], dic["gastos_cada_uno"], ene["gastos_empresa"]) == (96_000, 48_000, 0)
+    assert dic["tatiana"] == 146_691 - 48_000 and ene["tatiana"] == 249_375 - 146_691
+    # the two months add up to what the headline says was collected (before the company expenses)
+    assert sum(m["tatiana"] + m["gastos_cada_uno"] for m in p["reparto"]["meses"]) == p["socios"]["tatiana"]["mitad_cobrada"]["antes_de_gastos"] == 249_375
+    [row] = p["reparto"]["por_venta"]
+    assert (row["cobrado"], row["tatiana"], row["sebastian"], row["iva"], row["ppm"]) == (1_190_000, 249_375, 249_375, 190_000, 1_250)
+    assert row["cobrado"] - row["iva"] - row["ppm"] - row["tatiana"] - row["sebastian"] == row["capital"] == 500_000
+
+
+def test_a_collection_of_a_sale_with_no_cost_is_listed_as_without_a_file_never_split() -> None:
+    case = "22222222-bbbb-4bbb-8bbb-000000000002"
+    nocost = ficha(case, "Laboratorio Ficticio", 1_000_000, [], kind="sin_costo", por_cobrar=0, facturado=1_190_000)
+    p = build_panel(reads(fichas=[nocost], facturas={"rows": [factura(case, "Laboratorio Ficticio", 9002, 1_000_000, 1_190_000)], "anticipos_sin_factura": []}), TODAY)
+    [m] = p["reparto"]["meses"]
+    assert (m["entro"], m["iva"], m["capital"], m["tatiana"], m["ventas"]) == (1_190_000, 0, 0, 0, [])
+    assert [(x["cliente"], x["cobrado"]) for x in m["sin_ficha"]] == [("Laboratorio Ficticio", 1_190_000)]
+    assert p["reparto"]["por_venta"][0]["sin_ficha"] is True
+    assert build_panel({}, TODAY)["reparto"]["meses"] == []
+
+
+def test_each_source_says_when_it_was_read_and_by_whom_or_that_it_is_not_connected() -> None:
+    banco = {"id": "b1", "read_on": date(2026, 12, 20), "account": "todas", "amount_clp": 5_000_000, "note": None, "read_by": "Operadora Uno"}
+    got = {x["clave"]: x for x in build_panel(reads(banco=banco, sii_leido=datetime(2026, 12, 27, 8, 5)), TODAY)["meta"]["fuentes"]}
+    assert (got["sii"]["estado"], got["sii"]["leido_el"]) == ("leido", "2026-12-27T08:05:00")
+    assert (got["banco"]["estado"], got["banco"]["leido_el"], got["banco"]["por"]) == ("a_mano", "2026-12-20", "Operadora Uno")
+    assert got["dhl"]["estado"] == "sin_conectar"
+    none = {x["clave"]: x for x in build_panel({}, TODAY)["meta"]["fuentes"]}
+    assert (none["sii"]["estado"], none["banco"]["estado"], none["banco"]["por"]) == ("sin_lectura", "sin_dato", None)
+
+
+def _f29_zero(period: str = "2026-11") -> dict[str, Any]:
+    return {"date": "2026-12-21", "amount_clp": 0, "direction": "sale", "kind": "iva", "label": f"F29 · período {period} · sin IVA a pagar, lleva el PPM", "case_id": None,
+            "estimated": False, "overdue": True}
+
+
+def test_an_f29_with_nothing_to_pay_is_not_overdue_when_it_is_typed_and_says_what_is_missing_when_not() -> None:
+    typed = [{"period": "2026-11", "due_on": "2026-12-21", "status": "pagado", "to_pay": 0, "vat_debit": 1, "vat_credit": 1, "carried_credit": 0,
+              "recorded": {"source": "f29", "version": 6, "ppm_rate": "0.00125", "ppm_amount": 0, "f29_total": 0, "paid_amount": 0}}]
+    c = build_panel(reads(moves=[_f29_zero()], iva_rows=typed), TODAY)["calendario"]
+    assert c["atrasados"] == [] and "sin IVA a pagar, ya anotado" in c["nota"]
+    [e] = build_panel(reads(moves=[_f29_zero()]), TODAY)["calendario"]["atrasados"]  # nobody typed that month
+    assert (e["tipo"], e["monto"], e["atrasado"]) == ("f29", None, True)  # never «$0 · vencido»
+    assert "falta anotar el F29 de 2026-11" in e["falta"] and "PPM" in e["monto_nota"]
+
+
+def test_an_expected_collection_that_never_arrived_is_late_and_says_how_to_register_it() -> None:
+    move = {"date": "2026-11-25", "amount_clp": 133_875, "direction": "entra", "kind": "saldo", "label": "Cliente Ficticio · venta", "case_id": None, "estimated": True, "overdue": True}
+    [e] = build_panel(reads(moves=[move]), TODAY)["calendario"]["atrasados"]
+    assert (e["tipo"], e["atrasado"], e["fecha_supuesta"], e["monto"]) == ("saldo_cliente", True, True, 133_875)
+    assert "25-11" in e["falta"] and "«+»" in e["falta"] and "nadie ha anotado el cobro" in e["falta"]
+    soon = build_panel(reads(moves=[{**move, "date": "2027-01-10", "overdue": False}]), TODAY)["calendario"]["eventos"][0]
+    assert "«+»" not in soon["falta"]
