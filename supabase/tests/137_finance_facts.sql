@@ -1,8 +1,8 @@
 -- Slice 9 (20261228100000): crm.bank_balance (#89), crm.tgr_agreement (#90), crm.tgr_agreement_instalment (#91), the client-pays-the-factor
--- columns on crm.invoice_cession and crm.supplier_order.assumed_pay_on. Fictitious fixtures only; everything is rolled back.
+-- columns on crm.invoice_cession and crm.supplier_order.assumed_pay_on / import_estimate_*. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(40);
+select plan(45);
 
 grant origenlab_api to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -101,6 +101,15 @@ select is(pg_temp.run_as('origenlab_api', $$ update crm.invoice_cession set clie
 
 -- supplier order: the assumed day
 select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set assumed_pay_on = date '2027-01-13' where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'the API sets an assumed payment day on a supplier order');
+
+select has_column('crm', 'supplier_order', 'import_estimate_clp', 'a supplier order carries a hand-set import estimate');
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set import_estimate_clp = 500000 where id = '99000000-0000-4000-8000-0000000000e3' $$), 5), '23514', 'an estimate needs who and when');
+select is(left(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set import_estimate_clp = -1, import_estimate_by_operator_id = '99000000-0000-4000-8000-0000000000e0',
+  import_estimate_at = now() where id = '99000000-0000-4000-8000-0000000000e3' $$), 5), '23514', 'a negative estimate is refused');
+select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set import_estimate_clp = 500000, import_estimate_by_operator_id = '99000000-0000-4000-8000-0000000000e0',
+  import_estimate_at = now(), version = version + 1 where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'the API records an import estimate');
+select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set import_estimate_clp = null, import_estimate_by_operator_id = null,
+  import_estimate_at = null, version = version + 1 where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'and clears it');
 
 -- domain events
 select ok(crm.domain_event_is_valid('bank_balance', 'bank_balance.recorded', 1::smallint, '{}'::jsonb)

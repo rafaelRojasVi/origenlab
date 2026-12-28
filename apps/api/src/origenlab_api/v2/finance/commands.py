@@ -18,6 +18,13 @@
 | `allocate_partner_transfer` | what an entrega paid for (replaces its live split in one transaction) |
 | `set_paid_by` | who paid a supplier order or an expense |
 | `attach_finance_document` (multipart) / `remove_finance_document` | a PDF, JPEG or PNG on any finance row, and its removal |
+| `record_bank_balance` / `remove_bank_balance` | the bank balance a person read on a day, and its removal with a reason |
+| `record_tgr_agreement` / `remove_tgr_agreement` | a Tesorería convenio with its instalments, and its removal with a reason |
+| `record_tgr_instalment_payment` / `remove_tgr_instalment_payment` | an instalment marked paid (day and amount), and unmarked |
+| `set_cession_client_due` | the day the client must pay the factoring company (null clears it) |
+| `record_cession_client_payment` / `remove_cession_client_payment` | «el cliente ya pagó a la financiera», and its undo |
+| `set_assumed_pay_on` | a person's assumed day for paying a supplier order (null clears it) |
+| `set_import_estimate` | a person's estimate of the freight + customs of the shipment of a supplier order, neto (null clears it) |
 
 All four require `Deciding` (a `viewer` is 403) and an `Idempotency-Key`. The bodies carry a
 non-blank `note` via `DecisionBody`. `set_partner_rule` is additionally gated to admin-only at the
@@ -86,6 +93,17 @@ CONVERT_PAYMENT_TO_PAYOUT = "convert_payment_to_payout"
 RESTORE_ROW_PAYMENT = "restore_row_payment"
 UPSERT_SUPPLIER_PAYEE = "upsert_supplier_payee"
 PAY_ORDERS_BY_PARTNER = "pay_orders_by_partner"
+RECORD_BANK_BALANCE = "record_bank_balance"
+REMOVE_BANK_BALANCE = "remove_bank_balance"
+RECORD_TGR_AGREEMENT = "record_tgr_agreement"
+REMOVE_TGR_AGREEMENT = "remove_tgr_agreement"
+RECORD_TGR_INSTALMENT_PAYMENT = "record_tgr_instalment_payment"
+REMOVE_TGR_INSTALMENT_PAYMENT = "remove_tgr_instalment_payment"
+SET_CESSION_CLIENT_DUE = "set_cession_client_due"
+RECORD_CESSION_CLIENT_PAYMENT = "record_cession_client_payment"
+REMOVE_CESSION_CLIENT_PAYMENT = "remove_cession_client_payment"
+SET_ASSUMED_PAY_ON = "set_assumed_pay_on"
+SET_IMPORT_ESTIMATE = "set_import_estimate"
 
 
 def _since_2020(d: date) -> date:
@@ -143,6 +161,17 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     RESTORE_ROW_PAYMENT,
     UPSERT_SUPPLIER_PAYEE,
     PAY_ORDERS_BY_PARTNER,
+    RECORD_BANK_BALANCE,
+    REMOVE_BANK_BALANCE,
+    RECORD_TGR_AGREEMENT,
+    REMOVE_TGR_AGREEMENT,
+    RECORD_TGR_INSTALMENT_PAYMENT,
+    REMOVE_TGR_INSTALMENT_PAYMENT,
+    SET_CESSION_CLIENT_DUE,
+    RECORD_CESSION_CLIENT_PAYMENT,
+    REMOVE_CESSION_CLIENT_PAYMENT,
+    SET_ASSUMED_PAY_ON,
+    SET_IMPORT_ESTIMATE,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -576,6 +605,109 @@ class PayOrdersByPartnerBody(DecisionBody):
     transfer_notes: Annotated[str, Field(max_length=500)] | None = None
 
 
+class RecordBankBalanceBody(DecisionBody):
+    """The balance of the company bank account as a person read it on `read_on` (the day of the statement; never in the future).
+
+    `account` is a label (the bank and last digits) or `todas` for the sum of every account; one live reading per account per day (409
+    `bank_balance_exists`: remove the old one first). `balance_note` is where it was read from. Whole pesos, zero allowed.
+    """
+
+    read_on: PastDate
+    account: Annotated[str, Field(min_length=1, max_length=60)] = "todas"
+    amount_clp: Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)]
+    balance_note: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+
+
+class RemoveBankBalanceBody(DecisionBody):
+    """Take a reading out (the row stays); `note` is the reason. Its inverse is recording it again."""
+
+    balance_id: str
+
+
+class TgrInstalment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    number: Annotated[StrictInt, Field(ge=1, le=360)]
+    due_on: SaneDate
+    amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+
+
+class RecordTgrAgreementBody(DecisionBody):
+    """A Tesorería convenio de pago: its `resolution`, the day agreed, the SII giro folios it covers (1 to 20), its total and its instalments
+    (each number once). One live agreement per resolution (409 `tgr_agreement_exists`)."""
+
+    resolution: Annotated[str, Field(min_length=1, max_length=60)]
+    agreed_on: PastDate
+    giro_folios: Annotated[list[Annotated[StrictInt, Field(gt=0)]], Field(min_length=1, max_length=20)]
+    total_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+    has_condonacion: bool = False
+    agreement_note: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+    instalments: Annotated[list[TgrInstalment], Field(min_length=1, max_length=120)]
+
+
+class RemoveTgrAgreementBody(DecisionBody):
+    """Take an agreement out (the row stays); `note` is the reason. 409 while one of its instalments is marked paid: unmark it first."""
+
+    agreement_id: str
+
+
+class RecordTgrInstalmentPaymentBody(DecisionBody):
+    """An instalment was paid on `paid_on` for `paid_amount_clp`, at the version read (409 when it is already marked paid)."""
+
+    instalment_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    paid_on: PastDate
+    paid_amount_clp: Annotated[StrictInt, Field(gt=0, le=1_000_000_000_000)]
+
+
+class RemoveTgrInstalmentPaymentBody(DecisionBody):
+    """The undo of `record-tgr-instalment-payment`, at the version read; `note` is the reason."""
+
+    instalment_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class SetCessionClientDueBody(DecisionBody):
+    """The day the client must pay the factoring company, at the cession's version; `null` clears it. Its inverse is the same command with the old value."""
+
+    cession_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    client_due_on: SaneDate | None = None
+
+
+class RecordCessionClientPaymentBody(DecisionBody):
+    """«El cliente ya pagó a la financiera» on `paid_on` (never in the future, not before the cession), at the cession's version."""
+
+    cession_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    paid_on: PastDate
+
+
+class RemoveCessionClientPaymentBody(DecisionBody):
+    """The undo of `record-cession-client-payment`, at the cession's version; `note` is the reason."""
+
+    cession_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class SetAssumedPayOnBody(DecisionBody):
+    """The day a person assumes a supplier order will be paid, only to place it on the calendar; `null` clears it. It also dates the import costs
+    (freight, customs, IVA) of the order's shipment, so it may be set on an order that is already paid. It never counts as paid."""
+
+    order_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    assumed_pay_on: SaneDate | None = None
+
+
+class SetImportEstimateBody(DecisionBody):
+    """A person's estimate of what the import of the shipment of this supplier order will cost (freight + customs + clearance, whole CLP neto);
+    `null` clears it. One per shipment: when several orders of a shipment carry one, the latest typed counts. Real documents replace it."""
+
+    order_id: str
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    import_estimate_clp: Annotated[StrictInt, Field(ge=0, le=1_000_000_000_000)] | None = None
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -851,5 +983,45 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
     elif isinstance(body, SetPaidOnBody):
         fields.update({"subject_kind": body.subject_kind, "subject_id": str(as_uuid(body.subject_id, "subject_id")),
                        "expected_version": body.expected_version, "paid_on": body.paid_on})
+
+    elif isinstance(body, RecordBankBalanceBody):
+        fields.update({"read_on": body.read_on, "account": " ".join(body.account.split()), "amount_clp": body.amount_clp,
+                       "balance_note": (body.balance_note or "").strip() or None})
+
+    elif isinstance(body, RemoveBankBalanceBody):
+        fields.update({"balance_id": str(as_uuid(body.balance_id, "balance_id"))})
+
+    elif isinstance(body, RecordTgrAgreementBody):
+        if len(set(body.giro_folios)) != len(body.giro_folios):
+            raise CommandRefused(422, "giro_folio_repeated", "a giro folio may appear once")
+        numbers = [i.number for i in body.instalments]
+        if len(set(numbers)) != len(numbers):
+            raise CommandRefused(422, "instalment_number_repeated", "an instalment number may appear once")
+        resolution = " ".join(body.resolution.split())
+        if not resolution:
+            raise CommandRefused(422, "resolution_blank", "the agreement needs its resolution number")
+        fields.update({"resolution": resolution, "agreed_on": body.agreed_on, "giro_folios": list(body.giro_folios), "total_clp": body.total_clp,
+                       "has_condonacion": body.has_condonacion, "agreement_note": (body.agreement_note or "").strip() or None,
+                       "instalments": [{"number": i.number, "due_on": i.due_on, "amount_clp": i.amount_clp} for i in sorted(body.instalments, key=lambda i: i.number)]})
+
+    elif isinstance(body, RemoveTgrAgreementBody):
+        fields.update({"agreement_id": str(as_uuid(body.agreement_id, "agreement_id"))})
+
+    elif isinstance(body, (RecordTgrInstalmentPaymentBody, RemoveTgrInstalmentPaymentBody)):
+        fields.update({"instalment_id": str(as_uuid(body.instalment_id, "instalment_id")), "expected_version": body.expected_version})
+        if isinstance(body, RecordTgrInstalmentPaymentBody):
+            fields.update({"paid_on": body.paid_on, "paid_amount_clp": body.paid_amount_clp})
+
+    elif isinstance(body, (SetCessionClientDueBody, RecordCessionClientPaymentBody, RemoveCessionClientPaymentBody)):
+        fields.update({"cession_id": str(as_uuid(body.cession_id, "cession_id")), "expected_version": body.expected_version})
+        if isinstance(body, SetCessionClientDueBody):
+            fields["client_due_on"] = body.client_due_on
+        elif isinstance(body, RecordCessionClientPaymentBody):
+            fields["paid_on"] = body.paid_on
+
+    elif isinstance(body, SetAssumedPayOnBody):
+        fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "assumed_pay_on": body.assumed_pay_on})
+    elif isinstance(body, SetImportEstimateBody):
+        fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "import_estimate_clp": body.import_estimate_clp})
 
     return fields

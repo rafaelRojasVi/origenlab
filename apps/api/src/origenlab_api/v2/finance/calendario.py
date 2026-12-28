@@ -74,7 +74,7 @@ select o.id::text as case_id, o.title, org.name as org_name,
 """
 
 _ORDERS_SQL = f"""
-select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp - {order_paid_clp()} as amount_clp, {order_owed_original()} as amount_original, so.currency, so.opportunity_id::text as case_id
+select so.id::text as order_id, so.version as order_version, so.assumed_pay_on, so.supplier_name, so.ordered_on, so.amount_clp - {order_paid_clp()} as amount_clp, {order_owed_original()} as amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
  where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0 and {order_paid_on()} is null
 """
@@ -158,8 +158,10 @@ def expected_movements(
             out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
     for o in orders:
         foreign = o.get("currency", "CLP") != "CLP"  # the peso amount of a foreign order is an estimate at some day's rate
-        m = _move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
+        assumed = o.get("assumed_pay_on")  # a person's assumed pay day (`set-assumed-pay-on`) replaces the day the order was placed
+        m = _move(assumed or o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
                   f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today)
+        m = {**m, "order_id": o.get("order_id"), "order_version": o.get("order_version"), "assumed_pay_on": assumed.isoformat() if assumed else None}
         out.append({**m, "estimado": True, "original": {"amount": float(o["amount_original"]), "currency": o["currency"]}} if foreign else m)
     horizon = today + timedelta(days=horizon_days)
     kept = [m for m in out if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]

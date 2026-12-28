@@ -32,6 +32,7 @@
 | `GET /v2/workspace/finance/finance-documents/{id}/url` | a signed link to a finance document |
 | `POST /v2/commands/{upsert,confirm,remove,restore,allocate}-partner-transfer` | register / edit, confirm, remove, restore, split a transfer |
 | `POST /v2/commands/link-order-document`, `unlink-order-document` | a purchase document is (or is not) the invoice / customs document of a supplier order |
+| `POST /v2/commands/{record,remove}-bank-balance`, `{record,remove}-tgr-agreement`, `{record,remove}-tgr-instalment-payment`, `set-cession-client-due`, `{record,remove}-cession-client-payment`, `set-assumed-pay-on`, `set-import-estimate` | the finance facts of `20261228100000_slice9_finance_facts.sql`, each with its inverse (`finance/facts.py`) |
 | `POST /v2/commands/set-paid-by` | who paid a supplier order or an expense |
 | `POST /v2/commands/attach-finance-document`, `remove-finance-document` | a file on any finance row (multipart), and its removal |
 
@@ -137,6 +138,28 @@ from origenlab_api.v2.finance.commands import (
     UpsertExpenseBody,
     UpsertSupplierOrderBody,
     validated_finance,
+    RECORD_BANK_BALANCE,
+    REMOVE_BANK_BALANCE,
+    RECORD_TGR_AGREEMENT,
+    REMOVE_TGR_AGREEMENT,
+    RECORD_TGR_INSTALMENT_PAYMENT,
+    REMOVE_TGR_INSTALMENT_PAYMENT,
+    SET_CESSION_CLIENT_DUE,
+    RECORD_CESSION_CLIENT_PAYMENT,
+    REMOVE_CESSION_CLIENT_PAYMENT,
+    SET_ASSUMED_PAY_ON,
+    SET_IMPORT_ESTIMATE,
+    RecordBankBalanceBody,
+    RemoveBankBalanceBody,
+    RecordTgrAgreementBody,
+    RemoveTgrAgreementBody,
+    RecordTgrInstalmentPaymentBody,
+    RemoveTgrInstalmentPaymentBody,
+    SetCessionClientDueBody,
+    RecordCessionClientPaymentBody,
+    RemoveCessionClientPaymentBody,
+    SetAssumedPayOnBody,
+    SetImportEstimateBody,
 )
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
@@ -824,3 +847,69 @@ def convert_payment_to_payout(body: ConvertPaymentToPayoutBody, operator: Decidi
 def restore_row_payment(body: RestoreRowPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """Bring back a removed payment (all the rows of its group)."""
     return _run(command_name=RESTORE_ROW_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-bank-balance")
+def record_bank_balance(body: RecordBankBalanceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The balance of the company bank account as a person read it on a day (one live reading per account per day)."""
+    return _run(command_name=RECORD_BANK_BALANCE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-bank-balance")
+def remove_bank_balance(body: RemoveBankBalanceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a reading out, with a reason; the row stays."""
+    return _run(command_name=REMOVE_BANK_BALANCE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tgr-agreement")
+def record_tgr_agreement(body: RecordTgrAgreementBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A Tesorería convenio de pago with its instalments."""
+    return _run(command_name=RECORD_TGR_AGREEMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-tgr-agreement")
+def remove_tgr_agreement(body: RemoveTgrAgreementBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take an agreement out, with a reason (409 while an instalment is marked paid)."""
+    return _run(command_name=REMOVE_TGR_AGREEMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tgr-instalment-payment")
+def record_tgr_instalment_payment(body: RecordTgrInstalmentPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Mark an instalment of an agreement paid (day and amount)."""
+    return _run(command_name=RECORD_TGR_INSTALMENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-tgr-instalment-payment")
+def remove_tgr_instalment_payment(body: RemoveTgrInstalmentPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Unmark a paid instalment, with a reason."""
+    return _run(command_name=REMOVE_TGR_INSTALMENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-cession-client-due")
+def set_cession_client_due(body: SetCessionClientDueBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The day the client must pay the factoring company (null clears it)."""
+    return _run(command_name=SET_CESSION_CLIENT_DUE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-cession-client-payment")
+def record_cession_client_payment(body: RecordCessionClientPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«El cliente ya pagó a la financiera», with its day."""
+    return _run(command_name=RECORD_CESSION_CLIENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-cession-client-payment")
+def remove_cession_client_payment(body: RemoveCessionClientPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Undo «el cliente ya pagó a la financiera», with a reason."""
+    return _run(command_name=REMOVE_CESSION_CLIENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-assumed-pay-on")
+def set_assumed_pay_on(body: SetAssumedPayOnBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A person's assumed day for paying a supplier order (null clears it)."""
+    return _run(command_name=SET_ASSUMED_PAY_ON, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-import-estimate")
+def set_import_estimate(body: SetImportEstimateBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A person's estimate of the freight + customs of the shipment of a supplier order, neto (null clears it)."""
+    return _run(command_name=SET_IMPORT_ESTIMATE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

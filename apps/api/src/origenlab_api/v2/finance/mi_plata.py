@@ -57,6 +57,7 @@ select a.id::text as id, a.transfer_id::text as transfer_id, a.amount_clp, a.not
   left join crm.organization so_org on so_org.id = so_o.organization_id
   left join crm.organization pd_org on pd_org.id = pd_o.organization_id
  where a.removed_at is null
+ order by a.created_at, a.ctid  -- the rows of one command share now(): ctid keeps the order they were typed in, whatever plan the join takes
 """
 #: Live documents of every finance row (a transfer's, an order's, …), with who attached them.
 DOCUMENTS_SQL = """

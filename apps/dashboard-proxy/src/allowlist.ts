@@ -518,6 +518,19 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   // «Hay que pagar ahora» (2026-12-16): where to pay a supplier, and Sebastián paying a group of orders (to us or to the supplier).
   /^\/v2\/commands\/upsert-supplier-payee$/,
   /^\/v2\/commands\/pay-orders-by-partner$/,
+  // «Finanzas (nuevo)» facts (2026-12-28): the bank balance a person read, Tesorería agreements and their instalments, a cession's client due day and
+  // client payment, an order's assumed pay day; each with its inverse.
+  /^\/v2\/commands\/record-bank-balance$/,
+  /^\/v2\/commands\/remove-bank-balance$/,
+  /^\/v2\/commands\/record-tgr-agreement$/,
+  /^\/v2\/commands\/remove-tgr-agreement$/,
+  /^\/v2\/commands\/record-tgr-instalment-payment$/,
+  /^\/v2\/commands\/remove-tgr-instalment-payment$/,
+  /^\/v2\/commands\/set-cession-client-due$/,
+  /^\/v2\/commands\/record-cession-client-payment$/,
+  /^\/v2\/commands\/remove-cession-client-payment$/,
+  /^\/v2\/commands\/set-assumed-pay-on$/,
+  /^\/v2\/commands\/set-import-estimate$/,
 ];
 
 /** A case command is UUIDs, a version, a stage, a revision or a quote number, and short texts. */

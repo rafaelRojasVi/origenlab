@@ -76,7 +76,19 @@ from origenlab_api.v2.finance.commands import (
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
+    RECORD_BANK_BALANCE,
+    REMOVE_BANK_BALANCE,
+    RECORD_TGR_AGREEMENT,
+    REMOVE_TGR_AGREEMENT,
+    RECORD_TGR_INSTALMENT_PAYMENT,
+    REMOVE_TGR_INSTALMENT_PAYMENT,
+    SET_CESSION_CLIENT_DUE,
+    RECORD_CESSION_CLIENT_PAYMENT,
+    REMOVE_CESSION_CLIENT_PAYMENT,
+    SET_ASSUMED_PAY_ON,
+    SET_IMPORT_ESTIMATE,
 )
+from origenlab_api.v2.finance.facts import FactCommands
 from origenlab_api.v2.finance.sii_compras import CREDIT_NOTE, classify
 from origenlab_api.v2.finance.transfers import TransferCommands
 from origenlab_api.v2.identity import OperatorIdentity
@@ -91,7 +103,7 @@ def _stale(kind: str, expected: int, found: int) -> CommandRefused:
     )
 
 
-class FinanceCommandRepository(TransferCommands, CommandTransaction):
+class FinanceCommandRepository(FactCommands, TransferCommands, CommandTransaction):
     """`upsert_expense`, `upsert_supplier_order`, `set_monthly_target`, `set_partner_rule`."""
 
     def _upsert_expense(
@@ -868,4 +880,15 @@ class FinanceCommandRepository(TransferCommands, CommandTransaction):
         UPSERT_SUPPLIER_ORDER: _upsert_supplier_order,
         SET_MONTHLY_TARGET: _set_monthly_target,
         SET_PARTNER_RULE: _set_partner_rule,
+        RECORD_BANK_BALANCE: FactCommands._record_bank_balance,
+        REMOVE_BANK_BALANCE: FactCommands._remove_bank_balance,
+        RECORD_TGR_AGREEMENT: FactCommands._record_tgr_agreement,
+        REMOVE_TGR_AGREEMENT: FactCommands._remove_tgr_agreement,
+        RECORD_TGR_INSTALMENT_PAYMENT: FactCommands._record_tgr_instalment_payment,
+        REMOVE_TGR_INSTALMENT_PAYMENT: FactCommands._remove_tgr_instalment_payment,
+        SET_CESSION_CLIENT_DUE: FactCommands._set_cession_client_due,
+        RECORD_CESSION_CLIENT_PAYMENT: FactCommands._record_cession_client_payment,
+        REMOVE_CESSION_CLIENT_PAYMENT: FactCommands._remove_cession_client_payment,
+        SET_ASSUMED_PAY_ON: FactCommands._set_assumed_pay_on,
+        SET_IMPORT_ESTIMATE: FactCommands._set_import_estimate,
     }

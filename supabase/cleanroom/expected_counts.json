@@ -42,7 +42,7 @@
     },
     "migrations.head": {
       "expect": "20261228100000",
-      "why": "finance_facts (2026-12-28): crm.bank_balance, crm.tgr_agreement, crm.tgr_agreement_instalment; client_due_on / client_paid_* on crm.invoice_cession; crm.supplier_order.assumed_pay_on; two aggregate kinds and nine event types on crm.domain_event."
+      "why": "finance_facts (2026-12-28): crm.bank_balance, crm.tgr_agreement, crm.tgr_agreement_instalment; client_due_on / client_paid_* on crm.invoice_cession; crm.supplier_order.assumed_pay_on and import_estimate_*; two aggregate kinds and nine event types on crm.domain_event."
     },
     "source_record.total": {
       "expect": 35,

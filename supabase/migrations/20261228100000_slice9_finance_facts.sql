@@ -11,9 +11,11 @@
 --     fact «the client paid the factoring company» with its day, undoable. No new table: the fact belongs to the cession row.
 --   * crm.supplier_order.assumed_pay_on: a person's assumption of the day the order (and the import costs that ride on it) will be
 --     paid, only to place it on the calendar. crm.supplier_order has paid_on (real) and expected_arrival_on (the goods), neither serves.
+--   * crm.supplier_order.import_estimate_clp (+ who and when): a person's estimate of the freight, customs and clearance of the whole shipment
+--     of the order (neto), used until the real documents exist.
 --   * crm.domain_event: aggregate kinds bank_balance and tgr_agreement; events bank_balance.recorded / .removed,
 --     tgr_agreement.recorded / .removed / .instalment_paid / .instalment_unpaid, invoice_cession.client_due_set / .client_paid /
---     .client_paid_undone. (A supplier order's assumed day travels in the existing supplier_order.updated.)
+--     .client_paid_undone. (A supplier order's assumed day and import estimate travel in the existing supplier_order.updated.)
 
 set role origenlab_owner;
 
@@ -140,6 +142,18 @@ grant update (client_due_on, client_paid_on, client_paid_recorded_by_operator_id
 -- ── crm.supplier_order: an assumed payment day ────────────────────────────────────────────────
 alter table crm.supplier_order add column assumed_pay_on date;
 comment on column crm.supplier_order.assumed_pay_on is 'A person''s assumption («fecha supuesta») of the day the order and the import costs that ride on it will be paid, to place it on the calendar while paid_on is null. Never counts as paid. Table-level update grant already covers it.';
+
+-- ... and a hand-set estimate of what the import of its shipment will cost (freight + customs + clearance), who typed it and when.
+alter table crm.supplier_order
+  add column import_estimate_clp bigint,
+  add column import_estimate_by_operator_id uuid references platform.operator (id),
+  add column import_estimate_at timestamptz,
+  add constraint supplier_order_import_estimate_nonnegative check (import_estimate_clp is null or import_estimate_clp >= 0),
+  add constraint supplier_order_import_estimate_together check (
+    (import_estimate_clp is null and import_estimate_by_operator_id is null and import_estimate_at is null)
+    or (import_estimate_clp is not null and import_estimate_by_operator_id is not null and import_estimate_at is not null));
+comment on column crm.supplier_order.import_estimate_clp is 'Freight + customs + clearance estimate for the whole shipment of this order, in whole CLP neto, entered by a person; null = none. Replaced by the real documents (DIN, freight invoice) when they exist. Set together with import_estimate_by_operator_id and import_estimate_at; cleared together. Table-level update grant already covers it.';
+create index supplier_order_import_estimate_by_idx on crm.supplier_order (import_estimate_by_operator_id);
 
 -- One rewrite of the three lists (function, aggregate kinds, event types); each replace must really change the text.
 do $$

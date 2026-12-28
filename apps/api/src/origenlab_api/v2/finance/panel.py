@@ -18,8 +18,9 @@ The new split rule (NOT the reserva / reembolso rule of `reparto.py`):
   per supplier order name) and split among its sales by dollar value. The estimate is the largest import estimate any of its sales' quotes
   carries (shortcut: the database has no per-shipment estimate; upgrade when `crm.supplier_order` stores one). A shipment where no quote
   has an estimate gets none: `null` and a `falta`, never an invented number;
-* IVA is outside the split; a fact with no home in the database (bank balance, Tesorería, a cession's due date, the assumed day of an
-  import payment) is `null` with its `falta`.
+* IVA is outside the split; the facts a person types (`facts.py`: the bank balance, Tesorería agreements and instalments, a cession's client
+  due day and client payment, a supplier order's assumed pay day) are read as stored; one nobody typed is `null` with its `falta`;
+* every row that can have files carries `documents` (`id`, `kind`, `filename`, `content_type`), taken from what the finance reads already load.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, all_movements
 from origenlab_api.v2.finance.caja import _MOVEMENTS_SQL, _POR_PAGAR_SQL, caja
 from origenlab_api.v2.finance.gastos import build_gastos_and_compras
 from origenlab_api.v2.finance.iva import iva_due_on
-from origenlab_api.v2.finance.mi_plata import mi_plata_with
+from origenlab_api.v2.finance.mi_plata import document_item, mi_plata_with
 from origenlab_api.v2.finance.reparto import _COST_SQL, _TODO_START
 from origenlab_api.v2.finance.venta import load_from as venta_from, load_queries as venta_queries
 from origenlab_api.v2.finance.ventas_facturas import FACTURAS_VENTA_QUERIES, facturas_venta_report
@@ -51,11 +52,11 @@ _OTHER = {"tatiana": "sebastian", "sebastian": "tatiana"}
 _CONCEPTO = {"pedido": "pedido", "compra": "compra", "flete": "flete", "din": "din", "est_import": "est_import", "est_producto": "producto", "factoring": "factoring"}
 
 # What a person types and the snapshot cannot read yet (each needs a column or a table; `docs` of this change name them).
-FALTA_BANCO = "el saldo del banco no se guarda en ninguna parte: hoy no hay dónde anotarlo con su fecha"
-FALTA_TGR = "los convenios de la Tesorería y sus cuotas no se guardan: sin dato"
-FALTA_VENCE = "el día en que el cliente debe pagar a la financiera no se guarda"
-FALTA_PAGO_FACTORA = "no se guarda si el cliente ya pagó a la financiera"
-FALTA_FECHA_IMPORT = "la fecha en que se pagará el flete, la aduana y el IVA de importación no se guarda: sin día"
+FALTA_BANCO = "nadie ha anotado el saldo del banco: anótalo con su fecha"
+FALTA_TGR = "ningún convenio de la Tesorería anotado: sin dato"
+FALTA_VENCE = "falta anotar el día en que el cliente debe pagar a la financiera"
+FALTA_PAGO_FACTORA = "nadie ha anotado que el cliente pagó a la financiera"
+FALTA_FECHA_IMPORT = "falta el día supuesto en que se pagará el flete, la aduana y el IVA de importación: sin día"
 
 # The statements of the panel itself (the rest are the existing reads').
 _EXPENSES_SQL = _COST_SQL.replace("select e.category,", "select e.id::text as id, e.notes, coalesce(e.paid_on, e.spent_on, e.month) as day, e.category,") + (
@@ -63,6 +64,20 @@ _EXPENSES_SQL = _COST_SQL.replace("select e.category,", "select e.id::text as id
 _CASE_META_SQL = ("select o.id::text as case_id, o.payment_terms, q.quote_number from crm.opportunity o "
                   "left join crm.quote q on q.id = o.won_quote_id where o.stage = 'won'")
 _RULE_SQL = "select arriendo_pct_empresa from crm.partner_rule order by valid_from desc limit 1"
+# The facts a person typed (`facts.py`) and the purchase orders / supplier orders of the cases (their files open through the case-document route).
+_BANK_SQL = ("select b.id::text as id, b.read_on, b.account, b.amount_clp, b.note, op.display_name as read_by from crm.bank_balance b "
+             "join platform.operator op on op.id = b.recorded_by_operator_id where b.removed_at is null order by b.read_on desc, b.created_at desc limit 1")
+_TGR_SQL = ("select a.id::text as id, a.resolution, a.agreed_on, a.giro_folios, a.total_clp, a.has_condonacion, a.note from crm.tgr_agreement a "
+            "where a.removed_at is null order by a.agreed_on, a.resolution")
+_TGR_INSTALMENTS_SQL = ("select i.id::text as id, i.agreement_id::text as agreement_id, i.number, i.due_on, i.amount_clp, i.paid_on, i.paid_amount_clp, i.version "
+                        "from crm.tgr_agreement_instalment i join crm.tgr_agreement a on a.id = i.agreement_id where a.removed_at is null order by i.agreement_id, i.number")
+_CESSION_FACTS_SQL = ("select c.id::text as id, c.client_due_on, c.client_paid_on, op.display_name as client_paid_by from crm.invoice_cession c "
+                      "left join platform.operator op on op.id = c.client_paid_recorded_by_operator_id where c.removed_at is null")
+_ORDER_FACTS_SQL = ("select so.id::text as id, so.version, so.assumed_pay_on, so.import_estimate_clp, so.import_estimate_at, op.display_name as import_estimate_by "
+                    "from crm.supplier_order so left join platform.operator op on op.id = so.import_estimate_by_operator_id where so.removed_at is null")
+_OC_DOCS_SQL = ("select d.id::text as id, d.opportunity_id::text as case_id, d.kind, d.document_number, d.original_filename, d.content_type, "
+                "d.attached_at::text as attached_at from crm.opportunity_document d where d.removed_at is null and d.kind in ('purchase_order', 'supplier_order') "
+                "order by d.attached_at, d.id")
 
 
 def _money(clp: int | None, estimado: bool, fuente: str, nota: str | None = None, **more: Any) -> dict[str, Any]:
@@ -74,6 +89,11 @@ def _money(clp: int | None, estimado: bool, fuente: str, nota: str | None = None
 
 def _iso(d: Any) -> str | None:
     return d.isoformat() if isinstance(d, date) else (str(d)[:10] if d else None)
+
+
+def _docs(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """The files of a row as the snapshot shows them (the finance reads call the name `filename`, the case documents `original_filename`)."""
+    return [{"id": d["id"], "kind": d.get("kind"), "filename": d.get("filename") or d.get("original_filename"), "content_type": d.get("content_type")} for d in items or []]
 
 
 def _half(profit: int) -> int:
@@ -88,10 +108,15 @@ def _share(total: int, weight: Decimal, before: Decimal, whole: Decimal) -> int:
 
 # ── shipments: one freight / customs estimate each ─────────────────────────────────────────────────────────────────────────────
 
-def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
     """Per foreign supplier order (one name = one shipment) that has no customs or freight document yet: its sales, the dollars of each
-    and ONE estimate split by those dollars. `parts[case_id]` is the neto each sale takes; `estimate` is None when no quote has one."""
+    and ONE estimate split by those dollars. `parts[case_id]` is the neto each sale takes; `estimate` is None when no quote has one.
+    `facts` (order id -> version, assumed_pay_on, import_estimate_clp/_at/_by): `assumed_pay_on` is the LATEST day a person assumed for any
+    order of the shipment (the import costs are paid after the goods); `pedidos` the orders a person sets it (and the estimate) on. A hand-set
+    estimate beats the quotes': when several orders of one shipment carry one, the LATEST typed counts, once, for the whole shipment."""
+    facts = facts or {}
     foreign: dict[str, dict[str, Decimal]] = {}  # shipment -> case -> dollars
+    of_case: dict[str, list[tuple[str, str]]] = {}  # shipment -> (case, order id)
     currency: dict[str, str] = {}
     for o in orders:
         if o["currency"] != "CLP":
@@ -99,6 +124,8 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]]) -> dic
             foreign.setdefault(key, {}).setdefault(o["case_id"], Decimal(0))
             foreign[key][o["case_id"]] += Decimal(str(o["amount_original"]))
             currency[key] = o["currency"]
+            if o.get("id"):
+                of_case.setdefault(key, []).append((o["case_id"], o["id"]))
     by_case = {f["case_id"]: f for f in fichas}
     out: dict[str, dict[str, Any]] = {}
     for key, weights in foreign.items():
@@ -107,14 +134,19 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]]) -> dic
         if not members:
             continue
         quoted = [(int(x["neto"]), c) for c in members for x in by_case[c]["cost"]["lines"] if x.get("kind") == "est_import" and int(x["neto"]) > 0]
-        estimate = max(quoted)[0] if quoted else None
+        ids = [i for c, i in of_case.get(key, []) if c in members and i in facts]
+        typed = max(((facts[i]["import_estimate_at"], i) for i in ids if facts[i].get("import_estimate_clp") is not None), default=None)
+        estimate = int(facts[typed[1]]["import_estimate_clp"]) if typed else (max(quoted)[0] if quoted else None)
         whole, before, parts = sum(members.values()), Decimal(0), {}
         for c in sorted(members):
             parts[c] = _share(estimate, members[c], before, whole) if estimate is not None else None
             before += members[c]
         goods = sum(int(x["neto"]) + int(x.get("iva") or 0) for c in members for x in by_case[c]["cost"]["lines"] if x.get("kind") == "pedido")
         out[key] = {"key": key, "supplier": next(str(o["supplier_name"]) for o in orders if " ".join(str(o["supplier_name"]).casefold().split()) == key),
-                    "currency": currency[key], "weights": members, "dollars": whole, "estimate": estimate, "parts": parts, "goods_clp": goods}
+                    "currency": currency[key], "weights": members, "dollars": whole, "estimate": estimate, "estimate_typed": ({"por": facts[typed[1]].get("import_estimate_by"), "el": str(typed[0])[:10]} if typed else None), "parts": parts, "goods_clp": goods,
+                    "assumed_pay_on": max((facts[i]["assumed_pay_on"] for i in ids if facts[i]["assumed_pay_on"]), default=None),
+                    "pedidos": [{"id": i, "version": int(facts[i]["version"]), "fecha_supuesta": _iso(facts[i]["assumed_pay_on"]),
+                                "import_estimate_clp": facts[i].get("import_estimate_clp")} for i in ids]}
     return out
 
 
@@ -140,13 +172,18 @@ def _lineas(f: dict[str, Any], ship: dict[str, Any] | None) -> tuple[list[dict[s
         if part is not None:
             lines.append({"concepto": "importacion_estimada", "proveedor": "Flete + aduana (estimado)", "neto": part, "iva": None, "con_iva": None,
                           "pagado_el": None, "estimado": True,
-                          "fuente": f"Envío «{ship['supplier']}»: una sola estimación de ≈ ${_es(ship['estimate'])} neto (la más alta de las cotizaciones del envío), "
+                          "fuente": f"Envío «{ship['supplier']}»: una sola estimación de ≈ ${_es(ship['estimate'])} neto ({_origen(ship)}), "
                                     f"repartida por valor en dólares: {_es(f_usd(ship['weights'][f['case_id']]))} de {_es(f_usd(ship['dollars']))}"})
         else:
             lines.append({"concepto": "importacion_estimada", "proveedor": "Flete + aduana (sin estimar)", "neto": None, "iva": None, "con_iva": None,
                           "pagado_el": None, "estimado": True, "falta": "ninguna cotización del envío estima el flete y la aduana",
                           "fuente": f"Envío «{ship['supplier']}»: sin estimación"})
     return lines, costo, part
+
+
+def _origen(ship: dict[str, Any]) -> str:
+    t = ship["estimate_typed"]
+    return f"estimación anotada por {t['por']} el {t['el']}" if t else "la más alta de las cotizaciones del envío"
 
 
 def f_usd(x: Decimal) -> str:
@@ -208,7 +245,7 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
         parte["falta"] = "falta el costo de la compra: no se reparte hasta saberlo"
     invoices = [r for r in rows if r["case"] and r["case"]["id"] == case_id and r["doc_type"] in (33, 34)]
     facturas = [{"folio": r["folio"], "tipo": r["doc_type"], "fecha": r["date"], "neto": r["neto"], "total_con_iva": r["total"], "pagado": r["cobrado"],
-                 "saldo": r["por_cobrar"], "cedida": bool(r.get("cesion"))} for r in invoices]
+                 "saldo": r["por_cobrar"], "cedida": bool(r.get("cesion")), "documents": _docs(r.get("documents"))} for r in invoices]
     faltan: list[dict[str, Any]] = []
     if not invoices:
         faltan.append({"tipo": "papel", "texto": "Falta la factura de esta venta", "fuente": "facturas del SII ligadas al caso"})
@@ -277,14 +314,14 @@ def _confirmable(items: list[dict[str, Any]], fuente: str, nota: str | None = No
     return out
 
 
-def _gastos(expenses: list[dict[str, Any]], rent_pct: Decimal) -> tuple[dict[str, Any], int]:
+def _gastos(expenses: list[dict[str, Any]], rent_pct: Decimal, docs: dict[tuple[str, str], list[dict[str, Any]]]) -> tuple[dict[str, Any], int]:
     items = []
     for e in expenses:
         amount = int(e["amount_clp"])
         counted = _r(Decimal(amount) * rent_pct) if e["category"] == "arriendo" else amount
         paid = {"partner_a": "cuenta de la empresa, la mueve Tatiana", "partner_b": "plata de Sebastián"}.get(e["paid_by"], "cuenta de la empresa")
-        items.append({"fecha": _iso(e["day"]), "monto": counted, "texto": e["notes"] or e["category"], "pagado_desde": paid, "estimado": False,
-                      "_paid_by": e["paid_by"]})
+        items.append({"id": e.get("id"), "fecha": _iso(e["day"]), "monto": counted, "texto": e["notes"] or e["category"], "pagado_desde": paid, "estimado": False,
+                      "documents": _docs(docs.get(("expense", e.get("id")))), "_paid_by": e["paid_by"]})
     total = sum(i["monto"] for i in items)
     out = {"total": total, "cada_uno": total // 2, "por_confirmar_con_los_socios": True,
            "items": [{k: v for k, v in i.items() if not k.startswith("_")} for i in items],
@@ -293,10 +330,10 @@ def _gastos(expenses: list[dict[str, Any]], rent_pct: Decimal) -> tuple[dict[str
 
 
 def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expenses: list[dict[str, Any]], rent_pct: Decimal, inicio: date,
-           capital_por_poner: int) -> dict[str, Any]:
+           capital_por_poner: int, docs: dict[tuple[str, str], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     live = [t for t in transfers if t["status"] != "quitada" and t["cuenta"]]
     kind = lambda k: [t for t in live if t["kind"] == k]  # noqa: E731
-    gastos, tati_pago = _gastos(expenses, rent_pct)
+    gastos, tati_pago = _gastos(expenses, rent_pct, docs or {})
     cada = gastos["cada_uno"]
     out: dict[str, Any] = {"desde": inicio.isoformat(), "regla": (
         "Ganancia de cada venta = venta neto − costo neto − PPM. Cada socio recibe la mitad de lo cobrado; los gastos de la empresa salen una vez, "
@@ -309,6 +346,10 @@ def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expens
         est_s = any(v["por_socio"][who]["estimado"] and v["por_socio"][who]["con_el_saldo"] for v in counted)
         sin = [v for v in ventas if v["por_socio"][who]["total"] is None]
         nota = f"{len(sin)} venta(s) sin costo no se reparten todavía" if sin else None
+        # what the headline leaves out: the sales with no cost line, by name and by what they sold and collected (their profit is unknown)
+        falta = {"texto": "no incluye " + ("la venta " if len(sin) == 1 else "las ventas ") + ", ".join(v["cliente"] for v in sin) + ": falta su costo",
+                 "ventas": [{"caso_id": v["caso_id"], "cliente": v["cliente"], "venta_neto": v["venta"]["neto"], "cobrado_con_iva": v["cobrado_total_con_iva"]} for v in sin],
+                 "venta_neto": sum(v["venta"]["neto"] for v in sin), "cobrado_con_iva": sum(v["cobrado_total_con_iva"] for v in sin)} if sin else None
         cobrada = _money(ganado - cada, est_g, "mitad de la ganancia de lo cobrado desde el 1-dic, menos su mitad de los gastos de la empresa", nota,
                          neto=True, antes_de_gastos=ganado, gastos_restados=cada)
         por_cobrar = _money(saldo, est_s, "mitad de la ganancia de lo que falta cobrar", nota)
@@ -316,7 +357,7 @@ def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expens
         if who == "tatiana":
             retiros = _confirmable(kind("retiro"), "retiros de Tatiana registrados (confirmados y por confirmar)")
             queda = cobrada["clp"] - retiros["clp"]
-            out[who] = {"mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "adelanto_tomado": retiros,
+            out[who] = {"falta": falta, "mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "adelanto_tomado": retiros,
                         "queda_hoy": _money(queda, est_g, "su mitad cobrada menos el adelanto que tomó"),
                         "queda_con_el_saldo": _money(queda + saldo, est_g or est_s, "lo que le queda hoy más su mitad de lo que falta cobrar"),
                         "gastos_empresa_que_pago": _money(tati_pago, False, "gastos de la empresa pagados desde su cuenta; ya restados, no se reembolsan"),
@@ -326,7 +367,7 @@ def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expens
                 _confirmable(kind("te_volvio"), "devoluciones a Sebastián registradas (confirmadas y por confirmar)")
             neto_puesto = puso["clp"] - volvio["clp"]
             debemos = neto_puesto + cobrada["clp"]
-            out[who] = {"mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "capital_puesto": puso, "devuelto": volvio,
+            out[who] = {"falta": falta, "mitad_cobrada": cobrada, "mitad_por_cobrar": por_cobrar, "capital_puesto": puso, "devuelto": volvio,
                         "le_debemos_hoy": _money(debemos, est_g, "lo que puso menos lo que le volvió, más su mitad cobrada"),
                         "le_debemos_con_el_saldo": _money(debemos + saldo, est_g or est_s, "lo que se le debe hoy más su mitad de lo que falta cobrar"),
                         "capital_por_poner": _money(capital_por_poner, True, "flete, aduana y arancel estimados de los envíos sin documento", neto=True),
@@ -337,21 +378,27 @@ def socios(ventas: list[dict[str, Any]], transfers: list[dict[str, Any]], expens
 
 # ── the other blocks ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def financiamientos(rows: list[dict[str, Any]], sale_ids: set[str]) -> dict[str, Any]:
+def financiamientos(rows: list[dict[str, Any]], sale_ids: set[str], today: date, facts: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     items = []
     for r in rows:
         c = r.get("cesion")
         if not c:
             continue
         paid = [p for p in c["payouts"] if p["amount_clp"] > 0]
+        fact = (facts or {}).get(c["id"]) or {}
+        due, client_paid = fact.get("client_due_on"), fact.get("client_paid_on")
         items.append({
+            "cesion_id": c["id"], "cesion_version": c.get("version"), "documents": _docs(c.get("documents")),
             "factura": r["folio"], "cliente": r["client"], "caso_id": r["case"]["id"] if r["case"] else None,
             "venta": (r["case"]["org_name"] or r["case"]["title"]) if r["case"] else None,
             "factura_neto": r["neto"], "factura_total_con_iva": r["total"], "cedida_el": c["ceded_on"], "factora": c["factor_name"], "factora_rut": c["factor_rut"],
             "monto_cedido_con_iva": c["amount_ceded"], "depositado": c["recibido_clp"], "depositado_el": max((p["paid_on"] for p in paid), default=None),
             "descuento_perdido": c["descuento_clp"], "descuento_pct": round(100 * c["descuento_clp"] / c["amount_ceded"], 1) if c["amount_ceded"] else 0,
             "descuento_nota": "costo de la venta, exento de IVA; baja la ganancia",
-            "vence_cliente_a_factora": None, "vence_aviso": FALTA_VENCE, "cliente_pago_a_la_factora": None, "cliente_pago_falta": FALTA_PAGO_FACTORA,
+            "vence_cliente_a_factora": _iso(due), "vence_fuente": "día anotado a mano" if due else None, "vence_aviso": None if due else FALTA_VENCE,
+            "cliente_pago_a_la_factora": {"fecha": _iso(client_paid), "monto": c["amount_ceded"], "anotado_por": fact.get("client_paid_by")} if client_paid else None,
+            "cliente_pago_falta": None if client_paid else FALTA_PAGO_FACTORA,
+            "atrasado": bool(due) and not client_paid and due < today,
             "enviado_al_socio": None, "enviado_falta": "ninguna tabla liga el depósito de la financiera con un traspaso a un socio",
             "estado_sii": None, "fuente": "cesiones y depósitos de la financiera registrados en el panel",
             "venta_anterior": not r["case"] or r["case"]["id"] not in sale_ids})
@@ -360,7 +407,17 @@ def financiamientos(rows: list[dict[str, Any]], sale_ids: set[str]) -> dict[str,
                                          "descuento_perdido": sum(i["descuento_perdido"] for i in items)}}
 
 
-def movimientos(transfers: list[dict[str, Any]], ledger: dict[str, Any]) -> dict[str, Any]:
+def banco_real(b: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The latest live bank reading as `resumen.saldo_banco_real` says it: the amount, its day, who read it and where from."""
+    if b is None:
+        return None
+    return {"id": b["id"], "clp": int(b["amount_clp"]), "fecha": _iso(b["read_on"]), "cuenta": b["account"], "leido_por": b["read_by"],
+            "detalle": b["note"] or f"saldo de «{b['account']}»", "fuente": f"anotado a mano por {b['read_by']}, leído el {b['read_on']:%d-%m-%Y}"}
+
+
+def movimientos(transfers: list[dict[str, Any]], ledger: dict[str, Any], banco: dict[str, Any] | None = None,
+                docs: dict[tuple[str, str], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    docs = docs or {}
     socios_rows = []
     for t in transfers:
         who = t["partner"]
@@ -370,23 +427,36 @@ def movimientos(transfers: list[dict[str, Any]], ledger: dict[str, Any]) -> dict
             "comprobante": bool(t["documents"]), "cuenta_en_las_cifras": bool(t["cuenta"]) and t["status"] != "quitada", "antes_del_inicio": t["antes_del_inicio"],
             "pagado_a": "proveedor" if t["paid_to"] == "proveedor" else "empresa", "asignado": t["allocated_clp"], "por_asignar": t["por_separar_clp"],
             "notas": t["notes"], "quitada_por": ({"at": t["removed"]["at"], "by": t["removed"]["by"], "reason": t["removed"]["reason"]} if t["removed"] else None),
-            "fuente": "traspaso registrado en el panel", "confirma": _OTHER[who]})
+            "fuente": "traspaso registrado en el panel", "confirma": _OTHER[who], "documents": _docs(t["documents"])})
     caja_rows = [{"fecha": i["date"], "tipo": i["kind"], "tipo_texto": _TIPO_CAJA.get(i["kind"], i["kind"]), "texto": i["label"], "entra": i["entra"], "sale": i["sale"],
-                  "saldo_corrido": i["saldo"], "fecha_estimada": i["fecha_estimada"], "fuente": "movimientos ya registrados en el panel"} for i in ledger["items"]]
+                  "saldo_corrido": i["saldo"], "fecha_estimada": i["fecha_estimada"], "fuente": "movimientos ya registrados en el panel",
+                  "documents": _docs(docs.get((i["link"]["kind"], i["link"]["id"]))) if i.get("link") else []} for i in ledger["items"]]
     live = [t for t in socios_rows if t["estado"] != "quitada" and t["cuenta_en_las_cifras"]]
     return {"socios": socios_rows, "caja": caja_rows,
             "resumen": {"n_traspasos": len(live), "n_confirmados": sum(1 for t in live if t["confirmado"]), "n_por_confirmar": sum(1 for t in live if not t["confirmado"]),
                         "n_sin_comprobante": sum(1 for t in live if not t["comprobante"]), "saldo_caja_en_la_base": ledger["saldo"],
                         "saldo_caja_nota": "lo que suman los movimientos ya anotados desde el 1-dic; no es el saldo del banco",
-                        "saldo_banco_real": None, "saldo_banco_falta": FALTA_BANCO}}
+                        "saldo_banco_real": banco_real(banco), "saldo_banco_falta": None if banco else FALTA_BANCO}}
 
 
-def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: list[dict[str, Any]], inicio: date, sale_ids: set[str]) -> dict[str, Any]:
+def ordenes_de_compra(docs: list[dict[str, Any]], ventas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The live client OC and supplier-order files of the sales shown (`OrdenCompra`): `id` is the case document's id, `caso` the case's UUID
+    (the viewer asks the API by case + id, never by path)."""
+    by_case = {v["caso_id"]: v for v in ventas}
+    return [{"id": d["id"], "tipo": "cliente" if d["kind"] == "purchase_order" else "proveedor", "caso": d["case_id"], "cliente": by_case[d["case_id"]]["cliente"],
+             "numero": d.get("document_number"), "archivo": d["original_filename"], "content_type": d.get("content_type"), "fecha": str(d["attached_at"])[:10],
+             "fuente": "archivo guardado en el caso (" + ("OC del cliente" if d["kind"] == "purchase_order" else "pedido al proveedor") + ")"}
+            for d in docs if d["case_id"] in by_case]
+
+
+def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: list[dict[str, Any]], inicio: date, sale_ids: set[str],
+             ocs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     first = date(inicio.year - (inicio.month <= FACTURAS_FROM_MONTHS), (inicio.month - FACTURAS_FROM_MONTHS - 1) % 12 + 1, 1).isoformat()
     ventas_rows = [{"folio": r["folio"], "tipo": r["doc_type"], "tipo_texto": _TIPO_FACTURA.get(r["doc_type"], "Documento"), "fecha": r["date"], "cliente": r["client"],
                     "caso": (r["case"]["org_name"] or r["case"]["title"]) if r["case"] else None, "neto": r["neto"], "iva": r["iva"], "total_con_iva": r["total"],
                     "pagado": r["cobrado"], "saldo": r["por_cobrar"], "cedida": bool(r.get("cesion")),
-                    "refiere_a": (r["anula"]["folio"] if r["anula"] else None), "fuente": "registro de ventas del SII y pagos registrados en el panel"}
+                    "refiere_a": (r["anula"]["folio"] if r["anula"] else None), "fuente": "registro de ventas del SII y pagos registrados en el panel",
+                    "documents": _docs(r.get("documents"))}
                    for r in rows if r["date"] >= first]
     por_emitir = [{"caso": f["case_id"], "cliente": f["org_name"] or f["title"], "cotizacion": None,
                    "falta_facturar_con_iva": f["sale"]["total"] - f["facturado"], "ya_facturado_con_iva": f["facturado"], "venta_con_iva": f["sale"]["total"],
@@ -394,12 +464,44 @@ def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: 
                   for f in fichas if f["case_id"] in sale_ids and f["sale"] and f["sale"]["total"] - f["facturado"] > INVOICE_TOLERANCE]
     compras_rows = [{"tipo": c["doc_type"], "proveedor": c["supplier"], "folio": c["folio"], "fecha": c["date"], "neto": c["neto"], "iva_recuperable": c["iva"],
                      "total_con_iva": c["total"], "clasificacion": c["classification"], "pagado_por": c["paid_by"], "periodo_sii": None,
-                     "caso": (c["case"]["org_name"] or c["case"]["title"]) if c["case"] else None, "fuente": "registro de compras del SII"}
+                     "caso": (c["case"]["org_name"] or c["case"]["title"]) if c["case"] else None, "fuente": "registro de compras del SII",
+                     "documents": _docs(c.get("documents"))}
                     for c in compras if c["date"] and c["date"] >= first]
-    return {"ventas": ventas_rows, "por_emitir": por_emitir, "compras": compras_rows}
+    return {"ocs": ocs or [], "ventas": ventas_rows, "por_emitir": por_emitir, "compras": compras_rows}
 
 
-def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today: date, net_by_month: dict[str, int], ppm_rate: float | None) -> dict[str, Any]:
+def convenios(agreements: list[dict[str, Any]], instalments: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """The live Tesorería agreements with their instalments: each is `pagada`, `atrasada` (due before today, unpaid) or `por_pagar`; `proxima`
+    is the first unpaid one (a late one comes first). `cuota` / `impagas` / `proxima` / `proxima_n` / `ultima` keep the names of the first pass."""
+    out = []
+    for a in agreements:
+        mine = sorted((i for i in instalments if i["agreement_id"] == a["id"]), key=lambda i: i["number"])
+        cuotas = [{"id": i["id"], "version": int(i["version"]), "numero": int(i["number"]), "vence": _iso(i["due_on"]), "monto": int(i["amount_clp"]),
+                   "pagada_el": _iso(i["paid_on"]), "pagado": int(i["paid_amount_clp"]) if i["paid_amount_clp"] is not None else None,
+                   "estado": "pagada" if i["paid_on"] else "atrasada" if i["due_on"] < today else "por_pagar"} for i in mine]
+        open_ = [c for c in cuotas if c["estado"] != "pagada"]
+        late = [c for c in cuotas if c["estado"] == "atrasada"]
+        nxt = open_[0] if open_ else None
+        out.append({
+            "id": a["id"], "resolucion": a["resolution"], "acordado_el": _iso(a["agreed_on"]), "giros": [int(f) for f in a["giro_folios"]], "total_clp": int(a["total_clp"]),
+            "con_condonacion": bool(a["has_condonacion"]), "nota": a["note"], "cuotas": cuotas,
+            "pagadas": sum(1 for c in cuotas if c["estado"] == "pagada"), "atrasadas": len(late), "por_pagar": len(open_) - len(late),
+            "monto_pagado": sum(c["pagado"] or 0 for c in cuotas if c["estado"] == "pagada"), "monto_atrasado": sum(c["monto"] for c in late),
+            "monto_que_falta": sum(c["monto"] for c in open_),
+            "cuota": nxt["monto"] if nxt else None, "impagas": len(open_),
+            "impaga_detalle": f"{len(late)} atrasada(s), {len(open_) - len(late)} por pagar" if open_ else None,
+            "proxima": nxt["vence"] if nxt else None, "proxima_n": nxt["numero"] if nxt else None, "ultima": cuotas[-1]["vence"] if cuotas else None,
+            "fuente": "convenio de la Tesorería anotado a mano (resolución, giros y cuotas)"})
+    return out
+
+
+def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today: date, net_by_month: dict[str, int], ppm_rate: float | None,
+              convs: list[dict[str, Any]] | None = None, docs: dict[tuple[str, str], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    convs, docs = convs or [], docs or {}
+    in_agreement: dict[int, list[str]] = {}
+    for c in convs:
+        for f in c["giros"]:
+            in_agreement.setdefault(f, []).append(c["resolucion"])
     periodos = []
     for r in iva_rows:
         rec = r.get("recorded")
@@ -412,8 +514,10 @@ def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today
                          "pagado": int(rec.get("paid_amount") or 0), **({"nota": rec["notes"]} if rec.get("notes") else {}),
                          "fuente": "declaraciones de IVA (F29) registradas en el panel"})
     giros_out = [{"folio": g["folio"], "periodo": g["period"].strftime("%Y-%m"), "emitido": _iso(g["issued_on"]), "vence": _iso(g["due_on"]), "saldo_sii": int(g["balance"]),
-                  "estado": g["status"], "convenio": g.get("convenio") or None, "vencido": g["due_on"] < today, "total_con_recargos_tgr": None,
-                  "total_nota": FALTA_TGR, "fuente": "giros registrados en el panel"} for g in giros]
+                  "estado": g["status"], "convenio": ", ".join(in_agreement[int(g["folio"])]) if int(g["folio"]) in in_agreement else g.get("convenio") or None,
+                  "en_convenio_anotado": int(g["folio"]) in in_agreement, "vencido": g["due_on"] < today, "total_con_recargos_tgr": None,
+                  "total_nota": "la Tesorería cobra con recargos: ese total no se guarda", "fuente": "giros registrados en el panel",
+                  "documents": _docs(docs.get(("tax_giro", g.get("id"))))} for g in giros]
     upcoming = [r for r in iva_rows if r["due_on"] >= today.isoformat() and r["status"] != "pagado"]
     cur = upcoming[0] if upcoming else (iva_rows[-1] if iva_rows else None)
     proximo = siguiente = None
@@ -426,22 +530,39 @@ def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today
         nxt = date(nxt.year + (nxt.month == 12), nxt.month % 12 + 1, 1)
         siguiente = {"periodo": nxt.strftime("%Y-%m"), "vence": iva_due_on(nxt).isoformat(), "a_pagar": None,
                      "falta": "depende de las ventas y del IVA de importación del mes: aún no hay con qué estimarlo", "rango": None}
-    sin_convenio = next((g for g in giros_out if not g["convenio"] and g["vencido"]), None)
-    return {"periodos_f29": periodos, "giros": giros_out, "convenios": [], "convenios_falta": FALTA_TGR, "deuda_tgr": None,
+    # the oldest overdue giro whose folio is in no live agreement (the SII robot's own «convenio» text does not count: the agreement is typed once)
+    sin_convenio = next(iter(sorted((g for g in giros_out if g["vencido"] and not g["en_convenio_anotado"]), key=lambda g: g["vence"])), None)
+    return {"periodos_f29": periodos, "giros": giros_out, "convenios": convs, "convenios_falta": None if convs else FALTA_TGR, "deuda_tgr": None,
             "giro_sin_convenio": ({"folio": sin_convenio["folio"], "saldo_sii": sin_convenio["saldo_sii"], "total_tgr": None, "vencido_desde": sin_convenio["vence"],
-                                   "fuente": "giros registrados en el panel; el total con recargos de la Tesorería no se guarda"} if sin_convenio else None),
+                                   "fuente": "giros registrados en el panel y convenios anotados; el total con recargos de la Tesorería no se guarda"}
+                                  if sin_convenio else None),
             "proximo_f29": proximo, "siguiente_f29": siguiente, "renta_at2027": None, "regimen": None}
 
 
-def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], giros: list[dict[str, Any]], today: date, saldo: int,
-               names: dict[str, str]) -> dict[str, Any]:
-    """The dated events (`all_movements`, the existing rule) with who pays each outflow; the import costs of the shipments without a document
-    are Sebastián's and have no day (nothing stores it)."""
+def caja_empresa(ledger: dict[str, Any], banco: dict[str, Any] | None, today: date) -> dict[str, Any]:
+    """Where the company cash line starts: the latest bank reading (its day, then the registered movements AFTER that day up to today), else
+    what the registered movements since the accounts' start add up to. `origen` says which."""
+    if banco is None:
+        return {"inicial": int(ledger["saldo"]), "al": today.isoformat(), "origen": "movimientos", "banco": None,
+                "nota": FALTA_BANCO + "; se parte de lo que suman los movimientos anotados desde el 1-dic"}
+    moved = [i for i in ledger["items"] if banco["fecha"] < i["date"] <= today.isoformat()]
+    return {"inicial": banco["clp"] + sum(i["entra"] - i["sale"] for i in moved), "al": today.isoformat(), "origen": "banco", "banco": banco,
+            "nota": f"Parte del saldo del banco que {banco['leido_por']} leyó el {banco['fecha'][8:]}-{banco['fecha'][5:7]}-{banco['fecha'][:4]} (${_es(banco['clp'])}), "
+                    f"más {len(moved)} movimiento(s) anotado(s) después de ese día"}
+
+
+def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], giros: list[dict[str, Any]], today: date, caja: dict[str, Any],
+               names: dict[str, str], convs: list[dict[str, Any]] | None = None, financ: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The dated events (`all_movements`, the existing rule) with who pays each outflow. An unpaid supplier order a person gave a day, and the
+    import costs of a shipment whose orders carry one, are placed on that day (`fecha_supuesta`, Sebastián's); the others have no day. The
+    instalments of a Tesorería agreement are the company's; the day a client must pay a factoring company is informative (nobody pays it)."""
     hasta = today + timedelta(days=90)
-    covered = {int(g["folio"]) for g in giros if g.get("convenio")}
+    convs = convs or []
+    covered = {int(g["folio"]) for g in giros if g.get("convenio")} | {f for c in convs for f in c["giros"]}
     eventos: list[dict[str, Any]] = []
     atrasados: list[dict[str, Any]] = []
     sin_fecha: list[dict[str, Any]] = []
+    lejos: list[dict[str, Any]] = []  # dated beyond the window: not listed, but still Sebastián's to put in
     convenio_giros = 0
 
     def ev(m: dict[str, Any], tipo: str, direccion: str, paga: str | None, fuente: str, falta: str | None, **more: Any) -> dict[str, Any]:
@@ -450,6 +571,14 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         if paga:
             out["paga"] = paga
         return out
+
+    def place(e: dict[str, Any], overdue: bool) -> None:
+        if overdue:
+            atrasados.append({**e, "atrasado": True})
+        elif e["fecha"] <= hasta.isoformat():
+            eventos.append(e)
+        elif e.get("paga") == "sebastian":
+            lejos.append(e)
 
     for m in moves:
         k = m["kind"]
@@ -460,34 +589,57 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
                    "factura emitida; el cliente paga a los 30 días" if not m["estimated"] else "plazo de pago de la venta; el día se supone",
                    "el día depende de la factura y la entrega: aún no hay documento" if m["estimated"] else None, fecha_supuesta=bool(m["estimated"]))
         elif k == "pedido_proveedor":
-            e = ev(m, "envio_proveedor", "sale", "sebastian", "pedido al proveedor aún sin pagar",
-                   "los pesos del pedido en dólares son estimados" if m.get("estimado") else None)
+            assumed = bool(m.get("assumed_pay_on"))
+            e = ev(m, "envio_proveedor", "sale", "sebastian", "pedido al proveedor aún sin pagar" + ("; el día de pago lo supuso una persona" if assumed else ""),
+                   "los pesos del pedido en dólares son estimados" if m.get("estimado") else None, fecha_supuesta=assumed,
+                   **({"pedido": {"id": m["order_id"], "version": m.get("order_version")}} if m.get("order_id") else {}))
         elif k == "costo_estimado":
             e = ev(m, "costo_estimado", "sale", "sebastian", "costo estimado de la cotización; el pedido aún no está registrado", "falta registrar el pedido al proveedor",
                    fecha_supuesta=True)
         elif k == "iva" and m["label"].startswith("Giro SII"):
             if int(m.get("folio") or 0) in covered:
                 convenio_giros += 1
-                continue  # covered by a Tesorería convenio: what falls due is an instalment, which nothing stores
+                continue  # covered by a Tesorería convenio: what falls due is an instalment
             e = ev(m, "giro_vencido" if m["overdue"] else "giro_sii", "sale", "empresa", "giro del SII registrado en el panel", None)
         elif k == "iva":
             e = ev(m, "f29", "sale", "empresa", "IVA de las facturas y compras del período", "el PPM del mes no está incluido" if m["amount_clp"] else None,
                    monto_nota="solo el IVA; el PPM del período no está incluido")
         else:
             continue
-        if m["overdue"]:
-            atrasados.append(e)
-        elif m["date"] <= hasta.isoformat():
-            eventos.append(e)
-    for key, s in sorted(ships.items()):
-        est = s["estimate"]
-        base = {"fecha": None, "direccion": "sale", "paga": "sebastian", "estimado": True, "caso": None, "falta": FALTA_FECHA_IMPORT}
-        sin_fecha.append({**base, "id": "", "tipo": "importacion_envio", "monto": est, "monto_nota": "neto; una sola estimación para todo el envío" if est is not None
-                          else "ninguna cotización del envío estima el flete y la aduana", "texto": f"Flete y aduana del envío «{s['supplier']}»",
-                          "fuente": "estimación única por envío, repartida por valor en dólares"})
-        sin_fecha.append({**base, "id": "", "tipo": "iva_importacion", "monto": _r(Decimal(s["goods_clp"]) * IMPORT_IVA), "minimo": True,
-                          "monto_nota": "mínimo: 19 % del valor del pedido; sin arancel ni flete internacional", "texto": f"IVA de importación del envío «{s['supplier']}»",
-                          "fuente": "19 % del valor del pedido al proveedor"})
+        place(e, bool(m["overdue"]))
+    for c in convs:  # an unpaid instalment: the company's, on its due day
+        for q in c["cuotas"]:
+            if q["estado"] != "pagada":
+                place(ev({"date": q["vence"], "amount_clp": q["monto"], "label": f"Cuota {q['numero']} de {len(c['cuotas'])} del convenio {c['resolucion']} de la Tesorería",
+                          "estimated": False}, "cuota_convenio_tgr", "sale", "empresa", "convenio de la Tesorería anotado a mano", None,
+                         cuota={"id": q["id"], "version": q["version"], "convenio": c["id"]}), q["estado"] == "atrasada")
+    sin_cuando = 0
+    for f in financ or []:  # a ceded invoice the client has not paid the factor: informative on its due day, late when past
+        if f["cliente_pago_a_la_factora"]:
+            continue
+        if not f["vence_cliente_a_factora"]:
+            sin_cuando += 1
+            continue
+        place(ev({"date": f["vence_cliente_a_factora"], "amount_clp": f["monto_cedido_con_iva"], "label": f"{f['cliente']} · el cliente debe pagar a la financiera la factura {f['factura']}",
+                  "estimated": False, "case_id": f["caso_id"]}, "factoring_vence", "informativo", None, "día anotado a mano en la factura cedida", None,
+                 monto_nota="con IVA; lo paga el cliente a la financiera, no es plata de la empresa", cesion={"id": f["cesion_id"], "version": f["cesion_version"]}),
+              f["atrasado"])
+    for key, sh in sorted(ships.items()):
+        est, day = sh["estimate"], sh["assumed_pay_on"]
+        base = {"fecha": _iso(day), "direccion": "sale", "paga": "sebastian", "estimado": True, "caso": None, "falta": None if day else FALTA_FECHA_IMPORT,
+                "fecha_supuesta": bool(day), "pedidos": sh["pedidos"]}
+        both = [{**base, "id": "", "tipo": "importacion_envio", "monto": est, "monto_nota": "neto; una sola estimación para todo el envío" if est is not None
+                 else "ninguna cotización del envío estima el flete y la aduana", "texto": f"Flete y aduana del envío «{sh['supplier']}»",
+                 "fuente": "estimación única por envío, repartida por valor en dólares" + (f" ({_origen(sh)})" if sh["estimate_typed"] else "") + ("; el día lo supuso una persona" if day else ""),
+                 "import_estimate_clp": est if sh["estimate_typed"] else None, "estimacion": sh["estimate_typed"]},
+                {**base, "id": "", "tipo": "iva_importacion", "monto": _r(Decimal(sh["goods_clp"]) * IMPORT_IVA), "minimo": True,
+                 "monto_nota": "mínimo: 19 % del valor del pedido; sin arancel ni flete internacional", "texto": f"IVA de importación del envío «{sh['supplier']}»",
+                 "fuente": "19 % del valor del pedido al proveedor" + ("; el día lo supuso una persona" if day else "")}]
+        for e in both:
+            if day is None:
+                sin_fecha.append(e)
+            else:
+                place(e, day < today)
     for n, e in enumerate(sorted(eventos, key=lambda e: (e["fecha"], e["direccion"])), 1):
         e["id"] = f"ev{n:02d}"
     eventos.sort(key=lambda e: (e["fecha"], e["direccion"]))
@@ -495,14 +647,16 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         e["id"] = f"at{n:02d}"
     for n, e in enumerate(sin_fecha, 1):
         e["id"] = f"sf{n:02d}"
-    seba = [e for e in [*eventos, *sin_fecha] if e.get("paga") == "sebastian"]
+    for n, e in enumerate(lejos, 1):
+        e["id"] = f"lj{n:02d}"
+    seba = [e for e in [*eventos, *lejos, *sin_fecha] if e.get("paga") == "sebastian"]
     aporte_items = [{"evento": e["id"], "fecha": e["fecha"], "monto": e["monto"] or 0, "texto": e["texto"], "estimado": e["estimado"]} for e in seba if e["monto"]]
-    # company cash only (the bank is not stored: the start is what the registered movements add up to)
+    # company cash only: it starts from `caja` (the bank reading when there is one)
     day: dict[str, int] = {}
     for e in eventos:
         if e["monto"] and (e["direccion"] == "entra" or e.get("paga") == "empresa"):
             day[e["fecha"]] = day.get(e["fecha"], 0) + (e["monto"] if e["direccion"] == "entra" else -e["monto"])
-    run, deficit, low = saldo, None, None
+    run, deficit, low = int(caja["inicial"]), None, None
     for d in sorted(day):
         run += day[d]
         if run < 0 and deficit is None:
@@ -510,23 +664,27 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         if low is None or run < low["monto"]:
             low = {"fecha": d, "monto": run}
     con_fecha = [e for e in eventos if e["monto"]]
+    notas = []
+    if convenio_giros:
+        notas.append(f"{convenio_giros} giro(s) cubiertos por un convenio de la Tesorería no se listan" + ("; en su lugar van las cuotas del convenio." if convs else ": sus cuotas no están anotadas."))
+    if sin_cuando:
+        notas.append(f"{sin_cuando} factura(s) cedida(s) sin día de vencimiento anotado no aparecen: anota cuándo debe pagar el cliente a la financiera.")
     return {
         "hoy": today.isoformat(), "hasta": hasta.isoformat(), "eventos": eventos, "atrasados": atrasados, "sin_fecha": sin_fecha,
-        "caja_empresa": {"inicial": saldo, "al": today.isoformat(), "nota": FALTA_BANCO + "; se parte de lo que suman los movimientos anotados desde el 1-dic"},
+        "caja_empresa": caja,
         "primer_deficit": deficit, "punto_mas_bajo": low,
         "aporte_sebastian": {"total": sum(i["monto"] for i in aporte_items), "total_con_fecha": sum(i["monto"] for i in aporte_items if i["fecha"]), "items": aporte_items,
-                             "nota": "Lo que Sebastián paga con su plata y se le devuelve; los días de las importaciones no se guardan."},
+                             "nota": "Lo que Sebastián paga con su plata y se le devuelve; los envíos sin día supuesto no tienen fecha."},
         "totales": {"entra_con_fecha": sum(e["monto"] for e in con_fecha if e["direccion"] == "entra"),
                     "sale_con_fecha": sum(e["monto"] for e in con_fecha if e["direccion"] == "sale"),
                     "sale_empresa_con_fecha": sum(e["monto"] for e in con_fecha if e.get("paga") == "empresa"),
                     "sale_sebastian_con_fecha": sum(e["monto"] for e in con_fecha if e.get("paga") == "sebastian")},
-        "nota": (f"{convenio_giros} giro(s) cubiertos por un convenio de la Tesorería no se listan: sus cuotas no se guardan. " if convenio_giros else "") +
-                "Los cobros de facturas cedidas no aparecen: el día en que vence el pago a la financiera no se guarda.",
+        **({"nota": " ".join(notas)} if notas else {}),
     }
 
 
 def pendientes(ventas: list[dict[str, Any]], skipped: list[dict[str, Any]], transfers: list[dict[str, Any]], financ: list[dict[str, Any]], imp: dict[str, Any],
-               ships: dict[str, dict[str, Any]], gastos_total: int) -> list[dict[str, Any]]:
+               ships: dict[str, dict[str, Any]], gastos_total: int, banco: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
 
     def add(tipo: str, texto: str, caso: str | None, fuente: str, bloquea: bool) -> None:
@@ -559,7 +717,8 @@ def pendientes(ventas: list[dict[str, Any]], skipped: list[dict[str, Any]], tran
     for g in imp["giros"]:
         if g["vencido"] and not g["convenio"]:
             add("impuesto", f"Giro {g['folio']} vencido y sin convenio registrado: ${_es(g['saldo_sii'])}", None, g["fuente"], False)
-    add("dato", FALTA_BANCO[0].upper() + FALTA_BANCO[1:], None, "saldo del banco", False)
+    if banco is None:
+        add("dato", FALTA_BANCO[0].upper() + FALTA_BANCO[1:], None, "saldo del banco", False)
     if gastos_total:
         add("regla", f"Los gastos de la empresa (${_es(gastos_total)}, mitad cada socio) están por confirmar con los socios", None, "regla por confirmar", False)
     return out
@@ -572,14 +731,17 @@ ACCOUNTS_START = date(2026, 12, 1)  # used only while no `crm.partner_rule` exis
 
 def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     """The `PanelSnapshot` from plain, already-loaded inputs. `reads`: inicio, fichas, orders, case_meta, facturas (the `facturas-venta` report),
-    transfers (the `mi-plata` items), expenses, rent_pct, ledger (the `caja` rule), compras (rows), moves, iva_rows, giros. Empty inputs give zeros / nulls."""
+    transfers (the `mi-plata` items), expenses, rent_pct, ledger (the `caja` rule), compras (rows), moves, iva_rows, giros; and the facts a person
+    typed: banco (the latest live reading or None), tgr / tgr_instalments, cession_facts (cession id -> client_due_on, client_paid_on, client_paid_by),
+    order_facts (order id -> version, assumed_pay_on), docs ((subject kind, id) -> files), oc_docs. Empty inputs give zeros / nulls."""
     inicio = reads.get("inicio") or ACCOUNTS_START
     fichas = reads.get("fichas") or []
     orders = reads.get("orders") or []
     rows = (reads.get("facturas") or {}).get("rows") or []
     anticipos = (reads.get("facturas") or {}).get("anticipos_sin_factura") or []
     transfers = reads.get("transfers") or []
-    ships = shipments(fichas, orders)
+    docs = reads.get("docs") or {}
+    ships = shipments(fichas, orders, reads.get("order_facts"))
     ship_of = {c: s for s in ships.values() for c in s["weights"]}
     ventas, skipped = [], []
     for f in fichas:
@@ -592,26 +754,29 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     ventas.sort(key=lambda v: v["grupo"] != "abierta")
     sale_ids = {v["caso_id"] for v in ventas}
     ledger = reads.get("ledger") or {"items": [], "saldo": 0}
+    banco = banco_real(reads.get("banco"))
     por_poner = sum(s["estimate"] or 0 for s in ships.values())
-    financ = financiamientos(rows, sale_ids)
+    financ = financiamientos(rows, sale_ids, today, reads.get("cession_facts"))
     net_by_month: dict[str, int] = {}
     for r in rows:
         if r["doc_type"] in (33, 34, 56, 61):
             net_by_month[r["date"][:7]] = net_by_month.get(r["date"][:7], 0) + r["neto"]
     ppm_rate = next((f["renta"]["rate"] for f in fichas if f["renta"]["rate"] is not None), None)
-    soc = socios(ventas, transfers, reads.get("expenses") or [], reads.get("rent_pct") or Decimal(1), inicio, por_poner)
-    imp = impuestos(reads.get("iva_rows") or [], reads.get("giros") or [], today, net_by_month, ppm_rate)
+    soc = socios(ventas, transfers, reads.get("expenses") or [], reads.get("rent_pct") or Decimal(1), inicio, por_poner, docs)
+    convs = convenios(reads.get("tgr") or [], reads.get("tgr_instalments") or [], today)
+    imp = impuestos(reads.get("iva_rows") or [], reads.get("giros") or [], today, net_by_month, ppm_rate, convs, docs)
     return {
         "meta": {"fecha_datos": today.isoformat(), "inicio_cuentas": inicio.isoformat(),
                  "moneda": "CLP enteros; cada monto dice «neto» o «con IVA» (o su nota) y de dónde sale; «≈» es estimado"},
         "socios": soc,
         "ventas": ventas,
         "financiamientos": financ,
-        "movimientos": movimientos(transfers, ledger),
-        "facturas": facturas(rows, fichas, reads.get("compras") or [], inicio, sale_ids),
+        "movimientos": movimientos(transfers, ledger, reads.get("banco"), docs),
+        "facturas": facturas(rows, fichas, reads.get("compras") or [], inicio, sale_ids, ordenes_de_compra(reads.get("oc_docs") or [], ventas)),
         "impuestos": imp,
-        "calendario": calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, int(ledger["saldo"]), {v["caso_id"]: v["cliente"] for v in ventas}),
-        "pendientes": pendientes(ventas, skipped, transfers, financ["items"], imp, ships, soc["gastos_empresa"]["total"]),
+        "calendario": calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, caja_empresa(ledger, banco, today),
+                                 {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"]),
+        "pendientes": pendientes(ventas, skipped, transfers, financ["items"], imp, ships, soc["gastos_empresa"]["total"], banco),
     }
 
 
@@ -622,18 +787,25 @@ def read_panel(repo: Any) -> dict[str, Any]:
     fichas of `mi_plata`)."""
     today = repo._today()
     at = lambda sql: sql.replace("%(desde)s::date", _TODO_START)  # noqa: E731  (the movements since the accounts' start, read in the same batch)
-    own = [(_EXPENSES_SQL, None), (_CASE_META_SQL, None), (_RULE_SQL, None), (at(_MOVEMENTS_SQL), None), (_POR_PAGAR_SQL, None)]
+    own = [(_EXPENSES_SQL, None), (_CASE_META_SQL, None), (_RULE_SQL, None), (at(_MOVEMENTS_SQL), None), (_POR_PAGAR_SQL, None),
+           (_BANK_SQL, None), (_TGR_SQL, None), (_TGR_INSTALMENTS_SQL, None), (_CESSION_FACTS_SQL, None), (_ORDER_FACTS_SQL, None), (_OC_DOCS_SQL, None)]
     vq, fq, cq = venta_queries(today, None, False, SALES_DAYS), FACTURAS_VENTA_QUERIES, calendar_queries(today)
     with repo.one_connection():
         mp, gastos_loaded, extra = mi_plata_with(repo, None, extra=[*vq, *fq, *cq, *own])
-    venta_rows, fv_rows, cal_rows, (expenses, case_meta, rule, movements, owed) = extra[:len(vq)], extra[len(vq):len(vq) + len(fq)], \
-        extra[len(vq) + len(fq):len(vq) + len(fq) + len(cq)], extra[len(vq) + len(fq) + len(cq):]
+    venta_rows, fv_rows, cal_rows, (expenses, case_meta, rule, movements, owed, bank, tgr, tgr_instalments, cession_facts, order_facts, oc_docs) = \
+        extra[:len(vq)], extra[len(vq):len(vq) + len(fq)], extra[len(vq) + len(fq):len(vq) + len(fq) + len(cq)], extra[len(vq) + len(fq) + len(cq):]
     inicio = date.fromisoformat(mp["desde"]) if mp.get("desde") else None
     fichas = venta_from(today, False, venta_rows)
     cal = calendar_from(today, cal_rows)
     moves, _ = all_movements(today, cal, 90)
     ledger = caja(movements, inicio or ACCOUNTS_START, 0, int(owed[0]["por_pagar"]))
+    docs: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for d in gastos_loaded[5]:  # `crm.finance_document` rows, live: the files of every finance row
+        docs.setdefault((d["subject_kind"], d["subject_id"]), []).append(document_item(d))
     return build_panel({
+        "docs": docs, "oc_docs": oc_docs, "banco": bank[0] if bank else None, "tgr": tgr, "tgr_instalments": tgr_instalments,
+        "cession_facts": {r["id"]: {"client_due_on": r["client_due_on"], "client_paid_on": r["client_paid_on"], "client_paid_by": r["client_paid_by"]} for r in cession_facts},
+        "order_facts": {r["id"]: r for r in order_facts},
         "inicio": inicio, "fichas": fichas, "orders": venta_rows[1], "case_meta": {r["case_id"]: r for r in case_meta},
         "facturas": facturas_venta_report(None, fv_rows), "transfers": mp["transfers"], "expenses": expenses,
         "rent_pct": Decimal(rule[0]["arriendo_pct_empresa"]) if rule and rule[0]["arriendo_pct_empresa"] else Decimal(1), "ledger": ledger,
