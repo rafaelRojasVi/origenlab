@@ -275,7 +275,13 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       if (a.comprobante) {
         try { docId = await c.attach(primera.subject_kind, primera.subject_id, a.comprobante); } catch { aviso = " El comprobante no se subió."; }
       }
-      const r = await c.send("/v2/commands/add-row-payment", { paid_on: a.fecha, paid_by: a.pagoCon, ...(docId ? { finance_document_id: docId } : {}), lines: a.lineas, note: `Pago a proveedor. ${DESDE}` });
+      let r: Json;
+      try {
+        r = await c.send("/v2/commands/add-row-payment", { paid_on: a.fecha, paid_by: a.pagoCon, ...(docId ? { finance_document_id: docId } : {}), lines: a.lineas, note: `Pago a proveedor. ${DESDE}` });
+      } catch (err) {
+        await quitarDoc(c, docId).catch(() => undefined); // refused or lost: the receipt must not stay on the row with no payment behind it
+        throw err;
+      }
       return {
         mensaje: `Pago a proveedor guardado en ${a.lineas.length} ${a.lineas.length === 1 ? "fila" : "filas"}.${aviso}`,
         deshacer: async () => { await c.send("/v2/commands/remove-row-payment", { payment_group: str(r, "payment_group"), note: DESHECHO }); await quitarDoc(c, docId); },
@@ -302,7 +308,19 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const f = factura(S, a.folio);
       const ced = await c.send("/v2/commands/cede-invoice", { invoice_id: f.id, expected_version: f.version, ceded_on: a.fecha, factor_name: a.factora.trim(), ...(a.factoraRut.trim() ? { factor_rut: a.factoraRut.trim() } : {}), note: `Factura ${a.folio} cedida. ${DESDE}` });
       const d = await conComprobante(c, "invoice_cession", str(ced, "cession_id"), a.comprobante);
-      const pago = await c.send("/v2/commands/record-cession-payout", { cession_id: str(ced, "cession_id"), paid_on: a.fecha, amount_received: a.deposito, retained_amount: 0, ...(d.docId ? { finance_document_id: d.docId } : {}), note: `Depósito de la financiera. ${DESDE}` });
+      let pago: Json;
+      try {
+        pago = await c.send("/v2/commands/record-cession-payout", { cession_id: str(ced, "cession_id"), paid_on: a.fecha, amount_received: a.deposito, retained_amount: 0, ...(d.docId ? { finance_document_id: d.docId } : {}), note: `Depósito de la financiera. ${DESDE}` });
+      } catch (err) {
+        // Two commands, no single one for both: when the deposit fails, the cession it belongs to is taken back so the invoice is not left half done.
+        try {
+          await c.send("/v2/commands/undo-invoice-cession", { cession_id: str(ced, "cession_id"), expected_version: num(ced, "version"), note: DESHECHO });
+          await quitarDoc(c, d.docId);
+        } catch {
+          throw new AccionError(`No se guardó el depósito y tampoco se pudo deshacer la cesión: la factura ${a.folio} quedó cedida sin depósito. Revísala en Papeles antes de volver a intentarlo.`);
+        }
+        throw new AccionError(`No se guardó el depósito (${textoError(err)}); la cesión de la factura ${a.folio} se deshizo para no dejarla a medias. No quedó nada guardado: vuelve a intentarlo.`);
+      }
       return {
         mensaje: `Cesión de la factura ${a.folio} y su depósito guardados.${d.aviso}`,
         deshacer: async () => {
@@ -330,7 +348,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         transfer_id: t.id, expected_version: version, partner: t.socio, direction: DIRECCION[t.tipo], transferred_on: fecha, amount_clp: monto, paid_to: t.pagado_a, ...(t.notas ? { transfer_notes: t.notas } : {}), note: nota,
       });
       const r = await c.send("/v2/commands/upsert-partner-transfer", cuerpo(a.fecha ?? t.fecha, a.monto ?? t.monto, t.version as number, `Traspaso corregido. ${DESDE}`));
-      return { mensaje: "Traspaso corregido: vuelve a quedar por confirmar.", deshacer: async () => { await c.send("/v2/commands/upsert-partner-transfer", cuerpo(t.fecha, t.monto, num(r, "version"), DESHECHO)); } };
+      return { mensaje: `Traspaso corregido: vuelve a quedar por confirmar.${t.estado === "confirmada" ? " «Deshacer» devuelve el dato, no la confirmación." : ""}`, deshacer: async () => { await c.send("/v2/commands/upsert-partner-transfer", cuerpo(t.fecha, t.monto, num(r, "version"), DESHECHO)); } };
     }
     case "quitar_traspaso": {
       const t = traspaso(S, a.id);

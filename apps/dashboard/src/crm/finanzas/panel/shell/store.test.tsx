@@ -71,13 +71,44 @@ describe("panel store", () => {
     expect(cargar).toHaveBeenCalledTimes(1);
   });
 
-  it("a refusal before any command (no version found) shows its own words and does not reload", async () => {
+  it("a refusal before any command (no version found) shows its own words, sends nothing and still reads the snapshot again", async () => {
     const send = vi.fn();
+    cargar.mockResolvedValue(structuredClone(fixtureSnapshot));
     const { result } = montar(ctxCon(send));
     await act(async () => { await result.current.guardar({ k: "quitar_traspaso", id: "x", motivo: "m" }); });
     expect(send).not.toHaveBeenCalled();
     expect(ultimo("alert")).toHaveTextContent("No encuentro ese traspaso.");
-    expect(cargar).not.toHaveBeenCalled();
+    expect(ultimo("alert")).not.toHaveTextContent("No sabemos");
+    expect(cargar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a lost connection says the outcome is unknown and reads the snapshot, which is the truth (the save may have gone through)", async () => {
+    const send = vi.fn(async () => { throw new TypeError("Failed to fetch"); });
+    cargar.mockResolvedValue(despues());
+    const { result } = montar(ctxCon(send));
+    let ok = true;
+    await act(async () => { ok = await result.current.guardar(accion); });
+    expect(ok).toBe(false);
+    expect(ultimo("alert")).toHaveTextContent("No sabemos si se guardó: revisa lo que quedó.");
+    expect(cargar).toHaveBeenCalledTimes(1);
+    expect(result.current.S.socios.tatiana.queda_hoy.clp).toBe(fixtureSnapshot.socios.tatiana.queda_hoy.clp + 1000); // what the server holds, not the old screen
+  });
+
+  it("a second click while a save is on its way sends nothing", async () => {
+    let soltar: (v: Record<string, unknown>) => void = () => undefined;
+    const send = vi.fn(() => new Promise<Record<string, unknown>>((res) => { soltar = res; }));
+    cargar.mockResolvedValue(despues());
+    const { result } = montar(ctxCon(send));
+    let primera: Promise<boolean> = Promise.resolve(false);
+    let segunda = true;
+    await act(async () => {
+      primera = result.current.guardar(accion);
+      segunda = await result.current.guardar(accion);
+    });
+    expect(segunda).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => { soltar({ expense_id: "e1", version: 1 }); await primera; });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("opens and closes the registrar with a preset", () => {

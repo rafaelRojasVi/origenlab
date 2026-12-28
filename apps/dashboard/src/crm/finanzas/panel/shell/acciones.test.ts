@@ -453,3 +453,37 @@ describe("ejecutar: supplier orders and who paid (phase 2)", () => {
     expect(llamadas.slice(2).map((l) => [l[1].purchase_document_id, l[1].allocations])).toEqual([["pd-1", []], ["pd-2", []]]);
   });
 });
+
+
+describe("a save that stops halfway leaves nothing behind", () => {
+  it("pago_filas: when the payment is refused, the receipt that was already uploaded is taken off again", async () => {
+    const { ctx, llamadas, subidas } = fake();
+    ctx.send = vi.fn(async (path, body) => { llamadas.push([path, body]); if (path.endsWith("/add-row-payment")) throw new Error("refused"); return {}; });
+    const linea = { subject_kind: "supplier_order", subject_id: "so-1", amount_clp: 1000 } as never;
+    await expect(ejecutar({ k: "pago_filas", fecha: "2026-12-10", pagoCon: "sebastian", lineas: [linea], comprobante: archivo }, ctx, snap())).rejects.toThrow("refused");
+    expect(subidas).toEqual([["supplier_order", "so-1", "comp.pdf"]]);
+    expect(rutas(llamadas)).toEqual(["add-row-payment", "remove-finance-document"]);
+  });
+
+  it("cesion: when the deposit fails the cession is undone and the message says so", async () => {
+    const { ctx, llamadas } = fake();
+    ctx.send = vi.fn(async (path, body) => { llamadas.push([path, body]); if (path.endsWith("/record-cession-payout")) throw new Error("boom"); return { cession_id: "ces-1", version: 3 }; });
+    await expect(ejecutar({ k: "cesion", folio: 101, fecha: "2026-12-10", factora: "Financiera Ficticia", factoraRut: "", deposito: 900 }, ctx, snap())).rejects.toThrow(/la cesión de la factura 101 se deshizo/);
+    expect(rutas(llamadas)).toEqual(["cede-invoice", "record-cession-payout", "undo-invoice-cession"]);
+    expect(llamadas[2][1]).toMatchObject({ cession_id: "ces-1", expected_version: 3 });
+  });
+
+  it("cesion: when the cession cannot be undone either, it says the invoice was left ceded with no deposit", async () => {
+    const { ctx } = fake();
+    ctx.send = vi.fn(async (path) => { if (path.endsWith("/cede-invoice")) return { cession_id: "ces-1", version: 3 }; throw new Error("down"); });
+    await expect(ejecutar({ k: "cesion", folio: 101, fecha: "2026-12-10", factora: "Financiera Ficticia", factoraRut: "", deposito: 900 }, ctx, snap())).rejects.toThrow(/quedó cedida sin depósito/);
+  });
+
+  it("editar_traspaso on a confirmed transfer says the undo does not give the confirmation back", async () => {
+    const { ctx } = fake();
+    const S = snap();
+    S.movimientos.socios[2] = { ...S.movimientos.socios[2], estado: "confirmada" };
+    const h = await ejecutar({ k: "editar_traspaso", id: "t9", monto: 2000 }, ctx, S);
+    expect(h.mensaje).toMatch(/no la confirmación/);
+  });
+});

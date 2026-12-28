@@ -32,6 +32,7 @@ function Contenido() {
   const [confirmando, setConfirmando] = useState(false);
   const [quitando, setQuitando] = useState<Unidad | null>(null);
   const [separando, setSeparando] = useState<Unidad | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<{ id: string; fecha?: string; monto?: number } | null>(null);
   const [verQuitadas, setVerQuitadas] = useState(false);
   const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
   const todas = useMemo(() => unidades(S), [S]);
@@ -44,9 +45,14 @@ function Contenido() {
   const quitadas = filasQuitadas.length;
 
   const id = (u: Unidad) => (u.socioRow as NonNullable<Unidad["socioRow"]>).id;
+  // A confirmed transfer loses its confirmation when it is corrected, and «Deshacer» cannot give it back: the person is told before, not after.
+  const corregir = (u: Unidad, cambio: { fecha?: string; monto?: number }) => {
+    if (u.socioRow?.estado === "confirmada") setCorrigiendo({ id: id(u), ...cambio });
+    else void guardar({ k: "editar_traspaso", id: id(u), ...cambio });
+  };
   const acc: Acciones = {
-    fecha: (u, iso) => { if (iso > S.meta.fecha_datos) toast("La fecha no puede ser futura", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), fecha: iso }); },
-    monto: (u, n) => { if (!(n > 0)) toast("Escribe un monto distinto de cero", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), monto: n }); },
+    fecha: (u, iso) => { if (iso > S.meta.fecha_datos) toast("La fecha no puede ser futura", "warn"); else corregir(u, { fecha: iso }); },
+    monto: (u, n) => { if (!(n > 0)) toast("Escribe un monto distinto de cero", "warn"); else corregir(u, { monto: n }); },
     confirmar: (u) => void guardar({ k: "confirmar", ids: [id(u)] }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "confirmada", confirmado: true } : r)) } }) }),
     // Every «Quitar» asks why: the API stores the reason (a payment sent to a supplier, or an entrega that is split, also empties its split first).
     quitar: (u) => setQuitando(u),
@@ -102,6 +108,8 @@ function Contenido() {
         onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}
       {quitando ? <ConfirmDialog title={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : `Quitar ${quitando.label.toLowerCase()}`} lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : quitando.socioRow && quitando.socioRow.asignado > 0 ? "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Queda en el Registro con quién la quitó y por qué. «Deshacer» la devuelve."]} requireReason reasonMax={500} confirmLabel={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}
         onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const u = quitando; setQuitando(null); const r = u.socioRow; void guardar(r && (r.pagado_a === "proveedor" || r.asignado > 0) ? { k: "pago_directo_quitar", id: id(u), motivo } : { k: "quitar_traspaso", id: id(u), motivo }); }} /> : null}
+      {corrigiendo ? <ConfirmDialog title="Corregir un traspaso ya confirmado" lines={["La otra persona ya lo confirmó. Al corregirlo vuelve a quedar por confirmar, y «Deshacer» devuelve el día o el monto pero no la confirmación: tendrá que confirmarlo otra vez."]} confirmLabel="Corregir de todos modos"
+        onCancel={() => setCorrigiendo(null)} onConfirm={() => { const c = corrigiendo; setCorrigiendo(null); void guardar({ k: "editar_traspaso", ...c }); }} /> : null}
       {separando?.socioRow ? <SepararHoja fila={separando.socioRow} onClose={() => setSeparando(null)} /> : null}
       {registro ? <RegistroPanel title="Registro completo" onClose={() => setRegistro(false)} /> : null}
     </div>

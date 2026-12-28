@@ -61,6 +61,8 @@ export function cambioDeCifras(antes: PanelSnapshot, despues: PanelSnapshot): st
   return `A Tatiana le queda hoy ${par(antes.socios.tatiana.queda_hoy.clp, despues.socios.tatiana.queda_hoy.clp)}. A Sebastián (lo que puso menos lo que le volvió) ${par(antes.socios.sebastian.puso_menos_le_volvio.clp, despues.socios.sebastian.puso_menos_le_volvio.clp)}.`;
 }
 
+/** The outcome is known: the server refused (nothing was saved) or the action itself said what it did and did not do. Anything else is a doubt. */
+const sabido = (err: unknown): boolean => err instanceof AccionError || refusalOfError(err) !== null;
 const textoDe = (err: unknown): string => (err instanceof AccionError ? err.message : plainError(err));
 
 export interface GuardarOpciones {
@@ -140,9 +142,9 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
       return true;
     } catch (err) {
       dispatch({ type: "S", S: antes });
-      toast(textoDe(err), "bad");
-      // Only when the server answered (its data may have moved): a lost connection leaves the screen as it was.
-      if (refusalOfError(err)) await leer().catch(() => undefined);
+      // A refusal says nothing was saved. Anything else (a lost connection, a timeout, a step that failed halfway) does not: say so, and read the truth.
+      toast(sabido(err) ? textoDe(err) : `${textoDe(err)} No sabemos si se guardó: revisa lo que quedó.`, "bad");
+      await leer().catch(() => toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"));
       return false;
     } finally {
       r.guardando = false;
@@ -157,8 +159,8 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
         const despues = await leer();
         toast(`Deshecho. ${cambioDeCifras(antes, despues)}`, "good");
       } catch (err) {
-        toast(textoDe(err), "bad");
-        if (refusalOfError(err)) await leer().catch(() => undefined);
+        toast(sabido(err) ? textoDe(err) : `${textoDe(err)} No sabemos si se deshizo: revisa lo que quedó.`, "bad");
+        await leer().catch(() => toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"));
       } finally {
         r.guardando = false;
         dispatch({ type: "guardando", on: false });
