@@ -4,14 +4,13 @@ import { moneyText } from "../kit/Monto";
 import type { MovimientoSocio } from "../snapshot/types";
 import { dia, quienConfirma, textoTraspaso } from "./resumenView";
 
-const PLURAL: Record<string, string> = { entrega: "entregas", devolucion: "devoluciones", adelanto: "adelantos" };
-const UNO: Record<string, string> = { entrega: "entrega", devolucion: "devolución", adelanto: "adelanto" };
+const NOMBRE: Record<string, [string, string]> = { entrega: ["entrega", "entregas"], te_volvio: ["devolución", "devoluciones"], retiro: ["adelanto", "adelantos"], aporte: ["aporte", "aportes"] };
 
 /** «3 entregas», «1 devolución y 2 adelantos»: only the kinds that are there, in the order of the word list. */
 export function cuantos(filas: Pick<MovimientoSocio, "tipo">[]): string {
-  const partes = ["entrega", "devolucion", "adelanto"].map((t) => [t, filas.filter((f) => f.tipo === t).length] as const).filter(([, n]) => n > 0)
-    .map(([t, n]) => `${n} ${n === 1 ? UNO[t] : PLURAL[t]}`);
-  return partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : partes[0] ?? "0 movimientos";
+  const partes = Object.entries(NOMBRE).map(([t, [uno, varios]]) => [filas.filter((f) => f.tipo === t).length, uno, varios] as const).filter(([n]) => n > 0)
+    .map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`);
+  return partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : partes[0] ?? `${filas.length} movimientos`;
 }
 /** The button's text: «Confirmar 5 entregas y 2 devoluciones». */
 export const etiquetaConfirmar = (filas: Pick<MovimientoSocio, "tipo">[]): string => `Confirmar ${cuantos(filas)}`;
