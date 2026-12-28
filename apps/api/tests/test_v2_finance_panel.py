@@ -654,3 +654,13 @@ def test_an_expected_collection_that_never_arrived_is_late_and_says_how_to_regis
     assert "25-11" in e["falta"] and "«+»" in e["falta"] and "nadie ha anotado el cobro" in e["falta"]
     soon = build_panel(reads(moves=[{**move, "date": "2027-01-10", "overdue": False}]), TODAY)["calendario"]["eventos"][0]
     assert "«+»" not in soon["falta"]
+
+
+def test_a_rent_share_of_zero_means_none_of_the_rent_counts_and_no_rule_means_all_of_it() -> None:
+    f, rows = half_paid_sale()
+    rent = {**gasto(100_000), "category": "arriendo"}
+    base = {"fichas": [f], "facturas": {"rows": rows, "anticipos_sin_factura": []}, "expenses": [rent]}
+    none, half, full = (build_panel(reads(**base, rent_pct=Decimal(x)), TODAY)["socios"]["gastos_empresa"]["total"] for x in ("0", "0.5", "1"))
+    assert (none, half, full) == (0, 50_000, 100_000)
+    # no rent_pct at all (no partner rule on file): the rent counts in full
+    assert build_panel(reads(**base), TODAY)["socios"]["gastos_empresa"]["total"] == 100_000

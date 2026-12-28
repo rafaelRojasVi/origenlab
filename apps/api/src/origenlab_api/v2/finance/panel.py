@@ -930,6 +930,7 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     typed: banco (the latest live reading or None), tgr / tgr_instalments, cession_facts (cession id -> client_due_on, client_paid_on, client_paid_by),
     order_facts (order id -> version, assumed_pay_on), docs ((subject kind, id) -> files), oc_docs. Empty inputs give zeros / nulls."""
     inicio = reads.get("inicio") or ACCOUNTS_START
+    rent_pct = reads["rent_pct"] if reads.get("rent_pct") is not None else Decimal(1)  # 0 means none of the rent; no rule on file means all of it
     fichas = reads.get("fichas") or []
     orders = reads.get("orders") or []
     rows = (reads.get("facturas") or {}).get("rows") or []
@@ -957,7 +958,7 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
         if r["doc_type"] in (33, 34, 56, 61):
             net_by_month[r["date"][:7]] = net_by_month.get(r["date"][:7], 0) + r["neto"]
     ppm_rate = next((f["renta"]["rate"] for f in fichas if f["renta"]["rate"] is not None), None)
-    soc = socios(ventas, transfers, reads.get("expenses") or [], reads.get("rent_pct") or Decimal(1), inicio, por_poner, docs)
+    soc = socios(ventas, transfers, reads.get("expenses") or [], rent_pct, inicio, por_poner, docs)
     convs = convenios(reads.get("tgr") or [], reads.get("tgr_instalments") or [], today)
     imp = impuestos(reads.get("iva_rows") or [], reads.get("giros") or [], today, net_by_month, ppm_rate, convs, docs)
     return {
@@ -965,7 +966,7 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
                  "moneda": "CLP enteros; cada monto dice «neto» o «con IVA» (o su nota) y de dónde sale; «≈» es estimado",
                  "fuentes": fuentes(reads.get("sii_leido"), reads.get("banco"))},
         "socios": soc,
-        "reparto": reparto(ventas, reads.get("expenses") or [], reads.get("rent_pct") or Decimal(1), inicio),
+        "reparto": reparto(ventas, reads.get("expenses") or [], rent_pct, inicio),
         "ventas": ventas,
         "financiamientos": financ,
         "movimientos": movimientos(transfers, ledger, reads.get("banco"), docs),
@@ -1013,6 +1014,6 @@ def read_panel(repo: Any) -> dict[str, Any]:
         "order_facts": {r["id"]: r for r in order_facts},
         "inicio": inicio, "fichas": fichas, "orders": venta_rows[1], "case_meta": {r["case_id"]: r for r in case_meta},
         "facturas": facturas_venta_report(None, fv_rows), "transfers": mp["transfers"], "expenses": expenses,
-        "rent_pct": Decimal(rule[0]["arriendo_pct_empresa"]) if rule and rule[0]["arriendo_pct_empresa"] else Decimal(1), "ledger": ledger,
+        "rent_pct": Decimal(rule[0]["arriendo_pct_empresa"]) if rule and rule[0]["arriendo_pct_empresa"] is not None else Decimal(1), "ledger": ledger,
         "compras": compras_read["rows"], "moves": moves, "iva_rows": cal["iva_rows"], "giros": cal["giros"],
     }, today)

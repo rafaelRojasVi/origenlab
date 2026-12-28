@@ -12,7 +12,7 @@ payment received in the month counts its share of the sale (payment / sale total
   partner (Sebastián or Tatiana; there is no «empresa» payer) is reimbursed to that partner first: it reduces the profit and is
   added to his / her amount;
 * the rent (category `arriendo`) counts only the company's part: × `arriendo_pct_empresa` of the latest
-  `crm.partner_rule` (0 is the column's default and is read as «not set» = 100 %). The rest stays personal;
+  `crm.partner_rule` (0 means none of the rent counts; no rule on file counts all of it). The rest stays personal;
 * a repartir = ganancia − gastos counted (negative is shown as is, with a warning);
 * Sebastián = capital + split_pct × a repartir (+ his reimbursements); Tatiana = the rest of a repartir
   (+ her reimbursements). `split_pct` is Sebastián's share, as in the ficha.
@@ -99,7 +99,7 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     """The month's reparto from plain inputs (see the module docstring); every amount is whole CLP."""
     warnings: list[str] = []
     pct = Decimal(rule["split_pct"]) if rule else DEFAULT_SPLIT
-    rent_pct = Decimal(rule["arriendo_pct_empresa"]) if rule and rule["arriendo_pct_empresa"] else Decimal(1)
+    rent_pct = Decimal(rule["arriendo_pct_empresa"]) if rule and rule["arriendo_pct_empresa"] is not None else Decimal(1)  # 0 means none of the rent
     entro = iva = capital = reserva = ganancia = Decimal(0)
     ventas: dict[str, dict[str, Any]] = {}
     sin_ficha: list[dict[str, Any]] = []

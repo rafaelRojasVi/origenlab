@@ -67,10 +67,11 @@ def test_two_payments_of_the_same_sale_count_the_sale_once_in_total() -> None:
     assert r["ganancia"] == 497_500
 
 
-def test_rent_counts_in_full_without_a_company_share_and_a_partner_b_expense_goes_to_sebastian() -> None:
+def test_rent_counts_in_full_without_a_rule_a_zero_share_counts_none_and_a_partner_b_expense_goes_to_sebastian() -> None:
     exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": None},
            {"category": "otros", "amount_clp": 10_000, "paid_by": "partner_b"}]
-    r = reparto("2026-11", [], {}, exp, {"arriendo_pct_empresa": Decimal("0"), "split_pct": Decimal("0.5")})
+    assert reparto("2026-11", [], {}, exp, {"arriendo_pct_empresa": Decimal("0"), "split_pct": Decimal("0.5")})["gastos"] == 10_000  # 0 means 0
+    r = reparto("2026-11", [], {}, exp, None)  # no rule on file: the rent counts in full
     assert r["gastos"] == 110_000 and r["a_repartir"] == -110_000
     assert r["sebastian"]["reembolso"] == 10_000 and r["tatiana"]["reembolso"] == 0
     assert "el mes no alcanza a cubrir los gastos" in r["warnings"]
