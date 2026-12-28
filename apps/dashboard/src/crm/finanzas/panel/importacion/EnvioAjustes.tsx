@@ -18,15 +18,15 @@ export function EnvioHoja({ titulo, pedidos, modos, onClose, diaInicial, estimac
 }) {
   const { guardar, guardando } = usePanel();
   const dia0 = diaInicial ?? pedidos.find((p) => p.fecha_supuesta)?.fecha_supuesta ?? null;
-  const est0 = estimacionInicial ?? pedidos.find((p) => p.import_estimate_clp !== null)?.import_estimate_clp ?? null;
+  const anotada = pedidos.find((p) => p.import_estimate_clp !== null)?.import_estimate_clp ?? null; // what a person typed and the API stored
+  const est0 = estimacionInicial ?? anotada; // what the screen shows now (may be the quotes' estimate: typing the same number still saves it as hand-set)
   const [dia, setDia] = useState(dia0 ?? "");
   const [est, setEst] = useState(est0 ?? 0);
   const [error, setError] = useState<string | null>(null);
   const enviar = async () => {
     const cambiaDia = modos.includes("dia") && dia !== (dia0 ?? "");
-    const cambiaEst = modos.includes("estimacion") && est !== (est0 ?? 0);
+    const cambiaEst = modos.includes("estimacion") && est !== (anotada ?? 0);
     if (!cambiaDia && !cambiaEst) return setError("No cambiaste nada.");
-    if (cambiaEst && est0 === null && !(est > 0)) return setError("Escribe la estimación en pesos, sin IVA.");
     setError(null);
     let ok = true;
     if (cambiaDia) ok = await guardar({ k: "pedido_fecha", pedidos, dia: dia || null });
