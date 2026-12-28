@@ -18,6 +18,9 @@ describe("snapshotFromApi", () => {
     const { calendario: _quitada, ...sinCalendario } = structuredClone(fixtureSnapshot);
     void _quitada;
     expect(() => snapshotFromApi(sinCalendario)).toThrow(/falta calendario/);
+    const { reparto: _r, ...sinReparto } = structuredClone(fixtureSnapshot);
+    void _r;
+    expect(() => snapshotFromApi(sinReparto)).toThrow(/falta reparto/);
     expect(() => snapshotFromApi(null)).toThrow(/incompleta/);
     expect(() => snapshotFromApi({ ...fixtureSnapshot, ventas: {} })).toThrow(/incompleta/);
   });

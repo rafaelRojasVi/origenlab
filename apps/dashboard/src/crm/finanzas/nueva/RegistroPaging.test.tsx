@@ -2,6 +2,7 @@ import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearResourceCache } from "../../useResource";
+import { Toaster } from "../../ui";
 import { QuitadasPanel, RegistroPanel } from "./RegistroPanel";
 import { F29Sheet } from "./F29Sheet";
 import type { IvaMonth } from "../financeApi";
@@ -49,5 +50,24 @@ describe("Quitadas", () => {
     await waitFor(() => expect(posts.length).toBe(1));
     expect(posts[0].url).toContain("restore-row-payment");
     expect(JSON.parse(posts[0].body)).toMatchObject({ payment_group: "grp-1" });
+  });
+
+  it("«Deshacer» after a restore removes the row again (a supplier order, with the version the restore answered)", async () => {
+    const posts: Array<{ url: string; body: string }> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (init?.method === "POST") { posts.push({ url: u, body: String(init.body) }); return Promise.resolve(new Response(JSON.stringify({ version: 5 }), { status: 200, headers: { "Content-Type": "application/json" } })); }
+      const items = [{ kind: "supplier_order", id: "so-1", label: "Pedido ficticio", amount_clp: 50000, removed_at: "2026-12-11T10:00:00Z", removed_by: "Operador", reason: "error", restore: { command: "restore-supplier-order", id: "so-1", expected_version: 4 } }];
+      return Promise.resolve(new Response(JSON.stringify({ items }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }));
+    render(<><QuitadasPanel onClose={() => {}} /><Toaster /></>);
+    expect(await screen.findByText(/Pedido · Pedido ficticio/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar" }));
+    await waitFor(() => expect(posts.length).toBe(1));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Deshacer" })).at(-1)!); // toasts pile up across tests: the newest is last
+    await waitFor(() => expect(posts.length).toBe(2));
+    expect(posts[0].url).toContain("restore-supplier-order");
+    expect(posts[1].url).toContain("remove-supplier-order");
+    expect(JSON.parse(posts[1].body)).toMatchObject({ order_id: "so-1", expected_version: 5 });
   });
 });

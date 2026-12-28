@@ -58,6 +58,7 @@ describe("«Mostrar quitadas» y «Quitar» con motivo", () => {
     fireEvent.click(screen.getByRole("button", { name: /Mostrar quitadas \(1\)/ }));
     const lista = screen.getByRole("region", { name: "Traspasos quitados" });
     expect(lista).toHaveTextContent(/Quitada por Operadora Uno el .* Motivo: estaba duplicada/);
+    expect(within(lista).getByRole("button", { name: /^Restaurar .* de \$\s\d{1,3}(\.\d{3})+ del / })).toBeInTheDocument(); // thousands separators, as on screen
     await act(async () => { fireEvent.click(within(lista).getByRole("button", { name: /^Restaurar/ })); });
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/restore-partner-transfer", expect.objectContaining({ transfer_id: "q-1", expected_version: 3 })));
   });

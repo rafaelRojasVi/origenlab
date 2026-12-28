@@ -42,7 +42,7 @@ interface Picked { id: string; label: string; net: number | null; pct: string }
 
 function AsignarAVentas({ envio, onDone, store }: { envio: Envio; onDone: () => void; store?: ImportacionesStore }) {
   const [pipeline] = useResource(fetchPipeline);
-  const cards = pipeline.kind === "ready" ? pipeline.data.items.filter(takesCosts) : [];
+  const cards = useMemo(() => (pipeline.kind === "ready" ? pipeline.data.items.filter(takesCosts) : []), [pipeline]);
   // Start from what is already assigned (the first document's allocations), else nothing.
   const [picked, setPicked] = useState<Picked[]>(() => {
     const first = envio.documents.find((d) => d.allocations.length > 0)?.allocations ?? [];

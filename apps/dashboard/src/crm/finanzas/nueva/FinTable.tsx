@@ -31,6 +31,8 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
   maxHeight?: string;
   label: string;
 }) {
+  // Phone: cards come 30 at a time, so a long list is not one endless column.
+  const [cardLimit, setCardLimit] = useState(30);
   if (rows.length === 0) return <div className="rounded-lg border border-line bg-canvas-raised px-4 py-6 text-[13px] text-ink-muted">{empty}</div>;
   const hasTotals = cols.some((c) => c.total !== undefined);
   const pickable = selection ? rows.filter((r) => selection.canSelect?.(r) ?? true) : [];
@@ -48,8 +50,6 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
     // Enter opens the row, but not when it came from a button inside it.
     if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } // preventDefault: else the same Enter «clicks» the drawer's focused close button
   };
-  // Phone: cards come 30 at a time, so a long list is not one endless column.
-  const [cardLimit, setCardLimit] = useState(30);
   const [head, ...rest] = cols;
   return (
     <>

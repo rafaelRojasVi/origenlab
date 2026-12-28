@@ -1,6 +1,6 @@
 /** «Mostrar quitadas» of the partner rows: each removed entrega, devolución or adelanto with who removed it, when and why, and «Restaurar» (its «Deshacer» removes it again). */
 import { fmtDate, fmtDateTime, Button } from "../../../ui";
-import { Monto } from "../kit/Monto";
+import { Monto, moneyText } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import type { MovimientoSocio } from "../snapshot/types";
 
@@ -17,7 +17,7 @@ export function Quitadas({ filas }: { filas: MovimientoSocio[] }) {
               <b className="font-semibold text-ink">{t.tipo_texto}</b> · <Monto clp={t.monto} /> · {fmtDate(t.fecha)}
               <span className="block text-[12px] text-ink-muted">{t.quitada_por ? `Quitada por ${t.quitada_por.by} el ${fmtDateTime(t.quitada_por.at)}. Motivo: ${t.quitada_por.reason || "sin motivo anotado"}` : "Quitada: el API no dice quién ni por qué."}</span>
             </span>
-            <Button variant="secondary" disabled={guardando} aria-label={`Restaurar ${t.tipo_texto} de ${t.monto} del ${t.fecha}`} onClick={() => void guardar({ k: "traspaso_restaurar", id: t.id })}>Restaurar</Button>
+            <Button variant="secondary" disabled={guardando} aria-label={`Restaurar ${t.tipo_texto} de ${moneyText(t.monto)} del ${t.fecha}`} onClick={() => void guardar({ k: "traspaso_restaurar", id: t.id })}>Restaurar</Button>
           </li>
         ))}
       </ul>

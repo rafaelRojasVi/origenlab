@@ -5,7 +5,9 @@ import { useResource } from "../../useResource";
 import { refusalOfError } from "../../../api/refusalEnvelope";
 import { DayInput } from "./DayInput";
 import { fetchQuitadas, fetchRegistro, type QuitadaItem, type RegistroItem } from "./docsApi";
-import { restoreRowPayment, restoreAllocation, restoreDocument, restoreExpense, restoreSupplierOrder } from "./gastosApi";
+import { removeRowPayment, removeSupplierOrder, restoreRowPayment, restoreAllocation, restoreDocument, restoreExpense, restoreSupplierOrder } from "./gastosApi";
+import { removeExpense, removePurchaseAllocation } from "../financeApi";
+import { removeDocument } from "./docsApi";
 import { plainError } from "./plainError";
 
 /** The ONE place that turns the API's raw registro values into Spanish, until the API does it. */
@@ -18,21 +20,33 @@ export const cannotUndo = (type: string) => type === "supplier_order_document.un
 /** Removals the Registro can bring back, with the command that does it. */
 export const RESTORABLE = new Set(["expense.removed", "finance_document.removed", "purchase_allocation.removed", "supplier_order.removed", "row_payment.removed"]);
 
+/** Takes a restore back: the remove command of the same row, with the version the restore answered. */
+export type Undo = () => Promise<void>;
+const UNDONE = "Se devolvió por error; se quita otra vez.";
+/** «Deshacer» of a restore: the row is removed again, and the lists read again. A refusal is shown, never swallowed. */
+export async function takeBack(undo: Undo, onDone: () => void, after?: () => void): Promise<void> {
+  try { await undo(); toast("Deshecho: vuelve a estar quitado.", "good"); after?.(); onDone(); } catch (err) { toast(plainError(err), "bad"); }
+}
+const versionOf = (r: Record<string, unknown>): number => Number(r.version) || 1;
+
 /**
- * Restores what an event removed. The Registro does not carry a row's version, and `restore-expense` needs it:
+ * Restores what an event removed and returns what takes it back («Deshacer»).
+ * The Registro does not carry a row's version, and `restore-expense` needs it:
  * shortcut: ask with version 1 and read the real one from the stale answer, once; delete when the registro item has `version`.
  */
-export async function restoreFrom(it: RegistroItem): Promise<void> {
-  if (it.event_type === "finance_document.removed") await restoreDocument(it.subject.id);
-  else if (it.event_type === "purchase_allocation.removed") await restoreAllocation(it.subject.id);
-  else if (it.event_type === "row_payment.removed") await restoreRowPayment(it.restore?.id ?? it.subject.id);
-  else {
-    const restore = it.event_type === "supplier_order.removed" ? restoreSupplierOrder : restoreExpense;
-    try { await restore(it.subject.id, 1); } catch (err) {
-      const found = Number(/it is at (\d+)/.exec(refusalOfError(err)?.message ?? "")?.[1]);
-      if (refusalOfError(err)?.code === "stale_version" && found > 0) await restore(it.subject.id, found); else throw err;
-    }
+export async function restoreFrom(it: RegistroItem): Promise<Undo> {
+  if (it.event_type === "finance_document.removed") { const id = it.subject.id; await restoreDocument(id); return async () => { await removeDocument(id, UNDONE); }; }
+  if (it.event_type === "purchase_allocation.removed") { const id = it.subject.id; await restoreAllocation(id); return async () => { await removePurchaseAllocation({ allocation_id: id, reason: UNDONE }); }; }
+  if (it.event_type === "row_payment.removed") { const id = it.restore?.id ?? it.subject.id; await restoreRowPayment(id); return async () => { await removeRowPayment(id); }; }
+  const order = it.event_type === "supplier_order.removed";
+  const restore = order ? restoreSupplierOrder : restoreExpense;
+  let r: Record<string, unknown>;
+  try { r = await restore(it.subject.id, 1); } catch (err) {
+    const found = Number(/it is at (\d+)/.exec(refusalOfError(err)?.message ?? "")?.[1]);
+    if (refusalOfError(err)?.code === "stale_version" && found > 0) r = await restore(it.subject.id, found); else throw err;
   }
+  const id = it.subject.id, version = versionOf(r);
+  return async () => { if (order) await removeSupplierOrder(id, version, UNDONE); else await removeExpense({ expense_id: id, expected_version: version, reason: UNDONE }); };
 }
 
 /** Where a registro entry's row lives: a Gastos row (its drawer opens), or the invoices page. */
@@ -43,7 +57,7 @@ function Item({ it, onRestored }: { it: RegistroItem; onRestored: () => void }) 
   const [state, setState] = useState<"idle" | "busy" | "done" | string>("idle");
   const restore = async () => {
     setState("busy");
-    try { await restoreFrom(it); setState("done"); toast("Devuelto.", "good"); onRestored(); } catch (err) { setState(plainError(err)); }
+    try { const back = await restoreFrom(it); setState("done"); toast("Devuelto.", "good", { action: { label: "Deshacer", onClick: () => void takeBack(back, onRestored, () => setState("idle")) } }); onRestored(); } catch (err) { setState(plainError(err)); }
   };
   return (
     <li className="px-4 py-2.5 text-[13px]">
@@ -125,14 +139,15 @@ export function RegistroPanel({ subject, title, onClose, onRestored }: { subject
 
 const KIND_WORD: Record<QuitadaItem["kind"], string> = { supplier_order: "Pedido", expense: "Gasto", row_payment: "Pago" };
 /** «Mostrar quitadas»: what is removed right now, from `GET finance/quitadas` (not the Registro's window), each with «Restaurar». */
-async function restoreQuitada(q: QuitadaItem): Promise<void> {
-  if (q.kind === "row_payment") await restoreRowPayment(q.restore.id);
-  else if (q.kind === "supplier_order") await restoreSupplierOrder(q.id, q.restore.expected_version ?? 1);
-  else await restoreExpense(q.id, q.restore.expected_version ?? 1);
+async function restoreQuitada(q: QuitadaItem): Promise<Undo> {
+  if (q.kind === "row_payment") { const id = q.restore.id; await restoreRowPayment(id); return async () => { await removeRowPayment(id); }; }
+  if (q.kind === "supplier_order") { const r = await restoreSupplierOrder(q.id, q.restore.expected_version ?? 1); return async () => { await removeSupplierOrder(q.id, versionOf(r), UNDONE); }; }
+  const r = await restoreExpense(q.id, q.restore.expected_version ?? 1);
+  return async () => { await removeExpense({ expense_id: q.id, expected_version: versionOf(r), reason: UNDONE }); };
 }
 function QuitadaRow({ q, onRestored }: { q: QuitadaItem; onRestored: () => void }) {
   const [state, setState] = useState<"idle" | "busy" | string>("idle");
-  const go = async () => { setState("busy"); try { await restoreQuitada(q); toast("Devuelto.", "good"); onRestored(); } catch (err) { setState(plainError(err)); } };
+  const go = async () => { setState("busy"); try { const back = await restoreQuitada(q); toast("Devuelto.", "good", { action: { label: "Deshacer", onClick: () => void takeBack(back, onRestored) } }); onRestored(); } catch (err) { setState(plainError(err)); } };
   return (
     <li className="px-4 py-2.5 text-[13px]">
       <p><b className="font-semibold text-ink">{KIND_WORD[q.kind]} · {q.label}</b> <span className="tabular-nums text-ink-muted">{show(q.amount_clp)}</span></p>
