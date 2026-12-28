@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { ConfirmDialog, toast } from "../../../ui";
-import { docProblem, documentUrl, type DocKind } from "../../nueva/docsApi";
+import { docProblem, type DocKind } from "../../nueva/docsApi";
 import { DocCell } from "../../nueva/DocCell";
 import { DocViewer } from "../../nueva/DocViewer";
 import type { FinDocument } from "../../nueva/plataApi";
@@ -13,7 +13,7 @@ import { usePanel } from "../shell/store";
 import type { Doc, Sujeto } from "../snapshot/types";
 
 /** A snapshot file as the viewer wants it (the API sends only what it needs to list it). */
-export const comoFinDocument = (d: Doc): FinDocument => ({ id: d.id, kind: d.kind ?? "otro", filename: d.filename ?? "archivo", content_type: d.content_type ?? "application/pdf", byte_size: 0, attached_at: "", attached_by: "" });
+export const comoFinDocument = (d: Doc): FinDocument => ({ id: d.id, kind: d.kind ?? "otro", filename: d.filename ?? "archivo", content_type: d.content_type ?? "application/pdf", byte_size: 0, attached_at: "", attached_by: "", subject_kind: d.subject_kind ?? undefined, subject_id: d.subject_id ?? undefined });
 
 export function Archivos({ titulo, sujeto, docs, tipo = "comprobante", soloVer }: {
   /** What the viewer calls the row («Factura N.º 12», «Entrega del 10 dic»). */
@@ -41,7 +41,6 @@ export function Archivos({ titulo, sujeto, docs, tipo = "comprobante", soloVer }
       <DocCell docs={lista} onOpen={(d) => setAbierto(d.id)} onAttach={puede ? adjuntar : undefined} disabled={guardando} />
       {abierto && lista.length ? (
         <DocViewer title={titulo} docs={lista} docId={abierto} busy={guardando} onSelect={setAbierto} onClose={() => setAbierto(null)}
-          getUrl={(id) => documentUrl(id, sujeto ? { kind: sujeto.tipo, id: sujeto.id } : undefined).then((r) => r.url)}
           onAttach={puede ? adjuntar : undefined} onRemove={puede ? (d) => setQuitando(d) : undefined} />
       ) : null}
       {quitando ? (

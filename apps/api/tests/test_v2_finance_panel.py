@@ -245,13 +245,13 @@ def test_a_cession_carries_its_client_due_day_and_whether_the_client_paid() -> N
     case = "77777777-aaaa-4aaa-8aaa-000000000007"
     f = ficha(case, "Empresa Ficticia", 1_000_000, [line("pedido", "Proveedor Ficticio", 400_000, paid_on=date(2026, 12, 3))], por_cobrar=1_190_000, facturado=1_190_000)
     cesion = {"id": "c1", "version": 4, "ceded_on": "2026-12-15", "factor_name": "Financiera Ficticia", "factor_rut": None, "amount_ceded": 1_190_000, "recibido_clp": 0,
-              "descuento_clp": 0, "payouts": [], "documents": [{"id": "d9", "kind": "otro", "filename": "liquidacion.pdf", "content_type": "application/pdf"}]}
+              "descuento_clp": 0, "payouts": [], "documents": [{"id": "d9", "kind": "otro", "filename": "liquidacion.pdf", "content_type": "application/pdf", "subject_kind": "invoice_cession", "subject_id": "ces-9"}]}
     rows = {"rows": [factura(case, "Empresa Ficticia", 9003, 1_000_000, 0, cesion=cesion)], "anticipos_sin_factura": []}
     late = build_panel(reads(fichas=[f], facturas=rows, cession_facts={"c1": {"client_due_on": date(2026, 12, 20), "client_paid_on": None, "client_paid_by": None}}), TODAY)
     [fin] = late["financiamientos"]["items"]
     assert (fin["cesion_id"], fin["cesion_version"], fin["vence_cliente_a_factora"], fin["vence_aviso"], fin["atrasado"], fin["cliente_pago_a_la_factora"]) == (
         "c1", 4, "2026-12-20", None, True, None)
-    assert fin["documents"] == [{"id": "d9", "kind": "otro", "filename": "liquidacion.pdf", "content_type": "application/pdf"}]
+    assert fin["documents"] == [{"id": "d9", "kind": "otro", "filename": "liquidacion.pdf", "content_type": "application/pdf", "subject_kind": "invoice_cession", "subject_id": "ces-9"}]
     [e] = late["calendario"]["atrasados"]
     assert (e["tipo"], e["direccion"], e["fecha"], e["monto"], e["atrasado"], "paga" in e) == ("factoring_vence", "informativo", "2026-12-20", 1_190_000, True, False)
     assert late["calendario"]["totales"]["entra_con_fecha"] == 0 and late["calendario"]["totales"]["sale_con_fecha"] == 0  # informative: no cash moves
@@ -342,7 +342,8 @@ def test_a_hand_set_import_estimate_beats_the_quotes_counts_once_and_real_docume
 def test_every_row_that_can_have_files_carries_them() -> None:
     case = "88888888-aaaa-4aaa-8aaa-000000000008"
     f = ficha(case, "Instituto Ficticio", 2_000_000, [line("pedido", "Proveedor Ficticio", 1_000_000, paid_on=date(2026, 12, 3))], por_cobrar=1_190_000, facturado=2_380_000)
-    d = lambda i, name, kind="comprobante": {"id": i, "kind": kind, "filename": name, "content_type": "application/pdf", "byte_size": 99, "attached_by": "Operadora Uno"}  # noqa: E731
+    d = lambda i, name, kind="comprobante": {"id": i, "kind": kind, "filename": name, "content_type": "application/pdf", "byte_size": 99, "attached_by": "Operadora Uno",  # noqa: E731
+                                        "subject_kind": "row_of_" + i, "subject_id": "id-" + i}
     row = {**factura(case, "Instituto Ficticio", 9001, 2_000_000, 1_190_000), "documents": [d("f1", "factura.pdf", "factura")]}
     oc = lambda i, kind, other="x": {"id": i, "case_id": other if other != "x" else case, "kind": kind, "document_number": "N-1", "original_filename": f"{i}.pdf",  # noqa: E731
                                      "content_type": "application/pdf", "attached_at": "2026-12-03 10:00:00+00"}
@@ -355,11 +356,12 @@ def test_every_row_that_can_have_files_carries_them() -> None:
                           ledger={"items": [ledger_item("2026-12-05", 0, 96_000, -96_000, {"kind": "expense", "id": "e1"}), ledger_item("2026-12-06", 0, 5, -96_005)], "saldo": -96_005},
                           docs={("expense", "e1"): [d("x1", "boleta.pdf", "boleta")], ("tax_giro", "g555"): [d("gg", "giro.pdf", "otro")], ("supplier_order", "so1"): [d("p1", "din.pdf", "aduana")]},
                           oc_docs=[oc("o1", "purchase_order"), oc("o2", "supplier_order"), oc("o3", "purchase_order", other="99999999-0000-4000-8000-000000000000")]), TODAY)
-    shown = lambda x: [{"id": "f1", "kind": "factura", "filename": "factura.pdf", "content_type": "application/pdf"}] if x else []  # noqa: E731
+    own = lambda i: {"subject_kind": "row_of_" + i, "subject_id": "id-" + i}  # noqa: E731  # each file carries the row it hangs on, so the viewer asks for it with that pair
+    shown = lambda x: [{"id": "f1", "kind": "factura", "filename": "factura.pdf", "content_type": "application/pdf", **own("f1")}] if x else []  # noqa: E731
     assert p["facturas"]["ventas"][0]["documents"] == shown(True) and p["ventas"][0]["facturas"][0]["documents"] == shown(True)
-    assert p["facturas"]["compras"][0]["documents"] == [{"id": "c1", "kind": "factura", "filename": "compra.pdf", "content_type": "application/pdf"}]
-    assert p["movimientos"]["socios"][0]["documents"] == [{"id": "t1-d0", "kind": None, "filename": None, "content_type": None}]  # the fixture's bare transfer file
-    assert [x["documents"] for x in p["movimientos"]["caja"]] == [[{"id": "x1", "kind": "boleta", "filename": "boleta.pdf", "content_type": "application/pdf"}], []]
+    assert p["facturas"]["compras"][0]["documents"] == [{"id": "c1", "kind": "factura", "filename": "compra.pdf", "content_type": "application/pdf", **own("c1")}]
+    assert p["movimientos"]["socios"][0]["documents"] == [{"id": "t1-d0", "kind": None, "filename": None, "content_type": None, "subject_kind": None, "subject_id": None}]  # the fixture's bare transfer file
+    assert [x["documents"] for x in p["movimientos"]["caja"]] == [[{"id": "x1", "kind": "boleta", "filename": "boleta.pdf", "content_type": "application/pdf", **own("x1")}], []]
     assert p["socios"]["gastos_empresa"]["items"][0]["documents"][0]["id"] == "x1"
     assert p["impuestos"]["giros"][0]["documents"][0]["filename"] == "giro.pdf"
     # «Otros papeles»: the supplier orders of the sales shown (an order of a sale not shown, with no file, is left out), each with its papers

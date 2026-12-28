@@ -748,13 +748,11 @@ async def attach_finance_document(request: Request, operator: Deciding,
 
 @finance_read_router.get("/finance-documents/{document_id}/url")
 def finance_document_url(document_id: UUID, request: Request, response: Response, _: Operator, repo: FinanceReadRepo,
-                         subject_kind: str | None = None, subject_id: UUID | None = None) -> dict[str, Any]:
-    """A signed link (10 minutes) to one live finance document; a removed or unknown one is a 404. With `subject_kind` + `subject_id` the
-    document must belong to that row (the new Finanzas always asks this way, so an id from another row opens nothing)."""
-    if (subject_kind is None) != (subject_id is None):
-        raise HTTPException(422, detail={"code": "subject_incomplete", "message": "subject_kind and subject_id go together"})
+                         subject_kind: str, subject_id: UUID) -> dict[str, Any]:
+    """A signed link (10 minutes) to one live finance document; a removed or unknown one is a 404. The document must belong to the row named by
+    `subject_kind` + `subject_id` (both required: each document of a read carries its own pair), so an id from another row opens nothing."""
     storage = document_storage(request, "case_document_storage")
-    row = repo.finance_document(str(document_id), (subject_kind, str(subject_id)) if subject_kind and subject_id else None)
+    row = repo.finance_document(str(document_id), (subject_kind, str(subject_id)))
     if row is None:
         raise HTTPException(404, detail={"code": "document_not_found", "message": "no such document"})
     try:

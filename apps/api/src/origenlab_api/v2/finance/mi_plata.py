@@ -79,8 +79,10 @@ _KIND = {("partner_b", "in"): "entrega", ("partner_b", "out"): "te_volvio", ("pa
 
 
 def document_item(d: dict[str, Any]) -> dict[str, Any]:
+    # the row the file hangs on travels with it: the viewer asks for the link with THIS pair, never with the row it happens to be shown under
     return {"id": d["id"], "kind": d["kind"], "filename": d["original_filename"], "content_type": d["content_type"],
-            "byte_size": d["byte_size"], "attached_at": d["attached_at"].isoformat(), "attached_by": d["attached_by_name"]}
+            "byte_size": d["byte_size"], "attached_at": d["attached_at"].isoformat(), "attached_by": d["attached_by_name"],
+            "subject_kind": d["subject_kind"], "subject_id": d["subject_id"]}
 
 
 def _person(id_: str | None, name: str | None) -> dict[str, Any] | None:

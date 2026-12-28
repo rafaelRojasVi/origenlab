@@ -382,3 +382,12 @@ def test_a_real_unpaid_order_in_dollars_is_a_payment_to_make_and_only_a_flagged_
     paid_flagged = _order("o3", "Costo estimado de la cotización 001-26", amount=500, currency="USD", amount_clp=480_000, is_estimate=True, paid_on=date(2026, 11, 6))
     state = {r["id"]: r["estado"] for r in _build([real, flagged, paid_flagged])["rows"]}
     assert state == {"supplier_order_id:o1": "por_pagar", "supplier_order_id:o2": "estimado", "supplier_order_id:o3": "pagado"}
+
+
+def test_a_row_made_of_an_order_and_its_invoice_lists_each_file_with_the_row_it_really_hangs_on() -> None:
+    on_order = {**DOCFILE, "id": "f1"}
+    on_invoice = {**DOCFILE, "id": "f2", "subject_kind": "purchase_document", "subject_id": "d1", "kind": "comprobante"}
+    out = _build([_order("o1")], [_doc("d1")], files=[on_order, on_invoice], links=[_lnk("o1", "d1", "factura")])
+    [row] = [r for r in out["rows"] if r["refs"]["supplier_order_id"] == "o1"]
+    assert row["source"] == "pedido+sii"
+    assert {(d["id"], d["subject_kind"], d["subject_id"]) for d in row["documents"]} == {("f1", "supplier_order", "o1"), ("f2", "purchase_document", "d1")}

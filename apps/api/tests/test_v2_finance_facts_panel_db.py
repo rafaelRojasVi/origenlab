@@ -133,7 +133,6 @@ def test_a_document_opens_only_through_the_row_it_belongs_to(world) -> None:
                       "attached_by_operator_id) values ('supplier_order', %s, 'comprobante', %s, %s, 'application/pdf', 10, 'prueba.pdf', %s) returning id::text",
                       order, f"finance/{sha}.pdf", sha, world["op"])
     repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
-    assert repo.finance_document(doc)["original_filename"] == "prueba.pdf"
     assert repo.finance_document(doc, ("supplier_order", order))["original_filename"] == "prueba.pdf"
     assert repo.finance_document(doc, ("supplier_order", other)) is None and repo.finance_document(doc, ("expense", order)) is None
 

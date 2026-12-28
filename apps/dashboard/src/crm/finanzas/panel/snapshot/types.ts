@@ -13,7 +13,8 @@ export type Iso = string;
 export type Socio = "tatiana" | "sebastian";
 
 /** A file on a row, as the snapshot lists it: the viewer asks the API for it by the row (`subject`) and this id, never by a path. */
-export interface Doc { id: string; kind: string | null; filename: string | null; content_type: string | null }
+/** A file of a row; `subject_*` is the row it hangs on (null for a case document, which has its own link). */
+export interface Doc { id: string; kind: string | null; filename: string | null; content_type: string | null; subject_kind?: string | null; subject_id?: string | null }
 
 /** The finance row a file hangs on (`attach-finance-document`'s `subject_kind` + `subject_id`). */
 export interface Sujeto { tipo: DocSubject; id: string }

@@ -99,7 +99,8 @@ def _iso(d: Any) -> str | None:
 
 def _docs(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """The files of a row as the snapshot shows them (the finance reads call the name `filename`, the case documents `original_filename`)."""
-    return [{"id": d["id"], "kind": d.get("kind"), "filename": d.get("filename") or d.get("original_filename"), "content_type": d.get("content_type")} for d in items or []]
+    return [{"id": d["id"], "kind": d.get("kind"), "filename": d.get("filename") or d.get("original_filename"), "content_type": d.get("content_type"),
+             "subject_kind": d.get("subject_kind"), "subject_id": d.get("subject_id")} for d in items or []]
 
 
 def _half(profit: int) -> int:

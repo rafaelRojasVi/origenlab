@@ -49,9 +49,9 @@ class _Reads:
     def __init__(self, document):
         self._document = document
 
-    def finance_document(self, document_id, subject=None):
+    def finance_document(self, document_id, subject):
         self.asked = (document_id, subject)
-        return self._document if document_id == DOC and subject in (None, ("partner_transfer", ROW)) else None
+        return self._document if document_id == DOC and subject == ("partner_transfer", ROW) else None
 
     def check_finance_subject(self, kind, subject_id):
         if subject_id == GONE:
@@ -140,9 +140,10 @@ def test_an_upload_of_the_wrong_type_or_without_storage_or_with_a_bad_subject_is
 
 def test_the_signed_link_opens_a_live_document_and_a_removed_one_is_a_404() -> None:
     _, client = _client(document={"storage_path": "finance/" + "a" * 64 + ".pdf", "original_filename": "c.pdf"})
-    ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS)
+    own = {"subject_kind": "partner_transfer", "subject_id": ROW}
+    ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS, params=own)
     assert ok.status_code == 200 and ok.json()["filename"] == "c.pdf" and ok.headers["cache-control"] == "no-store"
-    assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS).status_code == 404
+    assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS, params=own).status_code == 404
 
 
 def test_the_signed_link_asked_with_a_row_opens_only_that_rows_document() -> None:
@@ -151,6 +152,8 @@ def test_the_signed_link_asked_with_a_row_opens_only_that_rows_document() -> Non
     assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": ROW}).status_code == 200
     assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": GONE}).status_code == 404
     assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer"}).status_code == 422  # one half of the pair is no question
+    assert client.get(url, headers=HEADERS).status_code == 422  # and neither is none: a link is only asked for with the row the document hangs on
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "supplier_order", "subject_id": ROW}).status_code == 404  # the right id under the wrong kind of row
 
 
 def test_the_read_routes_are_get_only_and_validate_their_query() -> None:
@@ -228,7 +231,7 @@ def test_a_bank_notice_as_text_is_a_comprobante_only_stored_as_text_and_always_d
     assert _upload(client, NOTICE, kind="factura").status_code == 415
     for bad in (b"<html><script>alert(1)</script></html>", b"\x00\x01binary", "aviso \xe1".encode("latin-1"), b"x" * (256 * 1024 + 1), b"   \n "):
         assert _upload(client, bad).status_code == 415, bad[:20]
-    link = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS).json()["url"]
+    link = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": ROW}).json()["url"]
     assert link.endswith("&download=aviso%201.eml")
 
 

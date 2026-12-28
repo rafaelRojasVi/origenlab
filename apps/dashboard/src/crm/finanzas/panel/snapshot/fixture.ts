@@ -75,7 +75,8 @@ const LE_DEBEMOS = PUSO + COBRADA - DEVUELTO;
 const cobrada = { clp: COBRADA, estimado: false, fuente, neto: true as const, antes_de_gastos: ANTES, gastos_restados: GASTO_CADA_UNO };
 const gastoSuMitad = { clp: GASTO_CADA_UNO, estimado: false, fuente, neto: true as const, por_confirmar_con_los_socios: true };
 
-const DOC = (id: string, kind: string) => ({ id, kind, filename: `${id}.pdf`, content_type: "application/pdf" });
+/** A file as the API sends it, with the row it hangs on (the viewer asks for the link with THIS pair). */
+const DOC = (id: string, kind: string, subject: { kind: string; id: string } = { kind: "fixture_row", id: `fx-${id}` }) => ({ id, kind, filename: `${id}.pdf`, content_type: "application/pdf", subject_kind: subject.kind, subject_id: subject.id });
 
 export const fixtureSnapshot: PanelSnapshot = {
   meta: {
@@ -185,7 +186,7 @@ export const fixtureSnapshot: PanelSnapshot = {
   },
   facturas: {
     ventas: [
-      { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, cesion_id: null, pagos: [{ id: "pay-1", fecha: "2026-12-12", monto: 1190000, posible_liquidacion: false }], refiere_a: null, fuente, id: "inv-1", version: 1, documents: [DOC("d3", "factura")] },
+      { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, cesion_id: null, pagos: [{ id: "pay-1", fecha: "2026-12-12", monto: 1190000, posible_liquidacion: false }], refiere_a: null, fuente, id: "inv-1", version: 1, documents: [DOC("d3", "factura", { kind: "invoice", id: "inv-1" })] },
       { folio: 104, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-14", cliente: "Cliente Demo S.A.", caso: "V4", neto: 3200000, iva: 608000, total_con_iva: 3808000, pagado: 0, saldo: 3808000, cedida: true, cesion_id: "ces-1", pagos: [], refiere_a: null, fuente, id: "inv-4", version: 1, documents: [] },
     ],
     ocs: [
