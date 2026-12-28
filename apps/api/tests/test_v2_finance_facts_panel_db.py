@@ -139,7 +139,7 @@ def test_a_document_opens_only_through_the_row_it_belongs_to(world) -> None:
 
 @needs_db
 def test_undoing_an_edit_of_a_shipment_estimate_restores_the_stamp_so_the_newer_estimate_still_counts(world) -> None:
-    """Order A is estimated at 1.000.000, order B (same shipment, typed later) at 1.750.000; A is edited and the edit undone. The shipment's
+    """Order A is estimated at 1.000.000, order B (same shipment, typed later) at 1.640.000; A is edited and the edit undone. The shipment's
     estimate is the LATEST typed: it must be B's again, not the undone A's (an undo must not stamp the old value as new)."""
     import psycopg
 
@@ -162,12 +162,12 @@ def test_undoing_an_edit_of_a_shipment_estimate_restores_the_stamp_so_the_newer_
         return shipments(fichas, orders, facts)["proveedor envío"]["estimate"], facts
 
     estimate(a, 1_000_000, 1)
-    estimate(b, 1_750_000, 1)
-    assert counted()[0] == 1_750_000
+    estimate(b, 1_640_000, 1)
+    assert counted()[0] == 1_640_000
     before = counted()[1][a]
     estimate(a, 900_000, 2)
     assert counted()[0] == 900_000  # a new edit IS the latest typed
     # the inverse: the old value with the old stamp and author, as the snapshot showed them before the edit
     estimate(a, 1_000_000, 3, restore_at=before["import_estimate_at"], restore_by_operator_id=world["op"])
     now, facts = counted()
-    assert now == 1_750_000 and facts[a]["import_estimate_clp"] == 1_000_000 and facts[a]["import_estimate_at"] == before["import_estimate_at"]
+    assert now == 1_640_000 and facts[a]["import_estimate_clp"] == 1_000_000 and facts[a]["import_estimate_at"] == before["import_estimate_at"]
