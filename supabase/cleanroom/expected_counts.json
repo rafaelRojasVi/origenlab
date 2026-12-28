@@ -37,12 +37,12 @@
   ],
   "probes": {
     "migrations.count": {
-      "expect": 109,
+      "expect": 110,
       "why": "every file in supabase/migrations/, applied and recorded in the ledger. This baseline was left at 21 when the 22nd migration landed and at 25 when the 26th did, so the first rebuild after each would have failed here rather than silently: that is the check working. Since 2026-09-30 cleanroom_verify_tests.sh also proves this number equals the files on disk without a database, so the staleness is caught in CI and not at the next rebuild. origenlab_dev carries 20 recorded with the 21st's DDL already present, which is exactly the drift a clean room exists to avoid."
     },
     "migrations.head": {
-      "expect": "20261223100000",
-      "why": "perf_mail_rules_indexes (2026-12-23): two read indexes, comms.message (provider_message_id) and platform.command_receipt (command_name, completed_at desc) where completed. No table, column or grant changes."
+      "expect": "20261228100000",
+      "why": "finance_facts (2026-12-28): crm.bank_balance, crm.tgr_agreement, crm.tgr_agreement_instalment; client_due_on / client_paid_* on crm.invoice_cession; crm.supplier_order.assumed_pay_on; two aggregate kinds and nine event types on crm.domain_event."
     },
     "source_record.total": {
       "expect": 35,
@@ -371,6 +371,18 @@
     "crm.invoice_cession_payout": {
       "expect": 0,
       "why": "Finanzas desde cero: no cession payout exists in a fresh build."
+    },
+    "crm.bank_balance": {
+      "expect": 0,
+      "why": "Finanzas nueva: no bank balance exists in a fresh build; an operator types the balance read from the statement."
+    },
+    "crm.tgr_agreement": {
+      "expect": 0,
+      "why": "Finanzas nueva: no Tesorería agreement exists in a fresh build; an operator records it from Impuestos."
+    },
+    "crm.tgr_agreement_instalment": {
+      "expect": 0,
+      "why": "Finanzas nueva: no instalment exists in a fresh build; they are recorded with their agreement."
     },
     "crm.supplier_payee": {
       "expect": 0,

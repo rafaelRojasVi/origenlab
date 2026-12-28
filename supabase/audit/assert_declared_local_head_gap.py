@@ -114,6 +114,10 @@ EXPECTED_EXTRA_TABLES = {
     "invoice_cession_payout",
     # 20261216100000_slice9_supplier_payee.sql — DOMAIN.md §8 #88.
     "supplier_payee",
+    # 20261228100000_slice9_finance_facts.sql — DOMAIN.md §8 #89–#91.
+    "bank_balance",
+    "tgr_agreement",
+    "tgr_agreement_instalment",
 }
 
 # Functions added after Slice 0, by migration. The audit reports only a count
@@ -478,6 +482,16 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     # 20261216100000_slice9_supplier_payee.sql — two, both plain unconditional indexes: who saved and who last edited.
     "crm.supplier_payee.supplier_payee_created_by_operator_id_fkey",
     "crm.supplier_payee.supplier_payee_updated_by_operator_id_fkey",
+    # 20261228100000_slice9_finance_facts.sql — eight, all plain unconditional indexes: the two operators of a bank balance and of an
+    # agreement; the agreement, its creator and who recorded the payment of an instalment; who recorded the client's payment of a cession.
+    "crm.bank_balance.bank_balance_recorded_by_operator_id_fkey",
+    "crm.bank_balance.bank_balance_removed_by_operator_id_fkey",
+    "crm.tgr_agreement.tgr_agreement_created_by_operator_id_fkey",
+    "crm.tgr_agreement.tgr_agreement_removed_by_operator_id_fkey",
+    "crm.tgr_agreement_instalment.tgr_agreement_instalment_agreement_id_fkey",
+    "crm.tgr_agreement_instalment.tgr_agreement_instalment_created_by_operator_id_fkey",
+    "crm.tgr_agreement_instalment.tgr_agreement_instalment_paid_recorded_by_operator_id_fkey",
+    "crm.invoice_cession.invoice_cession_client_paid_recorded_by_operator_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -490,7 +504,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 109
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 117
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
@@ -498,18 +512,18 @@ EXPECTED_COVERED_UNCONDITIONALLY = (
 
 EXPECTED_SUMMARIES = {
     "a04": {
-        "relation_count": 86,
+        "relation_count": 89,
     },
     "a05": {
         "function_count": EXPECTED_FUNCTION_COUNT,
         "security_definer_count": len(EXPECTED_SECURITY_DEFINERS),
     },
     "a08": {
-        "table_count": 84,
+        "table_count": 87,
         "schema_count": 7,
     },
     "a09": {
-        "policy_count": 285,
+        "policy_count": 294,
     },
     "a10": {
         "foreign_key_count": EXPECTED_FOREIGN_KEY_COUNT,
@@ -624,8 +638,8 @@ def main() -> int:
     if unreviewed_tables:
         refuse(f"a08 names unreviewed tables: {unreviewed_tables!r}")
 
-    if "51 entr(y|ies) are present here and not in the baseline" not in a08_text:
-        refuse("a08 does not report exactly fifty-one extra tables")
+    if "54 entr(y|ies) are present here and not in the baseline" not in a08_text:
+        refuse("a08 does not report exactly fifty-four extra tables")
 
     # The 93 policy additions must belong to those same twenty-nine reviewed tables, plus one each on
     # two existing tables (crm.quote_line and procurement.notice, below):
@@ -680,8 +694,8 @@ def main() -> int:
     if len(extra) != 1:
         refuse("a09 does not report the extra policies")
     a09_text = extra[0]
-    if "160 entr(y|ies) are present here and not in the baseline" not in a09_text:
-        refuse("a09 does not report exactly one hundred and sixty extra policies")
+    if "169 entr(y|ies) are present here and not in the baseline" not in a09_text:
+        refuse("a09 does not report exactly one hundred and sixty-nine extra policies")
 
     # The audit lists at most twelve entries and then "...", so a long delta cannot name every
     # table. What it does name must all be reviewed tables; only an untruncated list must
@@ -705,7 +719,7 @@ def main() -> int:
     # reviewed one would each add or change an a05 finding, and an uncovered
     # foreign key an a10 finding.
     expected_findings = {
-        "a04": ["relations in scope: observed 86, expected 34"],
+        "a04": ["relations in scope: observed 89, expected 34"],
         "a05": [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             f"{len(EXPECTED_SECURITY_DEFINERS)} entr(y|ies) are present here and not in the baseline: "

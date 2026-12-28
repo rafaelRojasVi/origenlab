@@ -68,7 +68,9 @@ TENDER_POLICY_COUNTS = {"bidder_profile": 3, "bidder_document": 4, "bid_preparat
                         # 20261215150000_slice9_invoice_cession.sql
                         "invoice_cession": 3, "invoice_cession_payout": 3,
                         # 20261216100000_slice9_supplier_payee.sql
-                        "supplier_payee": 3}
+                        "supplier_payee": 3,
+                        # 20261228100000_slice9_finance_facts.sql
+                        "bank_balance": 3, "tgr_agreement": 3, "tgr_agreement_instalment": 3}
 TENDER_TABLES = tuple(TENDER_POLICY_COUNTS)
 NOTICE_TABLE = "notice"
 
@@ -118,25 +120,25 @@ def current_head_report():
     checks = [_check(f"a{i:02d}") for i in (1, 2, 3, 6, 7, 11, 12)] + [
         _check("s01"),
         _check("a13", status="CORROBORATED", required=False),
-        _check("a04", "FAIL", {"relation_count": 86},
-               ["relations in scope: observed 86, expected 34"]),
+        _check("a04", "FAIL", {"relation_count": 89},
+               ["relations in scope: observed 89, expected 34"]),
         _check("a05", "FAIL", {"function_count": 42, "security_definer_count": 3}, [
             "SECURITY DEFINER functions (the closed list of ARCHITECTURE.md §6.2): "
             "3 entr(y|ies) are present here and not in the baseline: " + gap.EXPECTED_SECURITY_DEFINER,
             "functions in scope: observed 42, expected 3"]),
-        _check("a08", "FAIL", {"table_count": 84, "schema_count": 7}, [
-            "tables: 51 entr(y|ies) are present here and not in the baseline: "
+        _check("a08", "FAIL", {"table_count": 87, "schema_count": 7}, [
+            "tables: 54 entr(y|ies) are present here and not in the baseline: "
             + "; ".join(_table(t) for t in TABLES + SIGN_IN_TABLES + (SESSION_TABLE,)
                         + SLICE6_SELECT_ONLY_TABLES + SLICE6_FULL_TABLES + SLICE7_TABLES + SLICE4_TABLES
                         + TENDER_TABLES),
-            "table count: observed 84, expected 33"]),
-        _check("a09", "FAIL", {"policy_count": 285}, [
-            "RLS policy count: observed 285, expected 127",
+            "table count: observed 87, expected 33"]),
+        _check("a09", "FAIL", {"policy_count": 294}, [
+            "RLS policy count: observed 294, expected 127",
             "RLS policies: 2 entr(y|ies) in the baseline are absent here: " + REMOVED,
-            "RLS policies: 160 entr(y|ies) are present here and not in the baseline: " + policies]),
+            "RLS policies: 169 entr(y|ies) are present here and not in the baseline: " + policies]),
         _check("a10", "FAIL",
-               {"foreign_key_count": 247, "covered_count": 247, "covered_unconditionally": 195},
-               ["foreign keys: observed 247, expected 102"]),
+               {"foreign_key_count": 255, "covered_count": 255, "covered_unconditionally": 203},
+               ["foreign keys: observed 255, expected 102"]),
     ]
     return {
         "run": {"mode": "local", "simulated": False, "hosted_contacted": False},
@@ -330,11 +332,11 @@ class DeclaredGapTest(unittest.TestCase):
         a08["findings"][0] = head + sep + "; ".join(kept[1:]) + " ..."
         self.assert_refused(report, "a08 is truncated but names 11 tables, expected twelve")
 
-    def test_a_fifty_second_extra_table_is_refused(self):
+    def test_a_fifty_fifth_extra_table_is_refused(self):
         report = current_head_report()
         a08 = check_of(report, "a08")
-        a08["findings"][0] = a08["findings"][0].replace("51 entr(y|ies)", "52 entr(y|ies)", 1)
-        self.assert_refused(report, "a08 does not report exactly fifty-one extra tables")
+        a08["findings"][0] = a08["findings"][0].replace("54 entr(y|ies)", "55 entr(y|ies)", 1)
+        self.assert_refused(report, "a08 does not report exactly fifty-four extra tables")
 
     def test_a_head_without_a_catalog_table_is_refused(self):
         report = current_head_report()
@@ -437,14 +439,14 @@ class DeclaredGapTest(unittest.TestCase):
     def test_the_throttle_update_policies_must_really_be_gone(self):
         report = current_head_report()
         a09 = check_of(report, "a09")
-        a09["findings"][2] = a09["findings"][2].replace("160 entr(y|ies)", "162 entr(y|ies)")
+        a09["findings"][2] = a09["findings"][2].replace("169 entr(y|ies)", "171 entr(y|ies)")
         a09["summary"]["policy_count"] = 240
-        self.assert_refused(report, "a09.policy_count: observed 240, expected 285")
+        self.assert_refused(report, "a09.policy_count: observed 240, expected 294")
 
     def test_the_historical_origin_foreign_key_is_declared(self):
-        self.assertEqual(129, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))
-        self.assertEqual(247, gap.EXPECTED_FOREIGN_KEY_COUNT)
-        self.assertEqual(195, gap.EXPECTED_COVERED_UNCONDITIONALLY)
+        self.assertEqual(137, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))
+        self.assertEqual(255, gap.EXPECTED_FOREIGN_KEY_COUNT)
+        self.assertEqual(203, gap.EXPECTED_COVERED_UNCONDITIONALLY)
         self.assertIn("platform.auth_session.(account_operator_id, sign_in_kind)"
                       " -> platform.operator.(id, sign_in_kind)", gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS)
 
@@ -494,7 +496,7 @@ class DeclaredGapTest(unittest.TestCase):
         a10 = check_of(report, "a10")
         a10["summary"].update(foreign_key_count=202, covered_count=202)
         a10["findings"] = ["foreign keys: observed 202, expected 102"]
-        self.assert_refused(report, "a10.foreign_key_count: observed 202, expected 247")
+        self.assert_refused(report, "a10.foreign_key_count: observed 202, expected 255")
 
     def test_another_required_check_failing_is_refused(self):
         report = current_head_report()
