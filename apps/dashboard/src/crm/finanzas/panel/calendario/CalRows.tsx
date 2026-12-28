@@ -39,7 +39,7 @@ function Row({ e, c, late = false, undated = false, short = false, i }: { e: Ev;
   const li = useRef<HTMLLIElement>(null);
   const { m, ventas } = c;
   const dir = e.direccion, info = !isMoney(e), seb = payer(e) === "sebastian";
-  const dest = destOf(e, ventas), pr = presetOf(e, ventas, m.today), sp = splitOf(e, ventas), ev = m.after.get(key), open = c.shown.has(key);
+  const dest = destOf(e, ventas), pr = presetOf(e, ventas, m.today), sp = splitOf(e), ev = m.after.get(key), open = c.shown.has(key);
   const isNew = c.fresh.has(key);
   useEffect(() => {
     if (isNew && !prefersReducedMotion()) li.current?.animate?.([{ opacity: 0, transform: "translateX(18px)" }, { opacity: 1, transform: "none" }], { duration: 300, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
@@ -146,7 +146,7 @@ export function CalList({ c }: { c: Ctx }) {
   if (!late.length && !weeks.length && !undated.length) return <p className="rounded-lg border border-dashed border-line-strong p-4 text-center text-[13px] text-ink-muted">Nada que mostrar con estos filtros.</p>;
   let n = 0;
   const stagger = () => (n < 8 ? n++ : undefined); // the first eight rows rise in one after another
-  const anySplit = [...late, ...weeks.flatMap((w) => w.rows)].some((e) => splitOf(e, c.ventas));
+  const anySplit = [...late, ...weeks.flatMap((w) => w.rows)].some((e) => splitOf(e));
   return (
     <div>
       {late.length ? <Group title="Atrasado">{late.map((e) => <Row key={keyOf(e)} e={e} c={c} late i={stagger()} />)}</Group> : null}

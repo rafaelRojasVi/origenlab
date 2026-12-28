@@ -700,3 +700,36 @@ def test_an_advance_and_a_payment_of_the_same_amount_are_flagged_on_the_sale_wit
     f["warnings"] = ["revisar: el anticipo y un cobro de la factura 9003 son del mismo monto; si es la misma plata, liga el anticipo a esa factura o quítalo (hoy se cuentan los dos)"]
     [v] = build_panel(reads(fichas=[f], facturas={"rows": [factura(case, "Empresa Ficticia", 9003, 1_000_000, 1_190_000)], "anticipos_sin_factura": []}), TODAY)["ventas"]
     assert any(x["texto"].startswith("El anticipo y un cobro de la factura 9003") for x in v["falta"])
+
+
+def test_an_expected_client_payment_says_whose_money_it_is_and_the_sales_bar_follows_the_same_rule() -> None:
+    sale, rows = half_paid_sale()  # neto 2.000.000, IVA 380.000, cost 1.000.000, PPM 2.500: half each 498.750; 1.190.000 still owed of 2.380.000
+    case = sale["case_id"]
+    move = {"date": "2026-12-28", "amount_clp": 595_000, "direction": "entra", "kind": "saldo_cliente", "label": "Instituto Ficticio · saldo", "case_id": case,
+            "estimated": True, "overdue": False}
+    p = build_panel(reads(fichas=[sale], facturas={"rows": rows, "anticipos_sin_factura": []}, moves=[move]), TODAY)
+    [v] = p["ventas"]
+    [e] = p["calendario"]["eventos"]
+    assert e["caso"] == case[:8]  # the sale's short id: the one the screens join on (never the client's name)
+    # a quarter of the sale is this payment: a quarter of each half, of the IVA + PPM, and the rest goes back to Sebastián
+    assert e["reparto"] == {"tatiana": 124_688, "sebastian": 124_688, "impuestos": 95_625, "capital": 595_000 - 124_688 * 2 - 95_625}
+    assert sum(e["reparto"].values()) == 595_000
+    pc = v["partes_del_cobro"]
+    assert (pc["base"], pc["proximo"], pc["completa"], pc["cabe"]) == (595_000, True, False, True) and pc["tatiana"] == pc["sebastian"] == 124_688
+    assert pc["impuestos"] == 95_625 and pc["capital"] == e["reparto"]["capital"]
+    # no dated payment: the whole balance is the base, and it is what is left to each partner
+    whole = build_panel(reads(fichas=[sale], facturas={"rows": rows, "anticipos_sin_factura": []}), TODAY)["ventas"][0]["partes_del_cobro"]
+    assert (whole["base"], whole["proximo"]) == (1_190_000, False) and whole["tatiana"] == whole["sebastian"] == 249_375  # half of each half: half the sale is still owed
+    assert whole["tatiana"] + whole["sebastian"] + whole["impuestos"] + whole["capital"] == whole["base"]
+
+
+def test_a_factoring_discount_is_not_part_of_what_a_payment_can_split() -> None:
+    sale, rows = half_paid_sale()
+    sale = {**sale, "factoring_clp": 238_000}  # the financing company keeps 238.000 of the 2.380.000: the sale can bring 2.142.000
+    case = sale["case_id"]
+    move = {"date": "2026-12-28", "amount_clp": 1_071_000, "direction": "entra", "kind": "saldo_cliente", "label": "x", "case_id": case, "estimated": True, "overdue": False}
+    p = build_panel(reads(fichas=[sale], facturas={"rows": rows, "anticipos_sin_factura": []}, moves=[move]), TODAY)
+    [e] = p["calendario"]["eventos"]
+    half = p["ventas"][0]["mitad_cada_uno"]["tatiana"]
+    assert e["reparto"]["tatiana"] == round(half * 1_071_000 / 2_142_000)  # half of what the sale can bring, never of the 2.380.000 that includes the discount
+    assert sum(e["reparto"].values()) == 1_071_000

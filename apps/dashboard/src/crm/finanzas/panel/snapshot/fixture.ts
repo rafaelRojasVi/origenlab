@@ -38,6 +38,11 @@ function venta(n: number, p: { cliente: string; neto: number; costo: number | nu
     mitad_cada_uno: { sebastian: Math.round(ganancia / 2), tatiana: Math.round(ganancia / 2) },
     por_socio: { tatiana: parte, sebastian: { ...parte } },
     pct_cobrado: pct,
+    // what the API computes for the bar of «Cobros» (the whole balance, or the whole sale once it is collected); a fictional split that adds up
+    partes_del_cobro: (() => {
+      const debe = total - p.cobrado, base = debe > 0 ? debe : total, tatiana = debe > 0 ? parte.con_el_saldo : parte.total, impuestos = Math.round((iva + ppm) * (base / total));
+      return { base, tatiana, sebastian: tatiana, impuestos, capital: base - 2 * tatiana - impuestos, cabe: p.costo !== null, completa: debe <= 0, proximo: false };
+    })(),
     cobrado_en_dic_con_iva: p.cobrado,
     cobrado_antes_del_1_dic_con_iva: 0,
     cobrado_total_con_iva: p.cobrado,
@@ -231,7 +236,7 @@ export const fixtureSnapshot: PanelSnapshot = {
     hoy: "2026-12-25",
     hasta: "2027-03-25",
     eventos: [
-      { id: "e1", fecha: "2026-12-30", direccion: "entra", tipo: "saldo_cliente", monto: 1190000, texto: "Saldo de Laboratorio Ficticio", estimado: false, caso: "V2", fuente, falta: null },
+      { id: "e1", fecha: "2026-12-30", direccion: "entra", tipo: "saldo_cliente", monto: 1190000, texto: "Saldo de Laboratorio Ficticio", estimado: false, caso: "V2", fuente, falta: null, reparto: { tatiana: 150000, sebastian: 150000, capital: 700000, impuestos: 190000 } },
       { id: "e2", fecha: "2027-01-12", direccion: "sale", tipo: "f29", monto: 423000, texto: "F29 de diciembre", estimado: true, caso: null, fuente, falta: null, paga: "empresa" },
       { id: "e3", fecha: "2027-01-14", direccion: "entra", tipo: "factoring_vence", monto: 3808000, texto: "Vence la factura financiada", estimado: false, caso: "V4", fuente, falta: null },
     ],

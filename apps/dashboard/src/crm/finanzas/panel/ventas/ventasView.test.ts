@@ -42,39 +42,15 @@ describe("filter, order, totals", () => {
   });
 });
 
-describe("the split of a payment", () => {
-  it("adds up to the base, for the whole balance, for the next payment alone, and for a finished sale", () => {
-    const v = fresh().ventas[1]; // collected half
-    for (const monto of [undefined, 595000]) {
-      const p = partesDelCobro(v, monto);
-      expect(p.tatiana + p.sebastian + p.capital + p.impuestos).toBe(p.base);
-      expect(p.cabe).toBe(true);
-    }
-    expect(partesDelCobro(v, 595000).proximo).toBe(true);
-    expect(partesDelCobro(v, 595000).base).toBe(595000);
-    expect(partesDelCobro(v).tatiana).toBe(v.por_socio.tatiana.con_el_saldo);
-    const done = partesDelCobro(fresh().ventas[0]);
-    expect(done.completa).toBe(true);
-    expect(done.tatiana + done.sebastian + done.capital + done.impuestos).toBe(done.base);
+describe("the bar of a sale's payment", () => {
+  it("is what the API sent; a sale without it shows «sin dato» (nothing is computed here)", () => {
+    const v = fresh().ventas[1];
+    expect(partesDelCobro(v)).toBe(v.partes_del_cobro);
+    delete v.partes_del_cobro;
+    expect(partesDelCobro(v)).toMatchObject({ cabe: false, tatiana: 0, sebastian: 0, base: v.por_cobrar_con_iva });
   });
 });
 
-describe("what the API does not know (null) is never shown as 0 nor summed as a number", () => {
-  it("a sale with no profit goes last in either order, is counted in «sinDato» and prints «sin dato» in the CSV", () => {
-    const S = fresh();
-    S.ventas[0].ganancia = { ...S.ventas[0].ganancia, neto: null, falta: "falta el costo del equipo" };
-    const ms = vistasDe(S);
-    expect(ordenar(ms, "ganancia", 1).at(-1)!.v.id).toBe("V1");
-    expect(ordenar(ms, "ganancia", -1).at(-1)!.v.id).toBe("V1");
-    expect(totales(ms).sinDato).toBe(1);
-    expect(csvDe(agrupar(ms))).toContain("sin dato");
-  });
-  it("a sale whose partner shares are null has nothing to split", () => {
-    const v = fresh().ventas[0];
-    v.por_socio.tatiana = { ...v.por_socio.tatiana, ganado: null, con_el_saldo: null, total: null };
-    expect(partesDelCobro(v)).toMatchObject({ cabe: false, tatiana: 0, sebastian: 0 });
-  });
-});
 
 describe("download", () => {
   it("is a CSV Excel opens: BOM, «;», one line per sale", () => {

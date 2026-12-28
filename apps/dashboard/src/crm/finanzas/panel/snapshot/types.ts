@@ -223,6 +223,8 @@ export interface Venta {
   entre_las_8_abiertas?: boolean;
   /** What a save on the case needs, so none reads it first. `caso_version` is `null` when the case row is not readable. */
   caso_version: number | null;
+  /** The bar of «Cobros»; absent on an older API. */
+  partes_del_cobro?: ParteDelCobro;
   /** The sale's ONE advance; a new one REPLACES it (`set-case-advance-received`). */
   anticipo: { on: Iso; clp: Clp } | null;
   repartida_el: Iso | null;
@@ -230,6 +232,11 @@ export interface Venta {
   saldo_en_duda?: boolean;
   saldo_en_duda_nota?: string;
 }
+
+/** Whose money a client payment is: each partner's half, the sale's IVA and PPM, and the rest back to Sebastián. All con IVA, one base. */
+export interface PartesDePago { tatiana: Clp; sebastian: Clp; capital: Clp; impuestos: Clp }
+/** The bar of «Cobros» of a sale (the API computes it): the next payment, else the balance, else the whole sale as it was shared. `cabe` false = «sin dato». */
+export interface ParteDelCobro extends PartesDePago { base: Clp; cabe: boolean; completa: boolean; proximo: boolean }
 
 /** A deposit of a financed invoice sent on to a partner. */
 export interface EnvioAlSocio {
@@ -583,11 +590,13 @@ export interface CalendarioEvento {
   estimado: boolean;
   /** The date was assumed, not read from a document. */
   fecha_supuesta?: boolean;
-  /** The case, as the prototype displays it; `null` when the event belongs to none. */
+  /** The sale's short id (`Venta.id`), the one screens join on; `null` when the event belongs to no sale shown. */
   caso: string | null;
   fuente: string;
   /** What is missing to make the event firm; `null` when nothing. */
   falta: string | null;
+  /** Whose money an expected client payment is (the API splits it; `null` when there is nothing to split). Absent on an older API. */
+  reparto?: PartesDePago | null;
   detalle?: string;
   /** Who pays an outflow; absent on inflows. */
   paga?: "sebastian" | "empresa";

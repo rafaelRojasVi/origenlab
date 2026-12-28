@@ -748,7 +748,8 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
 
     def ev(m: dict[str, Any], tipo: str, direccion: str, paga: str | None, fuente: str, falta: str | None, **more: Any) -> dict[str, Any]:
         out = {"id": "", "fecha": m["date"], "direccion": direccion, "tipo": tipo, "monto": m["amount_clp"], "monto_nota": more.pop("monto_nota", None),
-               "texto": m["label"], "estimado": bool(m["estimated"] or m.get("estimado")), "caso": names.get(m.get("case_id") or ""), "fuente": fuente, "falta": falta, **more}
+               "texto": m["label"], "estimado": bool(m["estimated"] or m.get("estimado")), "caso": (m["case_id"][:8] if m.get("case_id") in names else None),  # the sale's short id (`ventas[].id`), the one the screens join on
+               "fuente": fuente, "falta": falta, **more}
         if paga:
             out["paga"] = paga
         return out
@@ -894,6 +895,41 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
     }
 
 
+def parts_of_payment(v: dict[str, Any], monto: int | None) -> dict[str, int] | None:
+    """Whose money an expected payment of `monto` (con IVA) of the sale `v` is: each partner's half, the sale's IVA and PPM, and the rest, which goes back to
+    Sebastián as capital. Each part is the payment's share of what the sale can still bring (`venta con IVA − descuento del financiamiento`), the same
+    base `ganado` and `con_el_saldo` use, so the parts of every payment of a sale add up to what is left to each partner. None when the profit is not
+    known (nothing to split) or the parts do not fit inside the payment."""
+    half_t, half_s = v["mitad_cada_uno"]["tatiana"], v["mitad_cada_uno"]["sebastian"]
+    collectable = v["venta"]["total_con_iva"] - v["descuento_factoring"]
+    if not monto or monto <= 0 or collectable <= 0 or half_t is None or half_s is None:
+        return None
+    k = Decimal(monto) / Decimal(collectable)
+    tatiana, sebastian, impuestos = _r(Decimal(half_t) * k), _r(Decimal(half_s) * k), _r(Decimal(v["venta"]["iva"] + v["costo"]["ppm_neto"]) * k)
+    capital = monto - tatiana - sebastian - impuestos
+    return None if capital < -1 else {"tatiana": tatiana, "sebastian": sebastian, "capital": max(capital, 0), "impuestos": impuestos}
+
+
+def parts_of_the_collection(v: dict[str, Any], monto: int | None) -> dict[str, Any]:
+    """The bar of «Cobros» of a sale: the next payment when it is known and smaller than the balance, else the whole balance, else (nothing owed) the whole
+    sale as it was shared. `base` is con IVA; `cabe` False = the parts do not fit (or the profit is unknown) and the screen says «sin dato»."""
+    T, S = v["por_socio"]["tatiana"], v["por_socio"]["sebastian"]
+    owed, collectable = v["por_cobrar_con_iva"], v["venta"]["total_con_iva"] - v["descuento_factoring"]
+    if T["total"] is None or S["total"] is None or T["con_el_saldo"] is None or S["con_el_saldo"] is None or collectable <= 0:
+        return {"base": owed, "tatiana": 0, "sebastian": 0, "impuestos": 0, "capital": 0, "cabe": False, "completa": owed <= 0, "proximo": False}
+    rest = owed > 0
+    proximo = rest and monto is not None and 0 < monto < owed
+    if rest:
+        base = int(monto) if proximo else owed
+        tatiana = _r(Decimal(T["con_el_saldo"]) * base / owed) if proximo else T["con_el_saldo"]
+        sebastian = _r(Decimal(S["con_el_saldo"]) * base / owed) if proximo else S["con_el_saldo"]
+    else:
+        base, tatiana, sebastian = collectable, T["total"], S["total"]
+    impuestos = _r(Decimal(v["venta"]["iva"] + v["costo"]["ppm_neto"]) * base / collectable)
+    capital = base - tatiana - sebastian - impuestos
+    return {"base": base, "tatiana": tatiana, "sebastian": sebastian, "impuestos": impuestos, "capital": capital, "cabe": capital >= 0, "completa": not rest, "proximo": proximo}
+
+
 def pendientes(ventas: list[dict[str, Any]], skipped: list[dict[str, Any]], transfers: list[dict[str, Any]], financ: list[dict[str, Any]], imp: dict[str, Any],
                ships: dict[str, dict[str, Any]], gastos_total: int, banco: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -977,6 +1013,17 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     soc = socios(ventas, transfers, reads.get("expenses") or [], rent_pct, inicio, por_poner, docs)
     convs = convenios(reads.get("tgr") or [], reads.get("tgr_instalments") or [], today)
     imp = impuestos(reads.get("iva_rows") or [], reads.get("giros") or [], today, net_by_month, ppm_rate, convs, docs)
+    cal = calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, caja_empresa(ledger, banco, today),
+                     {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"],
+                     estimated_orders((reads.get("gastos") or {}).get("rows") or []), {p["periodo"] for p in imp["periodos_f29"]})
+    by_id = {v["id"]: v for v in ventas}
+    for lst in (cal["eventos"], cal["atrasados"], cal["sin_fecha"]):  # who owns the money of each expected client payment (the screens never compute it)
+        for e in lst:
+            pays = e["direccion"] == "entra" and e["tipo"] != "retencion_por_liberar" and e.get("caso") in by_id
+            e["reparto"] = parts_of_payment(by_id[e["caso"]], e["monto"]) if pays else None
+    for v in ventas:
+        nxt = next((e for e in cal["eventos"] if e["direccion"] == "entra" and e["tipo"] != "retencion_por_liberar" and e["fecha"] and e.get("caso") == v["id"]), None)
+        v["partes_del_cobro"] = parts_of_the_collection(v, nxt["monto"] if nxt else None)
     return {
         "meta": {"fecha_datos": today.isoformat(), "inicio_cuentas": inicio.isoformat(),
                  "moneda": "CLP enteros; cada monto dice «neto» o «con IVA» (o su nota) y de dónde sale; «≈» es estimado",
@@ -992,9 +1039,7 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
         "pedidos": pedidos(reads.get("pedidos_rows") or [], ventas, ships, reads.get("order_facts") or {}, (reads.get("gastos") or {}).get("rows") or [], docs,
                            reads.get("payees") or {}, today),
         "salidas": reads.get("gastos") or {"period": None, "rows": [], "reviews": [], "totals": None},
-        "calendario": calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, caja_empresa(ledger, banco, today),
-                                 {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"],
-                                 estimated_orders((reads.get("gastos") or {}).get("rows") or []), {p["periodo"] for p in imp["periodos_f29"]}),
+        "calendario": cal,
         "pendientes": pendientes(ventas, skipped, transfers, financ["items"], imp, ships, soc["gastos_empresa"]["total"], banco),
     }
 

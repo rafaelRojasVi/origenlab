@@ -18,7 +18,7 @@ function Reparto({ m }: { m: VentaVM }) {
   const { S } = usePanel();
   const { v } = m;
   const prox = proximoCobro(S, v);
-  const p = partesDelCobro(v, prox?.monto);
+  const p = partesDelCobro(v);
   const titulo = p.completa
     ? `Cómo se repartió la venta completa (${moneyText(p.base, { base: "con_iva" })}):`
     : p.proximo ? `Del próximo cobro (${moneyText(p.base, { estimado: prox?.estimado, base: "con_iva" })}), cuando entre:` : `Del saldo por cobrar (${moneyText(p.base, { base: "con_iva" })}), cuando entre:`;

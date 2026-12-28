@@ -3,7 +3,7 @@
  * who pays what, where a row goes and which «Registrar» preset it opens. Port of proto/screens/calendario.js.
  * Nothing is stored: everything is derived from the snapshot each time.
  */
-import type { CalendarioEvento, MovimientoCaja, PanelSnapshot, RegistrarPreset, Venta } from "../snapshot/types";
+import type { CalendarioEvento, MovimientoCaja, PanelSnapshot, PartesDePago, RegistrarPreset, Venta } from "../snapshot/types";
 
 /** Fields the real data carries on top of the typed ones (see the report: the snapshot types should name them). */
 export type Ev = CalendarioEvento & { monto_nota?: string | null; fecha_supuesta?: boolean | string | null };
@@ -159,17 +159,8 @@ export function presetOf(e: Ev, ventas: Venta[], today: string): RegistrarPreset
   return null;
 }
 
-/** Whose money an incoming payment is: share collected of the sale × (half each; IVA + PPM; the rest is capital back to Sebastián). */
-export function splitOf(e: Ev, ventas: Venta[]): { tatiana: number; sebastian: number; capital: number; impuestos: number } | null {
-  const v = saleOf(e, ventas);
-  if (!v || e.direccion !== "entra" || e.tipo === "retencion_por_liberar" || !e.monto || !v.venta.total_con_iva) return null;
-  const share = e.monto / v.venta.total_con_iva;
-  if (v.mitad_cada_uno.tatiana === null || v.mitad_cada_uno.sebastian === null) return null; // no profit yet: nothing to split
-  const tatiana = v.mitad_cada_uno.tatiana * share, sebastian = v.mitad_cada_uno.sebastian * share;
-  const impuestos = (v.venta.iva + v.costo.ppm_neto) * share;
-  const capital = e.monto - tatiana - sebastian - impuestos;
-  return capital < -1 ? null : { tatiana, sebastian, capital: Math.max(capital, 0), impuestos };
-}
+/** Whose money an incoming payment is: the API splits it (`reparto`: half each, IVA + PPM, the rest is capital back to Sebastián). */
+export const splitOf = (e: Ev): PartesDePago | null => e.reparto ?? null;
 
 /** The date was assumed, not read from a document. */
 export const dateAssumed = (e: Ev) => !!e.fecha_supuesta || /fecha supuesta/i.test(e.texto || "");

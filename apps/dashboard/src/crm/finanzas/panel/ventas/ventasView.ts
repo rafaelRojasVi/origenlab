@@ -5,7 +5,7 @@
  * counted in `sinDato`); nothing here recomputes a partner's half. Saving is `guardar(accion)`.
  */
 import { pctCobrado } from "../snapshot/pct";
-import type { EnvioAlSocio, Financiamiento, Iso, PanelSnapshot, ParteSocio, Venta } from "../snapshot/types";
+import type { EnvioAlSocio, Financiamiento, Iso, PanelSnapshot, ParteDelCobro, ParteSocio, Venta } from "../snapshot/types";
 
 /** A cost line: `neto` is `null` while the price is missing, `falta` says why. */
 export type Linea = Venta["costo"]["lineas"][number];
@@ -136,38 +136,13 @@ export function totales(ms: VentaVM[]): Totales {
 
 export const delReparto = (ms: VentaVM[]) => ms.filter((m) => m.v.entre_las_8_abiertas);
 
-/** Who owns what of a payment (a bar of Tatiana / Sebastián / capital / taxes). All with IVA, one base. */
-export interface ParteDelCobro { base: number; tatiana: number; sebastian: number; impuestos: number; capital: number; cabe: boolean; completa: boolean; proximo: boolean }
-/**
- * `monto` = the next payment when it is known and smaller than the balance; otherwise the whole balance
- * (or the whole sale when nothing is owed). A partner's part scales with the share collected; taxes are
- * the sale's IVA and PPM at the same share; capital is the rest (what goes back to Sebastián).
- */
-export function partesDelCobro(v: Venta, monto?: number | null): ParteDelCobro {
-  const { tatiana: T, sebastian: Sb } = v.por_socio;
-  // A partner's share the API does not know yet: nothing to split.
-  if (T.total === null || Sb.total === null || T.con_el_saldo === null || Sb.con_el_saldo === null) return { base: v.por_cobrar_con_iva, tatiana: 0, sebastian: 0, impuestos: 0, capital: 0, cabe: false, completa: v.por_cobrar_con_iva <= 0, proximo: false };
-  const resto = v.por_cobrar_con_iva > 0;
-  const total = v.venta.total_con_iva;
-  let base: number, tatiana: number, sebastian: number, k = 1;
-  const proximo = resto && monto != null && monto > 0 && monto < v.por_cobrar_con_iva;
-  if (resto) {
-    base = proximo ? (monto as number) : v.por_cobrar_con_iva;
-    k = base / v.por_cobrar_con_iva;
-    tatiana = proximo ? Math.round(T.con_el_saldo * k) : T.con_el_saldo;
-    sebastian = proximo ? Math.round(Sb.con_el_saldo * k) : Sb.con_el_saldo;
-  } else {
-    base = total; tatiana = T.total; sebastian = Sb.total;
-  }
-  const f = total ? base / total : 0;
-  const impuestos = Math.round(v.venta.iva * f) + Math.round(v.costo.ppm_neto * f);
-  const capital = base - tatiana - sebastian - impuestos;
-  return { base, tatiana, sebastian, impuestos, capital, cabe: capital >= 0, completa: !resto, proximo };
-}
+/** The bar of «Cobros» of a sale, as the API computes it (the next payment, else the balance, else the whole sale); «sin dato» when it is missing. */
+export const partesDelCobro = (v: Venta): ParteDelCobro =>
+  v.partes_del_cobro ?? { base: v.por_cobrar_con_iva, tatiana: 0, sebastian: 0, impuestos: 0, capital: 0, cabe: false, completa: v.por_cobrar_con_iva <= 0, proximo: false };
 
 /** The next dated payment a client owes on this sale (the calendar's entries name the sale by its short id). */
 export function proximoCobro(S: PanelSnapshot, v: Venta) {
-  return S.calendario.eventos.filter((e) => e.caso === v.id && e.direccion === "entra" && e.fecha).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))[0] ?? null;
+  return S.calendario.eventos.filter((e) => e.caso === v.id && e.direccion === "entra" && e.tipo !== "retencion_por_liberar" && e.fecha).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))[0] ?? null;
 }
 
 /* ---------- download (CSV that Excel opens: «;» and a BOM) ---------- */

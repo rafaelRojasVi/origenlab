@@ -86,14 +86,13 @@ describe("rows", () => {
   it("a retention to be released is an incoming row with no «+» (it is recorded on the invoice) and no sale split", () => {
     const r = ev({ id: "r", direccion: "entra", tipo: "retencion_por_liberar", caso: "V4", monto: 300000 });
     expect(presetOf(r, V, "2026-12-25")).toBeNull();
-    expect(splitOf(r, V)).toBeNull();
+    expect(splitOf(r)).toBeNull();
   });
 
-  it("splits an incoming payment in parts that add up to the payment", () => {
-    const v = V[1];
-    const sp = splitOf(ev({ id: "c", direccion: "entra", tipo: "saldo_cliente", caso: "V2", monto: v.venta.total_con_iva }), V)!;
-    expect(sp.tatiana + sp.sebastian + sp.capital + sp.impuestos).toBeCloseTo(v.venta.total_con_iva, 0);
-    expect(splitOf(ev({ id: "x", direccion: "sale" }), V)).toBeNull();
+  it("shows the split the API sent for an incoming payment, and none for a payment out or one the API did not split", () => {
+    const parts = { tatiana: 100, sebastian: 100, capital: 700, impuestos: 100 };
+    expect(splitOf(ev({ id: "c", direccion: "entra", tipo: "saldo_cliente", caso: "V2", monto: 1000, reparto: parts }))).toEqual(parts);
+    expect(splitOf(ev({ id: "x", direccion: "sale" }))).toBeNull();
   });
 
   it("filters by chip but keeps notices, and groups visible rows by Monday week", () => {
