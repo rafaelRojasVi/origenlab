@@ -225,9 +225,24 @@ export interface Financiamiento {
   estado_sii: string | null;
   fuente: string;
   venta_anterior: boolean;
+  /** The invoice this cession hangs on (`FacturaVentaFila.id`). */
+  factura_id: string;
+  estado: "cedida_sin_liquidar" | "liquidada" | "con_retencion";
+  /** What the financing company still holds back, con IVA (0 when nothing). */
+  retenido: Clp;
+  /** No deposit has been recorded yet: the whole cession is still expected (the discount is not known until it deposits). */
+  falta_liquidacion: boolean;
+  alertas: Array<"falta_liquidacion" | "pago_podria_ser_la_liquidacion" | "pagos_de_cliente_no_cuentan">;
+  /** Each deposit and each release of the retention, oldest first: every one can be taken out again. */
+  liquidaciones: Liquidacion[];
 }
 
+/** A deposit of the financing company (`liquidacion`) or a release of what it held back (`liberacion`). */
+export interface Liquidacion { id: string; tipo: "liquidacion" | "liberacion"; fecha: Iso; monto: Clp; retenido: Clp; documento: string | null }
+
 export type TransferenciaTipo = "entrega" | "te_volvio" | "retiro" | "aporte";
+
+export interface Asignacion { id: string; monto: Clp; nota: string | null; destino: { tipo: "supplier_order" | "purchase_document" | "expense" | "case" | "retiro"; id: string | null; etiqueta: string } }
 
 export interface MovimientoSocio {
   id: string;
@@ -245,6 +260,8 @@ export interface MovimientoSocio {
   pagado_a: "empresa" | "proveedor";
   asignado: Clp;
   por_asignar: Clp;
+  /** What the money was split to (an order, a purchase, an expense, a sale, or Tatiana's withdrawal): needed to take the split back out. */
+  asignaciones?: Asignacion[];
   notas: string | null;
   quitada_por: { at: string; by: string; reason: string } | null;
   fuente: string;
@@ -324,6 +341,10 @@ export interface FacturaVentaFila {
   pagado: Clp;
   saldo: Clp;
   cedida: boolean;
+  /** The cession of a financed invoice (`Financiamiento.cesion_id`). */
+  cesion_id?: string | null;
+  /** The client's payments, each with its id. On a financed invoice they do not count, unless one is really the financing company's deposit. */
+  pagos?: Array<{ id: string; fecha: Iso; monto: Clp; posible_liquidacion: boolean }>;
   refiere_a: number | string | null;
   fuente: string;
 }
@@ -384,6 +405,8 @@ export interface PedidoFila {
   /** The day a person typed on the order (`pagado_el` can also come from its payments). */
   pagado_el_dicho: Iso | null;
   pagado_por: "tatiana" | "sebastian" | "ambos" | null;
+  /** Nobody has confirmed it (foreign currency, no payment, no receipt): it counts in the sale's profit («≈») but is no payment to make. */
+  estimado: boolean;
   esperado_el: Iso | null;
   recibido_el: Iso | null;
   /** The day a person assumes it will be paid (calendar only). */
@@ -498,7 +521,8 @@ export type EventoTipo =
   | "factoring_vence"
   | "f29"
   | "importacion_steinlite"
-  | "saldo_cliente";
+  | "saldo_cliente"
+  | "retencion_por_liberar";
 
 export interface CalendarioEvento {
   id: string;
@@ -574,7 +598,7 @@ export interface PanelSnapshot {
   ventas: Venta[];
   financiamientos: {
     items: Financiamiento[];
-    totales: { cedido: Clp; depositado: Clp; descuento_perdido: Clp };
+    totales: { cedido: Clp; depositado: Clp; descuento_perdido: Clp; sin_liquidar: { n: number; total_con_iva: Clp }; retenido: Clp };
   };
   movimientos: Movimientos;
   facturas: Facturas;

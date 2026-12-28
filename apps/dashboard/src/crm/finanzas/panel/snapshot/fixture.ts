@@ -141,13 +141,19 @@ export const fixtureSnapshot: PanelSnapshot = {
         estado_sii: "Cedida",
         fuente,
         venta_anterior: false,
+        factura_id: "inv-4",
+        estado: "con_retencion",
+        retenido: 300000,
+        falta_liquidacion: false,
+        alertas: [],
+        liquidaciones: [{ id: "liq-1", tipo: "liquidacion", fecha: "2026-12-16", monto: 3600000, retenido: 300000, documento: null }],
       },
     ],
-    totales: { cedido: 3808000, depositado: 3600000, descuento_perdido: 208000 },
+    totales: { cedido: 3808000, depositado: 3600000, descuento_perdido: 208000, sin_liquidar: { n: 0, total_con_iva: 0 }, retenido: 300000 },
   },
   movimientos: {
     socios: [
-      { id: "m1", fecha: "2026-12-03", tipo: "entrega", tipo_texto: "Entrega", socio: "sebastian", monto: 1800000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-04", comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "proveedor", asignado: 1800000, por_asignar: 0, notas: null, quitada_por: null, fuente, documents: [DOC("d1", "comprobante")], version: 2, registrada_por: { id: "op-s", name: "Socio Dos" }, editada_por_id: null },
+      { id: "m1", fecha: "2026-12-03", tipo: "entrega", tipo_texto: "Entrega", socio: "sebastian", monto: 1800000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-04", comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "proveedor", asignado: 1800000, por_asignar: 0, asignaciones: [{ id: "al-1", monto: 1800000, nota: null, destino: { tipo: "supplier_order", id: "so-1", etiqueta: "Proveedor Demo — pedido 7-26" } }], notas: null, quitada_por: null, fuente, documents: [DOC("d1", "comprobante")], version: 2, registrada_por: { id: "op-s", name: "Socio Dos" }, editada_por_id: null },
       { id: "m2", fecha: "2026-12-18", tipo: "te_volvio", tipo_texto: "Devolución", socio: "sebastian", monto: 1120000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-19", comprobante: false, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "empresa", asignado: 0, por_asignar: 0, notas: null, quitada_por: null, fuente, documents: [], version: 2, registrada_por: { id: "op-t", name: "Socia Uno" }, editada_por_id: null },
       { id: "m3", fecha: "2026-12-20", tipo: "retiro", tipo_texto: "Adelanto", socio: "tatiana", monto: 240000, confirmado: false, estado: "por_confirmar", confirmado_el: null, comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "empresa", asignado: 0, por_asignar: 0, notas: "Nota de prueba", quitada_por: null, fuente, documents: [DOC("d2", "comprobante")], version: 1, registrada_por: { id: "op-t", name: "Socia Uno" }, editada_por_id: null },
     ],
@@ -159,8 +165,8 @@ export const fixtureSnapshot: PanelSnapshot = {
   },
   facturas: {
     ventas: [
-      { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, refiere_a: null, fuente, id: "inv-1", version: 1, documents: [DOC("d3", "factura")] },
-      { folio: 104, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-14", cliente: "Cliente Demo S.A.", caso: "V4", neto: 3200000, iva: 608000, total_con_iva: 3808000, pagado: 0, saldo: 3808000, cedida: true, refiere_a: null, fuente, id: "inv-4", version: 1, documents: [] },
+      { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, cesion_id: null, pagos: [{ id: "pay-1", fecha: "2026-12-12", monto: 1190000, posible_liquidacion: false }], refiere_a: null, fuente, id: "inv-1", version: 1, documents: [DOC("d3", "factura")] },
+      { folio: 104, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-14", cliente: "Cliente Demo S.A.", caso: "V4", neto: 3200000, iva: 608000, total_con_iva: 3808000, pagado: 0, saldo: 3808000, cedida: true, cesion_id: "ces-1", pagos: [], refiere_a: null, fuente, id: "inv-4", version: 1, documents: [] },
     ],
     ocs: [
       { id: "oc1", tipo: "cliente", caso: "V1", cliente: "Cliente Ficticio", numero: "OC-9001", archivo: "OC 9001.pdf", content_type: "application/pdf", fecha: "2026-12-03", fuente },
@@ -184,11 +190,11 @@ export const fixtureSnapshot: PanelSnapshot = {
   pedidos: {
     items: [
       { id: "so-1", version: 2, proveedor: "Proveedor Demo — pedido 7-26", referencia: "Pedido ficticio 7", cotizacion_id: null, caso_id: ID(1), cliente: "Cliente Ficticio", moneda: "USD", monto_original: 3000, monto_clp: 3000000,
-        dolar: { tasa: 1000, estimado: true }, pagado_clp: 0, debe_clp: 3000000, pedido_el: "2026-12-02", pagado_el: null, pagado_el_dicho: null, pagado_por: null, esperado_el: "2027-01-20", recibido_el: null, fecha_supuesta: null,
+        dolar: { tasa: 1000, estimado: true }, pagado_clp: 0, debe_clp: 3000000, pedido_el: "2026-12-02", pagado_el: null, pagado_el_dicho: null, pagado_por: null, estimado: false, esperado_el: "2027-01-20", recibido_el: null, fecha_supuesta: null,
         envio: { proveedor: "Proveedor Demo — pedido 7-26", estimacion_neto: 640000, tu_parte_neto: 640000, origen: "la más alta de las cotizaciones del envío", ventas: 1 },
         ventas: [{ caso_id: ID(1), cliente: "Cliente Ficticio", vendido_con_iva: 1190000, cobrado_con_iva: 1190000, por_cobrar_con_iva: 0 }], sin_venta: false, ya_transfirio_clp: 0, documents: [DOC("d7", "aduana")], pagos: [] },
       { id: "so-2", version: 1, proveedor: "Otro Proveedor Demo", referencia: null, cotizacion_id: null, caso_id: ID(2), cliente: "Laboratorio Ficticio", moneda: "CLP", monto_original: 500000, monto_clp: 500000,
-        dolar: null, pagado_clp: 500000, debe_clp: 0, pedido_el: "2026-12-04", pagado_el: "2026-12-10", pagado_el_dicho: "2026-12-10", pagado_por: "tatiana", esperado_el: null, recibido_el: "2026-12-12", fecha_supuesta: null, envio: null,
+        dolar: null, pagado_clp: 500000, debe_clp: 0, pedido_el: "2026-12-04", pagado_el: "2026-12-10", pagado_el_dicho: "2026-12-10", pagado_por: "tatiana", estimado: false, esperado_el: null, recibido_el: "2026-12-12", fecha_supuesta: null, envio: null,
         ventas: [{ caso_id: ID(2), cliente: "Laboratorio Ficticio", vendido_con_iva: 2380000, cobrado_con_iva: 1190000, por_cobrar_con_iva: 1190000 }], sin_venta: false, ya_transfirio_clp: 0, documents: [],
         pagos: [{ grupo: "g-1", fecha: "2026-12-10", monto: 500000, pagado_por: "tatiana", documento: null }] },
     ],

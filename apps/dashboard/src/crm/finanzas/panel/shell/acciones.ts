@@ -13,7 +13,7 @@ import type { PaidBy, PaidSubject, PaymentLine } from "../../nueva/gastosApi";
 import { plainError } from "../../nueva/plainError";
 import { fxReceiptText } from "../../nueva/PedidoSheet";
 import { moneyText } from "../kit/Monto";
-import type { Clp, Iso, MovimientoSocio, PanelSnapshot, PedidoFila, Socio } from "../snapshot/types";
+import type { Asignacion, Clp, Financiamiento, Iso, Liquidacion, MovimientoSocio, PanelSnapshot, PedidoFila, Socio } from "../snapshot/types";
 
 export const NOMBRE: Record<Socio, string> = { tatiana: "Tatiana", sebastian: "Sebastián" };
 export const otro = (w: Socio): Socio => (w === "tatiana" ? "sebastian" : "tatiana");
@@ -95,7 +95,27 @@ export type Accion =
   /** «Es la misma compra» (`factura`) or «Son compras distintas» (`distinta`) between a supplier order and an SII purchase invoice (`link-order-document`). */
   | { k: "compra_enlace"; pedidoId: string; documentoId: string; tipo: "factura" | "distinta" }
   /** The sale a purchase document (an SII invoice, customs or freight) was for (`allocate-purchase`); «Deshacer» clears it. */
-  | { k: "compra_venta"; documentos: Array<{ id: string; nombre: string }>; casoId: string; fallas?: (f: Array<{ nombre: string; motivo: string }>) => void };
+  | { k: "compra_venta"; documentos: Array<{ id: string; nombre: string }>; casoId: string; fallas?: (f: Array<{ nombre: string; motivo: string }>) => void }
+  /** Cede an invoice to a financing company, nothing deposited yet (`cede-invoice`); «Deshacer» undoes the cession. */
+  | { k: "ceder"; folio: number; fecha: Iso; factora: string; factoraRut?: string; monto?: Clp }
+  /** What the financing company deposited (`record-cession-payout`, with the part it holds back) or the release of that retention (`record-cession-release`). */
+  | { k: "liquidar"; modo: "liquidacion" | "liberacion"; cesionId: string; fecha: Iso; recibido: Clp; retenido?: Clp; comprobante?: File | null }
+  /** Take one deposit or release off, with the reason (`remove-cession-payout`); «Deshacer» records it again. */
+  | { k: "liquidacion_quitar"; cesionId: string; liquidacion: Liquidacion; motivo: string }
+  /** Undo a cession, with the reason (`undo-invoice-cession`; the API wants its deposits removed first). */
+  | { k: "cesion_deshacer"; cesionId: string; motivo: string }
+  /** A client payment that was really the financing company's deposit (`convert-payment-to-payout`). The API has no way back: the invoice is ceded. */
+  | { k: "cobro_convertir"; folio: number; pagoId: string }
+  /** Fix the day or amount of a client payment: the API has no edit, so it is the wrong one off and the right one on (`mark-invoice-unpaid` + `mark-invoice-paid`). */
+  | { k: "cobro_corregir"; folio: number; pagoId: string; fecha: Iso; monto: Clp }
+  /** Take a client payment off an invoice (`mark-invoice-unpaid`); «Deshacer» records it again. */
+  | { k: "cobro_quitar"; folio: number; pagoId: string }
+  /** A payment of Sebastián's to a supplier (an «entrega») taken back: what it was split to is emptied first, then it is removed, and the orders it paid are open again. */
+  | { k: "pago_directo_quitar"; id: string; motivo: string }
+  /** The sales a customs or freight document paid for, each with its share 0..1 (`allocate-purchase`); `antes` is what each document had. */
+  | { k: "compra_reparto"; documentos: Array<{ id: string; nombre: string; antes: Array<{ opportunity_id: string; share: number }> }>; reparto: Array<{ opportunity_id: string; share: number }> }
+  /** «Es un gasto» / «No es gasto: es mercadería» (`reclassify-purchase`). */
+  | { k: "compra_clase"; id: string; nombre: string; a: "gasto" | "mercaderia" };
 
 /** A reason the saving cannot start, already in plain words (the store shows it as it is). */
 export class AccionError extends Error {}
@@ -144,6 +164,23 @@ function traspaso(S: PanelSnapshot, id: string): MovimientoSocio {
   if (!t || t.version === null) throw new AccionError("No encuentro ese traspaso. Recarga la página y vuelve a intentarlo.");
   return t;
 }
+
+/** The financing record of a cession, from the snapshot. */
+function cesion(S: PanelSnapshot, cesionId: string): Financiamiento {
+  const i = S.financiamientos.items.find((x) => x.cesion_id === cesionId);
+  if (!i) throw new AccionError("No encuentro esa cesión. Recarga la página y vuelve a intentarlo.");
+  return i;
+}
+/** A client payment of an invoice (its day and amount), from the snapshot. */
+function pagoDe(S: PanelSnapshot, folio: number, pagoId: string): { fecha: Iso; monto: Clp } {
+  const p = S.facturas.ventas.find((x) => x.folio === folio && (x.tipo === 33 || x.tipo === 34))?.pagos?.find((x) => x.id === pagoId);
+  if (!p) throw new AccionError("No encuentro ese cobro. Recarga la página y vuelve a intentarlo.");
+  return { fecha: p.fecha, monto: p.monto };
+}
+const CAMPO_ASIGNACION = { supplier_order: "supplier_order_id", purchase_document: "purchase_document_id", expense: "expense_id", case: "opportunity_id" } as const;
+/** One split line of an entrega, as `allocate-partner-transfer` takes it. */
+const lineaDe = (x: Asignacion): Json => (x.destino.tipo === "retiro" ? { amount_clp: x.monto, is_retiro: true, ...(x.nota ? { note: x.nota } : {}) } : { amount_clp: x.monto, [CAMPO_ASIGNACION[x.destino.tipo]]: x.destino.id, ...(x.nota ? { note: x.nota } : {}) });
+const textoError = (e: unknown) => (e instanceof AccionError ? e.message : plainError(e));
 
 /** Attaches the receipt after the command; says so when it could not be uploaded (the saving itself stands). */
 async function conComprobante(c: Ctx, sujeto: DocSubject, id: string, file: File | null | undefined): Promise<{ docId: string | null; aviso: string }> {
@@ -453,6 +490,125 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         mensaje: `${hechas.length} ${hechas.length === 1 ? "compra asignada" : "compras asignadas"} a la venta${mal.length ? `, ${mal.length} con problema (siguen elegidas)` : ""}.`,
         // The purchases had no sale before (that is the only time this is offered): clearing the split puts them back.
         deshacer: async () => { for (const id of hechas) await c.send("/v2/commands/allocate-purchase", { purchase_document_id: id, allocations: [], note: DESHECHO }); },
+      };
+    }
+    case "ceder": {
+      const f = factura(S, a.folio);
+      const r = await c.send("/v2/commands/cede-invoice", { invoice_id: f.id, expected_version: f.version, ceded_on: a.fecha, factor_name: a.factora.trim(), ...(a.factoraRut?.trim() ? { factor_rut: a.factoraRut.trim() } : {}), ...(a.monto ? { amount_ceded: a.monto } : {}), note: `Factura ${a.folio} cedida. ${DESDE}` });
+      return {
+        mensaje: `Factura ${a.folio} cedida a ${a.factora.trim()}: falta anotar lo que deposite.`,
+        deshacer: async () => { await c.send("/v2/commands/undo-invoice-cession", { cession_id: str(r, "cession_id"), expected_version: num(r, "version"), note: DESHECHO }); },
+      };
+    }
+    case "liquidar": {
+      const i = cesion(S, a.cesionId);
+      const d = await conComprobante(c, "invoice_cession", a.cesionId, a.comprobante);
+      const release = a.modo === "liberacion";
+      const r = await c.send(release ? "/v2/commands/record-cession-release" : "/v2/commands/record-cession-payout", {
+        cession_id: a.cesionId, paid_on: a.fecha, amount_received: a.recibido, ...(!release && a.retenido ? { retained_amount: a.retenido } : {}), ...(d.docId ? { finance_document_id: d.docId } : {}),
+        note: `${release ? "Retención liberada" : "Depósito de la financiera"} (factura ${i.factura}). ${DESDE}`,
+      });
+      return {
+        mensaje: `${release ? "Retención liberada" : "Liquidación"} de la factura ${i.factura} guardada.${d.aviso}`,
+        deshacer: async () => { await c.send("/v2/commands/remove-cession-payout", { payout_id: str(r, "payout_id"), note: DESHECHO }); await quitarDoc(c, d.docId); },
+      };
+    }
+    case "liquidacion_quitar": {
+      const i = cesion(S, a.cesionId), l = a.liquidacion;
+      await c.send("/v2/commands/remove-cession-payout", { payout_id: l.id, note: a.motivo });
+      return {
+        mensaje: `${l.tipo === "liberacion" ? "Liberación" : "Liquidación"} del ${l.fecha} quitada de la factura ${i.factura}: queda en el Registro con su motivo.`,
+        deshacer: async () => {
+          await c.send(l.tipo === "liberacion" ? "/v2/commands/record-cession-release" : "/v2/commands/record-cession-payout", {
+            cession_id: a.cesionId, paid_on: l.fecha, amount_received: l.monto, ...(l.tipo === "liquidacion" && l.retenido ? { retained_amount: l.retenido } : {}), ...(l.documento ? { finance_document_id: l.documento } : {}), note: "Devuelta desde Finanzas (nuevo).",
+          });
+        },
+      };
+    }
+    case "cesion_deshacer": {
+      const i = cesion(S, a.cesionId), f = factura(S, i.factura);
+      if (i.liquidaciones.length) throw new AccionError("Esta cesión tiene liquidaciones anotadas: quítalas primero (la ✕ de cada una) y vuelve a intentarlo.");
+      await c.send("/v2/commands/undo-invoice-cession", { cession_id: i.cesion_id, expected_version: i.cesion_version, note: a.motivo });
+      return {
+        mensaje: `Cesión de la factura ${i.factura} deshecha: vuelve a ser una factura normal.`,
+        // The cession comes back as a NEW one with the same company, day and amount; the day the client owes and what was marked paid are typed again here, its papers are not carried.
+        deshacer: async () => {
+          const r = await c.send("/v2/commands/cede-invoice", { invoice_id: f.id, expected_version: f.version, ceded_on: i.cedida_el, factor_name: i.factora, ...(i.factora_rut ? { factor_rut: i.factora_rut } : {}), amount_ceded: i.monto_cedido_con_iva, note: DESHECHO });
+          let v = num(r, "version");
+          if (i.vence_cliente_a_factora) v = num(await c.send("/v2/commands/set-cession-client-due", { cession_id: str(r, "cession_id"), expected_version: v, client_due_on: i.vence_cliente_a_factora, note: DESHECHO }), "version");
+          if (i.cliente_pago_a_la_factora) await c.send("/v2/commands/record-cession-client-payment", { cession_id: str(r, "cession_id"), expected_version: v, paid_on: i.cliente_pago_a_la_factora.fecha, note: DESHECHO });
+        },
+      };
+    }
+    case "cobro_convertir": {
+      pagoDe(S, a.folio, a.pagoId); // refuses when the payment is not in the snapshot any more
+      await c.send("/v2/commands/convert-payment-to-payout", { payment_id: a.pagoId, note: `Era la liquidación de la financiera (factura ${a.folio}). ${DESDE}` });
+      // No inverse: while the invoice is ceded the API refuses a client payment. The deposit can be taken off from its own row.
+      return { mensaje: `El cobro de la factura ${a.folio} quedó como liquidación de la financiera. Para volver atrás, quita esa liquidación (✕): un cobro del cliente no se puede anotar en una factura cedida.`, deshacer: null };
+    }
+    case "cobro_corregir": {
+      const f = factura(S, a.folio), antes = pagoDe(S, a.folio, a.pagoId);
+      const quitado = await c.send("/v2/commands/mark-invoice-unpaid", { invoice_id: f.id, invoice_version: f.version, payment_id: a.pagoId, note: `Cobro corregido (se quita el pago equivocado). ${DESDE}` });
+      let nuevo: Json;
+      try { nuevo = await c.send("/v2/commands/mark-invoice-paid", { invoice_id: f.id, invoice_version: num(quitado, "invoice_version"), paid_on: a.fecha, amount: a.monto, note: `Cobro corregido de la factura ${a.folio}. ${DESDE}` }); } catch (e) {
+        // the right one did not go in: put the old one back so the invoice is not left unpaid by this
+        try { await c.send("/v2/commands/mark-invoice-paid", { invoice_id: f.id, invoice_version: num(quitado, "invoice_version"), paid_on: antes.fecha, amount: antes.monto, note: DESHECHO }); } catch { throw new AccionError(`${textoError(e)} Además no se pudo devolver el cobro anterior: vuelve a anotarlo (${antes.fecha}, ${moneyText(antes.monto)}).`); }
+        throw e;
+      }
+      return {
+        mensaje: `Cobro de la factura ${a.folio} corregido: ${a.fecha}, ${moneyText(a.monto)} con IVA.`,
+        deshacer: async () => {
+          const q = await c.send("/v2/commands/mark-invoice-unpaid", { invoice_id: str(nuevo, "invoice_id"), invoice_version: num(nuevo, "invoice_version"), payment_id: str(nuevo, "payment_id"), note: DESHECHO });
+          await c.send("/v2/commands/mark-invoice-paid", { invoice_id: str(nuevo, "invoice_id"), invoice_version: num(q, "invoice_version"), paid_on: antes.fecha, amount: antes.monto, note: DESHECHO });
+        },
+      };
+    }
+    case "cobro_quitar": {
+      const f = factura(S, a.folio), antes = pagoDe(S, a.folio, a.pagoId);
+      const r = await c.send("/v2/commands/mark-invoice-unpaid", { invoice_id: f.id, invoice_version: f.version, payment_id: a.pagoId, note: `Cobro quitado. ${DESDE}` });
+      return {
+        mensaje: `Cobro del ${antes.fecha} (${moneyText(antes.monto)}) quitado de la factura ${a.folio}: queda en el Registro.`,
+        deshacer: async () => { await c.send("/v2/commands/mark-invoice-paid", { invoice_id: str(r, "invoice_id"), invoice_version: num(r, "invoice_version"), paid_on: antes.fecha, amount: antes.monto, note: DESHECHO }); },
+      };
+    }
+    case "pago_directo_quitar": {
+      const t = traspaso(S, a.id);
+      const reparto = t.asignaciones ?? [];
+      if (t.asignado > 0 && !reparto.length) throw new AccionError("No sé a qué se separó este pago. Recarga la página y vuelve a intentarlo.");
+      const pedidos = t.pagado_a === "proveedor" ? reparto.filter((x) => x.destino.tipo === "supplier_order").map((x) => S.pedidos.items.find((p) => p.id === x.destino.id)).filter((p): p is PedidoFila => !!p) : [];
+      // 1) the split is emptied (the API refuses to remove an entrega that is still split), 2) the entrega is removed with the reason, 3) the orders it paid are open again
+      const vacio = await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: t.id, expected_version: t.version, allocations: [], note: `Se vacía lo separado para quitar el pago. ${DESDE}` });
+      let quitado: Json;
+      try { quitado = await c.send("/v2/commands/remove-partner-transfer", { transfer_id: t.id, expected_version: num(vacio, "version"), reason: a.motivo, note: a.motivo }); } catch (e) {
+        try { await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: t.id, expected_version: num(vacio, "version"), allocations: reparto.map(lineaDe), note: DESHECHO }); } catch { /* the split stays empty: the next read shows it */ }
+        throw e;
+      }
+      const abiertos: Array<{ o: PedidoFila; version: number }> = [];
+      for (const o of pedidos) {
+        const r = await c.send("/v2/commands/upsert-supplier-order", { ...cuerpoPedido({ ...o, pagado_el_dicho: null }), expected_version: o.version, paid_by: null, note: `El pago se quitó: el pedido vuelve a estar sin pagar. ${DESDE}` });
+        abiertos.push({ o, version: num(r, "version") });
+      }
+      return {
+        mensaje: `Pago de ${moneyText(t.monto)} del ${t.fecha} quitado${abiertos.length ? `; ${abiertos.length === 1 ? "su pedido vuelve" : `sus ${abiertos.length} pedidos vuelven`} a «sin pagar»` : ""}. Queda en el Registro con su motivo.`,
+        deshacer: async () => {
+          const v = await c.send("/v2/commands/restore-partner-transfer", { transfer_id: t.id, expected_version: num(quitado, "version"), note: DESHECHO });
+          if (reparto.length) await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: t.id, expected_version: num(v, "version"), allocations: reparto.map(lineaDe), note: DESHECHO });
+          for (const h of abiertos) await c.send("/v2/commands/upsert-supplier-order", { ...cuerpoPedido(h.o), expected_version: h.version, paid_by: h.o.pagado_por === "sebastian" || h.o.pagado_por === "tatiana" ? h.o.pagado_por : null, note: DESHECHO });
+        },
+      };
+    }
+    case "compra_reparto": {
+      for (const d of a.documentos) await c.send("/v2/commands/allocate-purchase", { purchase_document_id: d.id, allocations: a.reparto, note: `Venta(s) de la importación. ${DESDE}` });
+      return {
+        mensaje: a.reparto.length ? `${a.documentos.length} ${a.documentos.length === 1 ? "documento asignado" : "documentos asignados"} a ${a.reparto.length} ${a.reparto.length === 1 ? "venta" : "ventas"}.` : `${a.documentos.length} ${a.documentos.length === 1 ? "documento queda" : "documentos quedan"} sin asignar.`,
+        deshacer: async () => { for (const d of a.documentos) await c.send("/v2/commands/allocate-purchase", { purchase_document_id: d.id, allocations: d.antes, note: DESHECHO }); },
+      };
+    }
+    case "compra_clase": {
+      await c.send("/v2/commands/reclassify-purchase", { purchase_document_id: a.id, classification: a.a, note: a.a === "gasto" ? `Es un gasto. ${DESDE}` : `No es gasto: es mercadería. ${DESDE}` });
+      return {
+        mensaje: a.a === "gasto" ? `«${a.nombre}» ahora es un gasto.` : `«${a.nombre}» ahora es mercadería: ya se puede asignar a una venta.`,
+        deshacer: async () => { await c.send("/v2/commands/reclassify-purchase", { purchase_document_id: a.id, classification: a.a === "gasto" ? "mercaderia" : "gasto", note: DESHECHO }); },
       };
     }
   }
