@@ -146,14 +146,24 @@ describe("Resumen", () => {
     expect(document.body.textContent).not.toMatch(/retiró de más/i);
   });
 
-  it("«Confirmar los N traspasos» lists each transfer with its date, kind, amount, receipt and who confirms before it asks", async () => {
+  it("«Confirmar N entregas…» lists each transfer with its date, kind, amount, receipt and who confirms before it asks", async () => {
     montar(snapshotDePrueba());
-    fireEvent.click(await screen.findByRole("button", { name: /Confirmar los \d+ traspasos/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Confirmar \d+ (entregas?|devoluci|adelantos?)/ }));
     const dialogo = await screen.findByRole("alertdialog");
     expect(dialogo).toHaveTextContent(/entrega de \$\s520\.000/);
     expect(dialogo).toHaveTextContent(/SIN comprobante/);
     expect(dialogo).toHaveTextContent(/la confirma (Tatiana|Sebastián)/);
     expect(dialogo).toHaveTextContent(/Total: \$\s/);
+  });
+
+  it("«Ojo esta semana» settles a single «¿misma compra?» on the spot, with the same command as the row", async () => {
+    const send = vi.fn(async () => ({ link_id: "l1", version: 1 }));
+    const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "oc", removeOc: async () => undefined };
+    const S = snapshotDePrueba();
+    S.salidas.reviews = [{ order_id: "so-1", purchase_document_id: "pd-1", supplier: "Proveedor Demo", order_total: 3000000, document_total: 238000, folio: 77 }];
+    render(<ComoPersona><PanelProvider initial={S} ctx={ctx}><ResumenPage /></PanelProvider></ComoPersona>);
+    fireEvent.click(await screen.findByRole("button", { name: "Son compras distintas: Proveedor Demo" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/link-order-document", expect.objectContaining({ supplier_order_id: "so-1", purchase_document_id: "pd-1", kind: "distinta" })));
   });
 });
 

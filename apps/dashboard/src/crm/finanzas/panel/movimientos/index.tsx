@@ -13,6 +13,7 @@ import { RegistroCompleto } from "../kit/Historial";
 import { Termino } from "../kit/Glosario";
 import { Plegable } from "../kit/Plegable";
 import { moneyText } from "../kit/Monto";
+import { ConfirmarVarios, etiquetaConfirmar } from "../resumen/ConfirmarVarios";
 import { Mes } from "./Mes";
 import { FinShell } from "../shell/FinShell";
 import { usePanel } from "../shell/store";
@@ -45,6 +46,7 @@ function Contenido() {
   const filtrando = q.trim() !== "" || chip !== "todo";
   const abierto = (mes: string, i: number) => manual[mes] ?? (i === 0 || filtrando);
   const mias = pendientesDe(S, yo);
+  const filasPorConfirmar = idsPorConfirmar(S, yo).flatMap((id) => S.movimientos.socios.filter((x) => x.id === id));
   const filasQuitadas = S.movimientos.socios.filter((r) => r.estado === "quitada");
   const quitadas = filasQuitadas.length;
 
@@ -93,7 +95,7 @@ function Contenido() {
         {compras ? <MostrarQuitadas /> : <Button variant="secondary" aria-pressed={verQuitadas} onClick={() => setVerQuitadas((v) => !v)}>{verQuitadas ? "Ocultar quitadas" : `Mostrar quitadas (${quitadas})`}</Button>}
         <span className="text-xs text-ink-muted">Registrando como: <b className="font-semibold text-ink">{yo.nombre}</b></span>
         <Button variant="secondary" disabled={!mias} title={mias ? "Confirma todo lo que tú no anotaste" : "No hay nada pendiente que puedas confirmar"}
-          onClick={() => setConfirmando(true)}>Confirmar todas ({mias})</Button>
+          onClick={() => setConfirmando(true)}>{mias ? etiquetaConfirmar(filasPorConfirmar) : "Confirmar lo pendiente"}</Button>
       </div>
       <ChipBar label="Filtros" value={chip} onChange={setChip} options={[...CHIPS.map((c) => ({ id: c.id as ChipId | "compras", label: c.label, count: cuentas[c.id] })), { id: "compras", label: "Compras y gastos", count: S.salidas.rows.length }]} />
       {compras ? <ComprasYGastos rows={S.salidas.rows} q={q} /> : null}
@@ -117,8 +119,7 @@ function Contenido() {
           <li>Haz clic en una fecha o en un monto para cambiarlo. Enter guarda y Escape cancela.</li>
         </ul>
       </Plegable>
-      {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "movimiento" : "movimientos"} entre socios`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
-        onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}
+      {confirmando ? <ConfirmarVarios filas={filasPorConfirmar} onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: filasPorConfirmar.map((f) => f.id) }); }} /> : null}
       {quitando ? <ConfirmDialog title={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago a proveedor" : `Quitar ${quitando.label.toLowerCase()}`} lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : quitando.socioRow && quitando.socioRow.asignado > 0 ? "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Queda en el Registro con quién la quitó y por qué. «Deshacer» la devuelve."]} requireReason reasonMax={500} confirmLabel={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}
         onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const u = quitando; setQuitando(null); const r = u.socioRow; void guardar(r && (r.pagado_a === "proveedor" || r.asignado > 0) ? { k: "pago_directo_quitar", id: id(u), motivo } : { k: "quitar_traspaso", id: id(u), motivo }); }} /> : null}
       {corrigiendo ? <ConfirmDialog title="Corregir un movimiento ya confirmado" lines={["La otra persona ya lo confirmó. Al corregirlo vuelve a quedar por confirmar, y «Deshacer» devuelve el día o el monto pero no la confirmación: tendrá que confirmarlo otra vez."]} confirmLabel="Corregir de todos modos"

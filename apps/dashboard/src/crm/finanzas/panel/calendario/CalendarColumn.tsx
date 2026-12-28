@@ -109,7 +109,7 @@ export function CalendarColumn({ S }: { S: PanelSnapshot }) {
         </Plegable>
       </section>
 
-      <div className="mt-1"><BancoBoton variant="quiet" etiqueta={bank ? "Anotar un saldo más nuevo" : "Anotar el saldo del banco"} /></div>
+      <div className="mt-1"><BancoBoton variant="quiet" /></div>
       <div className="mt-0.5"><CashLine m={m} pron={S.calendario.pronostico} /></div>
       <Sebastian m={m} />
 

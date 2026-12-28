@@ -6,6 +6,7 @@
 import { daysBetween } from "../../nueva/impuestosCalc";
 import { moneyText } from "../kit/Monto";
 import { facturasParaLigar } from "../registrar/formulario";
+import type { Accion as AccionPanel } from "../shell/acciones";
 import type { Iso, MovimientoSocio, PanelSnapshot, PanelTab, RegistrarPreset, Socio, Venta } from "../snapshot/types";
 
 export const LINES = 5;
@@ -66,6 +67,8 @@ export interface Alerta {
   monto?: string;
   destino: AlertaDestino;
   enlace: string;
+  /** The buttons that settle it on the spot (only when the action exists and nothing has to be chosen first). */
+  resuelve?: Array<{ etiqueta: string; aria: string; accion: AccionPanel }>;
 }
 
 const MAX_ALERTAS = 7;
@@ -99,7 +102,8 @@ export function alertas(S: PanelSnapshot): Alerta[] {
   const sg = S.movimientos.alertas ?? [];
   if (sg.length) A.push({ id: "seba-gasto", texto: "Plata de Sebastián en un gasto de la empresa (debería pagar un caso)", sub: `${sg.map((a) => `${a.texto}: ${moneyText(a.monto)} (${a.explicacion})`).join(". ")}. Un gasto de la empresa baja la ganancia de los dos; lo que Sebastián paga para una venta es su capital y se le devuelve.`, monto: moneyText(sg.reduce((t, a) => t + a.monto, 0)), destino: "movimientos", enlace: "Ver Movimientos" });
   const rv = S.salidas.reviews ?? [];
-  if (rv.length) A.push({ id: "misma-compra", texto: `${rv.length === 1 ? "Una compra espera tu decisión" : `${rv.length} compras esperan tu decisión`}: ¿misma compra o compras distintas?`, sub: rv.map((r) => `${r.supplier}: pedido de ${moneyText(r.order_total)} y factura ${r.folio ?? "del SII"} de ${moneyText(r.document_total)}`).join(". ") + ". Si es la misma compra el costo de la venta usa la factura; si no, cuentan las dos. Se decide en la fila, en Movimientos.", destino: "movimientos", enlace: "Ver Movimientos" });
+  if (rv.length) A.push({ id: "misma-compra", texto: `${rv.length === 1 ? "Una compra espera tu decisión" : `${rv.length} compras esperan tu decisión`}: ¿misma compra o compras distintas?`, sub: rv.map((r) => `${r.supplier}: pedido de ${moneyText(r.order_total)} y factura ${r.folio ?? "del SII"} de ${moneyText(r.document_total)}`).join(". ") + ". Si es la misma compra el costo de la venta usa la factura; si no, cuentan las dos. Se decide aquí o en la fila, en Movimientos.", destino: "movimientos", enlace: "Ver Movimientos",
+    resuelve: rv.length === 1 ? [{ etiqueta: "Es la misma compra", aria: `Es la misma compra: ${rv[0].supplier}`, accion: { k: "compra_enlace", pedidoId: rv[0].order_id, documentoId: rv[0].purchase_document_id, tipo: "factura" } }, { etiqueta: "Son compras distintas", aria: `Son compras distintas: ${rv[0].supplier}`, accion: { k: "compra_enlace", pedidoId: rv[0].order_id, documentoId: rv[0].purchase_document_id, tipo: "distinta" } }] : undefined });
   const ap = C.aporte_sebastian;
   if (ap && ap.total > 0) {
     const meses = [...new Set(ap.items.filter((x) => x.fecha).map((x) => mes(x.fecha as Iso)))];

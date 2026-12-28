@@ -1,4 +1,4 @@
-/** «Anotar el saldo del banco» (the bank is not connected: a person reads the balance and types it) and «Quitar esta lectura». Each one has its «Deshacer». */
+/** «Anotar la caja del banco» (the bank is not connected: a person reads the balance and types it) and «Quitar esta lectura». Each one has its «Deshacer». */
 import { useState } from "react";
 import { Button, ConfirmDialog, fmtDate } from "../../../ui";
 import { Campo, Hoja, INPUT } from "../kit/Hoja";
@@ -25,7 +25,7 @@ export function BancoSheet({ onClose }: { onClose: () => void }) {
     void guardar({ k: "banco_anotar", fecha, cuenta, monto, nota }, { alTerminar: onClose });
   };
   return (
-    <Hoja titulo="Anotar el saldo del banco" subtitulo="Lo que dice la cartola o la app del banco, en pesos" onClose={onClose} onSubmit={enviar} guardando={guardando} error={error}>
+    <Hoja titulo="Anotar la caja del banco" subtitulo="Lo que dice la cartola o la app del banco, en pesos" onClose={onClose} onSubmit={enviar} guardando={guardando} error={error}>
       <Campo label="Día en que se leyó" htmlFor="b-fecha"><FechaInput id="b-fecha" label="Día en que se leyó" value={fecha} onChange={setFecha} hoy={hoy} {...chequeo.fecha("b-fecha")} /></Campo>
       <Campo label="Cuenta (banco y últimos dígitos)" htmlFor="b-cuenta" ayuda="Si es la suma de todas las cuentas, déjalo vacío. Una lectura por cuenta y por día."><input id="b-cuenta" value={cuenta} maxLength={60} onChange={(e) => setCuenta(e.target.value)} className={INPUT} placeholder="todas" /></Campo>
       <Campo label="Saldo (pesos)" htmlFor="b-monto" ayuda="Solo pesos enteros. Es lo que hay en el banco, no lo que anotamos nosotros."><MontoInput id="b-monto" value={monto} onChange={setMonto} label="Saldo en pesos" invalid={!!error && !(monto > 0)} /></Campo>
@@ -35,8 +35,8 @@ export function BancoSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** «Anotar el saldo del banco» button + its sheet. */
-export function BancoBoton({ etiqueta = "Anotar el saldo del banco", variant = "secondary" }: { etiqueta?: string; variant?: "secondary" | "quiet" }) {
+/** «Anotar la caja del banco» button + its sheet. */
+export function BancoBoton({ etiqueta = "Anotar la caja del banco", variant = "secondary" }: { etiqueta?: string; variant?: "secondary" | "quiet" }) {
   const [abierto, setAbierto] = useState(false);
   return <><Button variant={variant} onClick={() => setAbierto(true)}>{etiqueta}</Button>{abierto ? <BancoSheet onClose={() => setAbierto(false)} /> : null}</>;
 }

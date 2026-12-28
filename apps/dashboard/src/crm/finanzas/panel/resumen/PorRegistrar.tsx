@@ -6,13 +6,13 @@
  * the panel store, so they survive a change of tab): nothing is saved, and the label says so.
  */
 import { useId, useState, type CSSProperties } from "react";
-import { Badge, Button, ConfirmDialog, EmptyState, Panel, toast } from "../../../ui";
+import { Badge, Button, EmptyState, Panel, toast } from "../../../ui";
 import { prefersReducedMotion, useLeave } from "../../../useLeave";
 import { usePanel } from "../shell/store";
 import { puedeConfirmar, useYo } from "../shell/yo";
 import { IrLink } from "./IrLink";
-import { moneyText } from "../kit/Monto";
-import { SHOW, dia, porConfirmar, propuestas, quienConfirma, textoPropuesta, textoTraspaso, type Propuesta } from "./resumenView";
+import { ConfirmarVarios, etiquetaConfirmar } from "./ConfirmarVarios";
+import { SHOW, porConfirmar, propuestas, textoPropuesta, type Propuesta } from "./resumenView";
 
 const LEAVE_MS = 180;
 
@@ -82,7 +82,7 @@ export function PorRegistrar() {
         <span className="text-xs text-ink-faint">{L.length ? `${L.length} ${L.length === 1 ? "propuesta" : "propuestas"} del sistema; tú decides` : "nada pendiente"}</span>
         <div className="ml-auto flex items-center gap-2">
           {nOcultas > 0 ? <Button variant="quiet" onClick={mostrar}>{nOcultas === 1 ? "Mostrar la propuesta oculta" : `Mostrar las ${nOcultas} ocultas`}</Button> : null}
-          {nTr > 1 ? <Button variant="secondary" onClick={() => setTodos(true)}>Confirmar los {nTr} traspasos</Button> : null}
+          {nTr > 1 ? <Button variant="secondary" onClick={() => setTodos(true)}>{etiquetaConfirmar(aConfirmar)}</Button> : null}
         </div>
       </div>
       {L.length === 0 ? (
@@ -101,9 +101,7 @@ export function PorRegistrar() {
           ) : null}
         </Panel>
       )}
-      {todos ? <ConfirmDialog title={`Confirmar ${nTr} traspasos`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí.",
-        ...aConfirmar.map((x) => `${dia(x.fecha)} · ${textoTraspaso(x)} de ${moneyText(x.monto)} (pesos, sin IVA) · ${x.comprobante ? "con comprobante" : "SIN comprobante"} · la confirma ${quienConfirma(x)}${x.notas ? ` · ${x.notas.slice(0, 60)}${x.notas.length > 60 ? "…" : ""}` : ""}`),
-        `Total: ${moneyText(aConfirmar.reduce((a, x) => a + x.monto, 0))}; ${aConfirmar.filter((x) => !x.comprobante).length} sin comprobante.`]} confirmLabel={`Confirmar ${nTr}`} onCancel={() => setTodos(false)} onConfirm={confirmarTodos} /> : null}
+      {todos ? <ConfirmarVarios filas={aConfirmar} onCancel={() => setTodos(false)} onConfirm={confirmarTodos} /> : null}
     </section>
   );
 }

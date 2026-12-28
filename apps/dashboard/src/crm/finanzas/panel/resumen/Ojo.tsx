@@ -19,6 +19,7 @@ function verCalendario() {
 
 /** One line: what, the amount, the link. The detail (what it is based on) opens under it. */
 function Fila({ a }: { a: Alerta }) {
+  const { guardar, guardando } = usePanel();
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -32,6 +33,7 @@ function Fila({ a }: { a: Alerta }) {
             {open ? "Menos" : "Detalle"}
           </button>
         ) : null}
+        {a.resuelve?.map((r) => <button key={r.etiqueta} type="button" disabled={guardando} aria-label={r.aria} className={buttonClass("secondary")} onClick={() => void guardar(r.accion)}>{r.etiqueta}</button>)}
         {a.destino === "calendario" ? (
           <button type="button" className={buttonClass("quiet")} onClick={verCalendario}>{a.enlace}</button>
         ) : (
