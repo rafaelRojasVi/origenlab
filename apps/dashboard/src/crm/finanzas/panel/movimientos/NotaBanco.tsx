@@ -2,6 +2,7 @@
 import { Panel } from "../../../ui";
 import { Monto } from "../kit/Monto";
 import { Fuente } from "../kit/Fuente";
+import { BancoBoton, QuitarLectura } from "../banco/BancoSheet";
 import type { PanelSnapshot } from "../snapshot/types";
 import { fmtDate } from "../../../ui";
 
@@ -26,7 +27,11 @@ export function NotaBanco({ S }: { S: PanelSnapshot }) {
         {cifra(`Caja según lo anotado${ultima ? ` hasta el ${fmtDate(ultima)}` : ""} (pesos)`, R.saldo_caja_en_la_base, nota)}
         {cifra("Diferencia (banco − lo anotado)", dif)}
       </dl>
-      <p className="mt-2 text-xs text-ink-muted">{dif === null ? "Sin el saldo del banco no se puede cuadrar: aquí solo está lo anotado." : dif === 0 ? "El banco y lo anotado cuadran." : "Todavía no cuadra: falta conciliar."}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <p className="mr-auto text-xs text-ink-muted">{dif === null ? "Sin el saldo del banco no se puede cuadrar: aquí solo está lo anotado." : dif === 0 ? "El banco y lo anotado cuadran." : "Todavía no cuadra: falta conciliar."}</p>
+        <BancoBoton etiqueta={banco ? "Anotar otro saldo" : "Anotar el saldo del banco"} />
+        {banco ? <QuitarLectura /> : null}
+      </div>
     </Panel>
   );
 }

@@ -1,30 +1,18 @@
-/** «Facturas de compra»: supplier, type, neto, IVA recuperable, who paid, the SII month and the sale; «No incluir» is disabled (no command marks it from here). */
-import { useRef } from "react";
-import { Badge, Button, fmtDate, toast } from "../../../ui";
+/** «Facturas de compra»: supplier, type, neto, IVA recuperable, who paid, the SII month, the sale and its files; «No incluir» is a note on what to do on the SII's site. */
+import { Badge, fmtDate } from "../../../ui";
 import { FinTable, type Col } from "../../nueva/FinTable";
+import { SiiUpload } from "../../nueva/SiiUpload";
+import { Archivos } from "../docs/Archivos";
 import { Monto } from "../kit/Monto";
 import type { Panel } from "../shell/store";
 import { compraKey, comprasOrdenadas, conIva, ivaDelMes, mesLabel, quienPago, TIPO_COMPRA, ventaOf } from "./papelesView";
 import { LinkVenta } from "./Piezas";
 import { facturasCompra, type Compra } from "./tipos";
 
-/** «Subir el archivo del SII»: reads the file in the browser and says how many rows it has; nothing is saved from here yet. */
-function SubirSii() {
-  const pick = useRef<HTMLInputElement>(null);
-  const leer = (f: File) => void f.text().then((t) => toast(`Archivo del SII leído: ${Math.max(0, t.split(/\r?\n/).filter((l) => l.trim()).length - 1)} filas. Aquí solo se muestra; no se guarda.`, "good"));
-  return (
-    <>
-      <Button variant="secondary" onClick={() => pick.current?.click()}>Subir el archivo del SII (.csv)</Button>
-      <input ref={pick} type="file" accept=".csv,text/csv" tabIndex={-1} className="hidden" aria-label="Subir el archivo de compras del SII, en formato csv"
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) leer(f); }} />
-    </>
-  );
-}
+/** Where «No incluir» is set: the SII's Registro de Compras. No command does it from here, so the screen says what to do there instead of offering a button. */
+export const SIN_NO_INCLUIR = "«No incluir» se marca en el Registro de Compras del SII (sii.cl), en la línea de esa factura.";
 
-/** Why «No incluir» is off: it is set in the SII's Registro de Compras; no command does it from here. */
-export const SIN_NO_INCLUIR = "«No incluir» todavía no guarda nada: se marca en el Registro de Compras del SII.";
-
-export function CompraTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen: (c: Compra) => void }) {
+export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir" | "refrescar"> & { onOpen: (c: Compra) => void }) {
   const lista = facturasCompra(S), periodo = S.impuestos.proximo_f29?.periodo ?? null, iva = ivaDelMes(S, periodo);
   const desde = lista.map((c) => c.fecha).sort()[0], dinNota = S.facturas.notas?.find((n) => /DIN/.test(n));
   const cols: Col<Compra>[] = [
@@ -34,8 +22,9 @@ export function CompraTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpe
     { key: "iva", label: "IVA recup.", align: "right", cell: (c) => <Monto clp={c.iva_recuperable} /> },
     { key: "pago", label: "Pagó", cell: (c) => quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? <span className="text-ink-faint">no aplica</span> : <Badge tone="warn">falta dato</Badge>) },
     { key: "mes", label: "Mes del SII", cell: (c) => mesLabel(c.periodo_sii) ?? <span className="text-ink-faint">sin mes</span> },
+    { key: "archivos", label: "Archivos", cell: (c) => <Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /> },
     { key: "venta", label: "Venta", align: "right", cell: (c) => (conIva(c)
-        ? <Button variant="quiet" disabled title={SIN_NO_INCLUIR} onClick={(e) => e.stopPropagation()}>{c.no_incluir ? "Volver a incluir" : "No incluir"}</Button>
+        ? <span className="text-[11px] text-ink-muted" title={SIN_NO_INCLUIR}>{c.no_incluir ? "ya no incluida" : "pasar a «No incluir» en el SII"}</span>
         : ventaOf(S, c.caso) ? <LinkVenta S={S} caso={c.caso} ir={ir} /> : c.clasificacion === "personal" ? <span className="text-ink-faint">ninguna</span> : <Badge tone="warn">sin venta</Badge>) },
   ];
   return (
@@ -45,11 +34,11 @@ export function CompraTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpe
           Facturas de compra desde el {fmtDate(desde)}: <b className="text-ink">{lista.length}</b> · IVA recuperable de {mesLabel(periodo) ?? "este mes"} (alimenta el F29): <b className="text-ink"><Monto clp={iva.credito} /></b>
           {iva.personal ? <>, con <Monto clp={iva.personal} /> de una compra personal que falta pasar a «No incluir»</> : null}
         </p>
-        <SubirSii />
+        <SiiUpload side="compra" onDone={() => void refrescar()} />
       </div>
       <FinTable label="Facturas de compra, montos en pesos" cols={cols} rows={comprasOrdenadas(S)} rowKey={compraKey} maxHeight="none" empty="Todavía no hay facturas de compra." onOpen={onOpen} />
       <p className="text-[11px] text-ink-faint">
-        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie lo ha anotado. {SIN_NO_INCLUIR} Todavía no hay documento de importación (DIN), factura de flete de DHL ni del agente de aduana.{dinNota ? ` ${dinNota}` : ""}
+        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie lo ha anotado. {SIN_NO_INCLUIR} Los papeles de importación (DIN, flete, aduana) y los de cada pedido al proveedor están en «Otros papeles».{dinNota ? ` ${dinNota}` : ""}
       </p>
     </div>
   );

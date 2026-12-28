@@ -4,10 +4,12 @@
  * value); the API decides what a saving changes and the snapshot is reloaded after it.
  */
 import { CATEGORY_LABEL } from "../../nueva/gastosCalc";
+import { clp } from "../../nueva/plataCalc";
 import { payable, remaining } from "../../nueva/paymentCalc";
 import type { GastoRow } from "../../nueva/gastosApi";
 import { docSubject } from "../../nueva/gastosCalc";
-import { NOMBRE, type Accion, type TraspasoTipo } from "../shell/acciones";
+import { type Accion, type TraspasoTipo } from "../shell/acciones";
+import { quienConfirmaLo, type Yo } from "../shell/yo";
 import type { CalendarioEvento, Clp, Iso, PanelSnapshot, RegistrarPreset, RegistrarTipo, Socio, Venta } from "../snapshot/types";
 
 export { NOMBRE, otro } from "../shell/acciones";
@@ -27,8 +29,8 @@ export const CATEGORIAS = Object.entries(CATEGORY_LABEL).map(([value, label]) =>
 
 export interface Form {
   tipo: RegistrarTipo;
-  /** Who is typing it: the OTHER partner confirms a transfer. */
-  me: Socio;
+  /** Who is typing it: the signed-in person (the API records them, and another person confirms a transfer). */
+  yo: Yo;
   fecha: Iso;
   monto: Clp;
   /** Case UUID of the sale, or "". */
@@ -47,8 +49,10 @@ export interface Form {
   factoraRut: string;
   /** The receipt, uploaded for real after the command. */
   archivo: File | null;
-  /** Calendar event id of the tax being paid, or "". */
+  /** What tax is being paid: a calendar event id (an F29) or `cuota:<id>` (an instalment of a Tesorería agreement), or "". */
   impEv: string;
+  /** «Cambiar el anticipo»: the person agreed to REPLACE the sale's advance (a sale has one). */
+  reemplaza: boolean;
   /** Why a preset could not be honoured (e.g. «ya está cedida»). */
   nota?: string;
   /** True once the person typed an amount: pre-fills stop overwriting it. */
@@ -68,8 +72,19 @@ export function cedibles(S: PanelSnapshot): Array<{ v: Venta; folio: number; sal
 }
 /** The period «2026-12» an F29 calendar event is about (the text says «período 2026-12»), or null. */
 export const periodoDe = (e: CalendarioEvento): string | null => /per[ií]odo (\d{4}-\d{2})/.exec(e.texto)?.[1] ?? null;
-/** F29 payments still to make: the only tax the API can register a payment for. */
+/** F29 payments still to make. */
 export const eventosF29 = (S: PanelSnapshot): CalendarioEvento[] => todosLosEventos(S).filter((e) => e.direccion === "sale" && e.tipo === "f29" && periodoDe(e) !== null);
+
+/** A tax a payment can be registered for: an F29 of a month, or an unpaid instalment of a Tesorería agreement. */
+export interface ImpuestoPagable { id: string; fecha: Iso | null; texto: string; monto: Clp | null; cuota?: { id: string; version: number; numero: number } }
+/** The next unpaid instalment of each agreement comes with the F29s, earliest first. */
+export function impuestosPagables(S: PanelSnapshot): ImpuestoPagable[] {
+  const f29 = eventosF29(S).map((e): ImpuestoPagable => ({ id: e.id, fecha: e.fecha, texto: e.texto.split(":")[0], monto: e.monto }));
+  const cuotas = S.impuestos.convenios.flatMap((c) => c.cuotas.filter((q) => q.estado !== "pagada").map((q): ImpuestoPagable => ({
+    id: `cuota:${q.id}`, fecha: q.vence, texto: `Cuota ${q.numero} de ${c.cuotas.length} del convenio ${c.resolucion}${q.estado === "atrasada" ? " (atrasada)" : ""}`, monto: q.monto, cuota: { id: q.id, version: q.version, numero: q.numero },
+  })));
+  return [...f29, ...cuotas].sort((a, b) => (a.fecha ?? "9999") < (b.fecha ?? "9999") ? -1 : (a.fecha ?? "9999") > (b.fecha ?? "9999") ? 1 : 0);
+}
 function facturaInfo(S: PanelSnapshot, folio: string | number): { v: Venta; cedida: boolean } | null {
   for (const v of S.ventas) { const f = v.facturas.find((x) => String(x.folio) === String(folio)); if (f) return { v, cedida: f.cedida }; }
   return null;
@@ -95,12 +110,12 @@ export function elegirVenta(S: PanelSnapshot, f: Form, v: Venta | null, p: Regis
 }
 
 /** The form a preset opens with: defaults from the preset, then from the snapshot (today, the next unpaid invoice). */
-export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset: RegistrarPreset, me: Socio): Form {
+export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset: RegistrarPreset, yo: Yo): Form {
   const hoy = hoyDe(S);
   const f: Form = {
-    tipo, me, fecha: preset.fecha && preset.fecha <= hoy ? preset.fecha : hoy, monto: preset.monto && preset.monto > 0 ? Math.round(preset.monto) : 0,
+    tipo, yo, fecha: preset.fecha && preset.fecha <= hoy ? preset.fecha : hoy, monto: preset.monto && preset.monto > 0 ? Math.round(preset.monto) : 0,
     ventaId: "", factura: "", pagoCon: preset.socio === "tatiana" || preset.socio === "sebastian" ? preset.socio : tipo === "gasto" ? "tatiana" : "sebastian",
-    pedidos: [], pagadoA: "empresa", categoria: "otros", detalle: "", factora: "", factoraRut: "", archivo: null, impEv: "", tocado: !!(preset.monto && preset.monto > 0),
+    pedidos: [], pagadoA: "empresa", categoria: "otros", detalle: "", factora: "", factoraRut: "", archivo: null, impEv: "", reemplaza: false, tocado: !!(preset.monto && preset.monto > 0),
   };
   const v = preset.ventaId ? ventaDe(S, preset.ventaId) : null;
   if (tipo === "cobro") return v ? elegirVenta(S, f, v, preset) : f;
@@ -115,11 +130,15 @@ export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset:
     return { ...f, ventaId: c.v.caso_id, factura: String(c.folio) };
   }
   if (tipo === "impuesto") {
-    const E = eventosF29(S);
-    let e = preset.eventoId ? E.find((x) => x.id === preset.eventoId) : undefined;
-    if (!e && preset.periodo) e = E.find((x) => periodoDe(x) === preset.periodo);
+    const E = impuestosPagables(S);
+    const evento = preset.eventoId ? todosLosEventos(S).find((x) => x.id === preset.eventoId) : undefined;
+    const quiere = evento?.cuota ? `cuota:${evento.cuota.id}` : preset.eventoId;
+    let e = quiere ? E.find((x) => x.id === quiere) : undefined;
+    if (!e && preset.periodo) e = E.find((x) => !x.cuota && eventosF29(S).some((y) => y.id === x.id && periodoDe(y) === preset.periodo));
     if (!e && !preset.periodo && !preset.eventoId && preset.giro == null) e = E[0];
-    const nota = preset.giro != null || (!e && (preset.eventoId || preset.periodo)) ? "El pago de un giro del SII o de una cuota de convenio todavía no se puede guardar aquí: ninguna orden lo registra. Solo se guarda el pago de un F29." : undefined;
+    const nota = preset.giro != null
+      ? "El pago directo de un giro del SII no se guarda aquí. Si el giro tiene un convenio, anótalo en Impuestos («Anotar un convenio») y marca sus cuotas; un giro sin convenio queda señalado en Impuestos."
+      : !e && (preset.eventoId || preset.periodo) ? "Ese pago ya no está por pagar. Elige otro de la lista." : undefined;
     return { ...f, impEv: e ? e.id : "", nota, monto: f.tocado || !e || !e.monto ? f.monto : e.monto };
   }
   return f;
@@ -149,7 +168,8 @@ export function problemas(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Ar
     const r = filas.find((x) => x.id === f.pedidos[0]);
     if (r && f.monto > remaining(r) && !(f.pagoCon === "sebastian" && r.refs.supplier_order_id)) P.push(["r-monto", "El monto pasa de lo que falta pagar de esa fila."]);
   }
-  if (f.tipo === "impuesto" && !eventosF29(S).some((e) => e.id === f.impEv)) P.push(["r-imp", "Elige el F29 que se pagó."]);
+  if (f.tipo === "impuesto" && !impuestosPagables(S).some((e) => e.id === f.impEv)) P.push(["r-imp", "Elige el F29 o la cuota que se pagó."]);
+  if (f.tipo === "cobro" && v && !f.factura && v.anticipo && !f.reemplaza) P.push(["r-reemplaza", `Esta venta ya tiene un anticipo de ${clp(v.anticipo.clp)} (anotado el ${v.anticipo.on.split("-").reverse().join("-")}): una venta tiene un solo anticipo. Marca «cambiar el anticipo» o elige una factura.`]);
   return P;
 }
 
@@ -161,7 +181,7 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
   switch (f.tipo) {
     case "cobro":
       if (f.factura) return { k: "cobro", folio: Number(f.factura), fecha: f.fecha, monto: f.monto, comprobante };
-      return f.ventaId ? { k: "anticipo", casoId: f.ventaId, fecha: f.fecha, monto: f.monto } : null;
+      return f.ventaId ? { k: "anticipo", casoId: f.ventaId, fecha: f.fecha, monto: f.monto, reemplaza: f.reemplaza } : null;
     case "factoring":
       return f.factura ? { k: "cesion", folio: Number(f.factura), fecha: f.fecha, factora: f.factora, factoraRut: f.factoraRut, deposito: f.monto, comprobante } : null;
     case "gasto":
@@ -176,13 +196,15 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
       return { k: "pago_filas", fecha: f.fecha, pagoCon: f.pagoCon, comprobante, lineas: L.map((r) => ({ subject_kind: docSubject(r)!.kind as "supplier_order" | "purchase_document", subject_id: docSubject(r)!.id, amount_clp: L.length === 1 ? f.monto : remaining(r) })) };
     }
     case "impuesto": {
-      const e = eventosF29(S).find((x) => x.id === f.impEv);
+      const x = impuestosPagables(S).find((y) => y.id === f.impEv);
+      if (x?.cuota) return { k: "cuota_pagada", id: x.cuota.id, version: x.cuota.version, numero: x.cuota.numero, fecha: f.fecha, monto: f.monto };
+      const e = eventosF29(S).find((y) => y.id === f.impEv);
       const periodo = e ? periodoDe(e) : null;
       return periodo ? { k: "f29", periodo, fecha: f.fecha, monto: f.monto } : null;
     }
     default: {
       const t = traspaso[f.tipo];
-      return t ? { k: "traspaso", tipo: t, fecha: f.fecha, monto: f.monto, registra: f.me, comprobante } : null;
+      return t ? { k: "traspaso", tipo: t, fecha: f.fecha, monto: f.monto, registra: f.yo.nombre, comprobante } : null;
     }
   }
 }
@@ -190,4 +212,4 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
 /** «Pago a proveedor» over several rows pays each what it still lacks: the typed amount is then the sum. */
 export const sumaDeFilas = (filas: GastoRow[], ids: string[]): Clp => ids.reduce((a, id) => a + remaining(filas.find((r) => r.id === id) ?? ({ total: 0 } as GastoRow)), 0);
 
-export const quienConfirma = (me: Socio): string => NOMBRE[me === "tatiana" ? "sebastian" : "tatiana"];
+export const quienConfirma = quienConfirmaLo;

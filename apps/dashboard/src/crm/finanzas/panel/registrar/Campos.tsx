@@ -8,7 +8,7 @@ import { remaining } from "../../nueva/paymentCalc";
 import { clp } from "../../nueva/plataCalc";
 import type { PanelSnapshot, Socio } from "../snapshot/types";
 import { MontoInput } from "./MontoInput";
-import { cedibles, CATEGORIAS, elegirVenta, eventosF29, facturasPagables, pagables, sumaDeFilas, ventasAbiertas, type Form } from "./formulario";
+import { cedibles, CATEGORIAS, elegirVenta, facturasPagables, impuestosPagables, pagables, sumaDeFilas, ventasAbiertas, type Form } from "./formulario";
 
 const corto = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const Caja = ({ w, children }: { w: string; children: ReactNode }) => <span className={`inline-block max-w-full ${w}`}>{children}</span>;
@@ -43,6 +43,16 @@ export function Campos({ S, f, setF, malos, filas }: { S: PanelSnapshot; f: Form
             <Caja w="w-72"><SelectInput id="r-factura" ariaLabel="Factura" value={f.factura} onChange={(folio) => { const fx = facturasPagables(venta).find((x) => String(x.folio) === folio); setF((p) => ({ ...p, factura: folio, nota: undefined, monto: p.tocado ? p.monto : fx ? fx.saldo : 0 })); }}
               options={[...facturasPagables(venta).map((x) => ({ value: String(x.folio), label: `la factura ${x.folio} (saldo ${clp(x.saldo)})` })), { value: "", label: "un anticipo, aún sin factura" }]} /></Caja>
           </Frase>
+        ) : null}
+        {venta?.anticipo && !f.factura ? (
+          <div role="group" aria-label="El anticipo de esta venta" className="space-y-1.5 rounded-md border border-warn/40 bg-warn-bg px-3 py-2 text-[13px] text-ink">
+            <p>Esta venta ya tiene un anticipo de <b className="tabular-nums">{clp(venta.anticipo.clp)}</b> anotado el {venta.anticipo.on.split("-").reverse().join("-")}. Una venta tiene un solo anticipo.</p>
+            <label htmlFor="r-reemplaza" className="flex cursor-pointer items-start gap-2">
+              <input id="r-reemplaza" type="checkbox" className="mt-0.5" checked={f.reemplaza} aria-invalid={malos.includes("r-reemplaza") || undefined} onChange={(e) => set({ reemplaza: e.target.checked })} />
+              <span>Cambiar el anticipo a {f.monto > 0 ? <b className="tabular-nums">{clp(f.monto)}</b> : "este monto"} (reemplaza al de {clp(venta.anticipo.clp)}; «Deshacer» lo devuelve)</span>
+            </label>
+            {facturasPagables(venta).length ? <p className="text-xs text-ink-muted">Si el cliente pagó una factura, elige la factura arriba: ese cobro se suma sin tocar el anticipo.</p> : <p className="text-xs text-ink-muted">Cuando la venta tenga factura, un cobro sobre la factura se suma sin tocar el anticipo.</p>}
+          </div>
         ) : null}
       </>
     );
@@ -112,12 +122,12 @@ export function Campos({ S, f, setF, malos, filas }: { S: PanelSnapshot; f: Form
   if (f.tipo === "entrega") return <Frase>El {fecha} Sebastián puso {monto("Monto")} en la cuenta de la empresa</Frase>;
   if (f.tipo === "devolucion") return <Frase>El {fecha} le mandamos {monto("Monto")} a Sebastián</Frase>;
   if (f.tipo === "adelanto") return <Frase>El {fecha} Tatiana sacó {monto("Monto")} del banco, a cuenta de su mitad</Frase>;
-  const E = eventosF29(S);
+  const E = impuestosPagables(S);
   return (
     <>
       {f.nota ? <p className="rounded-md bg-canvas-sunken px-3 py-2 text-[13px] text-ink">{f.nota}</p> : null}
-      <Frase>El {fecha} pagamos {monto("Monto")} del
-        <Caja w="w-80"><SelectInput id="r-imp" ariaLabel="Qué F29" value={f.impEv} placeholder="elige el F29" invalid={malos.includes("r-imp")} options={E.map((e) => ({ value: e.id, label: `${e.fecha ? e.fecha.split("-").reverse().join("-") : "sin fecha"} · ${corto(e.texto.split(":")[0], 44)}` }))}
+      <Frase>El {fecha} pagamos {monto("Monto")} de
+        <Caja w="w-96"><SelectInput id="r-imp" ariaLabel="Qué se pagó" value={f.impEv} placeholder="elige el F29 o la cuota" invalid={malos.includes("r-imp")} options={E.map((e) => ({ value: e.id, label: `${e.fecha ? e.fecha.split("-").reverse().join("-") : "sin fecha"} · ${corto(e.texto, 52)}` }))}
           onChange={(id) => { const ev = E.find((x) => x.id === id); setF((p) => ({ ...p, impEv: id, monto: p.tocado || !ev?.monto ? p.monto : ev.monto })); }} /></Caja>
       </Frase>
     </>

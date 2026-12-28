@@ -7,7 +7,7 @@ import { PanelProvider, usePanel } from "../shell/store";
 import { loadPanelSnapshot } from "../snapshot/loader";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { RegistrarPreset } from "../snapshot/types";
-import { elegirRegistrandoComo } from "./registrandoComo";
+import { ComoPersona } from "../shell/personaPrueba";
 import { Registrar } from "./Registrar";
 
 vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
@@ -24,10 +24,9 @@ function Arnes({ preset }: { preset?: RegistrarPreset }) {
 }
 /** Commands go to a fake `Ctx`; the reload answers a snapshot where Tatiana's advance grew by what was typed. */
 const send = vi.fn(async (_path: string, _body: Record<string, unknown>) => ({ transfer_id: "tr-1", version: 1 }));
-const ctx: Ctx = { send, attach: async () => "doc", refs: {} as Ctx["refs"] };
+const ctx: Ctx = { send, attach: async () => "doc", attachOc: async () => "oc", removeOc: async () => undefined };
 const montar = (preset?: RegistrarPreset) => {
-  elegirRegistrandoComo("tatiana");
-  render(<PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}><Arnes preset={preset} /></PanelProvider>);
+  render(<ComoPersona><PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}><Arnes preset={preset} /></PanelProvider></ComoPersona>);
   fireEvent.click(screen.getByText("abrir"));
 };
 
@@ -78,11 +77,29 @@ describe("Registrar", () => {
     expect((screen.getByLabelText("Factura que se cede") as HTMLSelectElement).value).toBe("");
   });
 
-  it("the person typing is a choice: «Registrando como»", () => {
+  it("«Registrando como» is the signed-in person, not a switch; a transfer is confirmed by someone else", () => {
     montar({ tipo: "entrega" });
+    expect(screen.getByText(/Registrando como:/)).toHaveTextContent("Registrando como: Tatiana Ficticia");
+    expect(screen.queryByRole("button", { name: "Sebastián" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Monto"), { target: { value: "1000" } });
     expect(screen.getByText(/Lo confirma Sebastián/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Sebastián", pressed: false }));
-    expect(screen.getByText(/Lo confirma Tatiana/)).toBeInTheDocument();
+    expect(screen.getByText(/quien lo registra no puede confirmarlo/)).toBeInTheDocument();
+  });
+
+  it("a sale with an advance already: the form says so, shows it and asks before replacing; nothing is sent until the person agrees", async () => {
+    const S = structuredClone(fixtureSnapshot);
+    const v = S.ventas.find((x) => x.por_cobrar_con_iva > 0)!;
+    v.anticipo = { on: "2026-11-01", clp: 700000 };
+    render(<ComoPersona><PanelProvider initial={S} ctx={ctx}><Arnes preset={{ tipo: "cobro", ventaId: v.caso_id }} /></PanelProvider></ComoPersona>);
+    fireEvent.click(screen.getByText("abrir"));
+    fireEvent.change(screen.getByLabelText("Factura"), { target: { value: "" } }); // «un anticipo, aún sin factura»
+    expect(screen.getByRole("group", { name: "El anticipo de esta venta" })).toHaveTextContent(/ya tiene un anticipo de \$\s700\.000/);
+    fireEvent.change(screen.getByLabelText("Monto con IVA"), { target: { value: "5000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Marca «cambiar el anticipo»");
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText(/Cambiar el anticipo a/));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/set-case-advance-received", expect.objectContaining({ opportunity_id: v.caso_id, advance_received_clp: 5000 })));
   });
 });

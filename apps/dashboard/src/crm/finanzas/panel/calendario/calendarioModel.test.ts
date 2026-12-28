@@ -40,7 +40,7 @@ describe("company cash line", () => {
 
   it("starts from the bank reading plus rows registered in this session; the lowest point does not get worse", () => {
     const S = snap([ev({ id: "in", fecha: "2027-01-05", direccion: "entra", tipo: "factura", monto: 800000 }), ev({ id: "tax", fecha: "2027-01-12", monto: 900000 })]);
-    S.movimientos.resumen.saldo_banco_real = { clp: 700000, fecha: "2026-12-24", detalle: "x", fuente: "y" };
+    S.movimientos.resumen.saldo_banco_real = { id: "b1", clp: 700000, fecha: "2026-12-24", cuenta: "todas", leido_por: "Persona Uno", detalle: "x", fuente: "y" };
     const before = buildModel(S);
     expect(before.open).toBe(700000);
     // the client pays today: the row is registered and the future event stops promising it

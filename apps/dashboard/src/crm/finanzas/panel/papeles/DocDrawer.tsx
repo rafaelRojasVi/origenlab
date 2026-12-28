@@ -1,21 +1,21 @@
 /**
- * The drawer of one document (an invoice, a purchase, a sale still to invoice): its fields, where the amounts
- * come from, and the file slot. The dashboard's own `DocViewer` shows signed files from the API; the rows of the
- * snapshot do not carry document ids yet, so the slot says so and «Adjuntar» is disabled.
+ * The drawer of one document (an invoice, a purchase, a sale still to invoice): its fields, where the amounts come from, and its
+ * files (open, attach, remove, in the shared viewer).
  */
 import type { ReactNode } from "react";
 import { Drawer } from "../../../ui";
+import type { DocKind } from "../../nueva/docsApi";
+import { Archivos } from "../docs/Archivos";
 import { Fuente } from "../kit/Fuente";
-import { Adjuntar, SIN_ADJUNTAR } from "./Piezas";
+import type { Doc, Sujeto } from "../snapshot/types";
 
-export function DocDrawer({ titulo, subtitulo, campos, fuente, archivo, conArchivo, extra, onClose }: {
+export function DocDrawer({ titulo, subtitulo, campos, fuente, archivos, extra, onClose }: {
   titulo: string;
   subtitulo?: string;
   campos: Array<[string, ReactNode]>;
   fuente: string;
-  archivo?: string;
-  /** Show the file slot (its button stays disabled until the rows carry document ids). */
-  conArchivo?: boolean;
+  /** The row's files and the row they hang on; omitted for a sale still to invoice (it has none). */
+  archivos?: { sujeto: Sujeto | null; docs: Doc[]; tipo: DocKind };
   extra?: ReactNode;
   onClose: () => void;
 }) {
@@ -31,11 +31,10 @@ export function DocDrawer({ titulo, subtitulo, campos, fuente, archivo, conArchi
       </dl>
       {extra}
       <Fuente>{fuente}</Fuente>
-      {conArchivo ? (
-        <section aria-label="Archivo del papel" className="grid place-items-center gap-2 rounded-lg border border-dashed border-line-strong bg-canvas-sunken p-5 text-center text-[13px] text-ink-muted">
-          {archivo ? <p><span className="font-semibold text-ink">{archivo}</span></p>
-            : <p><span className="font-semibold text-ink">Este papel todavía no se abre aquí</span><br />{SIN_ADJUNTAR}</p>}
-          <Adjuntar etiqueta={archivo ? "Cambiar el archivo" : "Adjuntar el archivo"} variant="secondary" />
+      {archivos ? (
+        <section aria-label="Archivos del papel" className="space-y-2 rounded-lg border border-line bg-canvas-sunken p-3 text-[13px]">
+          <h3 className="text-xs font-semibold text-ink-muted">Archivos de este papel</h3>
+          <Archivos titulo={titulo} sujeto={archivos.sujeto} docs={archivos.docs} tipo={archivos.tipo} />
         </section>
       ) : null}
     </Drawer>

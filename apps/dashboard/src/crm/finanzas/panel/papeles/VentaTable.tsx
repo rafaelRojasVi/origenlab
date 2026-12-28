@@ -2,6 +2,7 @@
 import { useMediaQuery } from "../../../motion";
 import { Badge, fmtDate } from "../../../ui";
 import { FinTable, type Col } from "../../nueva/FinTable";
+import { Archivos } from "../docs/Archivos";
 import { Monto } from "../kit/Monto";
 import type { Panel } from "../shell/store";
 import { estadoFactura, facturaKey, filasVenta, porCobrar, type FilaVenta } from "./papelesView";
@@ -23,6 +24,7 @@ export function VentaTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen
     { key: "neto", label: "Neto", align: "right", cell: (r) => (r.kind === "nc" ? <span className="text-bad"><Monto clp={-Math.abs(r.n.neto)} /></span> : <Monto clp={r.neto} />) },
     { key: "total", label: "Total con IVA", align: "right", cell: (r) => (r.kind === "nc" ? <span className="text-bad"><Monto clp={-Math.abs(r.n.total_con_iva)} /></span> : <Monto clp={r.total} />) },
     ...(ancho ? [{ key: "cobrado", label: "Cobrado con IVA", align: "right" as const, cell: (r: FilaVenta) => (r.kind === "nc" ? null : <Monto clp={r.f.pagado} />) }] : []),
+    { key: "archivos", label: "Archivos", cell: (r) => { const f = r.kind === "nc" ? r.n : r.f; return f.id ? <Archivos titulo={`${r.kind === "nc" ? "Nota de crédito" : "Factura"} N.º ${f.folio ?? "nueva"}`} sujeto={{ tipo: "invoice", id: f.id }} docs={f.documents} tipo="factura" /> : null; } },
     { key: "estado", label: "Estado", cell: (r) => { if (r.kind === "nc") return null; const e = estadoFactura(S, r.f); return <Badge tone={e.tone} title={`${e.nota ?? ""}${r.ncs ? " Menos nota de crédito." : ""}`.trim() || undefined}>{e.label}</Badge>; } },
   ];
   return (

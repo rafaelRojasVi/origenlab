@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Toaster } from "../../../ui";
+import type { Ctx } from "../shell/acciones";
+import { ComoPersona } from "../shell/personaPrueba";
+import { loadPanelSnapshot } from "../snapshot/loader";
 import { usePanelStore, PanelProvider } from "../shell/store";
 import { conImpuestos } from "./datosPrueba";
 import { lineasF29 } from "./F29Suma";
@@ -8,7 +12,10 @@ import { ImpuestosTab } from "./index";
 import { mesesAnteriores } from "./mesesView";
 import { cuotasDe } from "./Tesoreria";
 
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
+
 beforeEach(() => {
+  vi.mocked(loadPanelSnapshot).mockReset().mockImplementation(async () => conImpuestos());
   window.scrollTo = vi.fn();
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
 });
@@ -26,8 +33,8 @@ describe("pure rules", () => {
 
   it("counts paid, late and left instalments", () => {
     const [c1, c2] = conImpuestos().impuestos.convenios;
-    expect(cuotasDe(c1)).toEqual({ pagadas: 1, atrasadas: 1, faltan: 21 });
-    expect(cuotasDe(c2)).toEqual({ pagadas: 4, atrasadas: 0, faltan: 19 });
+    expect(cuotasDe(c1)).toEqual({ pagadas: 1, atrasadas: 1, faltan: 2 });
+    expect(cuotasDe(c2)).toEqual({ pagadas: 1, atrasadas: 0, faltan: 2 });
   });
 
   it("sums the next F29 line by line to the data's amount", () => {
@@ -41,10 +48,10 @@ describe("pure rules", () => {
 describe("ImpuestosTab", () => {
   it("shows the next obligations and opens the registrar with the amount, date and month", () => {
     montar();
-    const primero = screen.getAllByRole("listitem").find((li) => /cuotas de los convenios de pago/.test(li.textContent ?? ""))!;
-    expect(within(primero).getByText("$ 52.000 con IVA")).toBeInTheDocument();
+    const primero = screen.getAllByRole("listitem").find((li) => /cuota 3 de 4 del convenio R-1001/.test(li.textContent ?? ""))!;
+    expect(within(primero).getByText("$ 20.000 con IVA")).toBeInTheDocument();
     fireEvent.click(within(primero).getByRole("button", { name: "Ya lo pagamos" }));
-    expect(JSON.parse(screen.getByTestId("registrar").textContent!)).toEqual({ tipo: "impuesto", periodo: "2026-12", fecha: "2026-12-31", monto: 52000 });
+    expect(JSON.parse(screen.getByTestId("registrar").textContent!)).toEqual({ tipo: "impuesto", eventoId: "cuota:conv-1-q3", fecha: "2026-12-31", monto: 20000 });
   });
 
   it("keeps the long parts closed and out of the Tab order until opened", () => {
@@ -59,13 +66,45 @@ describe("ImpuestosTab", () => {
 
   it("calls out the giro with no agreement and gives each agreement a text alternative", () => {
     montar();
-    expect(screen.getByLabelText("Giro sin convenio")).toHaveTextContent("no tiene convenio de pago");
-    expect(screen.getByRole("img", { name: "1 cuota pagada, 1 atrasada, 21 por pagar" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Giro sin convenio")).toHaveTextContent("no tiene convenio anotado");
+    expect(screen.getByRole("img", { name: "1 cuota pagada, 1 atrasada, 2 por pagar" })).toBeInTheDocument();
   });
 
   it("offers the IVA chart as a table too", () => {
     montar();
     fireEvent.click(screen.getByRole("button", { name: "Tabla" }));
     expect(screen.getByRole("table", { name: "IVA débito y crédito por mes, en pesos" })).toBeInTheDocument();
+  });
+
+  it("«Anotar un convenio» sends record-tgr-agreement with the instalments typed, and says so with «Deshacer»", async () => {
+    const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({ agreement_id: "agr-9" }));
+    const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "o", removeOc: async () => undefined };
+    render(<ComoPersona><PanelProvider initial={conImpuestos()} ctx={ctx}><ImpuestosTab /><Toaster /></PanelProvider></ComoPersona>);
+    fireEvent.click(screen.getByRole("button", { name: "Anotar un convenio" }));
+    const d = screen.getByRole("dialog");
+    fireEvent.change(within(d).getByLabelText("Resolución n.º"), { target: { value: "R-77" } });
+    fireEvent.change(within(d).getByLabelText("Giros que cubre (folio del SII)"), { target: { value: "9002" } });
+    fireEvent.change(within(d).getByLabelText("Total del convenio en pesos"), { target: { value: "60000" } });
+    fireEvent.change(within(d).getByLabelText("Cuántas"), { target: { value: "2" } });
+    fireEvent.change(within(d).getByLabelText("Primera vence"), { target: { value: "2027-01-31" } });
+    fireEvent.change(within(d).getByLabelText("Monto de cada cuota en pesos"), { target: { value: "30000" } });
+    fireEvent.click(within(d).getByRole("button", { name: "Armar las cuotas" }));
+    expect(within(d).getByRole("list", { name: "Cuotas del convenio" }).children).toHaveLength(2);
+    fireEvent.click(within(d).getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith("/v2/commands/record-tgr-agreement", expect.objectContaining({ resolution: "R-77", giro_folios: [9002], total_clp: 60000, instalments: [{ number: 1, due_on: "2027-01-31", amount_clp: 30000 }, { number: 2, due_on: "2027-02-28", amount_clp: 30000 }] }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Deshacer" }).length).toBeGreaterThan(0));
+  });
+
+  it("an instalment marked paid by mistake goes back with «No estaba pagada»; «Pagada» opens the registrar on that instalment", async () => {
+    const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({ version: 3 }));
+    const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "o", removeOc: async () => undefined };
+    render(<ComoPersona><PanelProvider initial={conImpuestos()} ctx={ctx}><ImpuestosTab /><Sonda /><Toaster /></PanelProvider></ComoPersona>);
+    fireEvent.click(screen.getByRole("button", { name: /Las 4 cuotas/ }));
+    const lista = screen.getByRole("list", { name: "Cuotas del convenio R-1001" });
+    fireEvent.click(within(lista).getByRole("button", { name: "La cuota 1 no estaba pagada" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-tgr-instalment-payment", expect.objectContaining({ instalment_id: "conv-1-q1", expected_version: 1 })));
+    fireEvent.click(within(lista).getByRole("button", { name: "Anotar el pago de la cuota 2" }));
+    expect(JSON.parse(screen.getByTestId("registrar").textContent!)).toMatchObject({ tipo: "impuesto", eventoId: "cuota:conv-1-q2" });
   });
 });

@@ -1,6 +1,6 @@
-/** Small pieces shared by the Papeles views: the link to a sale, the disabled «Adjuntar», the short date. */
+/** Small pieces shared by the Papeles views: the link to a sale and the short date. */
 import { crmHash } from "../../../crmRoute";
-import { Button, fmtDate } from "../../../ui";
+import { fmtDate } from "../../../ui";
 import type { PanelSnapshot, PanelTab } from "../snapshot/types";
 import type { FacturaVenta } from "./tipos";
 import { ventaAnterior, ventaOf } from "./papelesView";
@@ -25,12 +25,4 @@ export function VentaDeFactura({ S, f, ir, texto }: { S: PanelSnapshot; f: Factu
   if (ventaOf(S, f.caso)) return <LinkVenta S={S} caso={f.caso} ir={ir} texto={texto} />;
   if (ventaAnterior(S, f)) return <a href={crmHash("fn-ventas")} onClick={(e) => { e.preventDefault(); e.stopPropagation(); ir("ventas"); }} className={LINK} title={`Venta anterior al ${fmtDate(S.meta.inicio_cuentas)}: se ve en Ventas`}>{texto ?? "Venta anterior"}</a>;
   return <span title="Sin venta ligada">{texto ?? <span className="text-ink-faint">sin venta</span>}</span>;
-}
-
-/** Why a document cannot be attached from Papeles yet: the command exists, but these rows carry no document id (phase «documentos»). */
-export const SIN_ADJUNTAR = "Adjuntar desde aquí todavía no se puede: la fila aún no trae el id que pide la orden.";
-
-/** «Adjuntar», disabled with its reason: no fake saves. */
-export function Adjuntar({ etiqueta = "Adjuntar", variant = "quiet" }: { etiqueta?: string; variant?: "quiet" | "secondary" }) {
-  return <Button variant={variant} disabled title={SIN_ADJUNTAR} onClick={(e) => e.stopPropagation()}>{etiqueta}</Button>;
 }

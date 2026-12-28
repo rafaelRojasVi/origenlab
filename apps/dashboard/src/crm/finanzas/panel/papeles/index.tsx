@@ -1,7 +1,8 @@
 /**
  * The «Papeles» tab of «Finanzas (nuevo)»: every document in one place, one finance table at a time —
- * sales invoices, purchase invoices, invoices still to issue, and what is missing per sale. A row opens its
- * document in a drawer; «Descargar para Excel» downloads the view that is open.
+ * sales invoices, purchase invoices, invoices still to issue, client orders, the supplier orders' other papers
+ * and what is missing per sale. A row opens its fields in a drawer and its files in the shared viewer;
+ * «Descargar para Excel» downloads the view that is open.
  */
 import { useState, type ReactNode } from "react";
 import { Button, fmtDate, toast } from "../../../ui";
@@ -10,6 +11,7 @@ import { Monto } from "../kit/Monto";
 import { FinShell } from "../shell/FinShell";
 import type { Panel } from "../shell/store";
 import { CompraTable, SIN_NO_INCLUIR } from "./CompraTable";
+import { OtrosTable } from "./OtrosTable";
 import { DocDrawer } from "./DocDrawer";
 import { EmitirTable } from "./EmitirTable";
 import { FaltanView } from "./FaltanView";
@@ -19,7 +21,7 @@ import { LinkVenta } from "./Piezas";
 import { facturasCompra, facturasVenta, type Modo } from "./tipos";
 import { VentaTable } from "./VentaTable";
 
-const MODOS: Array<{ id: Modo; label: string }> = [{ id: "venta", label: "Facturas de venta" }, { id: "compra", label: "Facturas de compra" }, { id: "emitir", label: "Por emitir" }, { id: "oc", label: "Órdenes de compra" }, { id: "faltan", label: "Faltan" }];
+const MODOS: Array<{ id: Modo; label: string }> = [{ id: "venta", label: "Facturas de venta" }, { id: "compra", label: "Facturas de compra" }, { id: "emitir", label: "Por emitir" }, { id: "oc", label: "Órdenes de compra" }, { id: "otros", label: "Otros papeles" }, { id: "faltan", label: "Faltan" }];
 
 function descargar(S: Panel["S"], modo: Modo) {
   const nombre = `papeles-${modo}-${S.calendario.hoy.replace(/-/g, "")}.csv`;
@@ -35,7 +37,7 @@ function descargar(S: Panel["S"], modo: Modo) {
 
 type Abierto = { tipo: "venta" | "compra" | "emitir"; key: string } | null;
 
-function PapelesBody({ S, ir }: Panel) {
+function PapelesBody({ S, ir, guardar, guardando, refrescar }: Panel) {
   const [modo, setModo] = useState<Modo>("venta");
   const [abierto, setAbierto] = useState<Abierto>(null);
   const cuenta = contar(S);
@@ -44,15 +46,16 @@ function PapelesBody({ S, ir }: Panel) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[22px] font-bold tracking-tight text-ink">Papeles</h2>
-          <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Todos los documentos en un solo lugar: las facturas que emitimos, las que recibimos, las que faltan emitir, las órdenes de compra y lo que falta para cerrar cada venta. Una factura «financiada» es una que cedimos a una financiera: financiamiento de factura (factoring).</p>
+          <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Todos los documentos en un solo lugar: las facturas que emitimos, las que recibimos, las que faltan emitir, las órdenes de compra, los otros papeles de los pedidos a proveedor (DIN, flete, comprobantes) y lo que falta para cerrar cada venta. Una factura «financiada» es una que cedimos a una financiera: financiamiento de factura (factoring).</p>
         </div>
         <Button variant="secondary" onClick={() => descargar(S, modo)}>Descargar para Excel</Button>
       </div>
       <ChipBar label="Qué papeles ver" value={modo} onChange={setModo} options={MODOS.map((m) => ({ ...m, count: cuenta[m.id] }))} />
       {modo === "venta" ? <VentaTable S={S} ir={ir} onOpen={(f) => setAbierto({ tipo: "venta", key: facturaKey(f) })} /> : null}
-      {modo === "compra" ? <CompraTable S={S} ir={ir} onOpen={(c) => setAbierto({ tipo: "compra", key: compraKey(c) })} /> : null}
-      {modo === "emitir" ? <EmitirTable S={S} ir={ir} onOpen={(x) => setAbierto({ tipo: "emitir", key: x.caso })} /> : null}
-      {modo === "oc" ? <OcTable S={S} ir={ir} /> : null}
+      {modo === "compra" ? <CompraTable S={S} ir={ir} refrescar={refrescar} onOpen={(c) => setAbierto({ tipo: "compra", key: compraKey(c) })} /> : null}
+      {modo === "emitir" ? <EmitirTable S={S} ir={ir} refrescar={refrescar} onOpen={(x) => setAbierto({ tipo: "emitir", key: x.caso })} /> : null}
+      {modo === "oc" ? <OcTable S={S} ir={ir} guardar={guardar} guardando={guardando} /> : null}
+      {modo === "otros" ? <OtrosTable S={S} ir={ir} /> : null}
       {modo === "faltan" ? <FaltanView S={S} ir={ir} /> : null}
       <Abierta S={S} ir={ir} abierto={abierto} cerrar={() => setAbierto(null)} />
     </div>
@@ -69,7 +72,7 @@ function Abierta({ S, ir, abierto, cerrar }: Pick<Panel, "S" | "ir"> & { abierto
     const e = estadoFactura(S, f);
     const fi = f.cedida ? S.financiamientos.items.find((x) => x.factura === f.folio) : undefined;
     return (
-      <DocDrawer onClose={cerrar} titulo={f.folio ? `Factura N.º ${f.folio}` : "Factura nueva"} subtitulo={`${f.cliente} · ${fmtDate(f.fecha)}`} archivo={f.archivo} conArchivo
+      <DocDrawer onClose={cerrar} titulo={f.folio ? `Factura N.º ${f.folio}` : "Factura nueva"} subtitulo={`${f.cliente} · ${fmtDate(f.fecha)}`} archivos={{ sujeto: { tipo: "invoice", id: f.id }, docs: f.documents, tipo: "factura" }}
         campos={[["Razón social de la factura", f.cliente], ["Neto", <Monto clp={f.neto} />], ["IVA", <Monto clp={f.iva} />], ["Total con IVA", <Monto clp={f.total_con_iva} />], [f.cedida ? "Depositado por la financiera (con IVA)" : "Cobrado (con IVA)", <Monto clp={f.pagado} />], ["Saldo (con IVA)", <Monto clp={f.saldo} />], ["Estado", e.label],
           ...(e.nota ? [["Detalle", <span className="whitespace-normal text-left">{e.nota}</span>] as [string, ReactNode]] : []),
           ...(fi ? [["Financiada por", `${fi.factora}, el ${fmtDate(fi.cedida_el)}`] as [string, ReactNode], ["Descuento (costo de la venta)", <Monto clp={fi.descuento_perdido} />] as [string, ReactNode]] : []),
@@ -81,14 +84,13 @@ function Abierta({ S, ir, abierto, cerrar }: Pick<Panel, "S" | "ir"> & { abierto
     const c = facturasCompra(S).find((x) => compraKey(x) === abierto.key);
     if (!c) return null;
     return (
-      <DocDrawer onClose={cerrar} titulo={c.proveedor} subtitulo={`${c.tipo === 34 ? "Factura exenta" : "Factura"} N.º ${c.folio} · ${fmtDate(c.fecha)}`} archivo={c.archivo} conArchivo
+      <DocDrawer onClose={cerrar} titulo={c.proveedor} subtitulo={`${c.tipo === 34 ? "Factura exenta" : "Factura"} N.º ${c.folio} · ${fmtDate(c.fecha)}`} archivos={{ sujeto: { tipo: "purchase_document", id: c.id }, docs: c.documents, tipo: "factura" }}
         campos={[["Tipo", TIPO_COMPRA[c.clasificacion] ?? c.clasificacion], ["Neto", <Monto clp={c.neto} />], ["IVA recuperable", <Monto clp={c.iva_recuperable} />], ["Total con IVA", <Monto clp={c.total_con_iva} />], ["Pagó", quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? "no aplica" : "falta dato")], ["Mes del SII", mesLabel(c.periodo_sii) ?? "sin mes"], ["Venta", ventaOf(S, c.caso) ? enlace(c.caso ?? "") : c.clasificacion === "personal" ? "ninguna" : "sin venta"]]}
         fuente={`${c.fuente || "sin dato"}.`}
         extra={c.clasificacion === "personal" ? (
           <section className="space-y-2 rounded-lg border border-line bg-canvas-sunken p-3 text-[13px] text-ink-muted">
             <p>Una compra personal debe quedar como «No incluir» en el Registro de Compras del SII, antes de presentar el F29 de su mes: no da crédito ni es gasto de la empresa.</p>
-            {conIva(c) || c.no_incluir ? <Button variant="secondary" disabled title={SIN_NO_INCLUIR}>{c.no_incluir ? "Volver a incluirla" : "Marcar «No incluir»"}</Button> : null}
-            {conIva(c) || c.no_incluir ? <p className="text-[12px]">{SIN_NO_INCLUIR}</p> : null}
+            {conIva(c) || c.no_incluir ? <p className="text-[12px]"><b>Qué hacer:</b> {SIN_NO_INCLUIR}</p> : null}
           </section>) : null} />
     );
   }

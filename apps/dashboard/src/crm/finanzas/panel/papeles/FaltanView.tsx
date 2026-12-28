@@ -1,10 +1,10 @@
-/** «Faltan»: what is missing, grouped by sale, with what each paper blocks. «Adjuntar» is disabled until the rows carry document ids. */
+/** «Faltan»: what is missing, grouped by sale, with what each paper blocks. A paper is attached on its own row (Órdenes de compra, Facturas, Otros papeles). */
 import type { CSSProperties } from "react";
 import { Badge, EmptyState, Panel } from "../../../ui";
 import { Fuente } from "../kit/Fuente";
 import type { Panel as PanelApi } from "../shell/store";
 import { enviosEsperados, FALTA_TAG, faltanGrupos, quéBloquea } from "./papelesView";
-import { Adjuntar, LinkVenta, SIN_ADJUNTAR } from "./Piezas";
+import { LinkVenta } from "./Piezas";
 
 export function FaltanView({ S, ir }: Pick<PanelApi, "S" | "ir">) {
   const grupos = faltanGrupos(S), n = grupos.reduce((a, g) => a + g.items.length, 0);
@@ -15,7 +15,7 @@ export function FaltanView({ S, ir }: Pick<PanelApi, "S" | "ir">) {
         Papeles y datos que faltan: <b className="text-ink">{n}</b> en <b className="text-ink">{grupos.length}</b> grupos
         {envios ? <> · Además esperamos <b className="text-ink">{envios}</b> envío{envios === 1 ? "" : "s"} (van en el calendario)</> : null}
       </p>
-      <p className="text-[12px] text-ink-muted">{SIN_ADJUNTAR}</p>
+      <p className="text-[12px] text-ink-muted">Cada papel se adjunta en su fila: la OC del cliente en «Órdenes de compra», las facturas en «Facturas de venta» o «Facturas de compra» y los demás en «Otros papeles».</p>
       {grupos.length === 0 ? <EmptyState title="No falta ningún papel">Todo lo que se pidió ya está.</EmptyState> : null}
       {grupos.map((g, k) => {
         const ev = g.venta ? enviosEsperados(g.venta) : 0;
@@ -33,7 +33,7 @@ export function FaltanView({ S, ir }: Pick<PanelApi, "S" | "ir">) {
                     {it.bloquea ? <p className="text-[12px] text-warn">Bloquea las cifras: mientras falte, quedan en estimado.</p> : null}
                     <Fuente>{it.fuente || "sin dato"}{it.adjunto ? ` · adjunto: ${it.adjunto}` : ""}</Fuente>
                   </div>
-                  {it.tipo === "papel" ? (it.adjunto ? <Badge tone="good">adjunto</Badge> : <Adjuntar />) : null}
+                  {it.tipo === "papel" ? (it.adjunto ? <Badge tone="good">adjunto</Badge> : <LinkVenta S={S} caso={g.venta?.caso_id ?? null} ir={ir} texto="Ir a la venta" />) : null}
                 </li>
               ))}
             </ul>

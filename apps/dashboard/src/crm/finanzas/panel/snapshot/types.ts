@@ -4,10 +4,25 @@
  * unknown and the nearby `falta` / `*_falta` / `nota` field says what is missing. Fields the prototype
  * only used as audit aids (`referencia_*`, `verificacion*`, `*_nota` diagnostics) are not typed.
  */
+import type { DocSubject } from "../../nueva/docsApi";
 export type Clp = number;
 /** A calendar day, "2026-12-25". */
 export type Iso = string;
 export type Socio = "tatiana" | "sebastian";
+
+/** A file on a row, as the snapshot lists it: the viewer asks the API for it by the row (`subject`) and this id, never by a path. */
+export interface Doc { id: string; kind: string | null; filename: string | null; content_type: string | null }
+
+/** The finance row a file hangs on (`attach-finance-document`'s `subject_kind` + `subject_id`). */
+export interface Sujeto { tipo: DocSubject; id: string }
+
+/** What the headline of a partner leaves out: the sales with no cost line yet. */
+export interface FaltaSocio {
+  texto: string;
+  venta_neto: Clp;
+  cobrado_con_iva: Clp;
+  ventas: Array<{ caso_id: string; cliente: string; venta_neto: Clp; cobrado_con_iva: Clp }>;
+}
 
 /** A money figure with its provenance. `estimado` → shown with «≈»; `fuente` is plain Spanish a partner can read. */
 export interface Dinero {
@@ -35,6 +50,7 @@ export interface SociosBloque {
   desde: Iso;
   regla: string;
   tatiana: {
+    falta: FaltaSocio | null;
     mitad_cobrada: Dinero & { neto: true; antes_de_gastos: Clp; gastos_restados: Clp };
     mitad_por_cobrar: Dinero;
     adelanto_tomado: DineroConfirmable;
@@ -44,6 +60,7 @@ export interface SociosBloque {
     gastos_empresa_su_mitad: Dinero & { neto: true; por_confirmar_con_los_socios: boolean };
   };
   sebastian: {
+    falta: FaltaSocio | null;
     mitad_cobrada: Dinero & { neto: true; antes_de_gastos: Clp; gastos_restados: Clp };
     mitad_por_cobrar: Dinero;
     capital_puesto: DineroConfirmable;
@@ -58,7 +75,7 @@ export interface SociosBloque {
     total: Clp;
     cada_uno: Clp;
     por_confirmar_con_los_socios: boolean;
-    items: Array<{ fecha: Iso; monto: Clp; texto: string; pagado_desde: string; estimado: boolean }>;
+    items: Array<{ id: string | null; fecha: Iso; monto: Clp; texto: string; pagado_desde: string; estimado: boolean; documents: Doc[] }>;
     nota?: string;
   };
 }
@@ -77,6 +94,9 @@ export type VentaEstado = "esperando_envio" | "sin_papeles" | "falta_costo" | "c
 export type CondicionesPago = "factura_30" | "anticipo_50_factura_30" | "anticipo_50_entrega";
 
 export interface VentaFactura {
+  id: string;
+  version: number | null;
+  documents: Doc[];
   /** `null` while the invoice is only marked «emitida» and the SII has not given it a folio. */
   folio: number | null;
   tipo: number;
@@ -124,6 +144,15 @@ export interface Venta {
     }>;
     importacion_estimada_neto: Clp | null;
     importacion_fuente?: string;
+    /** The shipment this sale's freight + customs belong to: where its estimate and assumed pay day are set (one per shipment). */
+    envio?: {
+      proveedor: string;
+      estimacion_clp: Clp | null;
+      /** Who typed the estimate and when; `null` when it is the quotes'. */
+      estimacion_anotada: { por: string | null; el: Iso } | null;
+      fecha_supuesta: Iso | null;
+      pedidos: Array<{ id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null }>;
+    };
     ppm_neto: Clp;
     ppm_tasa: number;
     neto_con_importacion: Clp | null;
@@ -144,8 +173,12 @@ export interface Venta {
   estado: VentaEstado;
   estado_texto: string;
   entre_las_8_abiertas?: boolean;
-  repartida_el?: Iso | null;
-  monto_oc?: { neto: Clp; motivo: string; antes: Clp } | null;
+  /** What a save on the case needs, so none reads it first. `caso_version` is `null` when the case row is not readable. */
+  caso_version: number | null;
+  /** The sale's ONE advance; a new one REPLACES it (`set-case-advance-received`). */
+  anticipo: { on: Iso; clp: Clp } | null;
+  repartida_el: Iso | null;
+  monto_oc: { neto: Clp; motivo: string; antes: Clp } | null;
   saldo_en_duda?: boolean;
   saldo_en_duda_nota?: string;
 }
@@ -159,6 +192,9 @@ export interface EnvioAlSocio {
 }
 
 export interface Financiamiento {
+  cesion_id: string;
+  cesion_version: number;
+  documents: Doc[];
   factura: number;
   cliente: string;
   caso_id: string;
@@ -178,7 +214,9 @@ export interface Financiamiento {
   vence_fuente?: string;
   vence_aviso: string | null;
   /** Nothing records the client paying the factor yet: `null` + `cliente_pago_falta`. */
-  cliente_pago_a_la_factora: { fecha: Iso; monto: Clp } | null;
+  cliente_pago_a_la_factora: { fecha: Iso; monto: Clp; anotado_por?: string | null } | null;
+  /** The due day passed and the client has not paid. */
+  atrasado?: boolean;
   cliente_pago_falta?: string;
   enviado_al_socio: EnvioAlSocio[] | null;
   enviado_falta?: string;
@@ -211,6 +249,11 @@ export interface MovimientoSocio {
   monto_nota?: string;
   /** The OTHER partner, who must confirm it. */
   confirma?: Socio;
+  documents: Doc[];
+  version: number | null;
+  /** The API refuses a confirmation by the one who registered the transfer or edited it last. */
+  registrada_por: { id: string; name: string } | null;
+  editada_por_id: string | null;
   confirmado_por?: Socio;
   /** Entered in this session, not read from the books. */
   nuevo?: true;
@@ -228,6 +271,9 @@ export interface MovimientoCaja {
   saldo_corrido: Clp;
   fecha_estimada: boolean;
   fuente: string;
+  documents: Doc[];
+  /** The row a file of this movement hangs on; `null` when the movement has no row of its own to attach to. */
+  sujeto: Sujeto | null;
   /** Rows entered in this session also carry these; the calendar's cash line starts from the bank plus the `nuevo` rows. */
   nuevo?: true;
   monto?: Clp;
@@ -248,7 +294,7 @@ export interface Movimientos {
     saldo_caja_en_la_base: Clp;
     saldo_caja_nota?: string;
     /** The bank is not connected: entered by hand, or absent. */
-    saldo_banco_real: { clp: Clp; fecha: Iso; detalle: string; fuente: string } | null;
+    saldo_banco_real: { id: string; clp: Clp; fecha: Iso; cuenta: string; leido_por: string; detalle: string; fuente: string } | null;
     /** Why the bank balance is `null`. */
     saldo_banco_falta?: string;
     diferencia_con_el_banco?: Clp;
@@ -260,6 +306,9 @@ export interface Movimientos {
 }
 
 export interface FacturaVentaFila {
+  id: string;
+  version: number | null;
+  documents: Doc[];
   /** `null` while the invoice is only marked «emitida» and the SII has not given it a folio. */
   folio: number | null;
   tipo: number;
@@ -278,13 +327,19 @@ export interface FacturaVentaFila {
 }
 
 /** A purchase order attached to a sale: the client's OC to us, or our order to the supplier. `fecha` is the day it was attached. */
-export interface OrdenCompra { id: string; tipo: "cliente" | "proveedor"; caso: string; cliente: string; numero: string | null; archivo: string; fecha: Iso; fuente: string }
+export interface OrdenCompra { id: string; tipo: "cliente" | "proveedor"; caso: string; cliente: string; numero: string | null; archivo: string; content_type: string | null; fecha: Iso; fuente: string }
+
+/** A supplier order of a sale, with its papers (proforma, supplier invoice, customs, payment receipts): the «Otros papeles» view. */
+export interface PedidoProveedor { id: string; proveedor: string; caso: string; cliente: string | null; fecha: Iso | null; moneda: string; monto_original: string; pagado_el: Iso | null; documents: Doc[]; fuente: string }
 
 export interface Facturas {
   ocs?: OrdenCompra[];
+  pedidos?: PedidoProveedor[];
   ventas: FacturaVentaFila[];
   por_emitir: Array<{ caso: string; cliente: string; cotizacion: string | null; falta_facturar_con_iva: Clp; ya_facturado_con_iva: Clp; venta_con_iva: Clp; fuente: string }>;
   compras: Array<{
+    id: string;
+    documents: Doc[];
     tipo: number;
     proveedor: string;
     folio: number;
@@ -301,9 +356,38 @@ export interface Facturas {
   notas?: string[];
 }
 
+export interface Cuota { id: string; version: number; numero: number; vence: Iso; monto: Clp; pagada_el: Iso | null; pagado: Clp | null; estado: "pagada" | "atrasada" | "por_pagar" }
+
+/** A Tesorería agreement typed by a person, with its instalments. */
+export interface Convenio {
+  id: string;
+  resolucion: string;
+  acordado_el: Iso;
+  giros: number[];
+  total_clp: Clp;
+  con_condonacion: boolean;
+  nota: string | null;
+  cuotas: Cuota[];
+  pagadas: number;
+  atrasadas: number;
+  por_pagar: number;
+  monto_pagado: Clp;
+  monto_atrasado: Clp;
+  monto_que_falta: Clp;
+  /** The next unpaid instalment's amount / number / day (a late one comes first); `null` when all are paid. */
+  cuota: Clp | null;
+  impagas: number;
+  impaga_detalle: string | null;
+  proxima: Iso | null;
+  proxima_n: number | null;
+  ultima: Iso | null;
+  fuente: string;
+}
+
 export interface Impuestos {
   periodos_f29: Array<{
     periodo: string;
+    version: number | null;
     debito: Clp | null;
     credito: Clp | null;
     remanente_anterior: Clp | null;
@@ -316,6 +400,10 @@ export interface Impuestos {
     fuente: string;
   }>;
   giros: Array<{
+    id: string;
+    documents: Doc[];
+    /** A live Tesorería agreement (typed here) covers it. */
+    en_convenio_anotado: boolean;
     folio: number;
     periodo: string;
     emitido: Iso;
@@ -330,9 +418,9 @@ export interface Impuestos {
   }>;
   /** Why `convenios` is empty, when nothing stores the agreements yet. */
   convenios_falta?: string;
-  convenios: Array<{ resolucion: number; giro: number; con_condonacion: boolean; cuota: Clp; impagas: number; impaga_detalle?: string; proxima: Iso; proxima_n: number; ultima: Iso; fuente: string }>;
+  convenios: Convenio[];
   deuda_tgr: { total_con_recargos: Clp; neta: Clp; reajuste: Clp; interes: Clp; multa: Clp; cuotas_a_pagar_31_dic: Clp; cuota_mensual: Clp; fuente: string } | null;
-  giro_sin_convenio: { folio: number; saldo_sii: Clp; total_tgr: Clp; vencido_desde: Iso; fuente: string } | null;
+  giro_sin_convenio: { folio: number; saldo_sii: Clp; total_tgr: Clp | null; vencido_desde: Iso; fuente: string } | null;
   proximo_f29: {
     periodo: string;
     vence: Iso;
@@ -385,6 +473,20 @@ export interface CalendarioEvento {
   detalle?: string;
   /** Who pays an outflow; absent on inflows. */
   paga?: "sebastian" | "empresa";
+  atrasado?: boolean;
+  /** An unpaid supplier order's event: where its assumed pay day is set. */
+  pedido?: { id: string; version: number | null };
+  /** An instalment of a Tesorería agreement. */
+  cuota?: { id: string; version: number; convenio: string };
+  /** The day a client must pay the factoring company (informative). */
+  cesion?: { id: string; version: number };
+  /** The freight / customs / import-IVA event of a shipment: its supplier orders (where the estimate and the day are set). */
+  pedidos?: Array<{ id: string; version: number; fecha_supuesta: Iso | null; import_estimate_clp: Clp | null }>;
+  /** Only on the freight event: the hand-set estimate (`null` when it is the quotes') and who typed it. */
+  import_estimate_clp?: Clp | null;
+  estimacion?: { por: string | null; el: Iso } | null;
+  /** The import IVA is a floor (19 % of the goods only). */
+  minimo?: boolean;
 }
 
 export interface Calendario {
@@ -393,7 +495,14 @@ export interface Calendario {
   eventos: CalendarioEvento[];
   atrasados: CalendarioEvento[];
   sin_fecha: CalendarioEvento[];
-  caja_empresa: { inicial: Clp; al: Iso; nota?: string };
+  caja_empresa: {
+    inicial: Clp;
+    al: Iso;
+    /** Where the line starts: the bank reading a person typed, or what the registered movements add up to. */
+    origen: "banco" | "movimientos";
+    banco: { id: string; clp: Clp; fecha: Iso; cuenta: string; leido_por: string; detalle: string; fuente: string } | null;
+    nota?: string;
+  };
   /** Company cash only. `null` = the company account stays above zero. */
   primer_deficit: { fecha: Iso; monto: Clp } | null;
   punto_mas_bajo: { fecha: Iso; monto: Clp } | null;

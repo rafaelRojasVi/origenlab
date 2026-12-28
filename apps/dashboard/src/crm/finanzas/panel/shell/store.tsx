@@ -78,6 +78,8 @@ export interface PanelApi {
   guardar: (accion: Accion, opciones?: GuardarOpciones) => Promise<boolean>;
   /** Read the snapshot again (the «Reintentar» of the error state). */
   recargar: () => void;
+  /** Read it again without the loading screen (after something outside `guardar`, like uploading the SII's file). */
+  refrescar: () => Promise<void>;
   registrarAbrir: (preset?: RegistrarPreset) => void;
   registrarCerrar: () => void;
   /** The open preset, or null when the drawer is closed. */
@@ -112,6 +114,8 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
     leer().catch((err) => dispatch({ type: "carga", carga: classifyError(err) }));
   }, [leer]);
 
+  const refrescar = useCallback(async () => { try { await leer(); } catch { toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"); } }, [leer]);
+
   const started = useRef(initial !== null);
   useEffect(() => {
     if (!active || started.current) return;
@@ -128,7 +132,7 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
     const antes = r.S;
     if (opciones.optimista) dispatch({ type: "S", S: opciones.optimista(antes) });
     try {
-      const hecho = await ejecutar(accion, ctx);
+      const hecho = await ejecutar(accion, ctx, antes);
       let texto = hecho.mensaje;
       try { texto = `${hecho.mensaje} ${cambioDeCifras(antes, await leer())}`; } catch { toast("Se guardó, pero no se pudo leer el panel de nuevo: recarga la página.", "warn"); }
       toast(texto, "good", hecho.deshacer ? { action: { label: "Deshacer", onClick: () => void deshacer(hecho.deshacer!) } } : {});
@@ -171,8 +175,8 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ carga: state.carga, S, guardando: state.guardando, guardar, recargar, registrarAbrir, registrarCerrar, registrar: state.registrar, ocultas: state.ocultas, setOcultas, ir }),
-    [state, S, guardar, recargar, registrarAbrir, registrarCerrar, setOcultas, ir],
+    () => ({ carga: state.carga, S, guardando: state.guardando, guardar, recargar, refrescar, registrarAbrir, registrarCerrar, registrar: state.registrar, ocultas: state.ocultas, setOcultas, ir }),
+    [state, S, guardar, recargar, refrescar, registrarAbrir, registrarCerrar, setOcultas, ir],
   );
   return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;
 }

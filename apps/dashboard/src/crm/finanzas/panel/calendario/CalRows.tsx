@@ -1,11 +1,12 @@
 /** The rows of the calendar column: one event row, the list by week, and the three-month grid. */
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Badge } from "../../../ui";
 import { prefersReducedMotion } from "../../../useLeave";
 import { dayLabel, monthLabel, shiftMonth, weekLabel } from "../../calendarioWeeks";
 import { EstBadge } from "../kit/EstBadge";
 import { Monto, moneyText } from "../kit/Monto";
 import type { Venta } from "../snapshot/types";
+import { EnvioHoja } from "../importacion/EnvioAjustes";
 import { dayName } from "./CashLine";
 import { dateAssumed, destOf, diffDays, isMoney, keyOf, monthWeeks, payer, presetOf, splitOf, visible, weeksOf, type CalModel, type Ev, type Filters } from "./calendarioModel";
 
@@ -31,6 +32,10 @@ export interface Ctx {
 
 function Row({ e, c, late = false, undated = false, short = false, i }: { e: Ev; c: Ctx; late?: boolean; undated?: boolean; short?: boolean; i?: number }) {
   const key = keyOf(e), uid = useId();
+  const [ajusta, setAjusta] = useState(false);
+  // the supplier orders behind this event: one unpaid order (its day), or the whole shipment (day + the freight estimate)
+  const pedidos = e.pedidos?.length ? e.pedidos : e.pedido && e.pedido.version !== null ? [{ id: e.pedido.id, version: e.pedido.version, fecha_supuesta: e.fecha_supuesta ? e.fecha : null, import_estimate_clp: null }] : [];
+  const conEstimacion = e.import_estimate_clp !== undefined;
   const li = useRef<HTMLLIElement>(null);
   const { m, ventas } = c;
   const dir = e.direccion, info = !isMoney(e), seb = payer(e) === "sebastian";
@@ -107,8 +112,18 @@ function Row({ e, c, late = false, undated = false, short = false, i }: { e: Ev;
               className="grid h-7 w-7 place-items-center rounded-md border border-transparent text-base font-semibold text-accent hover:border-line hover:bg-canvas-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
             ><span aria-hidden="true">+</span></button>
           ) : null}
+          {pedidos.length && pedidos.every((p) => p.version !== null) ? (
+            <button
+              type="button"
+              aria-label={conEstimacion ? `Fecha supuesta de pago y estimación de flete y aduana: ${e.texto}` : `Fecha supuesta de pago: ${e.texto}`}
+              title={conEstimacion ? "Fecha supuesta y estimación del envío" : "Fecha supuesta de pago"}
+              onClick={() => setAjusta(true)}
+              className="grid h-7 w-7 place-items-center rounded-md border border-transparent text-[13px] text-ink-muted hover:border-line hover:bg-canvas-raised focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            ><span aria-hidden="true">✎</span></button>
+          ) : null}
         </span>
       </div>
+      {ajusta ? <EnvioHoja titulo={conEstimacion ? "Fecha supuesta de pago y estimación del envío" : "Fecha supuesta de pago"} pedidos={pedidos} modos={conEstimacion ? ["dia", "estimacion"] : ["dia"]} estimacionInicial={e.import_estimate_clp ?? null} onClose={() => setAjusta(false)} /> : null}
       {open ? <p id={`src-${uid}`} className="mb-2 ml-[3.25rem] mr-2 rounded-md bg-canvas-sunken px-2 py-1.5 text-[11px] text-ink-muted"><b>Fuente:</b> {e.fuente || "sin fuente anotada"}{e.detalle ? ` · ${e.detalle}` : ""}</p> : null}
     </li>
   );

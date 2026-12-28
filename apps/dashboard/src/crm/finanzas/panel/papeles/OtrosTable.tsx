@@ -1,0 +1,27 @@
+/** «Otros papeles»: the supplier orders of the sales and the papers hung on each (proforma, supplier invoice, customs / DIN, freight, payment receipts). */
+import { Badge, fmtDate } from "../../../ui";
+import { FinTable, type Col } from "../../nueva/FinTable";
+import { Archivos } from "../docs/Archivos";
+import type { Panel } from "../shell/store";
+import type { PedidoProveedor } from "../snapshot/types";
+import { ventaOf } from "./papelesView";
+import { fechaCorta, LinkVenta } from "./Piezas";
+
+export function OtrosTable({ S, ir }: Pick<Panel, "S" | "ir">) {
+  const lista = S.facturas.pedidos ?? [], hoy = S.calendario.hoy;
+  const cols: Col<PedidoProveedor>[] = [
+    { key: "prov", label: "Pedido a proveedor", cell: (p) => <span className="block max-w-[13rem] truncate" title={p.proveedor}>{p.proveedor}</span> },
+    { key: "venta", label: "Venta", cell: (p) => <span className="block max-w-[10rem] truncate">{ventaOf(S, p.caso) ? <LinkVenta S={S} caso={p.caso} ir={ir} texto={p.cliente ?? "Ver venta"} /> : <span className="text-ink-faint">{p.cliente ?? "otra venta"}</span>}</span> },
+    { key: "fecha", label: "Pedido", cell: (p) => (p.fecha ? fechaCorta(p.fecha, hoy) : "") },
+    { key: "monto", label: "Monto", align: "right", cell: (p) => <span className="tabular-nums">{p.moneda} {Number(p.monto_original).toLocaleString("es-CL", { maximumFractionDigits: 2 })}</span> },
+    { key: "pago", label: "Pago", cell: (p) => (p.pagado_el ? <Badge tone="good">pagado el {fmtDate(p.pagado_el)}</Badge> : <Badge tone="warn">sin pagar</Badge>) },
+    { key: "archivos", label: "Papeles", cell: (p) => <Archivos titulo={p.proveedor} sujeto={{ tipo: "supplier_order", id: p.id }} docs={p.documents} tipo="otro" /> },
+  ];
+  return (
+    <div className="space-y-2">
+      <p className="text-[13px] text-ink-muted">Pedidos a proveedor con sus papeles: <b className="text-ink">{lista.length}</b> · Con al menos un archivo: <b className="text-ink">{lista.filter((p) => p.documents.length).length}</b></p>
+      <FinTable label="Pedidos a proveedor y sus papeles" cols={cols} rows={lista} rowKey={(p) => p.id} maxHeight="none" empty={<><b className="text-ink">No hay pedidos a proveedor.</b></>} />
+      <p className="text-[11px] text-ink-faint">Aquí están la proforma, la factura del proveedor, la DIN, el flete, la aduana y los comprobantes de pago de cada pedido. El monto es el del pedido, en su moneda y como lo anotó el caso. Las facturas de compra del SII (con IVA) están en «Facturas de compra».</p>
+    </div>
+  );
+}

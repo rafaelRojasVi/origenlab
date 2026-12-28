@@ -178,9 +178,6 @@ export function csvDe(ms: Array<{ grupo: Grupo; ms: VentaVM[] }>): string {
   return "\ufeff" + L.map((r) => r.map(celda).join(";")).join("\r\n");
 }
 
-/** Why «El cliente ya pagó a la financiera» is off: no command records the client's payment to the financing company. */
-export const SIN_YA_PAGO = "«El cliente ya pagó a la financiera» todavía no guarda nada: falta esa orden en el API.";
-
 /** Cessions of sales before 1 Dec: they have no row in the table, only this block. */
 export function financiadasAnteriores(S: PanelSnapshot): Financiamiento[] {
   return S.financiamientos.items.filter((i) => i.venta_anterior === true || (i.venta_anterior == null && !S.ventas.some((v) => mismaVenta(v, i)))) ;

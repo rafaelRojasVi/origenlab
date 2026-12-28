@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../shell/acciones";
+import { ComoPersona } from "../shell/personaPrueba";
 import { PanelProvider, usePanel } from "../shell/store";
 import { loadPanelSnapshot } from "../snapshot/loader";
 import { ResumenPage } from ".";
@@ -18,7 +19,7 @@ function Sonda() {
     </>
   );
 }
-const montar = (S = snapshotDePrueba()) => render(<PanelProvider initial={S}><ResumenPage /></PanelProvider>);
+const montar = (S = snapshotDePrueba()) => render(<ComoPersona><PanelProvider initial={S}><ResumenPage /></PanelProvider></ComoPersona>);
 
 beforeEach(() => {
   window.scrollTo = vi.fn();
@@ -46,18 +47,24 @@ describe("Resumen", () => {
 
   it("«Confirmar» sends confirm-partner-transfer for that transfer, then shows the reloaded snapshot", async () => {
     const send = vi.fn(async () => ({}));
-    const ctx: Ctx = { send, attach: async () => "d", refs: { traspasos: async (ids: string[]) => ids.map((id) => ({ id, version: 2 })) } as unknown as Ctx["refs"] };
+    const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "oc", removeOc: async () => undefined };
     const despues = snapshotDePrueba();
     despues.socios.tatiana.adelanto_tomado = { ...despues.socios.tatiana.adelanto_tomado, por_confirmar: 0, confirmado: 240000 };
     despues.movimientos.socios = despues.movimientos.socios.map((x) => (x.id === "m3" ? { ...x, confirmado: true, estado: "confirmada" as const } : x));
     vi.mocked(loadPanelSnapshot).mockResolvedValue(despues);
-    render(<PanelProvider initial={snapshotDePrueba()} ctx={ctx}><ResumenPage /></PanelProvider>);
+    render(<ComoPersona><PanelProvider initial={snapshotDePrueba()} ctx={ctx}><ResumenPage /></PanelProvider></ComoPersona>);
     const tatiana = () => screen.getByRole("region", { name: /Tatiana/ });
     expect(tatiana()).toHaveTextContent("por confirmar $ 240.000");
     fireEvent.click(screen.getByRole("button", { name: /^Confirmar: Adelanto de Tatiana/ }));
     await waitFor(() => expect(tatiana()).toHaveTextContent("todo confirmado"));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith("/v2/commands/confirm-partner-transfer", expect.objectContaining({ transfer_id: "m3", expected_version: 2 }));
+    expect(send).toHaveBeenCalledWith("/v2/commands/confirm-partner-transfer", expect.objectContaining({ transfer_id: "m3", expected_version: 1 }));
+  });
+
+  it("the person who registered a transfer does not get a «Confirmar» for it: someone else confirms", () => {
+    render(<ComoPersona id="op-t"><PanelProvider initial={snapshotDePrueba()}><ResumenPage /></PanelProvider></ComoPersona>);
+    expect(screen.queryByRole("button", { name: /^Confirmar: Adelanto de Tatiana/ })).toBeNull();
+    expect(screen.getAllByText(/la confirma otra persona/).length).toBeGreaterThan(0);
   });
 
   it("hides a proposal with «Ocultar» (view only, nothing saved) and shows it again", async () => {
@@ -73,7 +80,7 @@ describe("Resumen", () => {
       const [en, setEn] = useState(true);
       return <><button type="button" onClick={() => setEn((v) => !v)}>cambiar-pestana</button>{en ? <ResumenPage /> : null}</>;
     }
-    render(<PanelProvider initial={snapshotDePrueba()}><Pestana /></PanelProvider>);
+    render(<ComoPersona><PanelProvider initial={snapshotDePrueba()}><Pestana /></PanelProvider></ComoPersona>);
     fireEvent.click(screen.getByRole("button", { name: /^Ocultar por ahora: Entrega/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Confirmar: Entrega/ })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "cambiar-pestana" }));
@@ -83,7 +90,7 @@ describe("Resumen", () => {
   });
 
   it("opens the registrar with a preset for a registration, and goes to the sale for a task", () => {
-    render(<PanelProvider initial={snapshotDePrueba()}><ResumenPage /><Sonda /></PanelProvider>);
+    render(<ComoPersona><PanelProvider initial={snapshotDePrueba()}><ResumenPage /><Sonda /></PanelProvider></ComoPersona>);
     fireEvent.click(screen.getByRole("button", { name: /^Anotar: Registrar el F29/ }));
     expect(screen.getByLabelText("sonda-registrar")).toHaveTextContent('"tipo":"impuesto"');
     fireEvent.click(screen.getByRole("button", { name: "Ver las 3 restantes" }));

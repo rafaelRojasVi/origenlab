@@ -40,8 +40,10 @@ export async function attachDocument(subject: DocSubject, subjectId: string, fil
 export const removeDocument = (documentId: string, note: string, key = newCaseCommandKey()) =>
   post("/v2/commands/remove-finance-document", { document_id: documentId, note }, key);
 
-export const documentUrl = (documentId: string) =>
-  fetchJsonGet<{ url: string; expires_in: number; filename: string }>(operatorApiUrl(`/v2/workspace/finance/finance-documents/${documentId}/url`));
+/** The signed link of a file. With `subject` (the row it hangs on) the API opens it only for that row: an id from another row opens nothing. */
+export const documentUrl = (documentId: string, subject?: { kind: string; id: string }) =>
+  fetchJsonGet<{ url: string; expires_in: number; filename: string }>(
+    operatorApiUrl(`/v2/workspace/finance/finance-documents/${documentId}/url`, subject ? { subject_kind: subject.kind, subject_id: subject.id } : undefined));
 
 export interface RegistroItem {
   at: string;

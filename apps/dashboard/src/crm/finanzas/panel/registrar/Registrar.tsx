@@ -5,14 +5,14 @@
  * changed, with «Deshacer». Presets are accepted as in `formulario.formularioInicial` (and `f29` as an alias of impuesto).
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Button, Drawer, Segmented } from "../../../ui";
+import { Button, Drawer } from "../../../ui";
 import { DOC_ACCEPT, docProblem } from "../../nueva/docsApi";
 import { fetchGastos, type GastoRow } from "../../nueva/gastosApi";
 import { usePanel } from "../shell/store";
-import type { RegistrarPreset, Socio } from "../snapshot/types";
+import { useYo } from "../shell/yo";
+import type { RegistrarPreset } from "../snapshot/types";
 import { Campos } from "./Campos";
 import { accionDe, formularioInicial, normalizarPreset, problemas, quienConfirma, TIPOS, type Form } from "./formulario";
-import { useRegistrandoComo } from "./registrandoComo";
 
 const ids = new WeakMap<object, number>();
 let siguiente = 0;
@@ -25,13 +25,13 @@ export function Registrar() {
 
 function Hoja({ preset }: { preset: RegistrarPreset }) {
   const { S, guardar, guardando, registrarCerrar } = usePanel();
-  const [me, setMe] = useRegistrandoComo();
+  const yo = useYo();
   const p = useMemo<RegistrarPreset>(() => normalizarPreset(preset) ?? {}, [preset]);
-  const [f, setF] = useState<Form | null>(() => (p.tipo ? formularioInicial(S, p.tipo, p, me) : null));
+  const [f, setF] = useState<Form | null>(() => (p.tipo ? formularioInicial(S, p.tipo, p, yo) : null));
   const [errores, setErrores] = useState<Array<[string, string]>>([]);
   const [filas, setFilas] = useState<GastoRow[] | null | "error">(null);
   const cuerpo = useRef<HTMLDivElement>(null);
-  const ff = f ? { ...f, me } : null;
+  const ff = f ? { ...f, yo } : null;
   const titulo = ff ? TIPOS.find((t) => t.id === ff.tipo)?.titulo ?? "Registrar" : "¿Qué pasó?";
   const pideFilas = ff?.tipo === "pago_proveedor";
 
@@ -51,7 +51,7 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
     return () => window.clearTimeout(t);
   }, [f === null, f?.tipo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const elegir = (tipo: Form["tipo"]) => { setErrores([]); setF(formularioInicial(S, tipo, p, me)); };
+  const elegir = (tipo: Form["tipo"]) => { setErrores([]); setF(formularioInicial(S, tipo, p, yo)); };
   const alTeclear = (e: KeyboardEvent<HTMLDivElement>) => {
     const L = [...(cuerpo.current?.querySelectorAll<HTMLElement>("[data-tipo]") ?? [])];
     const i = L.indexOf(e.target as HTMLElement);
@@ -71,11 +71,11 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
     if (accion) void guardar(accion, { alTerminar: registrarCerrar });
   };
   const pista = ff ? pistaDe(ff) : "";
-  const sinComando = ff?.tipo === "impuesto" && !!ff.nota;
+  const sinComando = ff?.tipo === "impuesto" && !!ff.nota && !ff.impEv;
 
   return (
     <Drawer open onClose={registrarCerrar} title={titulo} label="Registrar" busy={guardando}
-      actions={<div className="flex items-center gap-2 text-xs text-ink-muted"><span id="r-me-l">Registrando como</span><Segmented<Socio> label="Registrando como" value={me} onChange={setMe} options={[{ value: "tatiana", label: "Tatiana" }, { value: "sebastian", label: "Sebastián" }]} /></div>}
+      actions={<p className="text-xs text-ink-muted">Registrando como: <b className="font-semibold text-ink">{yo.nombre}</b></p>}
       footer={ff
         ? <div className="flex items-center gap-2"><Button variant="quiet" className="mr-auto" onClick={() => { setErrores([]); setF(null); }} disabled={guardando}>Elegir otra cosa</Button><Button variant="primary" type="submit" form="r-form" disabled={guardando || sinComando}>{guardando ? "Guardando…" : "Guardar"}</Button></div>
         : <div className="flex justify-end"><Button variant="secondary" onClick={registrarCerrar}>Cancelar</Button></div>}>
@@ -125,5 +125,5 @@ function pistaDe(f: Form): string {
   if (f.tipo === "cobro" || f.tipo === "pago_proveedor" || f.tipo === "gasto") return "Monto con IVA, en pesos.";
   if (f.tipo === "factoring") return "Lo que depositó la financiera, en pesos, sin IVA. La cesión y el depósito se guardan juntos.";
   if (f.tipo === "impuesto") return "Pesos. Un impuesto pagado no lleva IVA.";
-  return `Pesos. Es un movimiento de plata entre socios: no lleva IVA. Lo confirma ${quienConfirma(f.me)}.`;
+  return `Pesos. Es un movimiento de plata entre socios: no lleva IVA. Lo confirma ${quienConfirma(f.yo)}, con su propio acceso: quien lo registra no puede confirmarlo.`;
 }

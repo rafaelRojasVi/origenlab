@@ -1,10 +1,14 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
+import { ComoPersona } from "../shell/personaPrueba";
+import { loadPanelSnapshot } from "../snapshot/loader";
 import { PanelProvider } from "../shell/store";
 import { Toaster } from "../../../ui";
 import { PapelesTab } from "./index";
+
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
 
 beforeEach(() => {
   window.scrollTo = vi.fn();
@@ -26,13 +30,20 @@ describe("PapelesTab", () => {
     expect(screen.queryByRole("table", { name: /Facturas de venta/ })).not.toBeInTheDocument();
   });
 
-  it("«Marcar emitida» is disabled and says why (no command marks an invoice by hand)", () => {
+  it("«Por emitir» has no fake «Marcar emitida»: it says how an invoice enters and offers the real SII upload", () => {
     montar();
     fireEvent.click(chip(/^Por emitir/));
-    const b = screen.getAllByRole("button", { name: "Marcar emitida" })[0];
-    expect(b).toBeDisabled();
-    expect(b).toHaveAttribute("title", expect.stringContaining("todavía no guarda nada"));
+    expect(screen.queryByRole("button", { name: "Marcar emitida" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Subir CSV de ventas del SII" })).toBeEnabled();
+    expect(screen.getByText(/Una factura se emite en el sitio del SII/)).toBeInTheDocument();
     expect(chip(/^Por emitir/)).toHaveTextContent("(1)"); // nothing moved
+  });
+
+  it("«No incluir» is a note on what to do on the SII's site, not a button; the purchases view uploads the SII file for real", () => {
+    montar();
+    fireEvent.click(chip(/^Facturas de compra/));
+    expect(screen.queryByRole("button", { name: /No incluir/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Subir CSV de compras del SII" })).toBeEnabled();
   });
 
   it("links a sale invoice to its sale through the tab router", () => {
@@ -41,11 +52,52 @@ describe("PapelesTab", () => {
     expect(window.location.hash).toContain("00000000-0000-4000-8000-000000000001");
   });
 
-  it("opens an invoice in a drawer; «Adjuntar» is disabled with its reason", () => {
+  it("opens an invoice in a drawer with its files: they open, and a file can be attached", () => {
     montar();
     fireEvent.click(within(screen.getAllByRole("table")[0]).getByText("N.º 101"));
     const d = screen.getByRole("dialog");
-    expect(within(d).getByText("Este papel todavía no se abre aquí")).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: "Adjuntar el archivo" })).toBeDisabled();
+    expect(within(d).getByRole("region", { name: "Archivos del papel" })).toBeInTheDocument();
+    expect(within(d).getByRole("button", { name: /factura/i })).toBeInTheDocument(); // the file chip
+    expect(within(d).getByRole("button", { name: "Adjuntar archivo" })).toBeEnabled();
+    expect(screen.queryByText("Este papel todavía no se abre aquí")).toBeNull();
+  });
+
+  it("a file opens in the shared viewer, which asks the API by the row it hangs on (never by a path)", async () => {
+    const pedidos: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => { pedidos.push(String(u)); return new Response(JSON.stringify({ url: "http://127.0.0.1:1/f.pdf", expires_in: 60, filename: "d3.pdf" }), { status: 200, headers: { "Content-Type": "application/json" } }); }));
+    montar();
+    fireEvent.click(within(screen.getAllByRole("table")[0]).getAllByRole("button", { name: /factura/i })[0]);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("d3.pdf");
+    await waitFor(() => expect(pedidos.some((u) => /finance-documents\/d3\/url\?subject_kind=invoice&subject_id=inv-1/.test(u))).toBe(true));
+    vi.unstubAllGlobals();
+  });
+
+  it("«Otros papeles» lists the supplier orders with their papers", () => {
+    montar();
+    expect(chip(/^Otros papeles/)).toHaveTextContent("(1)");
+    fireEvent.click(chip(/^Otros papeles/));
+    const t = screen.getByRole("table", { name: /Pedidos a proveedor y sus papeles/ });
+    expect(within(t).getByText(/Proveedor Demo — pedido 7-26/)).toBeInTheDocument();
+    expect(within(t).getByRole("button", { name: /aduana/i })).toBeInTheDocument();
+  });
+
+  it("attaching a file to a row sends it to that row; removing one asks for a reason and takes the file off with it", async () => {
+    const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({}));
+    const attach = vi.fn(async () => "doc-new");
+    vi.mocked(loadPanelSnapshot).mockResolvedValue(structuredClone(fixtureSnapshot));
+    render(<ComoPersona><PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={{ send, attach, attachOc: async () => "o", removeOc: async () => undefined }}><PapelesTab /><Toaster /></PanelProvider></ComoPersona>);
+    const tabla = screen.getAllByRole("table")[0];
+    const pick = tabla.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const archivo = new File(["x"], "nuevo.pdf", { type: "application/pdf" });
+    fireEvent.change(pick, { target: { files: [archivo] } });
+    await waitFor(() => expect(attach).toHaveBeenCalledWith("invoice", expect.stringMatching(/^inv-/), archivo, "factura"));
+    fireEvent.click(within(tabla).getAllByRole("button", { name: /factura/i })[0]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ url: "http://127.0.0.1:1/f.pdf", expires_in: 60, filename: "d3.pdf" }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    fireEvent.click(await screen.findByRole("button", { name: "Quitar" }));
+    fireEvent.change(await screen.findByLabelText(/Motivo/), { target: { value: "Era de otra venta" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Entiendo las consecuencias/ }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Quitar" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-finance-document", expect.objectContaining({ document_id: "d3", note: "Era de otra venta" })));
+    vi.unstubAllGlobals();
   });
 });

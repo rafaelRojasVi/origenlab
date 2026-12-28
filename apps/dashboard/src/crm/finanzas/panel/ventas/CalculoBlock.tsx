@@ -5,6 +5,7 @@ import { amountEcho } from "../../nueva/TransferSheet";
 import { EstBadge } from "../kit/EstBadge";
 import { Monto } from "../kit/Monto";
 import { usePanel } from "../shell/store";
+import { EnvioBoton } from "../importacion/EnvioAjustes";
 import { Aviso, Fila } from "./bits";
 import type { Linea, VentaVM } from "./ventasView";
 
@@ -72,7 +73,7 @@ export function CalculoBlock({ m }: { m: VentaVM }) {
         {ajuste !== 0 ? (
           <Fila label={`${ajuste > 0 ? "−" : "+"} Ajuste del dólar`} fuente="El reparto usa el costo del equipo con el dólar de la lista; el pedido pagado difiere en pesos"><Monto clp={Math.abs(ajuste)} estimado /> <EstBadge kind="estimado" /></Fila>
         ) : null}
-        {imp != null ? <Fila label="− Flete y aduana (una estimación por envío)" fuente={c.importacion_fuente}><Monto clp={imp} estimado /> <EstBadge kind="estimado" /></Fila> : null}
+        {imp != null ? <Fila label="− Flete y aduana (una estimación por envío)" fuente={`${c.importacion_fuente ?? ""}${c.envio?.estimacion_anotada ? ` · estimación anotada${c.envio.estimacion_anotada.por ? ` por ${c.envio.estimacion_anotada.por}` : ""} el ${fmtDate(c.envio.estimacion_anotada.el)}` : ""}`}><Monto clp={imp} estimado /> <EstBadge kind="estimado" /></Fila> : null}
         <Fila label={`− PPM (${String(c.ppm_tasa * 100).replace(".", ",")} % de la venta neta)`} fuente="Regla de renta: se descuenta antes de repartir"><Monto clp={c.ppm_neto} /></Fila>
         <Fila total label="= Ganancia neta" fuente={`${g.formula}. Fuente: ${g.fuente}.${redondeo}`}>
           <Monto clp={g.neto} estimado={g.estimado || inc} contar />
@@ -84,6 +85,13 @@ export function CalculoBlock({ m }: { m: VentaVM }) {
           </Fila>
         ))}
       </dl>
+      {c.envio ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line py-2">
+          <span className="mr-auto min-w-[12rem] text-[12px] text-ink-muted">Envío de {c.envio.proveedor}: la estimación y el día valen para todo el envío, no solo para esta venta.</span>
+          <EnvioBoton etiqueta="Estimación de flete y aduana del envío" modos={["estimacion"]} pedidos={c.envio.pedidos} titulo="Estimación de flete y aduana del envío" estimacionInicial={c.envio.estimacion_clp} />
+          <EnvioBoton etiqueta="Fecha supuesta de pago" modos={["dia"]} pedidos={c.envio.pedidos} titulo="Fecha supuesta de pago" diaInicial={c.envio.fecha_supuesta} variant="quiet" />
+        </div>
+      ) : null}
       {inc ? <Aviso>{m.why} Con lo conocido se reparte igual, pero cambia cuando llegue ese costo.</Aviso> : null}
     </Panel>
   );

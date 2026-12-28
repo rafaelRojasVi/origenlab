@@ -7,7 +7,6 @@ import { Plegable } from "../kit/Plegable";
 import type { Panel as PanelApi } from "../shell/store";
 import { dueText } from "../../nueva/impuestosCalc";
 import { mesLabel } from "../papeles/papelesView";
-import { todosLosEventos } from "../registrar/formulario";
 import { proximoImpuesto } from "./proximo";
 
 export function QuienPaga({ S }: Pick<PanelApi, "S">) {
@@ -30,16 +29,15 @@ export function Proximo({ S, registrarAbrir }: Pick<PanelApi, "S" | "registrarAb
   const lista = proximoImpuesto(S), hoy = S.calendario.hoy, banco = S.movimientos.resumen.saldo_banco_real, f = S.impuestos.proximo_f29;
   const hastaF29 = f ? lista.filter((x) => x.fecha <= f.vence && x.monto).reduce((a, x) => a + (x.monto ?? 0), 0) : 0;
   const pagar = (x: (typeof lista)[number]) => {
-    // an instalment is a calendar event of its own; an F29 is found by its month
-    const cuota = x.tipo === "cuotas" ? todosLosEventos(S).find((e) => e.tipo === "cuota_convenio_tgr" && e.fecha === x.fecha) : undefined;
-    registrarAbrir({ tipo: "impuesto", ...(cuota ? { eventoId: cuota.id } : { periodo: x.periodo }), fecha: x.fecha, ...(x.monto !== null ? { monto: x.monto } : {}) });
+    // an instalment is marked by its own id; an F29 is found by its month
+    registrarAbrir({ tipo: "impuesto", ...(x.cuotaId ? { eventoId: `cuota:${x.cuotaId}` } : { periodo: x.periodo }), fecha: x.fecha, ...(x.monto !== null ? { monto: x.monto } : {}) });
   };
   return (
     <Panel title="Lo próximo que hay que pagar" note="al SII y a Tesorería" bodyClassName="px-3 py-1">
       {lista.length === 0 ? <p className="py-3 text-[13px] text-ink-muted">No hay impuestos con fecha en el calendario.</p> : (
         <ol className="divide-y divide-line">
           {lista.map((x, i) => (
-            <li key={`${x.fecha}-${x.tipo}`} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-1.5 sm:grid-cols-[6.5rem_minmax(0,1fr)_auto_auto]">
+            <li key={x.cuotaId ?? `${x.fecha}-${x.tipo}`} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-1.5 sm:grid-cols-[6.5rem_minmax(0,1fr)_auto_auto]">
               <div><b className={`block tabular-nums text-ink ${i === 0 ? "text-[17px]" : "text-[14px]"}`}>{fmtDate(x.fecha).replace(/\s\d{4}$/, "")}</b><span className="text-[11px] text-ink-faint">{dueText(x.fecha, hoy).replace("vence ", "")}</span></div>
               <p className="min-w-0 text-[13px] text-ink">{x.texto}</p>
               <div className="flex items-center justify-end gap-2 text-right">

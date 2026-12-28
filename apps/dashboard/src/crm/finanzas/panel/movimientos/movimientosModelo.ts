@@ -4,7 +4,8 @@
  * button saves is an `Accion` (`shell/acciones.ts`). Only a row that is a partner transfer has an id the API can change.
  */
 import { NOMBRE } from "../shell/acciones";
-import type { Iso, MovimientoCaja, MovimientoSocio, PanelSnapshot, RegistrarTipo, Socio } from "../snapshot/types";
+import { puedeConfirmar as puedeConfirmarFila, type Yo } from "../shell/yo";
+import type { Doc, Iso, MovimientoCaja, MovimientoSocio, PanelSnapshot, RegistrarTipo, Socio, Sujeto } from "../snapshot/types";
 import { ROTULO, ventaDe } from "../registrar/formulario";
 
 export interface Unidad {
@@ -33,6 +34,9 @@ export interface Unidad {
   confirma: Socio | null;
   comprobante: boolean | null;
   archivo: string | null;
+  /** The files of the row (the transfer's own, or the cash row's) and the row they hang on; `sujeto` is null when the row has no id to attach to. */
+  docs: Doc[];
+  sujeto: Sujeto | null;
   /** A partner transfer: the only kind of row the API can edit, remove or attach a receipt to from here. */
   editable: boolean;
 }
@@ -79,6 +83,7 @@ export function unidades(S: PanelSnapshot): Unidad[] {
       // The API says who must confirm (`confirma`, the other partner); the old rule is only the fallback.
       confirma: s ? s.confirma ?? (s.tipo === "entrega" ? "tatiana" : "sebastian") : null,
       comprobante: s ? !!s.comprobante : null, archivo: row.archivo ?? null,
+      docs: (s ? s.documents : c?.documents) ?? [], sujeto: s ? { tipo: "partner_transfer", id: s.id } : c?.sujeto ?? null,
       editable: !!s,
     };
   };
@@ -93,12 +98,13 @@ export function unidades(S: PanelSnapshot): Unidad[] {
 }
 
 const dia = (f: string) => f.split("-").reverse().join("-");
-const puedeConfirmar = (u: Unidad, me: Socio) => u.estado === "por_confirmar" && u.confirma === me && !!u.socioRow;
+/** The API's rule: anyone but the one who registered the transfer or edited it last. */
+export const puedeConfirmar = (u: Unidad, yo: Pick<Yo, "id">): boolean => !!u.socioRow && puedeConfirmarFila(u.socioRow, yo);
 
-/** How many movements `me` has to confirm. */
-export const pendientesDe = (S: PanelSnapshot, me: Socio): number => unidades(S).filter((u) => puedeConfirmar(u, me)).length;
-/** The partner transfers `me` has to confirm (their ids), oldest first. */
-export const idsPorConfirmar = (S: PanelSnapshot, me: Socio): string[] => unidades(S).filter((u) => puedeConfirmar(u, me)).map((u) => (u.socioRow as MovimientoSocio).id);
+/** How many movements the signed-in person can confirm. */
+export const pendientesDe = (S: PanelSnapshot, yo: Pick<Yo, "id">): number => unidades(S).filter((u) => puedeConfirmar(u, yo)).length;
+/** The partner transfers the signed-in person can confirm (their ids), oldest first. */
+export const idsPorConfirmar = (S: PanelSnapshot, yo: Pick<Yo, "id">): string[] => unidades(S).filter((u) => puedeConfirmar(u, yo)).map((u) => (u.socioRow as MovimientoSocio).id);
 
 // ---- the screen's list ----
 

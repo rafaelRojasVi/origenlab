@@ -24,21 +24,29 @@ describe("one row per movement (read from the snapshot)", () => {
   });
 });
 
-describe("confirming (who may, and which ids)", () => {
-  it("lists only what the person must confirm, as partner-transfer ids", () => {
+describe("confirming (the API's rule: anyone but the one who registered it or edited it last)", () => {
+  const registra = { id: "op-t" }, otra = { id: "op-otra" };
+  it("lists only what the signed-in person may confirm, as partner-transfer ids", () => {
     const S = base();
-    for (const me of ["tatiana", "sebastian"] as const) {
-      expect(idsPorConfirmar(S, me)).toHaveLength(pendientesDe(S, me));
-    }
-    const todos = [...idsPorConfirmar(S, "tatiana"), ...idsPorConfirmar(S, "sebastian")];
-    expect(todos.every((id) => S.movimientos.socios.some((x) => x.id === id && !x.confirmado))).toBe(true);
+    expect(pendientesDe(S, registra)).toBe(0); // the one pending transfer was registered by this person
+    expect(idsPorConfirmar(S, otra)).toEqual(["m3"]);
+    expect(pendientesDe(S, otra)).toBe(1);
+    expect(pendientesDe(S, { id: "" })).toBe(0); // nobody signed in: nothing
+  });
+
+  it("whoever edited it last cannot confirm it either", () => {
+    const S = base();
+    S.movimientos.socios = S.movimientos.socios.map((x) => (x.id === "m3" ? { ...x, editada_por_id: "op-otra" } : x));
+    expect(idsPorConfirmar(S, otra)).toEqual([]);
+    expect(idsPorConfirmar(S, registra)).toEqual([]); // the registrant stays out too
+    expect(idsPorConfirmar(S, { id: "op-tercera" })).toEqual(["m3"]);
   });
 
   it("nothing is left to confirm once every transfer is confirmed", () => {
     const S = base();
     S.movimientos.socios = S.movimientos.socios.map((x) => ({ ...x, confirmado: true, estado: "confirmada" as const }));
-    expect(pendientesDe(S, "tatiana")).toBe(0);
-    expect(idsPorConfirmar(S, "sebastian")).toEqual([]);
+    expect(pendientesDe(S, otra)).toBe(0);
+    expect(idsPorConfirmar(S, otra)).toEqual([]);
   });
 });
 

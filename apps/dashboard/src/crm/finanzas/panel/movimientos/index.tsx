@@ -6,15 +6,13 @@
  */
 import { useMemo, useState } from "react";
 import { operatorApiUrl } from "../../../../api/operatorClient";
-import { buttonClass, Button, SearchInput, Segmented, toast } from "../../../ui";
+import { buttonClass, Button, ConfirmDialog, SearchInput, toast } from "../../../ui";
 import { ChipBar } from "../../nueva/ChipBar";
 import { RegistroPanel } from "../../nueva/RegistroPanel";
 import { Monto } from "../kit/Monto";
-import { useRegistrandoComo } from "../registrar/registrandoComo";
 import { FinShell } from "../shell/FinShell";
-import { NOMBRE } from "../shell/acciones";
 import { usePanel } from "../shell/store";
-import type { Socio } from "../snapshot/types";
+import { useYo } from "../shell/yo";
 import { NotaBanco } from "./NotaBanco";
 import { TablaMovimientos, type Acciones } from "./TablaMovimientos";
 import { CHIPS, conteos, csvDe, filas, idsPorConfirmar, pendientesDe, totalesPorMes, unidades, type ChipId, type Unidad } from "./movimientosModelo";
@@ -23,25 +21,24 @@ const mesTexto = (m: string) => new Intl.DateTimeFormat("es-CL", { month: "long"
 
 function Contenido() {
   const { S, guardar } = usePanel();
-  const [me, setMe] = useRegistrandoComo();
+  const yo = useYo();
   const [chip, setChip] = useState<ChipId>("todo");
   const [q, setQ] = useState("");
   const [registro, setRegistro] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
   const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
   const todas = useMemo(() => unidades(S), [S]);
   const cuentas = useMemo(() => conteos(todas, S, q), [todas, S, q]);
   const rows = useMemo(() => filas(todas, S, chip, q), [todas, S, chip, q]);
   const meses = useMemo(() => totalesPorMes(rows), [rows]);
-  const mias = pendientesDe(S, me);
+  const mias = pendientesDe(S, yo);
   const quitadas = S.movimientos.socios.filter((r) => r.estado === "quitada").length;
 
   const id = (u: Unidad) => (u.socioRow as NonNullable<Unidad["socioRow"]>).id;
   const acc: Acciones = {
-    me,
     fecha: (u, iso) => { if (iso > S.meta.fecha_datos) toast("La fecha no puede ser futura", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), fecha: iso }); },
     monto: (u, n) => { if (!(n > 0)) toast("Escribe un monto distinto de cero", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), monto: n }); },
     confirmar: (u) => void guardar({ k: "confirmar", ids: [id(u)] }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "confirmada", confirmado: true } : r)) } }) }),
-    adjuntar: (u, archivo) => void guardar({ k: "adjuntar", sujeto: "partner_transfer", id: id(u), archivo }),
     quitar: (u) => void guardar({ k: "quitar_traspaso", id: id(u), motivo: "Quitada desde Movimientos." }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "quitada" } : r)) } }) }),
   };
   const descargar = () => {
@@ -71,10 +68,9 @@ function Contenido() {
         <SearchInput label="Buscar movimientos" placeholder="Buscar cliente, monto, fecha…" value={q} onChange={setQ} className="sm:w-72" />
         <span aria-live="polite" className="text-xs text-ink-muted">{rows.length} de {todas.length} movimientos{quitadas ? ` · ${quitadas} ${quitadas === 1 ? "quitado" : "quitados"} (no se muestra ni cuenta)` : ""}</span>
         <span className="flex-1" />
-        <span className="flex items-center gap-2 text-xs text-ink-muted"><span>Registrando como</span>
-          <Segmented<Socio> label="Registrando como" value={me} onChange={setMe} options={[{ value: "tatiana", label: "Tatiana" }, { value: "sebastian", label: "Sebastián" }]} /></span>
-        <Button variant="secondary" disabled={!mias} title={mias ? `Confirma lo que ${NOMBRE[me]} tiene pendiente` : `No hay nada pendiente para ${NOMBRE[me]}`}
-          onClick={() => void guardar({ k: "confirmar", ids: idsPorConfirmar(S, me) })}>Confirmar todas ({mias})</Button>
+        <span className="text-xs text-ink-muted">Registrando como: <b className="font-semibold text-ink">{yo.nombre}</b></span>
+        <Button variant="secondary" disabled={!mias} title={mias ? "Confirma todo lo que tú no anotaste" : "No hay nada pendiente que puedas confirmar"}
+          onClick={() => setConfirmando(true)}>Confirmar todas ({mias})</Button>
       </div>
       <ChipBar label="Filtros" value={chip} onChange={setChip} options={CHIPS.map((c) => ({ id: c.id, label: c.label, count: cuentas[c.id] }))} />
       {meses.length ? (
@@ -87,6 +83,8 @@ function Contenido() {
       ) : null}
       <TablaMovimientos rows={rows} acc={acc} abiertas={abiertas} alternar={(k) => setAbiertas((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} />
       <p className="text-[11px] text-ink-faint">Fuente: la caja y los traspasos entre socios, más lo anotado aquí. Los cobros, los pagos a proveedor y los gastos van con IVA; las entregas, devoluciones y adelantos son plata entre socios y no llevan IVA; el financiamiento de factura (factoring) muestra lo que depositó la financiera. Haz clic en una fecha o en un monto para cambiarlo; Enter guarda y Escape cancela.</p>
+      {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "traspaso" : "traspasos"}`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
+        onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}
       {registro ? <RegistroPanel title="Registro completo" onClose={() => setRegistro(false)} /> : null}
     </div>
   );

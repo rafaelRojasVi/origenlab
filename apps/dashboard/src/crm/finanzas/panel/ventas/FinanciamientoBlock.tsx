@@ -2,13 +2,14 @@
  * «Financiamiento de factura (factoring)» of one sale: the invoice ceded to a financing company, what it deposited, the discount, the
  * due date, whether the client has paid the financing company («no sabemos» until someone says so), and where the deposit went.
  */
-import { Button, Panel, fmtDate } from "../../../ui";
+import { Panel, fmtDate } from "../../../ui";
 import { EstBadge } from "../kit/EstBadge";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
 import { usePanel } from "../shell/store";
+import { CesionAcciones } from "./CesionAcciones";
 import { Fila } from "./bits";
-import { SIN_YA_PAGO, diasDesde, diasTexto, envios, financiamientosDe, vencimiento, type VentaVM } from "./ventasView";
+import { diasDesde, diasTexto, envios, financiamientosDe, vencimiento, type VentaVM } from "./ventasView";
 
 const fecha = (iso: string | null) => (iso ? fmtDate(iso) : "sin fecha");
 const pct = (n: number) => String(n).replace(".", ",");
@@ -42,14 +43,7 @@ export function FinanciamientoBlock({ m }: { m: VentaVM }) {
                 {env.length ? <span className="text-right">{env.map((e) => <span key={`${e.fecha}-${e.monto}`} className="block"><Monto clp={e.monto} /> · {fecha(e.fecha)} · {e.a}</span>)}</span> : <Monto clp={null} />}
               </Fila>
             </dl>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {pago ? (
-                <Button variant="quiet" disabled title={SIN_YA_PAGO}>Quitar «ya pagó»</Button>
-              ) : (
-                <Button variant="secondary" disabled title={SIN_YA_PAGO}>✓ El cliente ya pagó a la financiera</Button>
-              )}
-              <span className="self-center text-[11px] text-ink-faint">{SIN_YA_PAGO}</span>
-            </div>
+            <CesionAcciones i={i} />
           </div>
         );
       })}

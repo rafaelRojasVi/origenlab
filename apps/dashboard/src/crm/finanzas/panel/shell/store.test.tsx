@@ -19,7 +19,7 @@ const despues = (): typeof fixtureSnapshot => {
   return S;
 };
 const accion = { k: "gasto", fecha: "2026-12-10", categoria: "oficina", detalle: "", monto: 1000, pagoCon: "tatiana" } as const;
-const ctxCon = (send: Ctx["send"]): Ctx => ({ send, attach: async () => "doc", refs: {} as Ctx["refs"] });
+const ctxCon = (send: Ctx["send"]): Ctx => ({ send, attach: async () => "doc", attachOc: async () => "oc", removeOc: async () => undefined });
 const montar = (ctx: Ctx) => renderHook(() => usePanel(), { wrapper: ({ children }: { children: ReactNode }) => <PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}>{children}<Toaster /></PanelProvider> });
 
 /** Toasts live in module state and pile up across tests: the newest one is the last. */
@@ -60,11 +60,10 @@ describe("panel store", () => {
   it("a refused save puts the screen back, shows the dashboard's refusal text and reads the snapshot again", async () => {
     const send = vi.fn(async () => { throw new OperatorApiError(JSON.stringify({ error: { code: "conflict", message: "x", details: { code: "confirmation_by_registrant" } } }), 409); });
     cargar.mockResolvedValue(structuredClone(fixtureSnapshot));
-    const ctx: Ctx = { ...ctxCon(send), refs: { traspasos: async (ids: string[]) => ids.map((id) => ({ id, version: 1 })) } as unknown as Ctx["refs"] };
-    const { result } = montar(ctx);
+    const { result } = montar(ctxCon(send));
     let ok = true;
     await act(async () => {
-      ok = await result.current.guardar({ k: "confirmar", ids: ["t1"] }, { optimista: (S) => ({ ...S, ventas: [] }) });
+      ok = await result.current.guardar({ k: "confirmar", ids: ["m3"] }, { optimista: (S) => ({ ...S, ventas: [] }) });
     });
     expect(ok).toBe(false);
     expect(result.current.S).toEqual(fixtureSnapshot); // the optimistic patch is gone
@@ -74,8 +73,7 @@ describe("panel store", () => {
 
   it("a refusal before any command (no version found) shows its own words and does not reload", async () => {
     const send = vi.fn();
-    const ctx: Ctx = { ...ctxCon(send), refs: { traspasos: async () => [] } as unknown as Ctx["refs"] };
-    const { result } = montar(ctx);
+    const { result } = montar(ctxCon(send));
     await act(async () => { await result.current.guardar({ k: "quitar_traspaso", id: "x", motivo: "m" }); });
     expect(send).not.toHaveBeenCalled();
     expect(ultimo("alert")).toHaveTextContent("No encuentro ese traspaso.");

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../shell/acciones";
 import { loadPanelSnapshot } from "../snapshot/loader";
@@ -10,7 +10,7 @@ import { VentasTab } from ".";
 vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
 const V4 = "00000000-0000-4000-8000-000000000004";
 const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({}));
-const ctx: Ctx = { send, attach: async () => "d", refs: { caso: async () => ({ version: 3, anticipo: null, ocNeto: null, repartida: null }) } as unknown as Ctx["refs"] };
+const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "oc", removeOc: async () => undefined };
 const show = (id: string | null = null) => render(<PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}><VentasTab id={id} /></PanelProvider>);
 afterEach(() => { window.location.hash = ""; });
 
@@ -43,12 +43,21 @@ describe("Ventas tab", () => {
     const d = screen.getByRole("dialog");
     expect(within(d).getByText("Cómo se calcula")).toBeInTheDocument();
     expect(within(d).getByText("Financiamiento de factura (factoring)")).toBeInTheDocument();
-    const yaPago = within(d).getByRole("button", { name: "✓ El cliente ya pagó a la financiera" });
-    expect(yaPago).toBeDisabled(); // no command records it: the reason is on screen
-    expect(yaPago).toHaveAttribute("title", expect.stringContaining("todavía no guarda nada"));
+    expect(within(d).getByRole("button", { name: "✓ El cliente ya pagó a la financiera" })).toBeEnabled();
+    expect(within(d).getByRole("button", { name: "Cambiar la fecha en que el cliente le paga a la financiera" })).toBeEnabled();
     // the invoice is already ceded: no «Financiar» button for it, but a sale with an uncollected invoice that is not ceded has one
     expect(within(d).queryByRole("button", { name: /^Financiar la factura/ })).not.toBeInTheDocument();
     expect(within(d).getByText("financiada")).toBeInTheDocument();
+  });
+
+  it("«El cliente ya pagó a la financiera» saves the day with the cession's version (its undo is tested with the actions)", async () => {
+    send.mockClear();
+    vi.mocked(loadPanelSnapshot).mockResolvedValue(structuredClone(fixtureSnapshot));
+    show(V4);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "✓ El cliente ya pagó a la financiera" }));
+    fireEvent.change(await screen.findByLabelText("Pagó el"), { target: { value: "2026-12-20" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Guardar" }).at(-1)!);
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/record-cession-client-payment", expect.objectContaining({ cession_id: "ces-1", expected_version: 1, paid_on: "2026-12-20" })));
   });
 
   it("offers «Financiar» only for an invoice that is not ceded yet", () => {
@@ -67,7 +76,7 @@ describe("Ventas tab", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar repartida" }));
     expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Quitar «repartida»" })).toBeInTheDocument(); // it comes from the reload
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith("/v2/commands/set-case-distributed", expect.objectContaining({ opportunity_id: fixtureSnapshot.ventas[0].caso_id, opportunity_version: 3, distributed_on: expect.any(String) }));
+    expect(send).toHaveBeenCalledWith("/v2/commands/set-case-distributed", expect.objectContaining({ opportunity_id: fixtureSnapshot.ventas[0].caso_id, opportunity_version: 1, distributed_on: expect.any(String) }));
   });
 
   it("a sale whose profit the API could not give shows «sin dato» and its reason, never $ 0", () => {

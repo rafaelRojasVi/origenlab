@@ -1,10 +1,13 @@
 /**
  * «Qué falta» (a checklist: the sale's missing items plus the financed invoices whose client has not yet paid the financing company, each
  * with its source and the button that fixes it) and «Papeles» (what exists and what is missing, read from the cost lines, the invoices and
- * the missing list: the snapshot has no file list).
+ * the missing list), with each paper's files: open, attach, remove).
  */
 import { useState } from "react";
 import { Button, Panel } from "../../../ui";
+import { Archivos } from "../docs/Archivos";
+import { OcArchivos } from "../docs/OcArchivos";
+import { ventaOf } from "../papeles/papelesView";
 import { EstBadge } from "../kit/EstBadge";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
@@ -67,8 +70,20 @@ export function PapelesBlock({ m }: { m: VentaVM }) {
   return (
     <Panel title="Papeles" bodyClassName="px-3 pb-3">
       <dl>{filas.map(([n, e, nota]) => <Fila key={n} label={n} fuente={nota}>{ESTADO[e]}</Fila>)}</dl>
+      <ul aria-label="Archivos de la venta" className="mt-2 divide-y divide-line border-t border-line text-[13px]">
+        <li className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="text-ink-muted">OC del cliente</span><OcArchivos casoId={v.caso_id} cliente={v.cliente} ocs={(S.facturas.ocs ?? []).filter((o) => o.tipo === "cliente" && (o.caso === v.caso_id || o.caso === v.id))} /></li>
+        {v.facturas.filter((f) => f.id).map((f) => (
+          <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="text-ink-muted">Factura de venta {f.folio == null ? "nueva" : `N.º ${f.folio}`}</span><Archivos titulo={`Factura ${f.folio ?? "nueva"} · ${v.cliente}`} sujeto={{ tipo: "invoice", id: f.id }} docs={f.documents} tipo="factura" /></li>
+        ))}
+        {(S.facturas.pedidos ?? []).filter((p) => p.caso === v.caso_id).map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="min-w-0 truncate text-ink-muted" title={p.proveedor}>Pedido · {p.proveedor}</span><Archivos titulo={p.proveedor} sujeto={{ tipo: "supplier_order", id: p.id }} docs={p.documents} tipo="otro" /></li>
+        ))}
+        {S.facturas.compras.filter((c) => c.caso && ventaOf(S, c.caso)?.caso_id === v.caso_id).map((c) => (
+          <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="min-w-0 truncate text-ink-muted" title={c.proveedor}>Compra · {c.proveedor} N.º {c.folio}</span><Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /></li>
+        ))}
+      </ul>
       <div className="mt-2 flex flex-wrap items-center gap-2"><Button variant="secondary" onClick={() => ir("papeles", v.caso_id)}>Abrir en Papeles</Button></div>
-      <div className="mt-1"><Fuente>Deducido de los costos, las facturas y «qué falta».</Fuente></div>
+      <div className="mt-1"><Fuente>Lo que hay y lo que falta se deduce de los costos, las facturas y «qué falta»; los archivos son los guardados en cada fila.</Fuente></div>
     </Panel>
   );
 }

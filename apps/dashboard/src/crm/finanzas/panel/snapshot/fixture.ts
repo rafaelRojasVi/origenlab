@@ -43,9 +43,13 @@ function venta(n: number, p: { cliente: string; neto: number; costo: number | nu
     cobrado_total_con_iva: p.cobrado,
     por_cobrar_con_iva: total - p.cobrado,
     descuento_factoring: 0,
-    facturas: [{ folio: 100 + n, tipo: 33, fecha: "2026-12-05", neto: p.neto, total_con_iva: total, pagado: p.cobrado, saldo: total - p.cobrado, cedida: p.cedida ?? false }],
+    facturas: [{ id: `inv-${n}`, version: 1, documents: [], folio: 100 + n, tipo: 33, fecha: "2026-12-05", neto: p.neto, total_con_iva: total, pagado: p.cobrado, saldo: total - p.cobrado, cedida: p.cedida ?? false }],
     pagos: p.cobrado > 0 ? [{ fecha: "2026-12-12", monto_con_iva: p.cobrado, tipo: "factura", factura: 100 + n, fuente }] : [],
     falta: p.costo === null ? [{ tipo: "costo", texto: "Falta el costo de la compra", fuente }] : [],
+    caso_version: 1,
+    anticipo: null,
+    repartida_el: null,
+    monto_oc: null,
     estado: p.estado,
     estado_texto: p.estado === "cobrada" ? "Cobrada completa" : p.estado === "falta_costo" ? "Falta el costo" : "Saldo abierto",
   };
@@ -71,12 +75,15 @@ const LE_DEBEMOS = PUSO + COBRADA - DEVUELTO;
 const cobrada = { clp: COBRADA, estimado: false, fuente, neto: true as const, antes_de_gastos: ANTES, gastos_restados: GASTO_CADA_UNO };
 const gastoSuMitad = { clp: GASTO_CADA_UNO, estimado: false, fuente, neto: true as const, por_confirmar_con_los_socios: true };
 
+const DOC = (id: string, kind: string) => ({ id, kind, filename: `${id}.pdf`, content_type: "application/pdf" });
+
 export const fixtureSnapshot: PanelSnapshot = {
   meta: { fecha_datos: "2026-12-25", inicio_cuentas: "2026-12-01", moneda: "CLP" },
   socios: {
     desde: "2026-12-01",
     regla: "Mitad y mitad de la ganancia; el IVA no se reparte.",
     tatiana: {
+      falta: null,
       mitad_cobrada: cobrada,
       mitad_por_cobrar: { clp: POR_COBRAR, estimado: true, fuente },
       adelanto_tomado: { clp: ADELANTO, estimado: false, fuente, confirmado: 0, por_confirmar: ADELANTO, n: 1, n_sin_comprobante: 0 },
@@ -86,6 +93,7 @@ export const fixtureSnapshot: PanelSnapshot = {
       gastos_empresa_su_mitad: gastoSuMitad,
     },
     sebastian: {
+      falta: null,
       mitad_cobrada: { ...cobrada },
       mitad_por_cobrar: { clp: POR_COBRAR, estimado: true, fuente },
       capital_puesto: { clp: PUSO, estimado: false, fuente, confirmado: PUSO, por_confirmar: 0, n: 1, n_sin_comprobante: 0 },
@@ -100,13 +108,16 @@ export const fixtureSnapshot: PanelSnapshot = {
       total: 2 * GASTO_CADA_UNO,
       cada_uno: GASTO_CADA_UNO,
       por_confirmar_con_los_socios: true,
-      items: [{ fecha: "2026-12-08", monto: 2 * GASTO_CADA_UNO, texto: "Gasto de oficina ficticio", pagado_desde: "caja de la empresa", estimado: false }],
+      items: [{ fecha: "2026-12-08", monto: 2 * GASTO_CADA_UNO, texto: "Gasto de oficina ficticio", pagado_desde: "caja de la empresa", estimado: false, id: "g1", documents: [] }],
     },
   },
   ventas,
   financiamientos: {
     items: [
       {
+        cesion_id: "ces-1",
+        cesion_version: 1,
+        documents: [],
         factura: 104,
         cliente: "Cliente Demo S.A.",
         caso_id: ID(4),
@@ -136,31 +147,32 @@ export const fixtureSnapshot: PanelSnapshot = {
   },
   movimientos: {
     socios: [
-      { id: "m1", fecha: "2026-12-03", tipo: "entrega", tipo_texto: "Entrega", socio: "sebastian", monto: 1800000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-04", comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "proveedor", asignado: 1800000, por_asignar: 0, notas: null, quitada_por: null, fuente },
-      { id: "m2", fecha: "2026-12-18", tipo: "te_volvio", tipo_texto: "Devolución", socio: "sebastian", monto: 1120000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-19", comprobante: false, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "empresa", asignado: 0, por_asignar: 0, notas: null, quitada_por: null, fuente },
-      { id: "m3", fecha: "2026-12-20", tipo: "retiro", tipo_texto: "Adelanto", socio: "tatiana", monto: 240000, confirmado: false, estado: "por_confirmar", confirmado_el: null, comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "empresa", asignado: 0, por_asignar: 0, notas: "Nota de prueba", quitada_por: null, fuente },
+      { id: "m1", fecha: "2026-12-03", tipo: "entrega", tipo_texto: "Entrega", socio: "sebastian", monto: 1800000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-04", comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "proveedor", asignado: 1800000, por_asignar: 0, notas: null, quitada_por: null, fuente, documents: [DOC("d1", "comprobante")], version: 2, registrada_por: { id: "op-s", name: "Socio Dos" }, editada_por_id: null },
+      { id: "m2", fecha: "2026-12-18", tipo: "te_volvio", tipo_texto: "Devolución", socio: "sebastian", monto: 1120000, confirmado: true, estado: "confirmada", confirmado_el: "2026-12-19", comprobante: false, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "empresa", asignado: 0, por_asignar: 0, notas: null, quitada_por: null, fuente, documents: [], version: 2, registrada_por: { id: "op-t", name: "Socia Uno" }, editada_por_id: null },
+      { id: "m3", fecha: "2026-12-20", tipo: "retiro", tipo_texto: "Adelanto", socio: "tatiana", monto: 240000, confirmado: false, estado: "por_confirmar", confirmado_el: null, comprobante: true, cuenta_en_las_cifras: true, antes_del_inicio: false, pagado_a: "empresa", asignado: 0, por_asignar: 0, notas: "Nota de prueba", quitada_por: null, fuente, documents: [DOC("d2", "comprobante")], version: 1, registrada_por: { id: "op-t", name: "Socia Uno" }, editada_por_id: null },
     ],
     caja: [
-      { fecha: "2026-12-12", tipo: "invoice_payment", tipo_texto: "Cobro", texto: "Cobro de Laboratorio Ficticio", entra: 1190000, sale: 0, saldo_corrido: 1190000, fecha_estimada: false, fuente },
-      { fecha: "2026-12-18", tipo: "transfer_out", tipo_texto: "Devolución", texto: "Devolución a Sebastián", entra: 0, sale: 1000000, saldo_corrido: 190000, fecha_estimada: false, fuente },
+      { fecha: "2026-12-12", tipo: "invoice_payment", tipo_texto: "Cobro", texto: "Cobro de Laboratorio Ficticio", entra: 1190000, sale: 0, saldo_corrido: 1190000, fecha_estimada: false, fuente, documents: [], sujeto: { tipo: "invoice", id: "inv-2" } },
+      { fecha: "2026-12-18", tipo: "transfer_out", tipo_texto: "Devolución", texto: "Devolución a Sebastián", entra: 0, sale: 1000000, saldo_corrido: 190000, fecha_estimada: false, fuente, documents: [], sujeto: null },
     ],
     resumen: { n_traspasos: 3, n_confirmados: 2, n_por_confirmar: 1, n_sin_comprobante: 1, saldo_caja_en_la_base: 190000, saldo_banco_real: null },
   },
   facturas: {
     ventas: [
-      { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, refiere_a: null, fuente },
-      { folio: 104, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-14", cliente: "Cliente Demo S.A.", caso: "V4", neto: 3200000, iva: 608000, total_con_iva: 3808000, pagado: 0, saldo: 3808000, cedida: true, refiere_a: null, fuente },
+      { folio: 101, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-05", cliente: "Cliente Ficticio", caso: "V1", neto: 1000000, iva: 190000, total_con_iva: 1190000, pagado: 1190000, saldo: 0, cedida: false, refiere_a: null, fuente, id: "inv-1", version: 1, documents: [DOC("d3", "factura")] },
+      { folio: 104, tipo: 33, tipo_texto: "Factura", fecha: "2026-12-14", cliente: "Cliente Demo S.A.", caso: "V4", neto: 3200000, iva: 608000, total_con_iva: 3808000, pagado: 0, saldo: 3808000, cedida: true, refiere_a: null, fuente, id: "inv-4", version: 1, documents: [] },
     ],
     ocs: [
-      { id: "oc1", tipo: "cliente", caso: "V1", cliente: "Cliente Ficticio", numero: "OC-9001", archivo: "OC 9001.pdf", fecha: "2026-12-03", fuente },
-      { id: "oc2", tipo: "proveedor", caso: "V1", cliente: "Cliente Ficticio", numero: "P-77", archivo: "Pedido 77.pdf", fecha: "2026-12-04", fuente },
+      { id: "oc1", tipo: "cliente", caso: "V1", cliente: "Cliente Ficticio", numero: "OC-9001", archivo: "OC 9001.pdf", content_type: "application/pdf", fecha: "2026-12-03", fuente },
+      { id: "oc2", tipo: "proveedor", caso: "V1", cliente: "Cliente Ficticio", numero: "P-77", archivo: "Pedido 77.pdf", content_type: "application/pdf", fecha: "2026-12-04", fuente },
     ],
+    pedidos: [{ id: "so-1", proveedor: "Proveedor Demo — pedido 7-26", caso: "V1", cliente: "Cliente Ficticio", fecha: "2026-12-02", moneda: "USD", monto_original: "3000.00", pagado_el: null, documents: [DOC("d7", "aduana")], fuente }],
     por_emitir: [{ caso: "V3", cliente: "Universidad Ejemplo", cotizacion: "CN09873", falta_facturar_con_iva: 595000, ya_facturado_con_iva: 0, venta_con_iva: 595000, fuente }],
-    compras: [{ tipo: 33, proveedor: "Proveedor Demo", folio: 5001, fecha: "2026-12-06", neto: 600000, iva_recuperable: 114000, total_con_iva: 714000, clasificacion: "mercaderia", pagado_por: "sebastian", periodo_sii: "2026-12", caso: "V1", fuente }],
+    compras: [{ id: "pd-1", documents: [], tipo: 33, proveedor: "Proveedor Demo", folio: 5001, fecha: "2026-12-06", neto: 600000, iva_recuperable: 114000, total_con_iva: 714000, clasificacion: "mercaderia", pagado_por: "sebastian", periodo_sii: "2026-12", caso: "V1", fuente }],
   },
   impuestos: {
-    periodos_f29: [{ periodo: "2026-11", debito: 190000, credito: 114000, remanente_anterior: 0, ppm_tasa: 0.00125, ppm: 1250, total_f29: 77250, pagado_el: "2026-12-12", pagado: 77250, fuente }],
-    giros: [{ folio: 9001, periodo: "2026-09", emitido: "2026-10-05", vence: "2026-10-31", saldo_sii: 500000, estado: "Vencido", convenio: null, vencido: true, total_con_recargos_tgr: 540000, fuente }],
+    periodos_f29: [{ periodo: "2026-11", version: 1, debito: 190000, credito: 114000, remanente_anterior: 0, ppm_tasa: 0.00125, ppm: 1250, total_f29: 77250, pagado_el: "2026-12-12", pagado: 77250, fuente }],
+    giros: [{ id: "gi-1", documents: [], en_convenio_anotado: false, folio: 9001, periodo: "2026-09", emitido: "2026-10-05", vence: "2026-10-31", saldo_sii: 500000, estado: "Vencido", convenio: null, vencido: true, total_con_recargos_tgr: 540000, fuente }],
     convenios: [],
     deuda_tgr: null,
     giro_sin_convenio: { folio: 9001, saldo_sii: 500000, total_tgr: 540000, vencido_desde: "2026-10-31", fuente },
@@ -179,7 +191,7 @@ export const fixtureSnapshot: PanelSnapshot = {
     ],
     atrasados: [{ id: "a1", fecha: "2026-12-20", direccion: "entra", tipo: "saldo_cliente", monto: 595000, texto: "Cobro atrasado", estimado: false, caso: "V3", fuente, falta: "Falta emitir la factura" }],
     sin_fecha: [],
-    caja_empresa: { inicial: 190000, al: "2026-12-25" },
+    caja_empresa: { inicial: 190000, al: "2026-12-25", origen: "movimientos", banco: null },
     primer_deficit: null,
     punto_mas_bajo: { fecha: "2027-01-12", monto: 120000 },
     aporte_sebastian: { total: 0, total_con_fecha: 0, items: [] },

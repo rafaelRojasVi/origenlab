@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Segmented } from "../../../ui";
 import { dayLabel } from "../../calendarioWeeks";
+import { BancoBoton } from "../banco/BancoSheet";
 import { Monto, moneyText } from "../kit/Monto";
 import { Plegable } from "../kit/Plegable";
 import { usePanel } from "../shell/store";
@@ -108,6 +109,7 @@ export function CalendarColumn({ S }: { S: PanelSnapshot }) {
         </Plegable>
       </section>
 
+      <div className="mt-1"><BancoBoton variant="quiet" etiqueta={bank ? "Anotar un saldo más nuevo" : "Anotar el saldo del banco"} /></div>
       <div className="mt-0.5"><CashLine m={m} /></div>
       <Sebastian m={m} />
 
