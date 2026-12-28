@@ -57,7 +57,8 @@ describe("PapelesTab", () => {
     fireEvent.click(within(screen.getAllByRole("table")[0]).getByText("N.º 101"));
     const d = screen.getByRole("dialog");
     expect(within(d).getByRole("region", { name: "Archivos del papel" })).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: /factura/i })).toBeInTheDocument(); // the file chip
+    expect(within(within(d).getByRole("region", { name: "Archivos del papel" })).getByRole("button", { name: /factura/i })).toBeInTheDocument(); // the file chip (the drawer has other buttons about the invoice now)
+    expect(within(d).getByRole("region", { name: "Cobros anotados de la factura 101" })).toBeInTheDocument();
     expect(within(d).getByRole("button", { name: "Adjuntar archivo" })).toBeEnabled();
     expect(screen.queryByText("Este papel todavía no se abre aquí")).toBeNull();
   });

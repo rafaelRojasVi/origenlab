@@ -6,10 +6,10 @@
  */
 import { useMemo, useState } from "react";
 import { operatorApiUrl } from "../../../../api/operatorClient";
-import { buttonClass, Button, ConfirmDialog, SearchInput, toast } from "../../../ui";
+import { buttonClass, Button, ConfirmDialog, fmtDate, SearchInput, toast } from "../../../ui";
 import { ChipBar } from "../../nueva/ChipBar";
 import { RegistroPanel } from "../../nueva/RegistroPanel";
-import { Monto } from "../kit/Monto";
+import { Monto, moneyText } from "../kit/Monto";
 import { FinShell } from "../shell/FinShell";
 import { usePanel } from "../shell/store";
 import { useYo } from "../shell/yo";
@@ -27,6 +27,7 @@ function Contenido() {
   const [q, setQ] = useState("");
   const [registro, setRegistro] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
+  const [quitando, setQuitando] = useState<Unidad | null>(null);
   const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
   const todas = useMemo(() => unidades(S), [S]);
   const cuentas = useMemo(() => conteos(todas, S, q), [todas, S, q]);
@@ -41,7 +42,8 @@ function Contenido() {
     fecha: (u, iso) => { if (iso > S.meta.fecha_datos) toast("La fecha no puede ser futura", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), fecha: iso }); },
     monto: (u, n) => { if (!(n > 0)) toast("Escribe un monto distinto de cero", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), monto: n }); },
     confirmar: (u) => void guardar({ k: "confirmar", ids: [id(u)] }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "confirmada", confirmado: true } : r)) } }) }),
-    quitar: (u) => void guardar({ k: "quitar_traspaso", id: id(u), motivo: "Quitada desde Movimientos." }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "quitada" } : r)) } }) }),
+    // A payment sent straight to a supplier (or any entrega that is split) needs its split emptied first, and a reason: one dialog does both.
+    quitar: (u) => { const r = u.socioRow; if (r && (r.pagado_a === "proveedor" || r.asignado > 0)) setQuitando(u); else void guardar({ k: "quitar_traspaso", id: id(u), motivo: "Quitada desde Movimientos." }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "quitada" } : r)) } }) }); },
   };
   const descargar = () => {
     const a = document.createElement("a");
@@ -88,6 +90,8 @@ function Contenido() {
       <p className="text-[11px] text-ink-faint">Fuente: la caja y los traspasos entre socios, más lo anotado aquí. Los cobros, los pagos a proveedor y los gastos van con IVA; las entregas, devoluciones y adelantos son plata entre socios y no llevan IVA; el financiamiento de factura (factoring) muestra lo que depositó la financiera. Haz clic en una fecha o en un monto para cambiarlo; Enter guarda y Escape cancela.</p>
       {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "traspaso" : "traspasos"}`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
         onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}
+      {quitando ? <ConfirmDialog title="Quitar este pago" lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo."]} requireReason reasonMax={500} confirmLabel="Quitar este pago"
+        onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const u = quitando; setQuitando(null); void guardar({ k: "pago_directo_quitar", id: id(u), motivo }); }} /> : null}
       {registro ? <RegistroPanel title="Registro completo" onClose={() => setRegistro(false)} /> : null}
     </div>
   );

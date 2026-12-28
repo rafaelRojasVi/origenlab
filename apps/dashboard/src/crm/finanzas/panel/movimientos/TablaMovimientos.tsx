@@ -64,7 +64,7 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
         ) : <Badge tone="good">{u.estado === "confirmada" ? "confirmado" : "registrado"}</Badge>}
         {u.comprobante === false || u.docs.length ? <Archivos titulo={`${u.label} del ${fmtDate(u.fecha)}`} sujeto={u.sujeto} docs={u.docs} soloVer={u.socioRow?.estado === "quitada"} /> : u.sujeto ? <Archivos titulo={`${u.label} del ${fmtDate(u.fecha)}`} sujeto={u.sujeto} docs={u.docs} /> : null}
         {u.antes ? <Badge tone="neutral" title="Es de antes del 1 de diciembre: no cuenta en las cuentas de los socios">antes del 1 dic</Badge> : null}
-        <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>Quitar</Button>
+        <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>{u.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}</Button>
       </div>
     ) },
   ];

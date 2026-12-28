@@ -63,6 +63,11 @@ function VentasBody({ panel, id }: { panel: Panel; id: string | null }) {
       <p className="mt-3 text-xs text-ink-muted">
         Tatiana y Sebastián reciben lo mismo (50/50): <b className="font-semibold text-ink">ya ganado</b> = de lo ya cobrado · <b className="font-semibold text-ink">con el saldo</b> = cuando el cliente pague lo que debe · <b className="font-semibold text-ink">financiada</b> = la financiera adelantó la plata y el cliente le paga a ella · montos netos (sin IVA), salvo «Cobrado» (con IVA) · ≈ estimado.
       </p>
+      {S.financiamientos.totales.sin_liquidar.n > 0 ? (
+        <p role="status" data-testid="cedido-sin-liquidar" className="mt-2 rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-ink">
+          Cedido sin liquidar: <b><Monto clp={S.financiamientos.totales.sin_liquidar.total_con_iva} base="con_iva" /></b> en {S.financiamientos.totales.sin_liquidar.n} {S.financiamientos.totales.sin_liquidar.n === 1 ? "factura" : "facturas"} que la financiera todavía no deposita. No es plata cobrada: cuenta cuando se registre la liquidación.
+        </p>
+      ) : null}
       {id && !abierta ? <p role="status" className="mt-3 rounded-lg border border-line bg-canvas-sunken px-3 py-2 text-xs text-ink-muted">Esa venta no está en la lista: solo aparecen las ventas ganadas.</p> : null}
       <div className="mt-4 space-y-6">
         {grupos.length === 0 ? <EmptyState title={q ? `Ninguna venta coincide con «${q}»` : "Todavía no hay ventas"}>{q ? "Prueba con el nombre del cliente o el número de cotización." : "Las ventas ganadas aparecen aquí."}</EmptyState> : null}

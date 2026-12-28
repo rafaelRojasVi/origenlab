@@ -8,6 +8,7 @@ import { Monto, moneyText } from "../kit/Monto";
 import { SplitBar } from "../kit/SplitBar";
 import { usePanel } from "../shell/store";
 import { AbrirRegistrar, Fila } from "./bits";
+import { CederFactura, PagosDeFactura } from "./CicloFactoring";
 import { financiamientosDe, partesDelCobro, proximoCobro, vencimiento, type VentaVM } from "./ventasView";
 import { pctCobrado } from "../snapshot/pct";
 import type { RegistrarPreset } from "../snapshot/types";
@@ -56,6 +57,7 @@ export function CobrosBlock({ m }: { m: VentaVM }) {
         <dl>
           {v.facturas.map((f) => {
             const fi = f.folio == null ? undefined : financiadas.find((i) => i.factura === f.folio);
+            const fila = f.folio == null ? undefined : S.facturas.ventas.find((x) => x.folio === f.folio && (x.tipo === 33 || x.tipo === 34));
             const nombre = f.folio == null ? "Factura nueva (sin folio todavía)" : `Factura ${f.folio}`;
             return (
               <Fila key={f.folio ?? `nueva-${f.fecha}`} label={`${nombre} · ${fmtDate(f.fecha)}`} fuente={<>Total <Monto clp={f.total_con_iva} base="con_iva" /> · cobrado <Monto clp={f.pagado} /> · saldo <Monto clp={f.saldo} />{fi ? ` · ${vencimiento(fi, hoy).largo}` : ""}</>}>
@@ -63,6 +65,7 @@ export function CobrosBlock({ m }: { m: VentaVM }) {
                   <>
                     <AbrirRegistrar etiqueta="Registrar cobro" ayuda={`Registrar cobro de la ${nombre.toLowerCase()}`} preset={reg("cobro", f.saldo, f.folio)} abrir={registrarAbrir} />
                     <AbrirRegistrar etiqueta="Financiar" ayuda={`Financiar la ${nombre.toLowerCase()} (factoring)`} preset={reg("factoring", undefined, f.folio)} abrir={registrarAbrir} />
+                    {fila ? <CederFactura f={fila} /> : null}
                   </>
                 ) : <EstBadge kind="real">cobrada</EstBadge>}
               </Fila>
@@ -70,6 +73,7 @@ export function CobrosBlock({ m }: { m: VentaVM }) {
           })}
         </dl>
       ) : <p className="text-xs text-ink-muted">Aún no hay factura de esta venta.</p>}
+      {v.facturas.map((f) => { const fila = f.folio == null ? undefined : S.facturas.ventas.find((x) => x.folio === f.folio && (x.tipo === 33 || x.tipo === 34)); return fila?.pagos?.length ? <div key={`pg-${f.folio}`} className="mt-2"><PagosDeFactura f={fila} /></div> : null; })}
       <h4 className="mb-0.5 mt-3 text-[13px] font-semibold text-ink">Cobros recibidos</h4>
       {v.pagos.length ? (
         <dl>{v.pagos.map((p, i) => <Fila key={`${p.fecha}-${i}`} label={`${fmtDate(p.fecha)} · ${p.tipo}`} fuente={p.fuente}><Monto clp={p.monto_con_iva} base="con_iva" /></Fila>)}</dl>

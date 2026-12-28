@@ -28,9 +28,19 @@ const saleNet = (c: OpportunityCardData): number | null => {
   return m ? Math.round(Number(m.net_total)) || null : null;
 };
 
+/**
+ * The new Finanzas hands in its own saves, so each one goes through its store (one reload of the panel, a toast with «Deshacer»); without it
+ * (the old page) the buttons post straight to the API as before.
+ */
+export interface ImportacionesStore {
+  asignar: (docs: Array<{ id: string; nombre: string; antes: Array<{ opportunity_id: string; share: number }> }>, reparto: Array<{ opportunity_id: string; share: number }>) => Promise<boolean>;
+  clasificar: (doc: { id: string; nombre: string }, a: "gasto" | "mercaderia") => Promise<boolean>;
+}
+const docNombre = (d: { classification: string; folio: number; supplier_name: string }) => `${DOC_LABEL[d.classification] ?? d.classification} ${d.supplier_name} folio ${d.folio}`;
+
 interface Picked { id: string; label: string; net: number | null; pct: string }
 
-function AsignarAVentas({ envio, onDone }: { envio: Envio; onDone: () => void }) {
+function AsignarAVentas({ envio, onDone, store }: { envio: Envio; onDone: () => void; store?: ImportacionesStore }) {
   const [pipeline] = useResource(fetchPipeline);
   const cards = pipeline.kind === "ready" ? pipeline.data.items.filter(takesCosts) : [];
   // Start from what is already assigned (the first document's allocations), else nothing.
@@ -62,6 +72,11 @@ function AsignarAVentas({ envio, onDone }: { envio: Envio; onDone: () => void })
     try {
       const allocations = picked.map((p) => ({ opportunity_id: p.id, share: Math.round(Number(p.pct.replace(",", ".")) * 1000) / 100000 }));
       if (allocations.some((a) => !(a.share > 0))) { setError("Cada venta necesita un porcentaje mayor que 0."); return; }
+      if (store) {
+        const ok = await store.asignar(envio.documents.map((d) => ({ id: d.document_id, nombre: docNombre(d), antes: d.allocations.map((a) => ({ opportunity_id: a.opportunity_id, share: a.share })) })), allocations);
+        if (ok) onDone(); else setError("No se guardó: lee el aviso y vuelve a intentarlo.");
+        return;
+      }
       for (const d of envio.documents) {
         const key = (keys.current[d.document_id] ??= newCaseCommandKey());
         try {
@@ -116,7 +131,7 @@ function AsignarAVentas({ envio, onDone }: { envio: Envio; onDone: () => void })
 }
 
 /** One reclassification: «No es gasto: es mercadería» (from a gasto) or «Es un gasto» (back). The API refuses a gasto that is assigned to a sale. */
-function ReclassifyButton({ id, to, label, onDone }: { id: string; to: "gasto" | "mercaderia"; label: string; onDone: () => void }) {
+function ReclassifyButton({ id, nombre, to, label, onDone, store }: { id: string; nombre: string; to: "gasto" | "mercaderia"; label: string; onDone: () => void; store?: ImportacionesStore }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = useRef(newCaseCommandKey());
@@ -124,6 +139,10 @@ function ReclassifyButton({ id, to, label, onDone }: { id: string; to: "gasto" |
     setBusy(true);
     setError(null);
     try {
+      if (store) {
+        if (await store.clasificar({ id, nombre }, to)) onDone(); else setError("No se guardó: lee el aviso y vuelve a intentarlo.");
+        return;
+      }
       await reclassifyPurchase({ purchase_document_id: id, classification: to,
         note: to === "gasto" ? "Corregido en Importaciones: es un gasto." : "Corregido en Importaciones: no es gasto, es mercadería." }, key.current);
       key.current = newCaseCommandKey();
@@ -144,7 +163,7 @@ function ReclassifyButton({ id, to, label, onDone }: { id: string; to: "gasto" |
   );
 }
 
-function GastosReclasificables({ docs, may, reload }: { docs: GastoDocument[]; may: boolean; reload: () => void }) {
+function GastosReclasificables({ docs, may, reload, store }: { docs: GastoDocument[]; may: boolean; reload: () => void; store?: ImportacionesStore }) {
   if (docs.length === 0) return null;
   return (
     <details className="rounded-lg border border-line px-3 py-2.5">
@@ -154,7 +173,7 @@ function GastosReclasificables({ docs, may, reload }: { docs: GastoDocument[]; m
         {docs.map((d) => (
           <li key={d.document_id} className="flex flex-wrap items-center justify-between gap-x-3">
             <span>{d.supplier_name} · folio {d.folio} · {fmtDate(d.issued_on)} · {clp(d.net_amount)} neto</span>
-            {may && <ReclassifyButton id={d.document_id} to="mercaderia" label="No es gasto: es mercadería" onDone={reload} />}
+            {may && <ReclassifyButton id={d.document_id} nombre={`${d.supplier_name} folio ${d.folio}`} to="mercaderia" label="No es gasto: es mercadería" onDone={reload} store={store} />}
           </li>
         ))}
       </ul>
@@ -162,7 +181,7 @@ function GastosReclasificables({ docs, may, reload }: { docs: GastoDocument[]; m
   );
 }
 
-function EnvioCard({ envio, may, reload }: { envio: Envio; may: boolean; reload: () => void }) {
+function EnvioCard({ envio, may, reload, store }: { envio: Envio; may: boolean; reload: () => void; store?: ImportacionesStore }) {
   const [open, setOpen] = useState(false);
   const estimate = estimateLine(envio, clp);
   return (
@@ -180,7 +199,7 @@ function EnvioCard({ envio, may, reload }: { envio: Envio; may: boolean; reload:
             <span className="flex items-center gap-2">
               {clp(d.net_amount)} neto
               {may && (d.classification === "mercaderia" || d.classification === "flete") && d.assigned_share <= 0
-                && <ReclassifyButton id={d.document_id} to="gasto" label="Es un gasto" onDone={reload} />}
+                && <ReclassifyButton id={d.document_id} nombre={docNombre(d)} to="gasto" label="Es un gasto" onDone={reload} store={store} />}
               {d.assigned_share <= 0 ? <Badge tone="warn">sin asignar</Badge>
                 : <span className="text-xs text-ink-muted">{d.allocations.map((a) => `${a.title ?? "caso"} ${Math.round(a.share * 1000) / 10} %`).join(" · ")}</span>}
             </span>
@@ -189,13 +208,13 @@ function EnvioCard({ envio, may, reload }: { envio: Envio; may: boolean; reload:
       </ul>
       {may && <div><Button type="button" variant="secondary" onClick={() => setOpen(true)}>Asignar a ventas</Button></div>}
       <Drawer open={open} onClose={() => setOpen(false)} title="Asignar a ventas" subtitle={`${KIND_TITLE[envio.kind]} del ${fmtDate(envio.date)}`}>
-        {open && <AsignarAVentas envio={envio} onDone={() => { setOpen(false); reload(); }} />}
+        {open && <AsignarAVentas envio={envio} store={store} onDone={() => { setOpen(false); reload(); }} />}
       </Drawer>
     </li>
   );
 }
 
-export function ImportacionesSection() {
+export function ImportacionesSection({ store }: { store?: ImportacionesStore } = {}) {
   const [state, reload] = useResource(fetchFinanceImportaciones);
   const may = useMayRunCaseCommands();
   return (
@@ -209,8 +228,8 @@ export function ImportacionesSection() {
                 : data.unassigned_documents > 0 ? `${data.unassigned_documents} documentos sin asignar a una venta: sin eso, la ficha de cada venta usa el costo estimado.`
                   : "Todos los documentos están asignados a una venta."}
             </p>
-            <ul className="flex flex-col gap-2.5">{data.envios.map((e) => <EnvioCard key={e.id} envio={e} may={may} reload={reload} />)}</ul>
-            <GastosReclasificables docs={data.gasto_documents ?? []} may={may} reload={reload} />
+            <ul className="flex flex-col gap-2.5">{data.envios.map((e) => <EnvioCard key={e.id} envio={e} may={may} reload={reload} store={store} />)}</ul>
+            <GastosReclasificables docs={data.gasto_documents ?? []} may={may} reload={reload} store={store} />
           </>
         )}
       </ResourceGate>

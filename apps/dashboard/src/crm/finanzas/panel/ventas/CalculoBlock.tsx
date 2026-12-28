@@ -9,7 +9,7 @@ import { EnvioBoton } from "../importacion/EnvioAjustes";
 import { Aviso, Fila } from "./bits";
 import type { Linea, VentaVM } from "./ventasView";
 
-const CONCEPTO: Record<string, string> = { pedido: "Pedido a proveedor", compra: "Factura de compra", factoring: "Financiamiento de factura", producto: "Equipo" };
+const CONCEPTO: Record<string, string> = { pedido: "Pedido a proveedor", compra: "Factura de compra", factoring: "Financiamiento de factura", producto: "Equipo", din: "Aduana (DIN)", flete: "Flete", est_import: "Flete y aduana (estimado)", importacion_estimada: "Importación" };
 const etiqueta = (l: Linea) => `${CONCEPTO[l.concepto] ? `${CONCEPTO[l.concepto]} · ` : ""}${l.proveedor}`;
 
 function LineaCosto({ l, pagado }: { l: Linea; pagado: string | null }) {

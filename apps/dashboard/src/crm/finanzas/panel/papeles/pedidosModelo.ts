@@ -6,7 +6,7 @@ import type { SupplierOrder } from "../../financeApi";
 import { payText } from "../../HoyColumns";
 import { casosDe, type VentaCobro } from "../../nueva/PagarSheet";
 import type { GastoRow } from "../../nueva/gastosApi";
-import type { PanelSnapshot, PedidoFila } from "../snapshot/types";
+import type { MovimientoSocio, PanelSnapshot, PedidoFila } from "../snapshot/types";
 
 export type PedidoChip = "todos" | "sin_pagar" | "pagados" | "sin_venta";
 export const PEDIDO_CHIPS: Array<{ id: PedidoChip; label: string; pred: (p: PedidoFila) => boolean }> = [
@@ -62,3 +62,7 @@ export function csvPedidos(rows: PedidoFila[]): Array<Array<string | number>> {
     ...rows.map((p) => [p.proveedor, p.referencia ?? "", p.moneda, p.monto_original, p.monto_clp ?? "", p.dolar ? `${p.dolar.tasa}${p.dolar.estimado ? " (estimado)" : ""}` : "", p.pagado_el ?? "", p.pagado_por ?? "", p.esperado_el ?? "", p.recibido_el ?? "", p.fecha_supuesta ?? "",
       p.envio?.estimacion_neto ?? "", p.ventas.map((v) => v.cliente).join(" / "), p.documents.length])];
 }
+
+/** The payments sent straight to the supplier (`pay-orders-by-partner`) that were split to this order: each can be taken back with «Quitar este pago». */
+export const pagosDirectosDe = (S: PanelSnapshot, pedidoId: string): MovimientoSocio[] =>
+  S.movimientos.socios.filter((m) => !m.quitada_por && m.pagado_a === "proveedor" && (m.asignaciones ?? []).some((a) => a.destino.tipo === "supplier_order" && a.destino.id === pedidoId));

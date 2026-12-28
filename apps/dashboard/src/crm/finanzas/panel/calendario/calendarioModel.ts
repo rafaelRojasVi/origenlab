@@ -143,6 +143,7 @@ export function destOf(e: Ev, ventas: Venta[]): Dest {
 /** What «+» opens in the registrar; `null` = nothing for us to register (financing due dates, informative rows). */
 export function presetOf(e: Ev, ventas: Venta[], today: string): RegistrarPreset | null {
   const v = saleOf(e, ventas), t = e.tipo || "";
+  if (t === "retencion_por_liberar") return null; // the financing company releases it: it is recorded on the invoice («Liberar retención»), not as a client payment
   const base: RegistrarPreset = { fecha: e.fecha ?? today };
   if (e.monto != null) base.monto = e.monto;
   if (e.direccion === "entra") {
@@ -161,7 +162,7 @@ export function presetOf(e: Ev, ventas: Venta[], today: string): RegistrarPreset
 /** Whose money an incoming payment is: share collected of the sale × (half each; IVA + PPM; the rest is capital back to Sebastián). */
 export function splitOf(e: Ev, ventas: Venta[]): { tatiana: number; sebastian: number; capital: number; impuestos: number } | null {
   const v = saleOf(e, ventas);
-  if (!v || e.direccion !== "entra" || !e.monto || !v.venta.total_con_iva) return null;
+  if (!v || e.direccion !== "entra" || e.tipo === "retencion_por_liberar" || !e.monto || !v.venta.total_con_iva) return null;
   const share = e.monto / v.venta.total_con_iva;
   if (v.mitad_cada_uno.tatiana === null || v.mitad_cada_uno.sebastian === null) return null; // no profit yet: nothing to split
   const tatiana = v.mitad_cada_uno.tatiana * share, sebastian = v.mitad_cada_uno.sebastian * share;

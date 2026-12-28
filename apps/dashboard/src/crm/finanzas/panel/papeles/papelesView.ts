@@ -133,7 +133,7 @@ export function filasOc(S: PanelSnapshot): FilaOc[] {
   const sinOc = S.ventas.filter((v) => !ocs.some((o) => o.tipo === "cliente" && (o.caso === v.caso_id || o.caso === v.id)));
   return [...ocs.map((oc) => ({ oc })), ...sinOc.map((falta) => ({ falta }))];
 }
-export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ oc: (S.facturas.ocs ?? []).length, pedidos: S.pedidos.items.length, otros: (S.facturas.pedidos ?? []).length, venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
+export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ oc: (S.facturas.ocs ?? []).length, pedidos: S.pedidos.items.length, otros: (S.facturas.pedidos ?? []).length, venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S), importaciones: 0 });
 
 /* ---- CSV (one file per view; «;» separated, UTF-8 with BOM, opens in Excel) ---- */
 export function csvFilas(S: PanelSnapshot, modo: Modo): Array<Array<string | number>> {

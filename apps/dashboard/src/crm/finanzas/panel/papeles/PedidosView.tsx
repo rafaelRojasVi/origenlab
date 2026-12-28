@@ -15,8 +15,8 @@ import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
 import { HojaPagar, HojaPedido } from "../pedidos/Hojas";
 import type { Panel } from "../shell/store";
-import type { PedidoFila } from "../snapshot/types";
-import { contarPedidos, costosEstimados, pedidosVisibles, PEDIDO_CHIPS, textoEnvio, type PedidoChip } from "./pedidosModelo";
+import type { MovimientoSocio, PedidoFila } from "../snapshot/types";
+import { contarPedidos, costosEstimados, pagosDirectosDe, pedidosVisibles, PEDIDO_CHIPS, textoEnvio, type PedidoChip } from "./pedidosModelo";
 import { fechaCorta, LinkVenta } from "./Piezas";
 
 const num = (n: number) => n.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -26,6 +26,7 @@ const dolarTexto = (p: PedidoFila) => (p.dolar ? `dólar $${num(p.dolar.tasa)}${
 
 function Pago({ p, hoy }: { p: PedidoFila; hoy: string }) {
   if (p.pagado_el) return <span><Badge tone="good">pagado el {fechaCorta(p.pagado_el, hoy)}</Badge><small className="block text-[11px] text-ink-muted">{p.pagado_por ? `pagó ${QUIEN[p.pagado_por]}` : "falta dato de quién pagó"}</small></span>;
+  if (p.estimado) return <span><Badge tone="warn">costo estimado</Badge><small className="block text-[11px] text-ink-muted">sin pedido real: no hay nada que pagar todavía</small></span>;
   return (
     <span><Badge tone="warn">{p.pagado_clp > 0 ? "pagado en parte" : "sin pagar"}</Badge>
       <small className="block text-[11px] text-ink-muted">{p.fecha_supuesta ? `día supuesto: ${fechaCorta(p.fecha_supuesta, hoy)}` : "sin día supuesto"}{p.pagado_clp > 0 && p.debe_clp !== null ? ` · falta $${p.debe_clp.toLocaleString("es-CL")}` : ""}</small></span>
@@ -55,6 +56,7 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
   const [pagando, setPagando] = useState<string | null>(null);
   const [quitando, setQuitando] = useState<PedidoFila | null>(null);
   const [quitandoPago, setQuitandoPago] = useState<{ p: PedidoFila; grupo: string; texto: string } | null>(null);
+  const [quitandoDirecto, setQuitandoDirecto] = useState<MovimientoSocio | null>(null);
   const hoy = S.calendario.hoy;
   const filas = pedidosVisibles(S, chip, q), cuenta = contarPedidos(S);
   const detalle = S.pedidos.items.find((x) => x.id === abierto) ?? null;
@@ -128,6 +130,11 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
               <li key={g.grupo} className="flex items-center gap-2 px-3 py-1.5"><span className="min-w-0 flex-1">{fmtDate(g.fecha)} · <Monto clp={g.monto} /> · <span className="text-ink-muted">{g.pagado_por === "sebastian" ? "Sebastián" : g.pagado_por === "tatiana" ? "Tatiana" : "falta dato"}</span></span>
                 <button type="button" disabled={guardando} aria-label={`Quitar el pago del ${fmtDate(g.fecha)}`} onClick={() => setQuitandoPago({ p: detalle, grupo: g.grupo, texto: `${fmtDate(g.fecha)} · $${g.monto.toLocaleString("es-CL")}` })} className="h-8 w-8 shrink-0 rounded-md text-ink-muted hover:bg-canvas-sunken hover:text-bad">✕</button></li>))}</ul>
               : <p className="text-[12px] text-ink-faint">{detalle.pagado_el ? "Marcado pagado sin una transferencia registrada: para quitarlo, edita el pedido y borra «Pagado el»." : "Sin pagos registrados."}</p>}
+            {pagosDirectosDe(S, detalle.id).length ? (
+              <ul aria-label="Pagos enviados directo al proveedor" className="divide-y divide-line rounded-md border border-line text-[13px]">{pagosDirectosDe(S, detalle.id).map((m) => (
+                <li key={m.id} className="flex items-center gap-2 px-3 py-1.5"><span className="min-w-0 flex-1">{fmtDate(m.fecha)} · <Monto clp={m.monto} /> · <span className="text-ink-muted">{m.socio === "sebastian" ? "Sebastián" : "Tatiana"} lo pagó directo al proveedor</span></span>
+                  <Button variant="quiet" disabled={guardando} aria-label={`Quitar este pago del ${m.fecha}`} onClick={() => setQuitandoDirecto(m)}>Quitar este pago</Button></li>))}</ul>
+            ) : null}
             {detalle.ya_transfirio_clp ? <p className="text-[12px] text-ink-muted">Sebastián ya transfirió <Monto clp={detalle.ya_transfirio_clp} /> para este pedido: está en Movimientos como una entrega por confirmar.</p> : null}
           </section>
           <Fuente>Pedido registrado en el caso; los pagos salen de lo registrado en Finanzas.</Fuente>
@@ -141,6 +148,8 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
       {porPagar ? <HojaPagar item={porPagar} onClose={() => setPagando(null)} /> : null}
       {quitando ? <ConfirmDialog title="Quitar el pedido" lines={[`${quitando.proveedor} · ${montoOriginal(quitando)}`, "Queda en el Registro con quién lo quitó y por qué. Se puede devolver con «Deshacer»."]} requireReason reasonMax={500} confirmLabel="Quitar el pedido"
         onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const x = quitando; setQuitando(null); setAbierto(null); void guardar({ k: "pedido_quitar", id: x.id, version: x.version, nombre: x.proveedor, motivo }); }} /> : null}
+      {quitandoDirecto ? <ConfirmDialog title="Quitar este pago al proveedor" lines={[`${fmtDate(quitandoDirecto.fecha)} · $${quitandoDirecto.monto.toLocaleString("es-CL")} (${quitandoDirecto.socio === "sebastian" ? "Sebastián" : "Tatiana"})`, "Primero se vacía a qué se separó, luego se quita el pago y los pedidos que pagaba vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo."]} requireReason reasonMax={500} confirmLabel="Quitar este pago"
+        onCancel={() => setQuitandoDirecto(null)} onConfirm={(motivo) => { const m = quitandoDirecto; setQuitandoDirecto(null); setAbierto(null); void guardar({ k: "pago_directo_quitar", id: m.id, motivo }); }} /> : null}
       {quitandoPago ? <ConfirmDialog title="Quitar el pago" lines={[`${quitandoPago.p.proveedor} · ${quitandoPago.texto}`, "El pago deja de contar y el pedido vuelve a deber ese monto. «Deshacer» lo devuelve."]} confirmLabel="Quitar el pago"
         onCancel={() => setQuitandoPago(null)} onConfirm={() => { const x = quitandoPago; setQuitandoPago(null); void guardar({ k: "pago_quitar", grupo: x.grupo, etiqueta: `${x.p.proveedor}, ${x.texto}` }); }} /> : null}
     </div>

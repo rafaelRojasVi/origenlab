@@ -178,3 +178,36 @@ describe("Movimientos → Compras y gastos", () => {
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/allocate-purchase", expect.objectContaining({ purchase_document_id: "pd-1", allocations: [{ opportunity_id: fixtureSnapshot.ventas[0].caso_id, share: 1 }] })));
   });
 });
+
+describe("«Quitar este pago»: a payment sent straight to the supplier", () => {
+  const secuencia = () => send.mock.calls.map((c) => c[0].replace("/v2/commands/", ""));
+  it("from the order's drawer: empties the split, removes the payment with the reason, opens the order again; «Deshacer» puts it all back", async () => {
+    montar(<PapelesTab />);
+    fireEvent.click(screen.getByRole("button", { name: /^Pedidos a proveedor/ }));
+    fireEvent.click(within(screen.getByRole("table", { name: "Pedidos a proveedor" })).getAllByRole("row")[1]);
+    const detalle = await screen.findByRole("dialog");
+    fireEvent.click(within(detalle).getByRole("button", { name: /Quitar este pago del 2026-12-03/ }));
+    const c = await screen.findByRole("alertdialog");
+    fireEvent.change(within(c).getByRole("textbox"), { target: { value: "Se pagó dos veces" } });
+    fireEvent.click(within(c).getByRole("checkbox"));
+    await act(async () => { fireEvent.click(within(c).getByRole("button", { name: "Quitar este pago" })); });
+    await waitFor(() => expect(secuencia()).toEqual(["allocate-partner-transfer", "remove-partner-transfer", "upsert-supplier-order"]));
+    expect(send.mock.calls[0][1]).toMatchObject({ transfer_id: "m1", allocations: [] });
+    expect(send.mock.calls[1][1]).toMatchObject({ transfer_id: "m1", reason: "Se pagó dos veces" });
+    expect(send.mock.calls[2][1]).toMatchObject({ order_id: "so-1", paid_by: null });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Deshacer" })).at(-1)!);
+    await waitFor(() => expect(secuencia().slice(3)).toEqual(["restore-partner-transfer", "allocate-partner-transfer", "upsert-supplier-order"]));
+  });
+
+  it("from the Movimientos row: «Quitar este pago» asks for a reason and sends the same ordered commands", async () => {
+    montar(<MovimientosTab />);
+    fireEvent.click(within(screen.getByRole("table", { name: /Movimientos de plata/ })).getByRole("button", { name: /^Quitar Pago a proveedor de/ }));
+    const c = await screen.findByRole("alertdialog");
+    expect(within(c).getByText(/Primero se vacía a qué pedido o gasto se separó/)).toBeInTheDocument();
+    fireEvent.change(within(c).getByRole("textbox"), { target: { value: "Pago duplicado" } });
+    fireEvent.click(within(c).getByRole("checkbox"));
+    await act(async () => { fireEvent.click(within(c).getByRole("button", { name: "Quitar este pago" })); });
+    await waitFor(() => expect(secuencia()).toEqual(["allocate-partner-transfer", "remove-partner-transfer", "upsert-supplier-order"]));
+    expect(send.mock.calls[1][1]).toMatchObject({ reason: "Pago duplicado" });
+  });
+});

@@ -83,6 +83,12 @@ describe("rows", () => {
     expect(presetOf(ev({ id: "f", direccion: "informativo", tipo: "factoring_vence" }), V, "2026-12-25")).toBeNull();
   });
 
+  it("a retention to be released is an incoming row with no «+» (it is recorded on the invoice) and no sale split", () => {
+    const r = ev({ id: "r", direccion: "entra", tipo: "retencion_por_liberar", caso: "V4", monto: 300000 });
+    expect(presetOf(r, V, "2026-12-25")).toBeNull();
+    expect(splitOf(r, V)).toBeNull();
+  });
+
   it("splits an incoming payment in parts that add up to the payment", () => {
     const v = V[1];
     const sp = splitOf(ev({ id: "c", direccion: "entra", tipo: "saldo_cliente", caso: "V2", monto: v.venta.total_con_iva }), V)!;

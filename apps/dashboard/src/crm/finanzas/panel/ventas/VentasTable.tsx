@@ -58,6 +58,11 @@ function VentaCell({ m, hoy, tier }: { m: VentaVM; hoy: string; tier: Tier }) {
           <span aria-hidden="true">{t.tarde ? "✕ " : "● "}</span>financiada (factura {f.factura}): {t.corto}{m.fin.length > 1 ? ` · +${m.fin.length - 1} más` : ""}
         </span>
       ) : null}
+      {m.fin.some((x) => x.falta_liquidacion) ? (
+        <span className="mt-0.5 block text-[11px] text-warn">
+          cedida sin liquidar: <Monto clp={m.fin.filter((x) => x.falta_liquidacion).reduce((a, x) => a + x.monto_cedido_con_iva, 0)} base="con_iva" /> esperados de la financiera
+        </span>
+      ) : null}
       {v.repartida_el ? <span className={pequeno}>repartida el {fmtDate(v.repartida_el)}</span> : null}
       {tier === 3 ? (
         <span className="mt-1 flex items-center gap-2">

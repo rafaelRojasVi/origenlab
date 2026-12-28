@@ -5,6 +5,7 @@ import { Archivos } from "../docs/Archivos";
 import { FechaSheet } from "../kit/FechaSheet";
 import { usePanel } from "../shell/store";
 import type { Financiamiento } from "../snapshot/types";
+import { AlertasCesion, Liquidaciones } from "./CicloFactoring";
 
 type Hoja = "vence" | "pago" | null;
 
@@ -16,6 +17,9 @@ export function CesionAcciones({ i, quiet = false }: { i: Financiamiento; quiet?
   const v = quiet ? "quiet" : "secondary";
   const cierra = () => setHoja(null);
   return (
+    <>
+    <AlertasCesion i={i} />
+    <Liquidaciones i={i} quiet={quiet} />
     <div className="mt-2 flex flex-wrap items-center gap-2">
       <Button variant={v} onClick={() => setHoja("vence")}>{i.vence_cliente_a_factora ? "Cambiar la fecha en que el cliente le paga a la financiera" : "Fecha en que el cliente le paga a la financiera"}</Button>
       {pago ? (
@@ -35,5 +39,6 @@ export function CesionAcciones({ i, quiet = false }: { i: Financiamiento; quiet?
           onSave={(dia) => { if (dia) void guardar({ k: "cesion_cliente_pago", cesionId: i.cesion_id, version: i.cesion_version, fecha: dia }, { alTerminar: cierra }); }} />
       ) : null}
     </div>
+    </>
   );
 }
