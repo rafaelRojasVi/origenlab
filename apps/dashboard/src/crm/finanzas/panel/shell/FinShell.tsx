@@ -45,7 +45,7 @@ export function FinShell({ active, children }: { active: PanelTab; children: (pa
           {body}
         </div>
         {S && wide ? (
-          <aside aria-label="Lo que viene" className="min-w-0 xl:sticky xl:top-16 xl:z-40 xl:max-h-[calc(100dvh-5rem)] xl:overflow-y-auto">
+          <aside aria-label="Lo que viene" className="min-w-0 xl:sticky xl:top-16 xl:z-30 xl:max-h-[calc(100dvh-5rem)] xl:overflow-y-auto">
             <CalendarColumn S={S} />
           </aside>
         ) : null}
