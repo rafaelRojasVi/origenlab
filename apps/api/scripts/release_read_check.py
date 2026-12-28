@@ -44,6 +44,7 @@ from origenlab_api.v2.finance.registro import read_quitadas, read_registro
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.ocs import read_ocs
 from origenlab_api.v2.finance.hoy import read_hoy
+from origenlab_api.v2.finance.panel import read_panel
 from origenlab_api.v2.finance.venta import read_ventas
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 from origenlab_api.v2.invoices.reads import InvoiceReadRepository
@@ -100,6 +101,7 @@ CHECKED_PATTERNS: frozenset[str] = frozenset(
         r"^\/v2\/workspace\/finance\/importaciones$",
         r"^\/v2\/workspace\/finance\/ocs$",
         r"^\/v2\/workspace\/finance\/hoy$",
+        r"^\/v2\/workspace\/finance\/panel$",
         r"^\/v2\/workspace\/finance\/ventas$",
         r"^\/v2\/workspace\/finance\/reparto$",
         r"^\/v2\/workspace\/finance\/mi-plata$",
@@ -354,6 +356,10 @@ _READS: list[tuple[str, Callable[..., Any]]] = [
     (
         "GET /v2/workspace/finance/hoy",
         lambda c, d: read_hoy(FinanceReadRepository(c, d)),
+    ),
+    (
+        "GET /v2/workspace/finance/panel",
+        lambda c, d: read_panel(FinanceReadRepository(c, d)),
     ),
     (
         "GET /v2/workspace/finance/ventas",

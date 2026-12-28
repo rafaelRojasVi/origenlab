@@ -136,6 +136,8 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/facturas-venta$/,
   /^\/v2\/workspace\/finance\/separar-candidatos$/,
   /^\/v2\/workspace\/finance\/export\.xlsx$/,
+  // «Finanzas (nuevo)» (2026-12-28): the one live snapshot of the whole section, read-only, no query.
+  /^\/v2\/workspace\/finance\/panel$/,
   /^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$/,
   /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).

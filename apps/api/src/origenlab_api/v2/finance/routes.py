@@ -12,6 +12,7 @@
 | `GET /v2/workspace/finance/reparto` | «Reparto del mes»: what the month's cobros leave to share between Sebastián and Tatiana (`?month=YYYY-MM`) |
 | `GET /v2/workspace/finance/importaciones` | «Importaciones»: purchase documents of the last 12 months grouped into envíos, with their allocations and estimated vs real landing cost |
 | `GET /v2/workspace/finance/hoy` | «Hoy»: what Sebastián and Tatiana do today, the 90-day cash line, the month's goal and the contador's review, in one read |
+| `GET /v2/workspace/finance/panel` | «Finanzas (nuevo)»: one live snapshot of the whole section (partners, sales, financing, movements, invoices, taxes, calendar, pending) |
 | `GET /v2/workspace/finance/ocs` | «OCs»: each won case with its live client OC and supplier-order documents |
 | `POST /v2/commands/allocate-purchase` | assign a purchase document to cases (replaces its live allocations) |
 | `POST /v2/commands/remove-purchase-allocation` | take one allocation away (reason required; the row stays) |
@@ -140,6 +141,7 @@ from origenlab_api.v2.finance.commands import (
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.ocs import read_ocs
+from origenlab_api.v2.finance.panel import read_panel
 from origenlab_api.v2.finance.hoy import read_hoy
 from origenlab_api.v2.finance.export import read_export
 from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
@@ -268,6 +270,12 @@ def finance_ocs(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
 def finance_hoy(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«Hoy»: the Finanzas front page in one read (`finance/hoy.py`)."""
     return read_hoy(repo)
+
+
+@finance_read_router.get("/panel")
+def finance_panel(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Finanzas (nuevo)»: the whole section's snapshot in one read (`finance/panel.py`)."""
+    return read_panel(repo)
 
 
 @finance_read_router.get("/ventas")
