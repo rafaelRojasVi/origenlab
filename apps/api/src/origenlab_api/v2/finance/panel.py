@@ -58,6 +58,7 @@ FALTA_BANCO = "nadie ha anotado el saldo del banco: anótalo con su fecha"
 FALTA_TGR = "ningún convenio de la Tesorería anotado: sin dato"
 FALTA_VENCE = "falta anotar el día en que el cliente debe pagar a la financiera"
 FALTA_PAGO_FACTORA = "nadie ha anotado que el cliente pagó a la financiera"
+_ALERTAS_CESION = ("falta_liquidacion", "pago_podria_ser_la_liquidacion", "pagos_de_cliente_no_cuentan")
 FALTA_FECHA_IMPORT = "falta el día supuesto en que se pagará el flete, la aduana y el IVA de importación: sin día"
 
 # The statements of the panel itself (the rest are the existing reads').
@@ -413,10 +414,19 @@ def financiamientos(rows: list[dict[str, Any]], sale_ids: set[str], today: date,
             "atrasado": bool(due) and not client_paid and due < today,
             "enviado_al_socio": None, "enviado_falta": "ninguna tabla liga el depósito de la financiera con un traspaso a un socio",
             "estado_sii": None, "fuente": "cesiones y depósitos de la financiera registrados en el panel",
-            "venta_anterior": not r["case"] or r["case"]["id"] not in sale_ids})
+            "venta_anterior": not r["case"] or r["case"]["id"] not in sale_ids,
+            # the whole cycle: what is still held back, each deposit (to be taken out again), and whether any of it is still expected
+            "factura_id": r["id"], "estado": c.get("estado") or ("liquidada" if paid else "cedida_sin_liquidar"), "retenido": int(c.get("retenido_clp") or 0),
+            "falta_liquidacion": not any(p["kind"] == "payout" for p in c["payouts"]),
+            "alertas": [a for a in r.get("alertas") or [] if a in _ALERTAS_CESION],
+            "liquidaciones": [{"id": p["id"], "tipo": "liberacion" if p["kind"] == "release" else "liquidacion", "fecha": _iso(p["paid_on"]), "monto": int(p["amount_clp"]),
+                               "retenido": int(p["retained_clp"]), "documento": p.get("document_id")} for p in c["payouts"]]})
     items.sort(key=lambda i: i["factura"])
     return {"items": items, "totales": {"cedido": sum(i["monto_cedido_con_iva"] for i in items), "depositado": sum(i["depositado"] for i in items),
-                                         "descuento_perdido": sum(i["descuento_perdido"] for i in items)}}
+                                         "descuento_perdido": sum(i["descuento_perdido"] for i in items),
+                                         # ceded and not settled yet (money that is neither collected nor «por cobrar»), and what the financing companies hold back
+                                         "sin_liquidar": {"n": sum(1 for i in items if i["falta_liquidacion"]), "total_con_iva": sum(i["monto_cedido_con_iva"] for i in items if i["falta_liquidacion"])},
+                                         "retenido": sum(i["retenido"] for i in items)}}
 
 
 def banco_real(b: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -438,6 +448,8 @@ def movimientos(transfers: list[dict[str, Any]], ledger: dict[str, Any], banco: 
             "confirmado": t["status"] == "confirmada", "estado": t["status"], "confirmado_el": t["confirmed"]["at"][:10] if t["confirmed"] else None,
             "comprobante": bool(t["documents"]), "cuenta_en_las_cifras": bool(t["cuenta"]) and t["status"] != "quitada", "antes_del_inicio": t["antes_del_inicio"],
             "pagado_a": "proveedor" if t["paid_to"] == "proveedor" else "empresa", "asignado": t["allocated_clp"], "por_asignar": t["por_separar_clp"],
+            "asignaciones": [{"id": a["id"], "monto": a["amount_clp"], "nota": a.get("note"), "destino": {"tipo": a["target"]["kind"], "id": a["target"]["id"], "etiqueta": a["target"]["label"]}}
+                             for a in t.get("allocations") or []],
             "notas": t["notes"], "quitada_por": ({"at": t["removed"]["at"], "by": t["removed"]["by"], "reason": t["removed"]["reason"]} if t["removed"] else None),
             "fuente": "traspaso registrado en el panel", "confirma": _OTHER[who], "documents": _docs(t["documents"]), "version": t.get("version"),
             # the API refuses a confirmation by the one who registered it or edited it last: the screen offers «Confirmar» to nobody else
@@ -483,7 +495,9 @@ def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: 
     first = date(inicio.year - (inicio.month <= FACTURAS_FROM_MONTHS), (inicio.month - FACTURAS_FROM_MONTHS - 1) % 12 + 1, 1).isoformat()
     ventas_rows = [{"id": r["id"], "version": r.get("version"), "folio": r["folio"], "tipo": r["doc_type"], "tipo_texto": _TIPO_FACTURA.get(r["doc_type"], "Documento"), "fecha": r["date"], "cliente": r["client"],
                     "caso": (r["case"]["org_name"] or r["case"]["title"]) if r["case"] else None, "neto": r["neto"], "iva": r["iva"], "total_con_iva": r["total"],
-                    "pagado": r["cobrado"], "saldo": r["por_cobrar"], "cedida": bool(r.get("cesion")),
+                    "pagado": r["cobrado"], "saldo": r["por_cobrar"], "cedida": bool(r.get("cesion")), "cesion_id": (r.get("cesion") or {}).get("id"),
+                    # each client payment with its id (to correct or remove it); on a financed invoice the one that looks like the settlement says so
+                    "pagos": [{"id": p.get("id"), "fecha": p["paid_on"], "monto": p["amount_clp"], "posible_liquidacion": bool(p.get("posible_liquidacion"))} for p in r.get("payments") or []],
                     "refiere_a": (r["anula"]["folio"] if r["anula"] else None), "fuente": "registro de ventas del SII y pagos registrados en el panel",
                     "documents": _docs(r.get("documents"))}
                    for r in rows if r["date"] >= first]
@@ -501,6 +515,13 @@ def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: 
 
 # ── supplier orders: the «Pedidos a proveedor» view and «Hay que pagar ahora» ──────────────────────────────────────────────────────
 
+def estimated_orders(salidas: list[dict[str, Any]]) -> set[str]:
+    """The supplier orders the current Gastos already calls «estimado» (`gastos.py`: a foreign-currency order with no payment, no payment date and no
+    receipt: an order nobody has confirmed). They count in the sale's profit (flagged «≈») but are no payment to make: not in «Hay que pagar ahora»,
+    not in the message for Sebastián, not on the calendar. Paying it (or attaching its receipt) makes it a real order."""
+    return {oid for r in salidas if r.get("estado") == "estimado" and (oid := (r.get("refs") or {}).get("supplier_order_id"))}
+
+
 def _ship_key(name: Any) -> str:
     return " ".join(str(name).casefold().split())
 
@@ -513,6 +534,7 @@ def pedidos(rows: list[dict[str, Any]], ventas: list[dict[str, Any]], ships: dic
     by_case = {v["caso_id"]: v for v in ventas}
     pays: dict[str, list[dict[str, Any]]] = {}
     paid_by: dict[str, Any] = {}
+    estimados = estimated_orders(salidas)
     for r in salidas:
         oid = (r.get("refs") or {}).get("supplier_order_id")
         if oid and r.get("kind") == "caso":
@@ -535,14 +557,14 @@ def pedidos(rows: list[dict[str, Any]], ventas: list[dict[str, Any]], ships: dic
             "moneda": o["currency"], "monto_original": float(o["amount_original"]), "monto_clp": int(clp) if clp else None,
             "dolar": {"tasa": round(int(clp) / float(o["amount_original"]), 2), "estimado": o["paid_on"] is None} if clp and o["currency"] != "CLP" else None,
             "pagado_clp": paid, "debe_clp": int(clp) - paid if clp else None, "pedido_el": _iso(o["ordered_on"]), "pagado_el": _iso(o["paid_on"]), "pagado_el_dicho": _iso(o.get("said_on")),
-            "pagado_por": who, "esperado_el": _iso(o["expected_arrival_on"]), "recibido_el": _iso(o["received_on"]),
+            "pagado_por": who, "estimado": oid in estimados, "esperado_el": _iso(o["expected_arrival_on"]), "recibido_el": _iso(o["received_on"]),
             "fecha_supuesta": _iso((facts.get(oid) or {}).get("assumed_pay_on")),
             "envio": {"proveedor": ship["supplier"], "estimacion_neto": ship["estimate"], "tu_parte_neto": ship["parts"].get(o["case_id"]), "origen": _origen(ship) if ship["estimate"] is not None else None,
                       "ventas": len(ship["weights"])} if ship else None,
             "ventas": ventas_rows, "sin_venta": not ventas_rows, "ya_transfirio_clp": int(o["held_clp"]),
             "documents": _docs(docs.get(("supplier_order", oid))), "pagos": pays.get(oid, [])})
     items.sort(key=lambda i: (i["pedido_el"] or "", i["id"]), reverse=True)
-    owed = [o for o in rows if o["amount_clp"] and o["amount_clp"] > 0]
+    owed = [o for o in rows if o["amount_clp"] and o["amount_clp"] > 0 and o["order_id"] not in estimados]  # an estimated cost is not a payment to make
     seb = hoy_sebastian(today, owed, {}, payees, {oid: v for (k, oid), v in docs.items() if k == "supplier_order"})
     return {"items": items, "por_pagar": {"transferir": seb["transferir"], "total": seb["transferir_total"], "nosotros": seb["nosotros"]}}
 
@@ -629,7 +651,8 @@ def caja_empresa(ledger: dict[str, Any], banco: dict[str, Any] | None, today: da
 
 
 def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], giros: list[dict[str, Any]], today: date, caja: dict[str, Any],
-               names: dict[str, str], convs: list[dict[str, Any]] | None = None, financ: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+               names: dict[str, str], convs: list[dict[str, Any]] | None = None, financ: list[dict[str, Any]] | None = None,
+               estimados: set[str] | None = None) -> dict[str, Any]:
     """The dated events (`all_movements`, the existing rule) with who pays each outflow. An unpaid supplier order a person gave a day, and the
     import costs of a shipment whose orders carry one, are placed on that day (`fecha_supuesta`, Sebastián's); the others have no day. The
     instalments of a Tesorería agreement are the company's; the day a client must pay a factoring company is informative (nobody pays it)."""
@@ -641,6 +664,7 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
     sin_fecha: list[dict[str, Any]] = []
     lejos: list[dict[str, Any]] = []  # dated beyond the window: not listed, but still Sebastián's to put in
     convenio_giros = 0
+    sin_pedido_real = 0  # estimated costs: counted in the profit, never a payment to make
 
     def ev(m: dict[str, Any], tipo: str, direccion: str, paga: str | None, fuente: str, falta: str | None, **more: Any) -> dict[str, Any]:
         out = {"id": "", "fecha": m["date"], "direccion": direccion, "tipo": tipo, "monto": m["amount_clp"], "monto_nota": more.pop("monto_nota", None),
@@ -665,14 +689,14 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
             e = ev(m, "factura" if k == "factura" else "saldo_cliente", "entra", None,
                    "factura emitida; el cliente paga a los 30 días" if not m["estimated"] else "plazo de pago de la venta; el día se supone",
                    "el día depende de la factura y la entrega: aún no hay documento" if m["estimated"] else None, fecha_supuesta=bool(m["estimated"]))
+        elif k == "costo_estimado" or (k == "pedido_proveedor" and m.get("order_id") in (estimados or set())):
+            sin_pedido_real += 1
+            continue
         elif k == "pedido_proveedor":
             assumed = bool(m.get("assumed_pay_on"))
             e = ev(m, "envio_proveedor", "sale", "sebastian", "pedido al proveedor aún sin pagar" + ("; el día de pago lo supuso una persona" if assumed else ""),
                    "los pesos del pedido en dólares son estimados" if m.get("estimado") else None, fecha_supuesta=assumed,
                    **({"pedido": {"id": m["order_id"], "version": m.get("order_version")}} if m.get("order_id") else {}))
-        elif k == "costo_estimado":
-            e = ev(m, "costo_estimado", "sale", "sebastian", "costo estimado de la cotización; el pedido aún no está registrado", "falta registrar el pedido al proveedor",
-                   fecha_supuesta=True)
         elif k == "iva" and m["label"].startswith("Giro SII"):
             if int(m.get("folio") or 0) in covered:
                 convenio_giros += 1
@@ -701,6 +725,19 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
                   "estimated": False, "case_id": f["caso_id"]}, "factoring_vence", "informativo", None, "día anotado a mano en la factura cedida", None,
                  monto_nota="con IVA; lo paga el cliente a la financiera, no es plata de la empresa", cesion={"id": f["cesion_id"], "version": f["cesion_version"]}),
               f["atrasado"])
+    for f in financ or []:  # what the financing company still holds back comes in when it releases it: the day the client is due to pay it, else no day
+        if f["retenido"] <= 0:
+            continue
+        due, paid = f["vence_cliente_a_factora"], f["cliente_pago_a_la_factora"]
+        e = ev({"date": None if paid else due, "amount_clp": f["retenido"], "label": f"{f['cliente']} · {f['factora']} libera la retención de la factura {f['factura']}",
+                "estimated": True, "case_id": f["caso_id"]}, "retencion_por_liberar", "entra", None,
+               "la financiera libera la retención cuando el cliente le paga; el día es el que anotaron para el cliente" if due and not paid else "retención de la financiera, aún sin día",
+               None if due and not paid else ("el cliente ya pagó a la financiera: pídele que libere la retención" if paid else "anota el día en que el cliente debe pagar a la financiera"),
+               monto_nota="con IVA; plata de la empresa que la financiera retiene", fecha_supuesta=bool(due and not paid), cesion={"id": f["cesion_id"], "version": f["cesion_version"]})
+        if e["fecha"] is None:
+            sin_fecha.append(e)
+        else:
+            place(e, e["fecha"] < today.isoformat())
     for key, sh in sorted(ships.items()):
         est, day = sh["estimate"], sh["assumed_pay_on"]
         base = {"fecha": _iso(day), "direccion": "sale", "paga": "sebastian", "estimado": True, "caso": None, "falta": None if day else FALTA_FECHA_IMPORT,
@@ -744,6 +781,8 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
     notas = []
     if convenio_giros:
         notas.append(f"{convenio_giros} giro(s) cubiertos por un convenio de la Tesorería no se listan" + ("; en su lugar van las cuotas del convenio." if convs else ": sus cuotas no están anotadas."))
+    if sin_pedido_real:
+        notas.append(f"{sin_pedido_real} costo(s) estimado(s) sin pedido real confirmado no se listan: cuentan en la ganancia (≈), no son un pago que haya que hacer.")
     if sin_cuando:
         notas.append(f"{sin_cuando} factura(s) cedida(s) sin día de vencimiento anotado no aparecen: anota cuándo debe pagar el cliente a la financiera.")
     return {
@@ -856,7 +895,8 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
                            reads.get("payees") or {}, today),
         "salidas": reads.get("gastos") or {"period": None, "rows": [], "reviews": [], "totals": None},
         "calendario": calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, caja_empresa(ledger, banco, today),
-                                 {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"]),
+                                 {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"],
+                                 estimated_orders((reads.get("gastos") or {}).get("rows") or [])),
         "pendientes": pendientes(ventas, skipped, transfers, financ["items"], imp, ships, soc["gastos_empresa"]["total"], banco),
     }
 
