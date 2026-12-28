@@ -616,7 +616,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/link-advance-to-invoice",
       "/v2/commands/unlink-advance-from-invoice",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(83);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(84);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
