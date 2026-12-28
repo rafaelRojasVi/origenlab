@@ -17,11 +17,12 @@ import { EmitirTable } from "./EmitirTable";
 import { FaltanView } from "./FaltanView";
 import { compraKey, conIva, contar, csvFilas, csvTexto, estadoFactura, facturaKey, mesLabel, quienPago, TIPO_COMPRA, ventaAnterior, ventaOf } from "./papelesView";
 import { OcTable } from "./OcTable";
+import { PedidosView } from "./PedidosView";
 import { LinkVenta } from "./Piezas";
 import { facturasCompra, facturasVenta, type Modo } from "./tipos";
 import { VentaTable } from "./VentaTable";
 
-const MODOS: Array<{ id: Modo; label: string }> = [{ id: "venta", label: "Facturas de venta" }, { id: "compra", label: "Facturas de compra" }, { id: "emitir", label: "Por emitir" }, { id: "oc", label: "Órdenes de compra" }, { id: "otros", label: "Otros papeles" }, { id: "faltan", label: "Faltan" }];
+const MODOS: Array<{ id: Modo; label: string }> = [{ id: "venta", label: "Facturas de venta" }, { id: "compra", label: "Facturas de compra" }, { id: "emitir", label: "Por emitir" }, { id: "oc", label: "Órdenes de compra" }, { id: "pedidos", label: "Pedidos a proveedor" }, { id: "otros", label: "Otros papeles" }, { id: "faltan", label: "Faltan" }];
 
 function descargar(S: Panel["S"], modo: Modo) {
   const nombre = `papeles-${modo}-${S.calendario.hoy.replace(/-/g, "")}.csv`;
@@ -37,7 +38,7 @@ function descargar(S: Panel["S"], modo: Modo) {
 
 type Abierto = { tipo: "venta" | "compra" | "emitir"; key: string } | null;
 
-function PapelesBody({ S, ir, guardar, guardando, refrescar }: Panel) {
+function PapelesBody({ S, ir, guardar, guardando, refrescar, registrarAbrir }: Panel) {
   const [modo, setModo] = useState<Modo>("venta");
   const [abierto, setAbierto] = useState<Abierto>(null);
   const cuenta = contar(S);
@@ -46,7 +47,7 @@ function PapelesBody({ S, ir, guardar, guardando, refrescar }: Panel) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[22px] font-bold tracking-tight text-ink">Papeles</h2>
-          <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Todos los documentos en un solo lugar: las facturas que emitimos, las que recibimos, las que faltan emitir, las órdenes de compra, los otros papeles de los pedidos a proveedor (DIN, flete, comprobantes) y lo que falta para cerrar cada venta. Una factura «financiada» es una que cedimos a una financiera: financiamiento de factura (factoring).</p>
+          <p className="mt-1 max-w-3xl text-[13px] text-ink-muted">Todos los documentos en un solo lugar: las facturas que emitimos, las que recibimos, las que faltan emitir, las órdenes de compra, los pedidos a proveedor (con su costo, su pago y lo que vuelve de cada venta), los otros papeles de los pedidos a proveedor (DIN, flete, comprobantes) y lo que falta para cerrar cada venta. Una factura «financiada» es una que cedimos a una financiera: financiamiento de factura (factoring).</p>
         </div>
         <Button variant="secondary" onClick={() => descargar(S, modo)}>Descargar para Excel</Button>
       </div>
@@ -55,6 +56,7 @@ function PapelesBody({ S, ir, guardar, guardando, refrescar }: Panel) {
       {modo === "compra" ? <CompraTable S={S} ir={ir} refrescar={refrescar} onOpen={(c) => setAbierto({ tipo: "compra", key: compraKey(c) })} /> : null}
       {modo === "emitir" ? <EmitirTable S={S} ir={ir} refrescar={refrescar} onOpen={(x) => setAbierto({ tipo: "emitir", key: x.caso })} /> : null}
       {modo === "oc" ? <OcTable S={S} ir={ir} guardar={guardar} guardando={guardando} /> : null}
+      {modo === "pedidos" ? <PedidosView S={S} ir={ir} guardar={guardar} guardando={guardando} registrarAbrir={registrarAbrir} /> : null}
       {modo === "otros" ? <OtrosTable S={S} ir={ir} /> : null}
       {modo === "faltan" ? <FaltanView S={S} ir={ir} /> : null}
       <Abierta S={S} ir={ir} abierto={abierto} cerrar={() => setAbierto(null)} />

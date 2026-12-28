@@ -152,7 +152,7 @@ export function presetOf(e: Ev, ventas: Venta[], today: string): RegistrarPreset
     if (f) p.factura = f[1];
     return p;
   }
-  if (payer(e) === "sebastian") return { ...base, tipo: "pago_proveedor", socio: "sebastian" };
+  if (payer(e) === "sebastian") return { ...base, tipo: "pago_proveedor", socio: "sebastian", ...(e.pedido?.id ? { pedidoId: e.pedido.id } : {}) };
   // the overdue giro with no payment agreement has no sheet of its own: it is a tax payment too
   if (/^(f29|cuota_convenio_tgr|giro_vencido)$/.test(t)) return { ...base, tipo: "impuesto", eventoId: e.id };
   return null;

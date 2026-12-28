@@ -13,6 +13,7 @@ import { Monto } from "../kit/Monto";
 import { FinShell } from "../shell/FinShell";
 import { usePanel } from "../shell/store";
 import { useYo } from "../shell/yo";
+import { ComprasYGastos } from "./ComprasYGastos";
 import { NotaBanco } from "./NotaBanco";
 import { TablaMovimientos, type Acciones } from "./TablaMovimientos";
 import { CHIPS, conteos, csvDe, filas, idsPorConfirmar, pendientesDe, totalesPorMes, unidades, type ChipId, type Unidad } from "./movimientosModelo";
@@ -22,14 +23,15 @@ const mesTexto = (m: string) => new Intl.DateTimeFormat("es-CL", { month: "long"
 function Contenido() {
   const { S, guardar } = usePanel();
   const yo = useYo();
-  const [chip, setChip] = useState<ChipId>("todo");
+  const [chip, setChip] = useState<ChipId | "compras">("todo");
   const [q, setQ] = useState("");
   const [registro, setRegistro] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
   const todas = useMemo(() => unidades(S), [S]);
   const cuentas = useMemo(() => conteos(todas, S, q), [todas, S, q]);
-  const rows = useMemo(() => filas(todas, S, chip, q), [todas, S, chip, q]);
+  const compras = chip === "compras";
+  const rows = useMemo(() => filas(todas, S, compras ? "todo" : chip, q), [todas, S, chip, compras, q]);
   const meses = useMemo(() => totalesPorMes(rows), [rows]);
   const mias = pendientesDe(S, yo);
   const quitadas = S.movimientos.socios.filter((r) => r.estado === "quitada").length;
@@ -72,8 +74,9 @@ function Contenido() {
         <Button variant="secondary" disabled={!mias} title={mias ? "Confirma todo lo que tú no anotaste" : "No hay nada pendiente que puedas confirmar"}
           onClick={() => setConfirmando(true)}>Confirmar todas ({mias})</Button>
       </div>
-      <ChipBar label="Filtros" value={chip} onChange={setChip} options={CHIPS.map((c) => ({ id: c.id, label: c.label, count: cuentas[c.id] }))} />
-      {meses.length ? (
+      <ChipBar label="Filtros" value={chip} onChange={setChip} options={[...CHIPS.map((c) => ({ id: c.id as ChipId | "compras", label: c.label, count: cuentas[c.id] })), { id: "compras", label: "Compras y gastos", count: S.salidas.rows.length }]} />
+      {compras ? <ComprasYGastos rows={S.salidas.rows} q={q} /> : null}
+      {!compras && meses.length ? (
         <ul aria-label="Totales por mes" className="space-y-0.5 text-xs text-ink-muted">
           {meses.map((m) => (
             <li key={m.mes}><b className="inline-block font-semibold text-ink first-letter:uppercase">{mesTexto(m.mes)}</b> · {m.n} movimientos · entró <b className="font-semibold text-ink"><Monto clp={m.entro} /></b> · salió <b className="font-semibold text-ink"><Monto clp={m.salio} /></b> · diferencia <b className="font-semibold text-ink"><Monto clp={m.entro - m.salio} /></b>
@@ -81,7 +84,7 @@ function Contenido() {
           ))}
         </ul>
       ) : null}
-      <TablaMovimientos rows={rows} acc={acc} abiertas={abiertas} alternar={(k) => setAbiertas((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} />
+      {!compras ? <TablaMovimientos rows={rows} acc={acc} abiertas={abiertas} alternar={(k) => setAbiertas((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} /> : null}
       <p className="text-[11px] text-ink-faint">Fuente: la caja y los traspasos entre socios, más lo anotado aquí. Los cobros, los pagos a proveedor y los gastos van con IVA; las entregas, devoluciones y adelantos son plata entre socios y no llevan IVA; el financiamiento de factura (factoring) muestra lo que depositó la financiera. Haz clic en una fecha o en un monto para cambiarlo; Enter guarda y Escape cancela.</p>
       {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "traspaso" : "traspasos"}`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
         onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}

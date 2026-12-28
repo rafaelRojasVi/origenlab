@@ -9,7 +9,8 @@ import { Badge } from "../../../ui";
 import { EstBadge } from "../kit/EstBadge";
 import { Monto, moneyText } from "../kit/Monto";
 import { PartnerCard } from "../kit/PartnerCard";
-import type { Dinero, DineroConfirmable, PanelSnapshot, Socio, TransferenciaTipo } from "../snapshot/types";
+import type { Dinero, DineroConfirmable, FaltaSocio, PanelSnapshot, Socio, TransferenciaTipo } from "../snapshot/types";
+import { PorPagar } from "./PorPagar";
 import { IrLink } from "./IrLink";
 import { LINES, dia, incompleta, quien, traspasosDe, ventasDeSocio } from "./resumenView";
 
@@ -104,6 +105,17 @@ function PorConfirmar({ d }: { d: DineroConfirmable }) {
   return d.por_confirmar > 0 ? <Badge tone="info">por confirmar <Monto clp={d.por_confirmar} contar /></Badge> : <EstBadge kind="real">todo confirmado</EstBadge>;
 }
 
+/** Next to a headline: a sale with no cost line is NOT in it, which sale, and a link that opens it. */
+function SinCosto({ falta }: { falta: FaltaSocio | null }) {
+  if (!falta) return null;
+  return (
+    <p role="note" className="mt-1.5 rounded-md border border-warn/30 bg-warn-bg px-2 py-1 text-[12px] text-ink">
+      {falta.ventas.length === 1 ? <>No incluye la venta de {quien(falta.ventas[0].cliente)}: falta su costo. <IrLink tab="ventas" id={falta.ventas[0].caso_id}>Abrir esa venta</IrLink></>
+        : <>No incluye {falta.ventas.length} ventas: falta su costo. {falta.ventas.slice(0, 3).map((v, i) => <span key={v.caso_id}>{i ? " · " : ""}<IrLink tab="ventas" id={v.caso_id}>{quien(v.cliente)}</IrLink></span>)}{falta.ventas.length > 3 ? ` y ${falta.ventas.length - 3} más` : ""}</>}
+    </p>
+  );
+}
+
 const Aparte = ({ titulo, children }: { titulo: string; children: ReactNode }) => (
   <div className="mt-2 border-t-2 border-dashed border-line-strong pt-1.5">
     <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{titulo}</p>
@@ -133,6 +145,7 @@ export function Socios({ S }: { S: PanelSnapshot }) {
             {T.adelanto_tomado.por_confirmar > 0 ? <Badge tone="info">incluye adelantos por confirmar</Badge> : null}
             {provisorio > 0 ? <EstBadge kind="falta">incluye {moneyText(provisorio, { estimado: true })} provisorios</EstBadge> : null}
           </div>
+          <SinCosto falta={T.falta} />
           <div className="mt-1.5">
             <Linea etiqueta="Su mitad ya cobrada (neto)" valor={<Monto clp={T.mitad_cobrada.clp} estimado={T.mitad_cobrada.estimado} base="neto" contar />}>
               <PorVentas S={S} socio="tatiana" campo="ganado" fuente={T.mitad_cobrada} />
@@ -159,6 +172,7 @@ export function Socios({ S }: { S: PanelSnapshot }) {
             <EstBadge kind={B.puso_menos_le_volvio.estimado ? "estimado" : "real"} />
             {bPendiente ? <Badge tone="info">incluye traspasos por confirmar</Badge> : null}
           </div>
+          <SinCosto falta={B.falta} />
           <div className="mt-1.5">
             <Linea etiqueta="Puso (entregas)" sub={<PorConfirmar d={B.capital_puesto} />} valor={<Monto clp={B.capital_puesto.clp} estimado={B.capital_puesto.estimado} contar />}>
               <PorTraspasos S={S} tipo="entrega" fuente={B.capital_puesto} />
@@ -176,6 +190,7 @@ export function Socios({ S }: { S: PanelSnapshot }) {
             </Aparte>
           </div>
         </PartnerCard>
+        <PorPagar />
       </div>
     </section>
   );

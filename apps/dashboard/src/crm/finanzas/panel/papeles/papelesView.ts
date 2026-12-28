@@ -3,6 +3,7 @@
  * per sale, the CSV of each view, and the four mutations (every one returns a changed copy, for `apply`).
  * Nothing here reads the clock: «today» is `S.calendario.hoy`.
  */
+import { csvPedidos } from "./pedidosModelo";
 import type { Financiamiento, OrdenCompra, PanelSnapshot, Venta } from "../snapshot/types";
 import { fmtDate, type Tone } from "../../../ui";
 import { moneyText } from "../kit/Monto";
@@ -132,13 +133,14 @@ export function filasOc(S: PanelSnapshot): FilaOc[] {
   const sinOc = S.ventas.filter((v) => !ocs.some((o) => o.tipo === "cliente" && (o.caso === v.caso_id || o.caso === v.id)));
   return [...ocs.map((oc) => ({ oc })), ...sinOc.map((falta) => ({ falta }))];
 }
-export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ oc: (S.facturas.ocs ?? []).length, otros: (S.facturas.pedidos ?? []).length, venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
+export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ oc: (S.facturas.ocs ?? []).length, pedidos: S.pedidos.items.length, otros: (S.facturas.pedidos ?? []).length, venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
 
 /* ---- CSV (one file per view; «;» separated, UTF-8 with BOM, opens in Excel) ---- */
 export function csvFilas(S: PanelSnapshot, modo: Modo): Array<Array<string | number>> {
   if (modo === "venta") return [["Factura", "Fecha", "Razón social", "Neto", "IVA", "Total con IVA", "Cobrado", "Saldo", "Estado", "Fuente"], ...facturasVenta(S).map((f) => [f.folio ?? "nueva", f.fecha, f.cliente, f.neto, f.iva, f.total_con_iva, f.pagado, f.saldo, estadoFactura(S, f).label, f.fuente])];
   if (modo === "compra") return [["Proveedor", "Factura", "Fecha", "Neto", "IVA recuperable", "Total con IVA", "Tipo", "Pagó", "Mes del SII", "Fuente"], ...facturasCompra(S).map((c) => [c.proveedor, c.folio, c.fecha, c.neto, c.iva_recuperable, c.total_con_iva, TIPO_COMPRA[c.clasificacion] ?? c.clasificacion, quienPago(c.pagado_por) ?? "", c.periodo_sii ?? "", c.fuente])];
   if (modo === "emitir") return [["Venta", "Cotización", "Venta con IVA", "Ya facturado con IVA", "Falta facturar con IVA", "Fuente"], ...S.facturas.por_emitir.map((x) => [x.cliente, x.cotizacion ?? "", x.venta_con_iva, x.ya_facturado_con_iva, x.falta_facturar_con_iva, x.fuente])];
+  if (modo === "pedidos") return csvPedidos(S.pedidos.items);
   if (modo === "otros") return [["Pedido a proveedor", "Cliente de la venta", "Fecha", "Moneda", "Monto", "Pagado el", "Archivos"], ...(S.facturas.pedidos ?? []).map((p) => [p.proveedor, p.cliente ?? "", p.fecha ?? "", p.moneda, p.monto_original, p.pagado_el ?? "", p.documents.map((d) => d.filename ?? "").join(" | ")])];
   if (modo === "oc") return [["Tipo", "Cliente de la venta", "Número", "Archivo", "Adjuntada el", "Fuente"], ...filasOc(S).map((r) => (r.oc ? [r.oc.tipo === "cliente" ? "OC del cliente" : "Pedido a proveedor", r.oc.cliente, r.oc.numero ?? "", r.oc.archivo, r.oc.fecha, r.oc.fuente] : ["OC del cliente", r.falta.cliente, "FALTA", "", "", "ninguna OC adjunta a la venta"]))];
   return [["Venta o grupo", "Qué es", "Qué falta", "Fuente"], ...faltanGrupos(S).flatMap((g) => g.items.map((it) => [g.titulo, FALTA_TAG[it.tipo], it.texto, it.fuente]))];

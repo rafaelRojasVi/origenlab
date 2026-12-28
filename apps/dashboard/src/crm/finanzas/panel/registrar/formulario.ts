@@ -141,6 +141,11 @@ export function formularioInicial(S: PanelSnapshot, tipo: RegistrarTipo, preset:
       : !e && (preset.eventoId || preset.periodo) ? "Ese pago ya no está por pagar. Elige otro de la lista." : undefined;
     return { ...f, impEv: e ? e.id : "", nota, monto: f.tocado || !e || !e.monto ? f.monto : e.monto };
   }
+  if (tipo === "pago_proveedor" && preset.pedidoId) {
+    // The row of that order (it can have a part paid already): ticked, with what it still lacks.
+    const r = pagables(S.salidas.rows).find((x) => x.refs.supplier_order_id === preset.pedidoId);
+    return r ? { ...f, pedidos: [r.id], monto: f.tocado ? f.monto : remaining(r) } : { ...f, nota: "Ese pedido ya no tiene saldo por pagar. Elige otro de la lista." };
+  }
   return f;
 }
 

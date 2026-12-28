@@ -7,7 +7,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button, Drawer } from "../../../ui";
 import { DOC_ACCEPT, docProblem } from "../../nueva/docsApi";
-import { fetchGastos, type GastoRow } from "../../nueva/gastosApi";
 import { usePanel } from "../shell/store";
 import { useYo } from "../shell/yo";
 import type { RegistrarPreset } from "../snapshot/types";
@@ -29,18 +28,10 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
   const p = useMemo<RegistrarPreset>(() => normalizarPreset(preset) ?? {}, [preset]);
   const [f, setF] = useState<Form | null>(() => (p.tipo ? formularioInicial(S, p.tipo, p, yo) : null));
   const [errores, setErrores] = useState<Array<[string, string]>>([]);
-  const [filas, setFilas] = useState<GastoRow[] | null | "error">(null);
+  const filas = S.salidas.rows; // what is left to pay comes with the panel read: no second read, and it moves with every save
   const cuerpo = useRef<HTMLDivElement>(null);
   const ff = f ? { ...f, yo } : null;
   const titulo = ff ? TIPOS.find((t) => t.id === ff.tipo)?.titulo ?? "Registrar" : "¿Qué pasó?";
-  const pideFilas = ff?.tipo === "pago_proveedor";
-
-  useEffect(() => {
-    if (!pideFilas || filas !== null) return;
-    let vivo = true;
-    fetchGastos().then((d) => vivo && setFilas(d.rows), () => vivo && setFilas("error"));
-    return () => { vivo = false; };
-  }, [pideFilas, filas]);
 
   useEffect(() => {
     // the drawer focuses its ✕ first; move to the first useful control right after
@@ -63,11 +54,10 @@ function Hoja({ preset }: { preset: RegistrarPreset }) {
   const alGuardar = (e: FormEvent) => {
     e.preventDefault();
     if (!ff) return;
-    const filasOk = Array.isArray(filas) ? filas : [];
-    const P = problemas(S, ff, filasOk);
+    const P = problemas(S, ff, filas);
     setErrores(P);
     if (P.length) { document.getElementById(P[0][0])?.focus(); return; }
-    const accion = accionDe(S, ff, filasOk);
+    const accion = accionDe(S, ff, filas);
     if (accion) void guardar(accion, { alTerminar: registrarCerrar });
   };
   const pista = ff ? pistaDe(ff) : "";
