@@ -422,7 +422,7 @@ def test_the_panel_route_needs_a_signed_in_operator_and_serves_the_snapshot_shap
     assert client.get("/v2/workspace/finance/panel").status_code == 401
     ok = client.get("/v2/workspace/finance/panel", headers={"x-test-operator": "1"})
     assert ok.status_code == 200
-    assert list(ok.json()) == ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "calendario", "pendientes"]
+    assert list(ok.json()) == ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
     assert client.post("/v2/workspace/finance/panel", headers={"x-test-operator": "1"}).status_code == 405
 
 
@@ -433,5 +433,68 @@ def test_the_loader_reads_an_empty_database_without_error(db) -> None:
     from origenlab_api.v2.finance.reads import FinanceReadRepository
 
     p = read_panel(FinanceReadRepository(psycopg.connect, runtime_dsn(db), clock=lambda: TODAY))
-    assert list(p) == ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "calendario", "pendientes"]
+    assert list(p) == ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"]
     assert p["ventas"] == [] and p["socios"]["tatiana"]["queda_hoy"]["clp"] == 0 and p["calendario"]["eventos"] == []
+
+
+# ── supplier orders: «Pedidos a proveedor» and «Hay que pagar ahora» ─────────────────────────────────────────────────────────────────
+
+def order_row(oid: str, case: str | None, supplier: str, *, currency: str = "USD", original: str = "1000.00", clp: int | None = 1_000_000, paid_on: date | None = None,
+              paid_clp: int = 0, held: int = 0, notes: str | None = "pedido ficticio 1", quote: str | None = None) -> dict[str, Any]:
+    return {"order_id": oid, "version": 3, "supplier_name": supplier, "ordered_on": date(2026, 12, 10), "paid_on": paid_on, "currency": currency,
+            "amount_original": float(original), "amount_clp": clp, "owed_original": float(original) * (1 - (paid_clp / clp if clp else 0)),
+            "owed_clp": (clp - paid_clp) if clp else None, "paid_clp": paid_clp, "expected_arrival_on": date(2027, 1, 20), "received_on": None, "notes": notes,
+            "paid_by": None, "said_on": None, "case_id": case, "quote_id": quote, "title": "Venta ficticia", "org_name": "Cliente Ficticio", "has_pdf": True, "held_clp": held}
+
+
+def shipment_of_two() -> tuple[dict[str, Any], dict[str, Any], str, list[dict[str, Any]]]:
+    a_id, b_id, supplier = "aaaaaaaa-0000-4000-8000-00000000000a", "bbbbbbbb-0000-4000-8000-00000000000b", "Maker Ficticio — pedido 7-26"
+    a = ficha(a_id, "Cliente A Ficticio", 3_000_000, [line("pedido", supplier, 3_000_000, currency="USD"), line("est_import", "Gastos de importación (estimado)", 640_000)],
+              kind="mixto", por_cobrar=1_190_000, facturado=3_570_000)
+    b = ficha(b_id, "Cliente B Ficticio", 1_000_000, [line("pedido", supplier, 1_000_000, currency="USD")])
+    orders = [{"id": "oa", "case_id": a_id, "supplier_name": supplier, "currency": "USD", "amount_original": Decimal("3000.00"), "amount_clp": 3_000_000},
+              {"id": "ob", "case_id": b_id, "supplier_name": supplier, "currency": "USD", "amount_original": Decimal("1000.00"), "amount_clp": 1_000_000}]
+    return a, b, supplier, orders
+
+
+def test_an_order_row_carries_currency_pesos_dollar_shipment_and_the_sales_it_serves() -> None:
+    a, b, supplier, orders = shipment_of_two()
+    rows = [order_row("oa", a["case_id"], supplier, original="3000.00", clp=3_000_000, held=500_000), order_row("ob", b["case_id"], supplier, original="1000.00", clp=1_000_000)]
+    facts = {"oa": {"version": 3, "assumed_pay_on": date(2027, 1, 25)}, "ob": {"version": 3, "assumed_pay_on": None}}
+    p = build_panel(reads(fichas=[a, b], orders=orders, order_facts=facts, pedidos_rows=rows), TODAY)
+    [oa, ob] = sorted(p["pedidos"]["items"], key=lambda i: i["id"])
+    assert (oa["moneda"], oa["monto_original"], oa["monto_clp"], oa["dolar"]) == ("USD", 3000.0, 3_000_000, {"tasa": 1000.0, "estimado": True})
+    assert (oa["pedido_el"], oa["esperado_el"], oa["fecha_supuesta"], oa["pagado_el"], oa["ya_transfirio_clp"]) == ("2026-12-10", "2027-01-20", "2027-01-25", None, 500_000)
+    assert oa["debe_clp"] == 3_000_000 and oa["referencia"] == "pedido ficticio 1"
+    # one estimate for the whole shipment (never counted on each order), and every sale of the shipment is listed with what it brings back
+    assert oa["envio"]["estimacion_neto"] == ob["envio"]["estimacion_neto"] == 640_000 and oa["envio"]["ventas"] == 2 and "cotizaciones" in oa["envio"]["origen"]
+    assert (oa["envio"]["tu_parte_neto"], ob["envio"]["tu_parte_neto"]) == (480_000, 160_000)
+    assert [(v["cliente"], v["vendido_con_iva"], v["cobrado_con_iva"], v["por_cobrar_con_iva"]) for v in oa["ventas"]] == \
+        [("Cliente A Ficticio", 3_570_000, 0, 1_190_000), ("Cliente B Ficticio", 1_190_000, 0, 1_190_000)]
+    assert not oa["sin_venta"] and oa["documents"] == [] and oa["pagos"] == []
+
+
+def test_a_paid_order_shows_who_paid_it_and_its_payments_and_one_with_no_pesos_has_no_debt() -> None:
+    row = order_row("op", None, "Proveedor Suelto Ficticio", currency="CLP", original="500000", clp=500_000, paid_on=date(2026, 12, 12), paid_clp=500_000)
+    nopesos = order_row("on", None, "Maker Ficticio — sin pesos", clp=None)
+    gasto_row = {"kind": "caso", "refs": {"supplier_order_id": "op"}, "paid_by": "sebastian",
+                 "payments": [{"payment_group": "grp1", "paid_on": "2026-12-12", "amount_clp": 500_000, "paid_by": "sebastian", "document_id": "d9"}]}
+    p = build_panel(reads(pedidos_rows=[row, nopesos], gastos={"period": None, "rows": [gasto_row], "reviews": [], "totals": None}), TODAY)
+    paid = next(i for i in p["pedidos"]["items"] if i["id"] == "op")
+    assert (paid["pagado_el"], paid["pagado_por"], paid["pagado_clp"], paid["debe_clp"], paid["dolar"], paid["sin_venta"]) == ("2026-12-12", "sebastian", 500_000, 0, None, True)
+    assert paid["pagado_el_dicho"] is None  # the day derived from the payments is not the day a person typed on the order
+    assert paid["pagos"] == [{"grupo": "grp1", "fecha": "2026-12-12", "monto": 500_000, "pagado_por": "sebastian", "documento": "d9"}]
+    empty = next(i for i in p["pedidos"]["items"] if i["id"] == "on")
+    assert empty["monto_clp"] is None and empty["debe_clp"] is None and empty["dolar"] is None  # never 0 or NaN
+    assert p["pedidos"]["por_pagar"]["transferir"] == [] and p["salidas"]["rows"] == [gasto_row]
+
+
+def test_hay_que_pagar_ahora_groups_the_unpaid_orders_with_the_payee_details() -> None:
+    rows = [order_row("o1", "cccccccc-0000-4000-8000-00000000000c", "Maker Ficticio", original="800.00", clp=800_000, paid_clp=300_000),
+            order_row("o2", None, "Otro Proveedor Ficticio", currency="CLP", original="120000", clp=120_000, paid_on=date(2026, 12, 11), paid_clp=120_000)]
+    payees = {"maker ficticio": {"id": "py1", "details": "Cuenta ficticia 000-1", "version": 2}, "nosotros": {"id": "py2", "details": "Nuestra cuenta ficticia", "version": 1}}
+    d = build_panel(reads(pedidos_rows=rows, payees=payees), TODAY)["pedidos"]["por_pagar"]
+    [item] = d["transferir"]
+    assert (item["supplier"], item["amount_clp"], d["total"]) == ("Maker Ficticio", 500_000, 500_000)  # what is still owed: the paid part is not asked again
+    assert item["payee"] == payees["maker ficticio"] and d["nosotros"] == payees["nosotros"]
+    assert item["parts"][0]["order_id"] == "o1" and item["parts"][0]["currency"] == "USD" and item["parts"][0]["amount_original"] == pytest.approx(500.0)

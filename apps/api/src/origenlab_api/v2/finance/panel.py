@@ -34,8 +34,10 @@ from origenlab_api.v2.finance._util import _r
 from origenlab_api.v2.finance.calendario import INVOICE_TOLERANCE, all_movements, load_from as calendar_from, load_queries as calendar_queries
 from origenlab_api.v2.finance.caja import _MOVEMENTS_SQL, _POR_PAGAR_SQL, caja
 from origenlab_api.v2.finance.gastos import build_gastos_and_compras
+from origenlab_api.v2.finance.hoy import _ORDERS_SQL as HOY_ORDERS_SQL, _PAYEES_SQL, sebastian as hoy_sebastian
 from origenlab_api.v2.finance.iva import iva_due_on
 from origenlab_api.v2.finance.mi_plata import document_item, mi_plata_with
+from origenlab_api.v2.finance.partners import paid_by_to_json
 from origenlab_api.v2.finance.reparto import _COST_SQL, _TODO_START
 from origenlab_api.v2.finance.venta import load_from as venta_from, load_queries as venta_queries
 from origenlab_api.v2.finance.ventas_facturas import FACTURAS_VENTA_QUERIES, facturas_venta_report
@@ -75,6 +77,8 @@ _CESSION_FACTS_SQL = ("select c.id::text as id, c.client_due_on, c.client_paid_o
                       "left join platform.operator op on op.id = c.client_paid_recorded_by_operator_id where c.removed_at is null")
 _ORDER_FACTS_SQL = ("select so.id::text as id, so.version, so.assumed_pay_on, so.import_estimate_clp, so.import_estimate_at, op.display_name as import_estimate_by "
                     "from crm.supplier_order so left join platform.operator op on op.id = so.import_estimate_by_operator_id where so.removed_at is null")
+# Every live supplier order (the ones with no pesos yet too), as «Hay que pagar ahora» of `hoy.py` reads them, plus who paid.
+_PEDIDOS_SQL = HOY_ORDERS_SQL.replace(" and so.amount_clp is not null and so.amount_clp > 0", "").replace("so.notes,", "so.notes, so.paid_by, so.paid_on as said_on,")
 _OC_DOCS_SQL = ("select d.id::text as id, d.opportunity_id::text as case_id, d.kind, d.document_number, d.original_filename, d.content_type, "
                 "d.attached_at::text as attached_at from crm.opportunity_document d where d.removed_at is null and d.kind in ('purchase_order', 'supplier_order') "
                 "order by d.attached_at, d.id")
@@ -495,6 +499,54 @@ def facturas(rows: list[dict[str, Any]], fichas: list[dict[str, Any]], compras: 
     return {"ocs": ocs or [], "pedidos": pedidos or [], "ventas": ventas_rows, "por_emitir": por_emitir, "compras": compras_rows}
 
 
+# ── supplier orders: the «Pedidos a proveedor» view and «Hay que pagar ahora» ──────────────────────────────────────────────────────
+
+def _ship_key(name: Any) -> str:
+    return " ".join(str(name).casefold().split())
+
+
+def pedidos(rows: list[dict[str, Any]], ventas: list[dict[str, Any]], ships: dict[str, dict[str, Any]], facts: dict[str, dict[str, Any]],
+            salidas: list[dict[str, Any]], docs: dict[tuple[str, str], list[dict[str, Any]]], payees: dict[str, dict[str, Any]], today: date) -> dict[str, Any]:
+    """Every live supplier order with what the view needs (original currency and pesos with the dollar it used, paid / arrived, the assumed pay day,
+    the shipment's freight and customs estimate, the sales it serves and what each has collected, its papers and payments) and `por_pagar`,
+    the unpaid ones grouped as `hoy.sebastian` does (so «Hay que pagar ahora» and its sheet are the same ones the current Finanzas has)."""
+    by_case = {v["caso_id"]: v for v in ventas}
+    pays: dict[str, list[dict[str, Any]]] = {}
+    paid_by: dict[str, Any] = {}
+    for r in salidas:
+        oid = (r.get("refs") or {}).get("supplier_order_id")
+        if oid and r.get("kind") == "caso":
+            paid_by[oid] = r.get("paid_by")
+            pays[oid] = [{"grupo": p["payment_group"], "fecha": _iso(p["paid_on"]), "monto": int(p["amount_clp"]), "pagado_por": p.get("paid_by"), "documento": p.get("document_id")}
+                         for p in r.get("payments") or []]
+    items = []
+    for o in rows:
+        oid, clp = o["order_id"], o["amount_clp"]
+        ship = ships.get(_ship_key(o["supplier_name"])) if o["currency"] != "CLP" else None
+        ship = ship if ship and o["case_id"] in ship["weights"] else None
+        served = list(ship["weights"]) if ship else ([o["case_id"]] if o["case_id"] else [])
+        ventas_rows = [{"caso_id": c, "cliente": by_case[c]["cliente"], "vendido_con_iva": by_case[c]["venta"]["total_con_iva"],
+                        "cobrado_con_iva": by_case[c]["cobrado_total_con_iva"], "por_cobrar_con_iva": by_case[c]["por_cobrar_con_iva"]} for c in served if c in by_case]
+        paid = int(o["paid_clp"]) if clp else 0
+        who = paid_by.get(oid) or (paid_by_to_json(o["paid_by"]) if o.get("paid_by") else None)
+        items.append({
+            "id": oid, "version": int(o["version"]), "proveedor": o["supplier_name"], "referencia": o["notes"], "cotizacion_id": o["quote_id"],
+            "caso_id": o["case_id"], "cliente": by_case[o["case_id"]]["cliente"] if o["case_id"] in by_case else (o["org_name"] or o["title"]),
+            "moneda": o["currency"], "monto_original": float(o["amount_original"]), "monto_clp": int(clp) if clp else None,
+            "dolar": {"tasa": round(int(clp) / float(o["amount_original"]), 2), "estimado": o["paid_on"] is None} if clp and o["currency"] != "CLP" else None,
+            "pagado_clp": paid, "debe_clp": int(clp) - paid if clp else None, "pedido_el": _iso(o["ordered_on"]), "pagado_el": _iso(o["paid_on"]), "pagado_el_dicho": _iso(o.get("said_on")),
+            "pagado_por": who, "esperado_el": _iso(o["expected_arrival_on"]), "recibido_el": _iso(o["received_on"]),
+            "fecha_supuesta": _iso((facts.get(oid) or {}).get("assumed_pay_on")),
+            "envio": {"proveedor": ship["supplier"], "estimacion_neto": ship["estimate"], "tu_parte_neto": ship["parts"].get(o["case_id"]), "origen": _origen(ship) if ship["estimate"] is not None else None,
+                      "ventas": len(ship["weights"])} if ship else None,
+            "ventas": ventas_rows, "sin_venta": not ventas_rows, "ya_transfirio_clp": int(o["held_clp"]),
+            "documents": _docs(docs.get(("supplier_order", oid))), "pagos": pays.get(oid, [])})
+    items.sort(key=lambda i: (i["pedido_el"] or "", i["id"]), reverse=True)
+    owed = [o for o in rows if o["amount_clp"] and o["amount_clp"] > 0]
+    seb = hoy_sebastian(today, owed, {}, payees, {oid: v for (k, oid), v in docs.items() if k == "supplier_order"})
+    return {"items": items, "por_pagar": {"transferir": seb["transferir"], "total": seb["transferir_total"], "nosotros": seb["nosotros"]}}
+
+
 def convenios(agreements: list[dict[str, Any]], instalments: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
     """The live Tesorería agreements with their instalments: each is `pagada`, `atrasada` (due before today, unpaid) or `por_pagar`; `proxima`
     is the first unpaid one (a late one comes first). `cuota` / `impagas` / `proxima` / `proxima_n` / `ultima` keep the names of the first pass."""
@@ -800,6 +852,9 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
         "facturas": facturas(rows, fichas, reads.get("compras") or [], inicio, sale_ids, ordenes_de_compra(reads.get("oc_docs") or [], ventas),
                           pedidos_proveedor(orders, docs, {v["caso_id"]: v["cliente"] for v in ventas})),
         "impuestos": imp,
+        "pedidos": pedidos(reads.get("pedidos_rows") or [], ventas, ships, reads.get("order_facts") or {}, (reads.get("gastos") or {}).get("rows") or [], docs,
+                           reads.get("payees") or {}, today),
+        "salidas": reads.get("gastos") or {"period": None, "rows": [], "reviews": [], "totals": None},
         "calendario": calendario(reads.get("moves") or [], ships, reads.get("giros") or [], today, caja_empresa(ledger, banco, today),
                                  {v["caso_id"]: v["cliente"] for v in ventas}, convs, financ["items"]),
         "pendientes": pendientes(ventas, skipped, transfers, financ["items"], imp, ships, soc["gastos_empresa"]["total"], banco),
@@ -814,11 +869,12 @@ def read_panel(repo: Any) -> dict[str, Any]:
     today = repo._today()
     at = lambda sql: sql.replace("%(desde)s::date", _TODO_START)  # noqa: E731  (the movements since the accounts' start, read in the same batch)
     own = [(_EXPENSES_SQL, None), (_CASE_META_SQL, None), (_RULE_SQL, None), (at(_MOVEMENTS_SQL), None), (_POR_PAGAR_SQL, None),
-           (_BANK_SQL, None), (_TGR_SQL, None), (_TGR_INSTALMENTS_SQL, None), (_CESSION_FACTS_SQL, None), (_ORDER_FACTS_SQL, None), (_OC_DOCS_SQL, None)]
+           (_BANK_SQL, None), (_TGR_SQL, None), (_TGR_INSTALMENTS_SQL, None), (_CESSION_FACTS_SQL, None), (_ORDER_FACTS_SQL, None), (_OC_DOCS_SQL, None),
+           (_PEDIDOS_SQL, None), (_PAYEES_SQL, None)]
     vq, fq, cq = venta_queries(today, None, False, SALES_DAYS), FACTURAS_VENTA_QUERIES, calendar_queries(today)
     with repo.one_connection():
         mp, gastos_loaded, extra = mi_plata_with(repo, None, extra=[*vq, *fq, *cq, *own])
-    venta_rows, fv_rows, cal_rows, (expenses, case_meta, rule, movements, owed, bank, tgr, tgr_instalments, cession_facts, order_facts, oc_docs) = \
+    venta_rows, fv_rows, cal_rows, (expenses, case_meta, rule, movements, owed, bank, tgr, tgr_instalments, cession_facts, order_facts, oc_docs, pedidos_rows, payee_rows) = \
         extra[:len(vq)], extra[len(vq):len(vq) + len(fq)], extra[len(vq) + len(fq):len(vq) + len(fq) + len(cq)], extra[len(vq) + len(fq) + len(cq):]
     inicio = date.fromisoformat(mp["desde"]) if mp.get("desde") else None
     fichas = venta_from(today, False, venta_rows)
@@ -828,12 +884,14 @@ def read_panel(repo: Any) -> dict[str, Any]:
     docs: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for d in gastos_loaded[5]:  # `crm.finance_document` rows, live: the files of every finance row
         docs.setdefault((d["subject_kind"], d["subject_id"]), []).append(document_item(d))
+    gastos_read, compras_read = build_gastos_and_compras(tuple(gastos_loaded), None)
     return build_panel({
-        "docs": docs, "oc_docs": oc_docs, "banco": bank[0] if bank else None, "tgr": tgr, "tgr_instalments": tgr_instalments,
+        "docs": docs, "oc_docs": oc_docs, "pedidos_rows": pedidos_rows, "gastos": gastos_read,
+        "payees": {r["supplier_key"]: {"id": r["id"], "details": r["details"], "version": int(r["version"])} for r in payee_rows}, "banco": bank[0] if bank else None, "tgr": tgr, "tgr_instalments": tgr_instalments,
         "cession_facts": {r["id"]: {"client_due_on": r["client_due_on"], "client_paid_on": r["client_paid_on"], "client_paid_by": r["client_paid_by"]} for r in cession_facts},
         "order_facts": {r["id"]: r for r in order_facts},
         "inicio": inicio, "fichas": fichas, "orders": venta_rows[1], "case_meta": {r["case_id"]: r for r in case_meta},
         "facturas": facturas_venta_report(None, fv_rows), "transfers": mp["transfers"], "expenses": expenses,
         "rent_pct": Decimal(rule[0]["arriendo_pct_empresa"]) if rule and rule[0]["arriendo_pct_empresa"] else Decimal(1), "ledger": ledger,
-        "compras": build_gastos_and_compras(tuple(gastos_loaded), None, "compras")[1]["rows"], "moves": moves, "iva_rows": cal["iva_rows"], "giros": cal["giros"],
+        "compras": compras_read["rows"], "moves": moves, "iva_rows": cal["iva_rows"], "giros": cal["giros"],
     }, today)
