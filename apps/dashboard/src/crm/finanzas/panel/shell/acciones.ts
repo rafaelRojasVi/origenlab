@@ -5,15 +5,16 @@
  * The ids and versions a command needs are in the snapshot itself (`ejecutar` takes it): no save reads anything first.
  */
 import { newCaseCommandKey } from "../../../caseCommands";
-import { post, type UpsertSupplierOrderArgs } from "../../financeApi";
-import { attachPurchaseOrder, removeCaseDocument } from "../../../caseDocuments";
+import { post, type RecordTaxPeriodArgs, type UpsertSupplierOrderArgs } from "../../financeApi";
+import { attachPurchaseOrder, removeCaseDocument, type OcChoice } from "../../../caseDocuments";
 import { applyBulk, undoBulk, type BulkRow } from "../../nueva/bulkApply";
 import { attachDocument, type DocKind, type DocSubject } from "../../nueva/docsApi";
 import type { PaidBy, PaidSubject, PaymentLine } from "../../nueva/gastosApi";
 import { plainError } from "../../nueva/plainError";
 import { fxReceiptText } from "../../nueva/PedidoSheet";
 import { moneyText } from "../kit/Monto";
-import type { Asignacion, Clp, Financiamiento, Iso, Liquidacion, MovimientoSocio, PanelSnapshot, PedidoFila, Socio } from "../snapshot/types";
+import type { AllocationLine } from "../../nueva/plataApi";
+import type { Asignacion, Clp, Convenio, Financiamiento, Iso, Liquidacion, MovimientoSocio, PanelSnapshot, PedidoFila, Socio } from "../snapshot/types";
 
 export const NOMBRE: Record<Socio, string> = { tatiana: "Tatiana", sebastian: "Sebastián" };
 export const otro = (w: Socio): Socio => (w === "tatiana" ? "sebastian" : "tatiana");
@@ -57,6 +58,16 @@ export type Accion =
   | { k: "quitar_archivo"; docId: string; nombre: string; motivo: string }
   /** The client's purchase order of a sale, from the computer (`attach-case-document`); «Deshacer» removes it again. */
   | { k: "oc_adjuntar"; casoId: string; archivo: File }
+  /** The client's OC or our order to the supplier, from the computer or from a case email, with its number and a note (`attach-case-document[-from-email]`); «Deshacer» removes it. */
+  | { k: "oc_adjuntar_con"; casoId: string; eleccion: OcChoice; tipo: "purchase_order" | "supplier_order"; numero: string; nota: string }
+  /** Split an entrega among purchases, sales or a withdrawal of Tatiana; the lines REPLACE the split (`allocate-partner-transfer`); «Deshacer» puts the old split back. */
+  | { k: "separar"; id: string; lineas: AllocationLine[] }
+  /** Bring a removed partner transfer back (`restore-partner-transfer`); «Deshacer» removes it again. */
+  | { k: "traspaso_restaurar"; id: string }
+  /** A month's F29 as the person read it on the form (`record-tax-period`). The fields left out stay as they are. */
+  | { k: "f29_mes"; periodo: string; args: Omit<RecordTaxPeriodArgs, "period" | "expected_version"> }
+  /** A Tesorería agreement out, with the reason (`remove-tgr-agreement`; the API refuses while an instalment is paid); «Deshacer» records it again. */
+  | { k: "convenio_quitar"; id: string; motivo: string }
   /** Take a case document off its sale, with the reason (`remove-case-document`). Nothing gives it back: attach the file again. */
   | { k: "oc_quitar"; docId: string; nombre: string; motivo: string }
   | { k: "monto_oc"; casoId: string; neto: Clp | null; motivo: string }
@@ -69,11 +80,11 @@ export type Accion =
   | { k: "convenio_anotar"; resolucion: string; fecha: Iso; giros: number[]; total: Clp; condonacion: boolean; nota: string; cuotas: CuotaNueva[] }
   | { k: "cuota_pagada"; id: string; version: number; numero: number; fecha: Iso; monto: Clp }
   /** The undo of «Pagada» typed by hand (`remove-tgr-instalment-payment`). */
-  | { k: "cuota_no_pagada"; id: string; version: number; numero: number; fecha: Iso; monto: Clp }
+  | { k: "cuota_no_pagada"; id: string; version: number; numero: number; fecha: Iso; monto: Clp; motivo?: string }
   /** The day the client must pay the financing company (`set-cession-client-due`; `dia: null` clears it). */
   | { k: "cesion_vence"; cesionId: string; version: number; dia: Iso | null; antes: Iso | null }
   | { k: "cesion_cliente_pago"; cesionId: string; version: number; fecha: Iso }
-  | { k: "cesion_cliente_no_pago"; cesionId: string; version: number; fecha: Iso }
+  | { k: "cesion_cliente_no_pago"; cesionId: string; version: number; fecha: Iso; motivo?: string }
   /** The day a person assumes a supplier order (or every order of a shipment) will be paid (`set-assumed-pay-on`). */
   | { k: "pedido_fecha"; pedidos: PedidoRef[]; dia: Iso | null }
   /** A person's estimate of the freight + customs of a shipment, neto (`set-import-estimate`); ONE per shipment, set on its first order. */
@@ -83,7 +94,7 @@ export type Accion =
   /** Take a supplier order off, with the reason (`remove-supplier-order`); «Deshacer» restores it. */
   | { k: "pedido_quitar"; id: string; version: number; nombre: string; motivo: string }
   /** Take one payment (a transfer over one or several rows) off (`remove-row-payment`); «Deshacer» restores the whole payment. */
-  | { k: "pago_quitar"; grupo: string; etiqueta: string }
+  | { k: "pago_quitar"; grupo: string; etiqueta: string; motivo?: string }
   /** Where to pay a supplier, or «nosotros», typed once (`upsert-supplier-payee`). `antes` is what was there (null: nothing). */
   | { k: "payee"; supplierKey: string; nombre: string; details: string; version: number | null; antes: string | null }
   /** Who paid an order or an expense (`set-paid-by`); `antes` is who it said before. */
@@ -109,7 +120,7 @@ export type Accion =
   /** Fix the day or amount of a client payment: the API has no edit, so it is the wrong one off and the right one on (`mark-invoice-unpaid` + `mark-invoice-paid`). */
   | { k: "cobro_corregir"; folio: number; pagoId: string; fecha: Iso; monto: Clp }
   /** Take a client payment off an invoice (`mark-invoice-unpaid`); «Deshacer» records it again. */
-  | { k: "cobro_quitar"; folio: number; pagoId: string }
+  | { k: "cobro_quitar"; folio: number; pagoId: string; motivo?: string }
   /** A payment of Sebastián's to a supplier (an «entrega») taken back: what it was split to is emptied first, then it is removed, and the orders it paid are open again. */
   | { k: "pago_directo_quitar"; id: string; motivo: string }
   /** The sales a customs or freight document paid for, each with its share 0..1 (`allocate-purchase`); `antes` is what each document had. */
@@ -126,7 +137,7 @@ export interface Ctx {
   send: (path: string, body: Json) => Promise<Json>;
   attach: (sujeto: DocSubject, id: string, archivo: File, tipo?: DocKind) => Promise<string>;
   /** The case documents (the client's OC): they live on the case, not in the finance files. */
-  attachOc: (casoId: string, archivo: File) => Promise<string>;
+  attachOc: (casoId: string, archivo: File | OcChoice, extra?: { kind: "purchase_order" | "supplier_order"; numero: string; nota: string }) => Promise<string>;
   removeOc: (docId: string, motivo: string) => Promise<void>;
 }
 export interface Hecho {
@@ -144,7 +155,8 @@ const DESHECHO = "Deshecho desde Finanzas (nuevo).";
 export const ctxReal: Ctx = {
   send: (path, body) => post(path, body, newCaseCommandKey()),
   attach: async (sujeto, id, archivo, tipo = "comprobante") => (await attachDocument(sujeto, id, archivo, tipo)).id,
-  attachOc: async (casoId, archivo) => (await attachPurchaseOrder({ kind: "file", file: archivo }, { opportunity_id: casoId, note: `OC adjuntada. ${DESDE}` })).document.document_id,
+  attachOc: async (casoId, archivo, extra) => (await attachPurchaseOrder("kind" in archivo ? archivo : { kind: "file", file: archivo },
+    { opportunity_id: casoId, ...(extra ? { kind: extra.kind, document_number: extra.numero } : {}), note: extra?.nota.trim() ? extra.nota.trim() : `${extra?.kind === "supplier_order" ? "Pedido a proveedor adjunto" : "OC adjuntada"}. ${DESDE}` })).document.document_id,
   removeOc: async (docId, motivo) => { await removeCaseDocument(docId, motivo); },
 };
 
@@ -197,6 +209,11 @@ function cuerpoPedido(o: PedidoFila): Json {
     ...(o.esperado_el ? { expected_arrival_on: o.esperado_el } : {}), ...(o.recibido_el ? { received_on: o.recibido_el } : {}), ...(o.referencia ? { order_notes: o.referencia } : {}),
   };
 }
+/** The body that records an agreement as the snapshot has it (the instalments as they were due, none paid). */
+const convenioCuerpo = (c: Convenio, nota: string): Json => ({
+  resolution: c.resolucion, agreed_on: c.acordado_el, giro_folios: c.giros, total_clp: c.total_clp, has_condonacion: c.con_condonacion, ...(c.nota ? { agreement_note: c.nota } : {}),
+  instalments: c.cuotas.map((q) => ({ number: q.numero, due_on: q.vence, amount_clp: q.monto })), note: nota,
+});
 const quienEs = (p: PaidBy | null) => (p === "sebastian" ? "Sebastián" : p === "tatiana" ? "Tatiana" : "falta dato");
 
 export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hecho> {
@@ -318,6 +335,45 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const id = await c.attachOc(a.casoId, a.archivo);
       return { mensaje: `OC «${a.archivo.name}» adjuntada a la venta.`, deshacer: () => c.removeOc(id, DESHECHO) };
     }
+    case "oc_adjuntar_con": {
+      const id = await c.attachOc(a.casoId, a.eleccion, { kind: a.tipo, numero: a.numero, nota: a.nota });
+      const que = a.tipo === "supplier_order" ? "Pedido a proveedor" : "OC";
+      return { mensaje: `${que}${a.numero.trim() ? ` N.º ${a.numero.trim()}` : ""} adjuntado a la venta.`, deshacer: () => c.removeOc(id, DESHECHO) };
+    }
+    case "separar": {
+      const t = traspaso(S, a.id);
+      if (t.asignado > 0 && !t.asignaciones?.length) throw new AccionError("No sé a qué se separó esta entrega. Recarga la página y vuelve a intentarlo.");
+      const antes = (t.asignaciones ?? []).map(lineaDe);
+      const r = await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: t.id, expected_version: t.version, allocations: a.lineas as unknown as Json[], note: `Entrega separada. ${DESDE}` });
+      const queda = t.monto - a.lineas.reduce((s, l) => s + l.amount_clp, 0);
+      return {
+        mensaje: `Entrega de ${moneyText(t.monto)} separada en ${a.lineas.length} ${a.lineas.length === 1 ? "línea" : "líneas"}: ${queda > 0 ? `queda por separar ${moneyText(queda)}` : "no queda nada por separar"}.`,
+        deshacer: async () => { await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: t.id, expected_version: num(r, "version"), allocations: antes, note: DESHECHO }); },
+      };
+    }
+    case "traspaso_restaurar": {
+      const t = traspaso(S, a.id);
+      const r = await c.send("/v2/commands/restore-partner-transfer", { transfer_id: t.id, expected_version: t.version, note: `Devuelto desde Finanzas (nuevo).` });
+      return { mensaje: `${t.tipo_texto} de ${moneyText(t.monto)} del ${t.fecha} devuelto.`, deshacer: async () => { await c.send("/v2/commands/remove-partner-transfer", { transfer_id: t.id, expected_version: num(r, "version"), reason: DESHECHO, note: DESHECHO }); } };
+    }
+    case "f29_mes": {
+      const antes = S.impuestos.periodos_f29.find((p) => p.periodo === a.periodo);
+      const r = await c.send("/v2/commands/record-tax-period", { period: a.periodo, ...(antes?.version ? { expected_version: antes.version } : {}), ...a.args } as Json);
+      // The command only writes what it is given and cannot clear a field: it can put a value back only where the month had one.
+      const previo: Record<keyof typeof a.args, number | string | undefined> = { ppm_rate: antes?.ppm_tasa ?? undefined, ppm_amount: antes?.ppm ?? undefined, f29_total: antes?.total_f29 || undefined, paid_on: antes?.pagado_el ?? undefined, paid_amount: antes?.pagado || undefined, tax_notes: antes?.nota };
+      const tocados = (Object.keys(a.args) as Array<keyof typeof a.args>).filter((k) => a.args[k] !== undefined);
+      const vuelve = antes?.version && tocados.length && tocados.every((k) => previo[k] !== undefined);
+      return {
+        mensaje: `F29 de ${a.periodo} guardado.${vuelve ? "" : " No hay un comando que borre lo que no estaba: «Deshacer» no está disponible."}`,
+        deshacer: vuelve ? async () => { await c.send("/v2/commands/record-tax-period", { period: a.periodo, expected_version: num(r, "version"), ...Object.fromEntries(tocados.map((k) => [k, previo[k]])), note: DESHECHO }); } : null,
+      };
+    }
+    case "convenio_quitar": {
+      const cv = S.impuestos.convenios.find((x) => x.id === a.id);
+      if (!cv) throw new AccionError("No encuentro ese convenio. Recarga la página y vuelve a intentarlo.");
+      await c.send("/v2/commands/remove-tgr-agreement", { agreement_id: cv.id, note: a.motivo });
+      return { mensaje: `Convenio ${cv.resolucion} quitado: queda en el Registro con su motivo.`, deshacer: async () => { await c.send("/v2/commands/record-tgr-agreement", convenioCuerpo(cv, "Devuelto desde Finanzas (nuevo).")); } };
+    }
     case "oc_quitar": {
       await c.removeOc(a.docId, a.motivo);
       return { mensaje: `OC «${a.nombre}» quitada de la venta. Para devolverla, adjunta el archivo otra vez.`, deshacer: null };
@@ -370,7 +426,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       return { mensaje: `Cuota ${a.numero} marcada como pagada.`, deshacer: async () => { await c.send("/v2/commands/remove-tgr-instalment-payment", { instalment_id: a.id, expected_version: num(r, "version"), note: DESHECHO }); } };
     }
     case "cuota_no_pagada": {
-      const r = await c.send("/v2/commands/remove-tgr-instalment-payment", { instalment_id: a.id, expected_version: a.version, note: `Cuota ${a.numero}: no estaba pagada. ${DESDE}` });
+      const r = await c.send("/v2/commands/remove-tgr-instalment-payment", { instalment_id: a.id, expected_version: a.version, note: a.motivo ?? `Cuota ${a.numero}: no estaba pagada. ${DESDE}` });
       return { mensaje: `Cuota ${a.numero} ya no figura como pagada.`, deshacer: async () => { await c.send("/v2/commands/record-tgr-instalment-payment", { instalment_id: a.id, expected_version: num(r, "version"), paid_on: a.fecha, paid_amount_clp: a.monto, note: "Devuelto desde Finanzas (nuevo)." }); } };
     }
     case "cesion_vence": {
@@ -385,7 +441,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       return { mensaje: `Anotado: el cliente pagó a la financiera el ${a.fecha}.`, deshacer: async () => { await c.send("/v2/commands/remove-cession-client-payment", { cession_id: a.cesionId, expected_version: num(r, "version"), note: DESHECHO }); } };
     }
     case "cesion_cliente_no_pago": {
-      const r = await c.send("/v2/commands/remove-cession-client-payment", { cession_id: a.cesionId, expected_version: a.version, note: `El cliente no había pagado a la financiera. ${DESDE}` });
+      const r = await c.send("/v2/commands/remove-cession-client-payment", { cession_id: a.cesionId, expected_version: a.version, note: a.motivo ?? `El cliente no había pagado a la financiera. ${DESDE}` });
       return { mensaje: "Se quitó «el cliente ya pagó a la financiera».", deshacer: async () => { await c.send("/v2/commands/record-cession-client-payment", { cession_id: a.cesionId, expected_version: num(r, "version"), paid_on: a.fecha, note: "Devuelto desde Finanzas (nuevo)." }); } };
     }
     case "pedido_fecha": {
@@ -434,7 +490,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       };
     }
     case "pago_quitar": {
-      await c.send("/v2/commands/remove-row-payment", { payment_group: a.grupo, note: `Pago quitado. ${DESDE}` });
+      await c.send("/v2/commands/remove-row-payment", { payment_group: a.grupo, note: a.motivo ?? `Pago quitado. ${DESDE}` });
       return { mensaje: `Pago a proveedor quitado: ${a.etiqueta}.`, deshacer: async () => { await c.send("/v2/commands/restore-row-payment", { payment_group: a.grupo, note: "Devuelto desde Finanzas (nuevo)." }); } };
     }
     case "payee": {
@@ -565,7 +621,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
     }
     case "cobro_quitar": {
       const f = factura(S, a.folio), antes = pagoDe(S, a.folio, a.pagoId);
-      const r = await c.send("/v2/commands/mark-invoice-unpaid", { invoice_id: f.id, invoice_version: f.version, payment_id: a.pagoId, note: `Cobro quitado. ${DESDE}` });
+      const r = await c.send("/v2/commands/mark-invoice-unpaid", { invoice_id: f.id, invoice_version: f.version, payment_id: a.pagoId, note: a.motivo ?? `Cobro quitado. ${DESDE}` });
       return {
         mensaje: `Cobro del ${antes.fecha} (${moneyText(antes.monto)}) quitado de la factura ${a.folio}: queda en el Registro.`,
         deshacer: async () => { await c.send("/v2/commands/mark-invoice-paid", { invoice_id: str(r, "invoice_id"), invoice_version: num(r, "invoice_version"), paid_on: antes.fecha, amount: antes.monto, note: DESHECHO }); },

@@ -1,9 +1,9 @@
 /** «Cómo se calcula»: sale net, minus every cost line, minus PPM, = net profit, ÷ 2 for each partner. Net (no IVA) throughout. */
 import { useState } from "react";
-import { Button, FormField, Panel, TextInput, fmtDate } from "../../../ui";
+import { Button, ConfirmDialog, FormField, Panel, TextInput, fmtDate } from "../../../ui";
 import { amountEcho } from "../../nueva/TransferSheet";
 import { EstBadge } from "../kit/EstBadge";
-import { Monto } from "../kit/Monto";
+import { Monto, moneyText } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import { EnvioBoton } from "../importacion/EnvioAjustes";
 import { Aviso, Fila } from "./bits";
@@ -26,6 +26,7 @@ function MontoOc({ m }: { m: VentaVM }) {
   const o = v.monto_oc;
   const [n, setN] = useState(String(o ? o.neto : v.venta.neto));
   const [motivo, setMotivo] = useState("");
+  const [quitando, setQuitando] = useState(false);
   const a = amountEcho(n);
   const id = `oc-${v.id}`;
   const guardar = () => {
@@ -47,7 +48,9 @@ function MontoOc({ m }: { m: VentaVM }) {
           <FormField label="Motivo (opcional)" htmlFor={`${id}-m`}><TextInput id={`${id}-m`} value={motivo} onChange={setMotivo} placeholder="Ej.: la OC trae otro precio" /></FormField>
           <Button type="submit" variant="secondary" disabled={guardando || a.value === null || a.value <= 0}>Guardar</Button>
         </form>
-        {o ? <Button variant="quiet" disabled={guardando} onClick={() => void guardarAccion({ k: "monto_oc", casoId: v.caso_id, neto: null, motivo: "" })}>Quitar lo anotado</Button> : null}
+        {o ? <Button variant="quiet" disabled={guardando} onClick={() => setQuitando(true)}>Quitar lo anotado</Button> : null}
+        {quitando ? <ConfirmDialog title="Quitar el monto según la OC" lines={[`Se vuelve al monto de la cotización (en vez de ${moneyText(o?.neto ?? 0)} neto).`, "Queda en el Registro con tu motivo. «Deshacer» vuelve a anotarlo."]} requireReason reasonMax={500} confirmLabel="Quitar"
+          onCancel={() => setQuitando(false)} onConfirm={(m) => { setQuitando(false); void guardarAccion({ k: "monto_oc", casoId: v.caso_id, neto: null, motivo: m }); }} /> : null}
       </details>
     </div>
   );

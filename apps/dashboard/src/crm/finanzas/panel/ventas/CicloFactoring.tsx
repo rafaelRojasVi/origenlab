@@ -121,8 +121,8 @@ export function PagosDeFactura({ f }: { f: FacturaVentaFila }) {
       </ul>
       {edita ? <CorregirCobro folio={folio} tope={f.total_con_iva} e={edita} hoy={S.meta.fecha_datos} guardando={guardando} onClose={() => setEdita(null)}
         onSave={(fecha, monto) => void guardar({ k: "cobro_corregir", folio, pagoId: edita.id, fecha, monto }, { alTerminar: () => setEdita(null) })} /> : null}
-      {quita ? <ConfirmDialog title={`Quitar el cobro de la factura ${folio}`} lines={[`${fmtDate(quita.fecha)} · ${moneyText(quita.monto, { base: "con_iva" })}`, "Quítalo solo si se anotó por error. Queda en el Registro; «Deshacer» lo vuelve a anotar."]} confirmLabel="Quitar el cobro"
-        onCancel={() => setQuita(null)} onConfirm={() => { const p = quita; setQuita(null); void guardar({ k: "cobro_quitar", folio, pagoId: p.id }); }} /> : null}
+      {quita ? <ConfirmDialog title={`Quitar el cobro de la factura ${folio}`} lines={[`${fmtDate(quita.fecha)} · ${moneyText(quita.monto, { base: "con_iva" })}`, "Quítalo solo si se anotó por error. Queda en el Registro con tu motivo; «Deshacer» lo vuelve a anotar."]} requireReason reasonMax={500} confirmLabel="Quitar el cobro"
+        onCancel={() => setQuita(null)} onConfirm={(motivo) => { const p = quita; setQuita(null); void guardar({ k: "cobro_quitar", folio, pagoId: p.id, motivo }); }} /> : null}
       {convierte ? <ConfirmDialog title={`Este cobro es la liquidación de la factura ${folio}`} lines={[`${fmtDate(convierte.fecha)} · ${moneyText(convierte.monto, { base: "con_iva" })}`, "Se quita de los cobros del cliente y queda como liquidación de la financiera. No hay «Deshacer» automático: para volver atrás se quita esa liquidación (✕)."]} confirmLabel="Sí, es la liquidación"
         onCancel={() => setConvierte(null)} onConfirm={() => { const p = convierte; setConvierte(null); void guardar({ k: "cobro_convertir", folio, pagoId: p.id }); }} /> : null}
     </section>

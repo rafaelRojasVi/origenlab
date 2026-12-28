@@ -22,6 +22,7 @@ export interface Acciones {
   monto: (u: Unidad, n: number) => void;
   confirmar: (u: Unidad) => void;
   quitar: (u: Unidad) => void;
+  separar: (u: Unidad) => void;
 }
 
 export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unidad[]; acc: Acciones; abiertas: ReadonlySet<string>; alternar: (key: string) => void }) {
@@ -63,6 +64,12 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
           </>
         ) : <Badge tone="good">{u.estado === "confirmada" ? "confirmado" : "registrado"}</Badge>}
         {u.comprobante === false || u.docs.length ? <Archivos titulo={`${u.label} del ${fmtDate(u.fecha)}`} sujeto={u.sujeto} docs={u.docs} soloVer={u.socioRow?.estado === "quitada"} /> : u.sujeto ? <Archivos titulo={`${u.label} del ${fmtDate(u.fecha)}`} sujeto={u.sujeto} docs={u.docs} /> : null}
+        {u.socioRow?.tipo === "entrega" && u.socioRow.estado !== "quitada" ? (
+          <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
+            <span>ya en gastos <Monto clp={u.socioRow.asignado} /> · <b className={u.socioRow.por_asignar > 0 ? "font-semibold text-ink" : "font-normal"}>queda por separar <Monto clp={u.socioRow.por_asignar} /></b></span>
+            <Button variant="quiet" onClick={() => acc.separar(u)} aria-label={`Separar la entrega de ${clp(u.monto)} del ${fmtDate(u.fecha)}`} title="Repartir esta entrega entre compras, ventas o un retiro de Tatiana">Separar</Button>
+          </span>
+        ) : null}
         {u.antes ? <Badge tone="neutral" title="Es de antes del 1 de diciembre: no cuenta en las cuentas de los socios">antes del 1 dic</Badge> : null}
         <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>{u.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}</Button>
       </div>

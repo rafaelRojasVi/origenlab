@@ -7,6 +7,7 @@
 import { useMemo, useState } from "react";
 import { operatorApiUrl } from "../../../../api/operatorClient";
 import { buttonClass, Button, ConfirmDialog, fmtDate, SearchInput, toast } from "../../../ui";
+import { MostrarQuitadas } from "../kit/MostrarQuitadas";
 import { ChipBar } from "../../nueva/ChipBar";
 import { RegistroPanel } from "../../nueva/RegistroPanel";
 import { Monto, moneyText } from "../kit/Monto";
@@ -15,6 +16,8 @@ import { usePanel } from "../shell/store";
 import { useYo } from "../shell/yo";
 import { ComprasYGastos } from "./ComprasYGastos";
 import { NotaBanco } from "./NotaBanco";
+import { Quitadas } from "./Quitadas";
+import { SepararHoja } from "./SepararHoja";
 import { TablaMovimientos, type Acciones } from "./TablaMovimientos";
 import { CHIPS, conteos, csvDe, filas, idsPorConfirmar, pendientesDe, totalesPorMes, unidades, type ChipId, type Unidad } from "./movimientosModelo";
 
@@ -28,6 +31,8 @@ function Contenido() {
   const [registro, setRegistro] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [quitando, setQuitando] = useState<Unidad | null>(null);
+  const [separando, setSeparando] = useState<Unidad | null>(null);
+  const [verQuitadas, setVerQuitadas] = useState(false);
   const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
   const todas = useMemo(() => unidades(S), [S]);
   const cuentas = useMemo(() => conteos(todas, S, q), [todas, S, q]);
@@ -35,15 +40,17 @@ function Contenido() {
   const rows = useMemo(() => filas(todas, S, compras ? "todo" : chip, q), [todas, S, chip, compras, q]);
   const meses = useMemo(() => totalesPorMes(rows), [rows]);
   const mias = pendientesDe(S, yo);
-  const quitadas = S.movimientos.socios.filter((r) => r.estado === "quitada").length;
+  const filasQuitadas = S.movimientos.socios.filter((r) => r.estado === "quitada");
+  const quitadas = filasQuitadas.length;
 
   const id = (u: Unidad) => (u.socioRow as NonNullable<Unidad["socioRow"]>).id;
   const acc: Acciones = {
     fecha: (u, iso) => { if (iso > S.meta.fecha_datos) toast("La fecha no puede ser futura", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), fecha: iso }); },
     monto: (u, n) => { if (!(n > 0)) toast("Escribe un monto distinto de cero", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), monto: n }); },
     confirmar: (u) => void guardar({ k: "confirmar", ids: [id(u)] }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "confirmada", confirmado: true } : r)) } }) }),
-    // A payment sent straight to a supplier (or any entrega that is split) needs its split emptied first, and a reason: one dialog does both.
-    quitar: (u) => { const r = u.socioRow; if (r && (r.pagado_a === "proveedor" || r.asignado > 0)) setQuitando(u); else void guardar({ k: "quitar_traspaso", id: id(u), motivo: "Quitada desde Movimientos." }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "quitada" } : r)) } }) }); },
+    // Every «Quitar» asks why: the API stores the reason (a payment sent to a supplier, or an entrega that is split, also empties its split first).
+    quitar: (u) => setQuitando(u),
+    separar: (u) => setSeparando(u),
   };
   const descargar = () => {
     const a = document.createElement("a");
@@ -72,12 +79,15 @@ function Contenido() {
         <SearchInput label="Buscar movimientos" placeholder="Buscar cliente, monto, fecha…" value={q} onChange={setQ} className="sm:w-72" />
         <span aria-live="polite" className="text-xs text-ink-muted">{rows.length} de {todas.length} movimientos{quitadas ? ` · ${quitadas} ${quitadas === 1 ? "quitado" : "quitados"} (no se muestra ni cuenta)` : ""}</span>
         <span className="flex-1" />
+        <Button variant="secondary" aria-pressed={verQuitadas} onClick={() => setVerQuitadas((v) => !v)}>{verQuitadas ? "Ocultar quitadas" : `Mostrar quitadas (${quitadas})`}</Button>
+        {compras ? <MostrarQuitadas /> : null}
         <span className="text-xs text-ink-muted">Registrando como: <b className="font-semibold text-ink">{yo.nombre}</b></span>
         <Button variant="secondary" disabled={!mias} title={mias ? "Confirma todo lo que tú no anotaste" : "No hay nada pendiente que puedas confirmar"}
           onClick={() => setConfirmando(true)}>Confirmar todas ({mias})</Button>
       </div>
       <ChipBar label="Filtros" value={chip} onChange={setChip} options={[...CHIPS.map((c) => ({ id: c.id as ChipId | "compras", label: c.label, count: cuentas[c.id] })), { id: "compras", label: "Compras y gastos", count: S.salidas.rows.length }]} />
       {compras ? <ComprasYGastos rows={S.salidas.rows} q={q} /> : null}
+      {verQuitadas ? <Quitadas filas={filasQuitadas} /> : null}
       {!compras && meses.length ? (
         <ul aria-label="Totales por mes" className="space-y-0.5 text-xs text-ink-muted">
           {meses.map((m) => (
@@ -90,8 +100,9 @@ function Contenido() {
       <p className="text-[11px] text-ink-faint">Fuente: la caja y los traspasos entre socios, más lo anotado aquí. Los cobros, los pagos a proveedor y los gastos van con IVA; las entregas, devoluciones y adelantos son plata entre socios y no llevan IVA; el financiamiento de factura (factoring) muestra lo que depositó la financiera. Haz clic en una fecha o en un monto para cambiarlo; Enter guarda y Escape cancela.</p>
       {confirmando ? <ConfirmDialog title={`Confirmar ${mias} ${mias === 1 ? "traspaso" : "traspasos"}`} lines={["Confirmas que la plata llegó (o salió) como dice cada fila. No se puede deshacer desde aquí: para corregir un monto se edita la fila, y vuelve a quedar por confirmar."]} confirmLabel={`Confirmar ${mias}`}
         onCancel={() => setConfirmando(false)} onConfirm={() => { setConfirmando(false); void guardar({ k: "confirmar", ids: idsPorConfirmar(S, yo) }); }} /> : null}
-      {quitando ? <ConfirmDialog title="Quitar este pago" lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo."]} requireReason reasonMax={500} confirmLabel="Quitar este pago"
-        onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const u = quitando; setQuitando(null); void guardar({ k: "pago_directo_quitar", id: id(u), motivo }); }} /> : null}
+      {quitando ? <ConfirmDialog title={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : `Quitar ${quitando.label.toLowerCase()}`} lines={[`${quitando.label} · ${moneyText(quitando.monto)} · ${fmtDate(quitando.fecha)}`, quitando.socioRow?.pagado_a === "proveedor" ? "Primero se vacía a qué pedido o gasto se separó, luego se quita el pago y sus pedidos vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : quitando.socioRow && quitando.socioRow.asignado > 0 ? "Primero se vacía a qué se separó, luego se quita. Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo." : "Queda en el Registro con quién la quitó y por qué. «Deshacer» la devuelve."]} requireReason reasonMax={500} confirmLabel={quitando.socioRow?.pagado_a === "proveedor" ? "Quitar este pago" : "Quitar"}
+        onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const u = quitando; setQuitando(null); const r = u.socioRow; void guardar(r && (r.pagado_a === "proveedor" || r.asignado > 0) ? { k: "pago_directo_quitar", id: id(u), motivo } : { k: "quitar_traspaso", id: id(u), motivo }); }} /> : null}
+      {separando?.socioRow ? <SepararHoja fila={separando.socioRow} onClose={() => setSeparando(null)} /> : null}
       {registro ? <RegistroPanel title="Registro completo" onClose={() => setRegistro(false)} /> : null}
     </div>
   );

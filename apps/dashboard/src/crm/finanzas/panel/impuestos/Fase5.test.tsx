@@ -1,0 +1,79 @@
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Toaster } from "../../../ui";
+import type { Ctx } from "../shell/acciones";
+import { ComoPersona } from "../shell/personaPrueba";
+import { PanelProvider } from "../shell/store";
+import { loadPanelSnapshot } from "../snapshot/loader";
+import { conImpuestos } from "./datosPrueba";
+import { ImpuestosTab } from "./index";
+
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
+
+const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({ version: 7, tax_period_id: "tp-1" }));
+const ctx: Ctx = { send, attach: async () => "d", attachOc: async () => "o", removeOc: async () => undefined };
+const montar = () => render(<ComoPersona><PanelProvider initial={conImpuestos()} ctx={ctx}><ImpuestosTab /><Toaster /></PanelProvider></ComoPersona>);
+const confirmar = (motivo: string, boton: string) => {
+  const d = screen.getByRole("alertdialog");
+  fireEvent.change(within(d).getByLabelText(/Motivo/), { target: { value: motivo } });
+  fireEvent.click(within(d).getByRole("checkbox"));
+  return act(async () => { fireEvent.click(within(d).getByRole("button", { name: boton })); });
+};
+
+beforeEach(() => {
+  send.mockClear();
+  window.scrollTo = vi.fn();
+  vi.mocked(loadPanelSnapshot).mockReset().mockImplementation(async () => conImpuestos());
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
+});
+
+describe("«Anotar el F29» de cualquier mes", () => {
+  it("a month with no row says «falta anotar»; the sheet creates it with the total, the PPM rate and the payment, without a version", async () => {
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: /Meses anteriores/ }));
+    expect(screen.getAllByText("falta anotar").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Anotar el F29 de octubre/i })[0]);
+    const d = screen.getByRole("dialog");
+    expect(d).toHaveTextContent("Todavía no hay un F29 anotado de este mes.");
+    fireEvent.change(within(d).getByLabelText(/Total del F29/), { target: { value: "50000" } });
+    fireEvent.change(within(d).getByLabelText("PPM, tasa (%)"), { target: { value: "0,125" } });
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Guardar F29" })); });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith("/v2/commands/record-tax-period", expect.objectContaining({ period: "2026-10", f29_total: 50000, ppm_rate: 0.00125 }));
+    expect(send.mock.calls[0][1]).not.toHaveProperty("expected_version");
+  });
+
+  it("a month that has a row opens with its values and is corrected at its version", async () => {
+    montar();
+    fireEvent.click(screen.getByRole("button", { name: /Meses anteriores/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Corregir el F29 de septiembre/i })[0]);
+    const d = screen.getByRole("dialog");
+    expect(within(d).getByLabelText(/Total del F29/)).toHaveValue("100500");
+    fireEvent.change(within(d).getByLabelText(/Total del F29/), { target: { value: "101000" } });
+    await act(async () => { fireEvent.click(within(d).getByRole("button", { name: "Guardar F29" })); });
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0][1]).toMatchObject({ period: "2026-09", expected_version: 2, f29_total: 101000 });
+  });
+});
+
+describe("Giros y convenios", () => {
+  it("each SII giro says when it was issued, when it falls due, its state, whether an agreement typed here covers it, and has its files", () => {
+    montar();
+    const g = screen.getByRole("region", { name: /Giro de IVA de agosto/i });
+    expect(g).toHaveTextContent(/emitido el .*venció el .*estado en el SII: Vencido/);
+    expect(within(g).getByText("vencido")).toBeInTheDocument();
+    expect(within(g).getByText("sin convenio")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Giro de IVA de julio/i })).toHaveTextContent(/convenio R-1001/);
+    expect(within(g).getByRole("button", { name: /Adjuntar|Archivos|Sin archivo/i })).toBeInTheDocument();
+  });
+
+  it("«Quitar este convenio» asks for the reason, sends remove-tgr-agreement with it, and «Deshacer» records the agreement again", async () => {
+    montar();
+    fireEvent.click(screen.getAllByRole("button", { name: "Quitar este convenio" })[0]);
+    await confirmar("era de otra empresa", "Quitar el convenio");
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-tgr-agreement", expect.objectContaining({ agreement_id: "conv-1", note: "era de otra empresa" })));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Deshacer" })).at(-1)!);
+    await waitFor(() => expect(send.mock.calls.map((c) => c[0].replace("/v2/commands/", ""))).toEqual(["remove-tgr-agreement", "record-tgr-agreement"]));
+  });
+});

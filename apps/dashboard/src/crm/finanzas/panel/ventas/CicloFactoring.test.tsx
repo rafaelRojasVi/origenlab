@@ -79,8 +79,8 @@ describe("client payments of an invoice", () => {
     montar(S, <PagosDeFactura f={S.facturas.ventas[0]} />);
     expect(screen.getByRole("heading", { name: "Cobros anotados de esta factura" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Quitar el cobro del 2026-12-12 de la factura 101/ }));
-    confirmar(null, "Quitar el cobro");
-    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/mark-invoice-unpaid", expect.objectContaining({ payment_id: "pay-1" })));
+    confirmar("se anotó dos veces", "Quitar el cobro");
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/mark-invoice-unpaid", expect.objectContaining({ payment_id: "pay-1", note: "se anotó dos veces" })));
     send.mockClear();
     fireEvent.click(await screen.findByRole("button", { name: /Corregir el cobro del 2026-12-12 de la factura 101/ }));
     fireEvent.change(screen.getByLabelText("Monto cobrado, con IVA"), { target: { value: "1.000.000" } });

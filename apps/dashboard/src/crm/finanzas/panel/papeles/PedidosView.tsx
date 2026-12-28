@@ -11,6 +11,7 @@ import { FinTable, type Col } from "../../nueva/FinTable";
 import type { PedidoInit } from "../../nueva/PedidoSheet";
 import { Archivos } from "../docs/Archivos";
 import { EstBadge } from "../kit/EstBadge";
+import { MostrarQuitadas } from "../kit/MostrarQuitadas";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
 import { HojaPagar, HojaPedido } from "../pedidos/Hojas";
@@ -84,6 +85,7 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
         <Button variant="primary" onClick={() => setHoja({})}>Agregar pedido</Button>
         <SearchInput label="Buscar pedidos" placeholder="Buscar proveedor, venta…" value={q} onChange={setQ} className="sm:w-64" />
         <span aria-live="polite" className="text-xs text-ink-muted">{filas.length} de {S.pedidos.items.length} pedidos</span>
+        <span className="flex-1" /><MostrarQuitadas />
       </div>
       <ChipBar label="Qué pedidos ver" value={chip} onChange={setChip} options={PEDIDO_CHIPS.map((c) => ({ id: c.id, label: c.label, count: cuenta[c.id] }))} />
       {estimados.length ? (
@@ -150,8 +152,8 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
         onCancel={() => setQuitando(null)} onConfirm={(motivo) => { const x = quitando; setQuitando(null); setAbierto(null); void guardar({ k: "pedido_quitar", id: x.id, version: x.version, nombre: x.proveedor, motivo }); }} /> : null}
       {quitandoDirecto ? <ConfirmDialog title="Quitar este pago al proveedor" lines={[`${fmtDate(quitandoDirecto.fecha)} · $${quitandoDirecto.monto.toLocaleString("es-CL")} (${quitandoDirecto.socio === "sebastian" ? "Sebastián" : "Tatiana"})`, "Primero se vacía a qué se separó, luego se quita el pago y los pedidos que pagaba vuelven a «sin pagar». Queda en el Registro con tu motivo. «Deshacer» lo devuelve todo."]} requireReason reasonMax={500} confirmLabel="Quitar este pago"
         onCancel={() => setQuitandoDirecto(null)} onConfirm={(motivo) => { const m = quitandoDirecto; setQuitandoDirecto(null); setAbierto(null); void guardar({ k: "pago_directo_quitar", id: m.id, motivo }); }} /> : null}
-      {quitandoPago ? <ConfirmDialog title="Quitar el pago" lines={[`${quitandoPago.p.proveedor} · ${quitandoPago.texto}`, "El pago deja de contar y el pedido vuelve a deber ese monto. «Deshacer» lo devuelve."]} confirmLabel="Quitar el pago"
-        onCancel={() => setQuitandoPago(null)} onConfirm={() => { const x = quitandoPago; setQuitandoPago(null); void guardar({ k: "pago_quitar", grupo: x.grupo, etiqueta: `${x.p.proveedor}, ${x.texto}` }); }} /> : null}
+      {quitandoPago ? <ConfirmDialog title="Quitar el pago" lines={[`${quitandoPago.p.proveedor} · ${quitandoPago.texto}`, "El pago deja de contar y el pedido vuelve a deber ese monto. Queda en el Registro con tu motivo. «Deshacer» lo devuelve."]} requireReason reasonMax={500} confirmLabel="Quitar el pago"
+        onCancel={() => setQuitandoPago(null)} onConfirm={(motivo) => { const x = quitandoPago; setQuitandoPago(null); void guardar({ k: "pago_quitar", grupo: x.grupo, etiqueta: `${x.p.proveedor}, ${x.texto}`, motivo }); }} /> : null}
     </div>
   );
 }

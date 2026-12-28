@@ -58,10 +58,10 @@ describe("ImpuestosTab", () => {
     montar();
     const cierre = screen.getByRole("button", { name: /Meses anteriores/ });
     expect(cierre).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "+ Registrar un F29" })).not.toBeInTheDocument(); // hidden = not in the accessibility tree
+    expect(screen.queryByRole("button", { name: "+ Anotar el F29 de un mes" })).not.toBeInTheDocument(); // hidden = not in the accessibility tree
     fireEvent.click(cierre);
-    expect(screen.getByRole("button", { name: "+ Registrar un F29" })).toBeInTheDocument();
-    expect(screen.getAllByText("falta registrar").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "+ Anotar el F29 de un mes" })).toBeInTheDocument();
+    expect(screen.getAllByText("falta anotar").length).toBeGreaterThan(0);
   });
 
   it("calls out the giro with no agreement and gives each agreement a text alternative", () => {
@@ -103,7 +103,11 @@ describe("ImpuestosTab", () => {
     fireEvent.click(screen.getByRole("button", { name: /Las 4 cuotas/ }));
     const lista = screen.getByRole("list", { name: "Cuotas del convenio R-1001" });
     fireEvent.click(within(lista).getByRole("button", { name: "La cuota 1 no estaba pagada" }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-tgr-instalment-payment", expect.objectContaining({ instalment_id: "conv-1-q1", expected_version: 1 })));
+    const d = screen.getByRole("alertdialog");
+    fireEvent.change(within(d).getByLabelText(/Motivo/), { target: { value: "la marqué por error" } });
+    fireEvent.click(within(d).getByRole("checkbox", { name: /Entiendo las consecuencias/ }));
+    fireEvent.click(within(d).getByRole("button", { name: "Quitar el pago" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/remove-tgr-instalment-payment", expect.objectContaining({ instalment_id: "conv-1-q1", expected_version: 1, note: "la marqué por error" })));
     fireEvent.click(within(lista).getByRole("button", { name: "Anotar el pago de la cuota 2" }));
     expect(JSON.parse(screen.getByTestId("registrar").textContent!)).toMatchObject({ tipo: "impuesto", eventoId: "cuota:conv-1-q2" });
   });

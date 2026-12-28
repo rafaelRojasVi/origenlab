@@ -6,7 +6,9 @@
 import { useState } from "react";
 import { Button, Panel } from "../../../ui";
 import { Archivos } from "../docs/Archivos";
+import { AdjuntarOrden, type TipoOrden } from "../docs/AdjuntarOrden";
 import { OcArchivos } from "../docs/OcArchivos";
+import { useMayAttachCaseDocuments } from "../../../caseDocuments";
 import { ventaOf } from "../papeles/papelesView";
 import { EstBadge } from "../kit/EstBadge";
 import { Fuente } from "../kit/Fuente";
@@ -55,6 +57,8 @@ const ESTADO = { ok: <EstBadge kind="real">está</EstBadge>, falta: <EstBadge ki
 
 export function PapelesBlock({ m }: { m: VentaVM }) {
   const { S, ir } = usePanel();
+  const puede = useMayAttachCaseDocuments();
+  const [adjuntando, setAdjuntando] = useState<TipoOrden | null>(null);
   const { v } = m;
   const ls = v.costo.lineas;
   const fx = v.falta.map((f) => `${f.texto} ${f.fuente}`).join(" | ");
@@ -82,7 +86,11 @@ export function PapelesBlock({ m }: { m: VentaVM }) {
           <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="min-w-0 truncate text-ink-muted" title={c.proveedor}>Compra · {c.proveedor} N.º {c.folio}</span><Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /></li>
         ))}
       </ul>
-      <div className="mt-2 flex flex-wrap items-center gap-2"><Button variant="secondary" onClick={() => ir("papeles", v.caso_id)}>Abrir en Papeles</Button></div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {puede ? <><Button variant="secondary" onClick={() => setAdjuntando("purchase_order")}>Adjuntar OC del cliente</Button><Button variant="secondary" onClick={() => setAdjuntando("supplier_order")}>Adjuntar pedido a proveedor</Button></> : null}
+        <Button variant="quiet" onClick={() => ir("papeles", v.caso_id)}>Abrir en Papeles</Button>
+      </div>
+      {adjuntando ? <AdjuntarOrden casoId={v.caso_id} cliente={v.cliente} tipo={adjuntando} onClose={() => setAdjuntando(null)} /> : null}
       <div className="mt-1"><Fuente>Lo que hay y lo que falta se deduce de los costos, las facturas y «qué falta»; los archivos son los guardados en cada fila.</Fuente></div>
     </Panel>
   );

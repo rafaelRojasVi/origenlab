@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { keyAfterFailure, newCaseCommandKey } from "../../caseCommands";
 import { FormField, TextInput, toast } from "../../ui";
-import type { IvaMonth } from "../financeApi";
+import type { IvaMonth, RecordTaxPeriodArgs } from "../financeApi";
 import { isStaleFinanceEdit, recordTaxPeriod, STALE_FINANCE_TEXT } from "../financeApi";
 import { DayInput } from "./DayInput";
 import { FormSheet } from "./FormSheet";
@@ -13,7 +13,8 @@ import { amountEcho } from "./TransferSheet";
 const opt = (text: string) => (text.trim() ? amountEcho(text) : { value: undefined as number | undefined | null, echo: "", error: null as string | null });
 const asText = (n: number | null | undefined) => (n == null ? "" : String(n));
 
-export function F29Sheet({ month, today, onClose, onSaved }: { month: IvaMonth; today: string; onClose: () => void; onSaved: () => void }) {
+/** `onGuardar` lets a caller that saves its own way (the new Finanzas: command, one reload, «Deshacer») take the fields; true = saved, the sheet closes. */
+export function F29Sheet({ month, today, onClose, onSaved, onGuardar }: { month: IvaMonth; today: string; onClose: () => void; onSaved: () => void; onGuardar?: (args: Omit<RecordTaxPeriodArgs, "period" | "expected_version">) => Promise<boolean> }) {
   const r = month.recorded;
   const [rate, setRate] = useState(r?.ppm_rate == null ? "" : String(Math.round(r.ppm_rate * 100000) / 1000));
   const [ppm, setPpm] = useState(asText(r?.ppm_amount));
@@ -33,6 +34,12 @@ export function F29Sheet({ month, today, onClose, onSaved }: { month: IvaMonth; 
   const canSubmit = !empty && !rateBad && !pairBad && !future && [a.ppm, a.total, a.paid].every((x) => !x.error);
   const save = async () => {
     setBusy(true); setError(null);
+    if (onGuardar) {
+      const ok = await onGuardar({ ppm_rate: rateNum, ppm_amount: a.ppm.value ?? undefined, f29_total: a.total.value ?? undefined, paid_on: paidOn || undefined, paid_amount: a.paid.value ?? undefined, tax_notes: notes.trim() || undefined });
+      setBusy(false);
+      if (ok) onClose();
+      return;
+    }
     try {
       await recordTaxPeriod({ period: month.period, ...(r ? { expected_version: r.version } : {}), ppm_rate: rateNum, ppm_amount: a.ppm.value ?? undefined, f29_total: a.total.value ?? undefined,
         paid_on: paidOn || undefined, paid_amount: a.paid.value ?? undefined, tax_notes: notes.trim() || undefined }, key.current);
@@ -45,7 +52,7 @@ export function F29Sheet({ month, today, onClose, onSaved }: { month: IvaMonth; 
     } finally { setBusy(false); }
   };
   return (
-    <FormSheet title={`F29 de ${periodText(month.period)}`} subtitle={r ? "Ya hay un F29 anotado: lo que guardes lo reemplaza." : `Estimado: ${month.to_pay.toLocaleString("es-CL")} pesos de IVA a pagar.`} onClose={onClose} onSubmit={() => void save()} busy={busy} canSubmit={canSubmit} submitLabel="Guardar F29"
+    <FormSheet title={`F29 de ${periodText(month.period)}`} subtitle={r ? "Ya hay un F29 anotado: lo que guardes lo reemplaza." : month.to_pay == null ? "Todavía no hay un F29 anotado de este mes." : `Estimado: ${month.to_pay.toLocaleString("es-CL")} pesos de IVA a pagar.`} onClose={onClose} onSubmit={() => void save()} busy={busy} canSubmit={canSubmit} submitLabel="Guardar F29"
       error={error ?? (pairBad ? "Indica el día y el monto pagado, o ninguno de los dos." : null)}>
       {empty ? <p role="note" className="text-[12px] text-ink-muted">Escribe al menos el total del F29 o el pago para poder guardar.</p> : null}
       <FormField label="Total del F29 (con lo que dice el formulario del SII)" htmlFor="f29-total" error={a.total.error} hint={a.total.echo || "Pasa a ser el valor oficial del mes."}><TextInput id="f29-total" value={total} onChange={setTotal} placeholder="1.250.000" /></FormField>

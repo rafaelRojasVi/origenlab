@@ -1,6 +1,6 @@
 /** «Deuda con Tesorería»: the agreements a person typed (each with its instalments: paid / late / left), the giros they cover, and the giro with no agreement. */
 import { useState } from "react";
-import { Badge, Button, fmtDate, Panel } from "../../../ui";
+import { Badge, Button, ConfirmDialog, fmtDate, Panel } from "../../../ui";
 import { daysBetween, periodText } from "../../nueva/impuestosCalc";
 import { Archivos } from "../docs/Archivos";
 import { Fuente } from "../kit/Fuente";
@@ -24,7 +24,8 @@ export function BarraConvenio({ c }: { c: Convenio }) {
   const texto = `${plural(d.pagadas, "cuota pagada", "cuotas pagadas")}, ${plural(d.atrasadas, "atrasada", "atrasadas")}, ${d.faltan} por pagar`;
   const { registrarAbrir, guardar, guardando, S } = usePanel();
   const sig = c.cuotas.find((q) => q.estado !== "pagada");
-  const noPagada = (q: Convenio["cuotas"][number]) => void guardar({ k: "cuota_no_pagada", id: q.id, version: q.version, numero: q.numero, fecha: q.pagada_el ?? S.meta.fecha_datos, monto: q.pagado ?? q.monto });
+  const [noPaga, setNoPaga] = useState<Convenio["cuotas"][number] | null>(null);
+  const [quita, setQuita] = useState(false);
   return (
     <div className="space-y-1.5 rounded-lg border border-line px-3 py-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-[13px]"><b className="text-ink">Convenio {c.resolucion}</b><span className="tabular-nums text-ink-muted">{c.cuota !== null ? <><Monto clp={c.cuota} base="con_iva" /> la próxima cuota</> : "todas pagadas"}{c.con_condonacion ? " · con condonación" : ""}</span></div>
@@ -38,6 +39,7 @@ export function BarraConvenio({ c }: { c: Convenio }) {
       </p>
       <div className="flex flex-wrap items-center gap-2">
         {sig ? <Button variant="secondary" onClick={() => registrarAbrir({ tipo: "impuesto", eventoId: `cuota:${sig.id}`, fecha: sig.vence, monto: sig.monto })}>Anotar el pago de la cuota {sig.numero}</Button> : null}
+        <Button variant="quiet" disabled={guardando} onClick={() => setQuita(true)} title={d.pagadas ? "Antes hay que desmarcar las cuotas pagadas" : undefined}>Quitar este convenio</Button>
       </div>
       <Plegable titulo={`Las ${c.cuotas.length} cuotas`}>
         <ol aria-label={`Cuotas del convenio ${c.resolucion}`} className="divide-y divide-line text-[12px]">
@@ -46,12 +48,16 @@ export function BarraConvenio({ c }: { c: Convenio }) {
               <span className="w-6 text-right tabular-nums text-ink-muted">{q.numero}</span>
               <span className="w-24 tabular-nums">{fmtDate(q.vence)}</span>
               <span className="w-24 text-right tabular-nums"><Monto clp={q.monto} base="con_iva" /></span>
-              {q.estado === "pagada" ? <><Badge tone="good">pagada el {q.pagada_el ? fmtDate(q.pagada_el) : "—"}</Badge><Button variant="quiet" disabled={guardando} onClick={() => noPagada(q)} aria-label={`La cuota ${q.numero} no estaba pagada`}>No estaba pagada</Button></>
+              {q.estado === "pagada" ? <><Badge tone="good">pagada el {q.pagada_el ? fmtDate(q.pagada_el) : "—"}</Badge><Button variant="quiet" disabled={guardando} onClick={() => setNoPaga(q)} aria-label={`La cuota ${q.numero} no estaba pagada`}>No estaba pagada</Button></>
                 : <><Badge tone={q.estado === "atrasada" ? "bad" : "neutral"}>{q.estado === "atrasada" ? "atrasada" : "por pagar"}</Badge><Button variant="quiet" onClick={() => registrarAbrir({ tipo: "impuesto", eventoId: `cuota:${q.id}`, fecha: q.vence, monto: q.monto })} aria-label={`Anotar el pago de la cuota ${q.numero}`}>Pagada</Button></>}
             </li>
           ))}
         </ol>
       </Plegable>
+      {noPaga ? <ConfirmDialog title={`La cuota ${noPaga.numero} no estaba pagada`} lines={[`Convenio ${c.resolucion} · pagada el ${noPaga.pagada_el ? fmtDate(noPaga.pagada_el) : "—"}`, "Queda en el Registro con tu motivo. «Deshacer» la vuelve a marcar como pagada."]} requireReason reasonMax={500} confirmLabel="Quitar el pago"
+        onCancel={() => setNoPaga(null)} onConfirm={(motivo) => { const q = noPaga; setNoPaga(null); void guardar({ k: "cuota_no_pagada", id: q.id, version: q.version, numero: q.numero, fecha: q.pagada_el ?? S.meta.fecha_datos, monto: q.pagado ?? q.monto, motivo }); }} /> : null}
+      {quita ? <ConfirmDialog title={`Quitar el convenio ${c.resolucion}`} lines={[`${plural(c.cuotas.length, "cuota", "cuotas")} · total ${c.total_clp.toLocaleString("es-CL")} pesos con IVA · giros ${c.giros.join(", ")}`, "La fila no se borra: queda en el Registro con tu motivo. No se puede quitar mientras haya una cuota marcada como pagada. «Deshacer» lo vuelve a anotar con las mismas cuotas."]} requireReason reasonMax={500} confirmLabel="Quitar el convenio"
+        onCancel={() => setQuita(false)} onConfirm={(motivo) => { setQuita(false); void guardar({ k: "convenio_quitar", id: c.id, motivo }); }} /> : null}
     </div>
   );
 }
@@ -73,10 +79,11 @@ export function Tesoreria({ S }: { S: PanelSnapshot }) {
           <section key={g.id} aria-label={`Giro de IVA de ${periodText(g.periodo)}`} className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-[13px] font-semibold text-ink">Giro de IVA de {periodText(g.periodo)}</h3>
+              <Badge tone={g.vencido ? "bad" : "neutral"}>{g.vencido ? "vencido" : "por vencer"}</Badge>
               {cs.length ? <Badge tone="good">convenio {cs.map((c) => c.resolucion).join(", ")}</Badge> : <Badge tone="warn">sin convenio</Badge>}
               <Archivos titulo={`Giro N.º ${g.folio}`} sujeto={{ tipo: "tax_giro", id: g.id }} docs={g.documents} tipo="otro" />
             </div>
-            <p className="text-[12px] text-ink-muted">N.º {g.folio} · venció el {fmtDate(g.vence)} · saldo en el SII <Monto clp={g.saldo_sii} base="con_iva" />{g.total_con_recargos_tgr !== null ? <> · con recargos <Monto clp={g.total_con_recargos_tgr} base="con_iva" />{g.total_fuente ? ` (${g.total_fuente})` : ""}</> : null}</p>
+            <p className="text-[12px] text-ink-muted">N.º {g.folio} · emitido el {fmtDate(g.emitido)} · {g.vencido ? "venció" : "vence"} el {fmtDate(g.vence)} · estado en el SII: {g.estado} · saldo en el SII <Monto clp={g.saldo_sii} base="con_iva" />{g.total_con_recargos_tgr !== null ? <> · con recargos <Monto clp={g.total_con_recargos_tgr} base="con_iva" />{g.total_fuente ? ` (${g.total_fuente})` : ""}</> : null}</p>
           </section>
         );
       })}
