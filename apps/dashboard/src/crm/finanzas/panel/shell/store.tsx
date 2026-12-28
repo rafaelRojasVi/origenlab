@@ -143,7 +143,7 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
     } catch (err) {
       dispatch({ type: "S", S: antes });
       // A refusal says nothing was saved. Anything else (a lost connection, a timeout, a step that failed halfway) does not: say so, and read the truth.
-      toast(sabido(err) ? textoDe(err) : `${textoDe(err)} No sabemos si se guardó: revisa lo que quedó.`, "bad");
+      toast(sabido(err) ? textoDe(err) : "No llegó la respuesta (revisa la conexión). No sabemos si se guardó: revisa lo que quedó.", "bad");
       await leer().catch(() => toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"));
       return false;
     } finally {
@@ -159,7 +159,7 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
         const despues = await leer();
         toast(`Deshecho. ${cambioDeCifras(antes, despues)}`, "good");
       } catch (err) {
-        toast(sabido(err) ? textoDe(err) : `${textoDe(err)} No sabemos si se deshizo: revisa lo que quedó.`, "bad");
+        toast(sabido(err) ? textoDe(err) : "No llegó la respuesta (revisa la conexión). No sabemos si se deshizo: revisa lo que quedó.", "bad");
         await leer().catch(() => toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"));
       } finally {
         r.guardando = false;

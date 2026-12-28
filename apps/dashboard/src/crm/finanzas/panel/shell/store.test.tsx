@@ -90,6 +90,7 @@ describe("panel store", () => {
     await act(async () => { ok = await result.current.guardar(accion); });
     expect(ok).toBe(false);
     expect(ultimo("alert")).toHaveTextContent("No sabemos si se guardó: revisa lo que quedó.");
+    expect(ultimo("alert")).not.toHaveTextContent("no se cambió nada"); // that would contradict the doubt
     expect(cargar).toHaveBeenCalledTimes(1);
     expect(result.current.S.socios.tatiana.queda_hoy.clp).toBe(fixtureSnapshot.socios.tatiana.queda_hoy.clp + 1000); // what the server holds, not the old screen
   });
