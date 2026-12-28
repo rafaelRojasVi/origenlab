@@ -163,17 +163,16 @@ def _with_advance(clp=500_000, case_id="c1"):
 def test_a_received_advance_counts_as_collected_the_same_cobrado_the_ventas_screen_reports() -> None:
     f = _with_advance()
     assert f["cobrado"] == 500_000
-    assert advance_payments({"c1": f}, []) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000, "title": "Balanza", "org_name": "Instituto Ficticio"}]
-    r = reparto("todo", advance_payments({"c1": f}, []), {"c1": f}, [], RULE)
+    assert advance_payments({"c1": f}) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000, "title": "Balanza", "org_name": "Instituto Ficticio"}]
+    r = reparto("todo", advance_payments({"c1": f}), {"c1": f}, [], RULE)
     assert (r["entro"], [v["case_id"] for v in r["ventas"]]) == (500_000, ["c1"])
     assert r["capital"] > 0 and r["sebastian_antes"] > r["capital"]
 
 
-def test_an_advance_is_never_added_to_the_payments_of_its_own_factura() -> None:
+def test_an_advance_adds_to_the_payments_of_the_factura_it_is_not_the_larger_of_the_two() -> None:
     f = _with_advance(500_000)
-    assert advance_payments({"c1": f}, [_pay(500_000)]) == []  # the factura took it over: cobrado stays the larger, never the sum
-    [extra] = advance_payments({"c1": f}, [_pay(200_000)])
-    assert extra["amount"] == 300_000 and f["cobrado"] == 500_000
+    [extra] = advance_payments({"c1": f})  # different money adds; the same money typed twice is linked or removed by a person (`link-advance-to-invoice`)
+    assert extra["amount"] == 500_000 and f["cobrado"] == 500_000
 
 
 def test_the_per_case_te_devuelve_adds_up_to_the_headline_to_the_peso() -> None:

@@ -19,6 +19,8 @@ COMMANDS = {
     "remove-cession-client-payment": ("remove_cession_client_payment", {"cession_id": ROW, "expected_version": 2}),
     "set-assumed-pay-on": ("set_assumed_pay_on", {"order_id": ROW, "expected_version": 1, "assumed_pay_on": "2027-01-12"}),
     "set-import-estimate": ("set_import_estimate", {"order_id": ROW, "expected_version": 1, "import_estimate_clp": 900_000}),
+    "link-advance-to-invoice": ("link_advance_to_invoice", {"opportunity_id": ROW, "opportunity_version": 2, "invoice_id": ROW, "invoice_version": 3}),
+    "unlink-advance-from-invoice": ("unlink_advance_from_invoice", {"opportunity_id": ROW, "opportunity_version": 3, "invoice_id": ROW, "invoice_version": 4, "payment_id": ROW}),
 }
 
 
@@ -65,3 +67,12 @@ def test_the_clearing_of_a_day_is_a_null_not_a_missing_field() -> None:
     app, client = _client()
     r = client.post("/v2/commands/set-assumed-pay-on", headers=_ikey(), json={"order_id": ROW, "expected_version": 1, "assumed_pay_on": None, "note": "ya no"})
     assert r.status_code == 200 and app.state.v2_finance_command_repository.calls[-1]["fields"]["assumed_pay_on"] is None
+
+
+def test_restoring_an_estimate_needs_its_day_and_its_author_together() -> None:
+    app, client = _client()
+    post = lambda **b: client.post("/v2/commands/set-import-estimate", headers=_ikey(), json={**COMMANDS["set-import-estimate"][1], "note": "x", **b}).status_code  # noqa: E731
+    assert post(restore_at="2026-12-20T10:00:00+00:00", restore_by_operator_id=ROW) == 200
+    assert post(restore_at="2026-12-20T10:00:00+00:00") == 422 and post(restore_by_operator_id=ROW) == 422  # one without the other
+    assert post(restore_at="2026-12-20T10:00:00", restore_by_operator_id=ROW) == 422  # no time zone
+    assert post(import_estimate_clp=None, restore_at="2026-12-20T10:00:00+00:00", restore_by_operator_id=ROW) == 422  # nothing to restore

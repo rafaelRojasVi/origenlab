@@ -149,6 +149,8 @@ from origenlab_api.v2.finance.commands import (
     REMOVE_CESSION_CLIENT_PAYMENT,
     SET_ASSUMED_PAY_ON,
     SET_IMPORT_ESTIMATE,
+    LINK_ADVANCE_TO_INVOICE,
+    UNLINK_ADVANCE_FROM_INVOICE,
     RecordBankBalanceBody,
     RemoveBankBalanceBody,
     RecordTgrAgreementBody,
@@ -160,6 +162,8 @@ from origenlab_api.v2.finance.commands import (
     RemoveCessionClientPaymentBody,
     SetAssumedPayOnBody,
     SetImportEstimateBody,
+    LinkAdvanceToInvoiceBody,
+    UnlinkAdvanceFromInvoiceBody,
 )
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
@@ -917,3 +921,15 @@ def set_assumed_pay_on(body: SetAssumedPayOnBody, operator: Deciding, repo: Fina
 def set_import_estimate(body: SetImportEstimateBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """A person's estimate of the freight + customs of the shipment of a supplier order, neto (null clears it)."""
     return _run(command_name=SET_IMPORT_ESTIMATE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/link-advance-to-invoice")
+def link_advance_to_invoice(body: LinkAdvanceToInvoiceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«Ligar el anticipo a la factura»: the sale's advance becomes the factura's first payment (on the day the advance arrived) and stops being separate."""
+    return _run(command_name=LINK_ADVANCE_TO_INVOICE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/unlink-advance-from-invoice")
+def unlink_advance_from_invoice(body: UnlinkAdvanceFromInvoiceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The inverse of the link: the payment comes off the factura and is the sale's advance again."""
+    return _run(command_name=UNLINK_ADVANCE_FROM_INVOICE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

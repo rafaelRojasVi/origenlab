@@ -25,6 +25,7 @@
 | `record_cession_client_payment` / `remove_cession_client_payment` | «el cliente ya pagó a la financiera», and its undo |
 | `set_assumed_pay_on` | a person's assumed day for paying a supplier order (null clears it) |
 | `set_import_estimate` | a person's estimate of the freight + customs of the shipment of a supplier order, neto (null clears it) |
+| `link_advance_to_invoice` / `unlink_advance_from_invoice` | a sale's advance becomes the first payment of its factura (with the advance's own day) in one transaction, and the exact inverse |
 
 All four require `Deciding` (a `viewer` is 403) and an `Idempotency-Key`. The bodies carry a
 non-blank `note` via `DecisionBody`. `set_partner_rule` is additionally gated to admin-only at the
@@ -104,6 +105,8 @@ RECORD_CESSION_CLIENT_PAYMENT = "record_cession_client_payment"
 REMOVE_CESSION_CLIENT_PAYMENT = "remove_cession_client_payment"
 SET_ASSUMED_PAY_ON = "set_assumed_pay_on"
 SET_IMPORT_ESTIMATE = "set_import_estimate"
+LINK_ADVANCE_TO_INVOICE = "link_advance_to_invoice"
+UNLINK_ADVANCE_FROM_INVOICE = "unlink_advance_from_invoice"
 
 
 def _since_2020(d: date) -> date:
@@ -123,6 +126,8 @@ SaneDate = Annotated[date, AfterValidator(_since_2020)]
 PastDate = Annotated[date, AfterValidator(_not_future)]
 
 FINANCE_COMMAND_NAMES: tuple[str, ...] = (
+    LINK_ADVANCE_TO_INVOICE,
+    UNLINK_ADVANCE_FROM_INVOICE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
     SET_MONTHLY_TARGET,
@@ -172,6 +177,8 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     REMOVE_CESSION_CLIENT_PAYMENT,
     SET_ASSUMED_PAY_ON,
     SET_IMPORT_ESTIMATE,
+    LINK_ADVANCE_TO_INVOICE,
+    UNLINK_ADVANCE_FROM_INVOICE,
 )
 
 #: The six kinds of row a finance document attaches to (`crm.finance_document.subject_kind`).
@@ -712,6 +719,27 @@ class SetImportEstimateBody(DecisionBody):
     restore_by_operator_id: str | None = None
 
 
+class LinkAdvanceToInvoiceBody(DecisionBody):
+    """«Ligar el anticipo a la factura»: the advance a client paid with the OC (`crm.opportunity.advance_received_*`) is the same money as a payment
+    of this factura. One transaction records it as the factura's first payment, dated the day the advance arrived (so an advance received before the
+    accounts started stays before them), and clears the standalone advance. Both versions are the ones the person saw."""
+
+    opportunity_id: str
+    opportunity_version: Annotated[StrictInt, Field(ge=1)]
+    invoice_id: str
+    invoice_version: Annotated[StrictInt, Field(ge=1)]
+
+
+class UnlinkAdvanceFromInvoiceBody(DecisionBody):
+    """The exact inverse: the payment (named) comes off the factura and its amount and day are the sale's advance again (the sale must have none)."""
+
+    opportunity_id: str
+    opportunity_version: Annotated[StrictInt, Field(ge=1)]
+    invoice_id: str
+    invoice_version: Annotated[StrictInt, Field(ge=1)]
+    payment_id: str
+
+
 class RemoveFinanceDocumentBody(DecisionBody):
     """Remove one finance document; `note` is the reason."""
 
@@ -1025,6 +1053,12 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
 
     elif isinstance(body, SetAssumedPayOnBody):
         fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "assumed_pay_on": body.assumed_pay_on})
+    elif isinstance(body, (LinkAdvanceToInvoiceBody, UnlinkAdvanceFromInvoiceBody)):
+        fields.update({"opportunity_id": str(as_uuid(body.opportunity_id, "opportunity_id")), "opportunity_version": body.opportunity_version,
+                       "invoice_id": str(as_uuid(body.invoice_id, "invoice_id")), "invoice_version": body.invoice_version})
+        if isinstance(body, UnlinkAdvanceFromInvoiceBody):
+            fields["payment_id"] = str(as_uuid(body.payment_id, "payment_id"))
+
     elif isinstance(body, SetImportEstimateBody):
         if (body.restore_at is None) != (body.restore_by_operator_id is None) or (body.restore_at is not None and (body.import_estimate_clp is None or body.restore_at.tzinfo is None)):
             raise CommandRefused(422, "restore_incomplete", "restoring an estimate needs its value, the day it was typed (with time zone) and who typed it, together")

@@ -5,6 +5,7 @@
 import { Badge, Button, Panel, fmtDate } from "../../../ui";
 import { EstBadge } from "../kit/EstBadge";
 import { Monto, moneyText } from "../kit/Monto";
+import { LigarAnticipo } from "../kit/LigarAnticipo";
 import { SplitBar } from "../kit/SplitBar";
 import { usePanel } from "../shell/store";
 import { AbrirRegistrar, Fila } from "./bits";
@@ -88,6 +89,7 @@ export function CobrosBlock({ m }: { m: VentaVM }) {
       <Reparto m={m} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button variant="secondary" onClick={() => registrarAbrir(reg("cobro"))}>Registrar cobro</Button>
+        <LigarAnticipo v={v} />
         {v.repartida_el ? (
           <>
             <EstBadge kind="real">repartida el {fmtDate(v.repartida_el)}</EstBadge>

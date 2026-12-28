@@ -67,6 +67,8 @@ export const todosLosEventos = (S: PanelSnapshot): CalendarioEvento[] => [...S.c
 export const ventasAbiertas = (S: PanelSnapshot): Venta[] => S.ventas.filter((v) => v.por_cobrar_con_iva > 0);
 /** Invoices of a sale that a client can still pay us (not ceded, with a balance). */
 export const facturasPagables = (v: Venta) => v.facturas.filter((f): f is typeof f & { folio: number } => f.folio != null && f.saldo > 0 && !f.cedida && v.por_cobrar_con_iva > 0);
+/** The invoices of a sale whose balance can hold its standalone advance («Ligar el anticipo a la factura N»); the API refuses the rest. */
+export const facturasParaLigar = (v: Venta) => (v.anticipo ? facturasPagables(v).filter((f) => f.version !== null && f.saldo >= v.anticipo!.clp) : []);
 export function cedibles(S: PanelSnapshot): Array<{ v: Venta; folio: number; sal: Clp }> {
   return S.ventas.flatMap((v) => facturasPagables(v).map((f) => ({ v, folio: f.folio, sal: f.saldo })));
 }

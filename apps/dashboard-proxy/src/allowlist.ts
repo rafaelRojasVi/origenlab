@@ -531,6 +531,9 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/remove-cession-client-payment$/,
   /^\/v2\/commands\/set-assumed-pay-on$/,
   /^\/v2\/commands\/set-import-estimate$/,
+  // a sale's advance becomes the first payment of its factura (one transaction) and the exact inverse (2026-12-28)
+  /^\/v2\/commands\/link-advance-to-invoice$/,
+  /^\/v2\/commands\/unlink-advance-from-invoice$/,
 ];
 
 /** A case command is UUIDs, a version, a stage, a revision or a quote number, and short texts. */

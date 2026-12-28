@@ -112,9 +112,14 @@ def shared_part(total: int, before: Decimal, share: Decimal) -> int:
 
 
 def cobrado(paid: int, advance: int) -> int:
-    """What a sale has collected: the advance is also paid on its own factura once issued, so the larger of the two, never the sum.
-    The one rule behind the ficha («Ventas»), «Mi plata» and the reparto."""
-    return max(paid, advance)
+    """What a sale has collected: the payments recorded on its facturas PLUS the advance that is still on its own (`crm.opportunity.advance_received_*`).
+
+    THE rule («Ventas», «Mi plata», the reparto, the panel): different money adds. An advance that was already typed as a payment of its factura is
+    the same money: it must not be recorded twice. The two ways to say so are «Ligar el anticipo a la factura» (`link-advance-to-invoice`: the advance
+    becomes the factura's first payment, with its own day, and stops being a separate figure) or «Quitar» the advance. Until then an advance and a payment
+    of the SAME amount only warn («revisar», see `ficha`): a heuristic may warn, only certainty changes a number. Never the larger of the two: that
+    hid the rest of a factura issued in full after a 50 % advance."""
+    return paid + advance
 
 
 #: One live `crm.purchase_allocation` row per case, with the share already given to the cases before it (ordered like `_ALLOCATIONS_SQL`).
@@ -407,8 +412,13 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         if sale is not None and invoiced < sale["total"] - INVOICE_TOLERANCE:
             warnings.append("faltan facturas: lo facturado es menos que el total de la venta")
             por_cobrar += sale["total"] - invoiced
-    if advance > paid and sale is not None:
-        por_cobrar = max(sale["total"] - collected, 0)
+    if advance and por_cobrar is not None:
+        por_cobrar = max(por_cobrar - advance, 0)  # the advance is money in hand that no factura shows
+    # The advance and a payment of the same amount may be one and the same money typed twice: say so (nothing changes until a person links or removes it).
+    same = next((p for p in inp["payments"] if advance and int(p["amount"]) == advance), None)
+    if same is not None:
+        folio = next((i["folio"] for i in inp["invoices"] if i["invoice_id"] == same["invoice_id"]), None)
+        warnings.append(f"revisar: el anticipo y un cobro de la factura {folio} son del mismo monto; si es la misma plata, liga el anticipo a esa factura o quítalo (hoy se cuentan los dos)")
     # What the screen needs to word the state without guessing (L6): a cost line that is only «in» another document, and whether the
     # profit is final (a real cost, every line paid, everything collected) or still an estimate.
     pending_cost = [x for x in cost["lines"] if x.get("kind") in ("est_producto", "est_import") or (x.get("kind") == "pedido" and x["total"] and not x.get("paid_on"))]

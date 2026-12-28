@@ -38,6 +38,8 @@ export type Accion =
   | { k: "cobro"; folio: number; fecha: Iso; monto: Clp; comprobante?: File | null }
   /** A client paid before any invoice (`set-case-advance-received`). A sale has ONE advance: with one already there, `reemplaza` must say so. */
   | { k: "anticipo"; casoId: string; fecha: Iso; monto: Clp; reemplaza?: boolean; comprobante?: null }
+  /** The sale's standalone advance becomes the first payment of one of its invoices (`link-advance-to-invoice`); «Deshacer» puts it back as the advance (`unlink-advance-from-invoice`). */
+  | { k: "anticipo_ligar"; casoId: string; folio: number }
   /** Sebastián paid one or several supplier orders (`pay-orders-by-partner`). */
   | { k: "pago_pedidos"; pedidoIds: string[]; pagadoA: "empresa" | "proveedor"; fecha: Iso; monto: Clp; proveedor: string; comprobante?: File | null }
   /** One payment over purchase rows or orders (`add-row-payment`). */
@@ -236,6 +238,16 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       return {
         mensaje: antes ? `Anticipo cambiado de ${moneyText(antes.clp)} a ${moneyText(a.monto)}.` : "Anticipo recibido guardado.",
         deshacer: async () => { await c.send("/v2/commands/set-case-advance-received", { opportunity_id: a.casoId, opportunity_version: num(r, "opportunity_version"), advance_received_on: antes?.on ?? null, advance_received_clp: antes?.clp ?? null, note: DESHECHO }); },
+      };
+    }
+    case "anticipo_ligar": {
+      const { v, version } = caso(S, a.casoId);
+      const f = factura(S, a.folio);
+      if (!v.anticipo) throw new AccionError("Esta venta ya no tiene un anticipo suelto. Recarga la página.");
+      const r = await c.send("/v2/commands/link-advance-to-invoice", { opportunity_id: a.casoId, opportunity_version: version, invoice_id: f.id, invoice_version: f.version, note: `El anticipo es el primer cobro de la factura ${a.folio}. ${DESDE}` });
+      return {
+        mensaje: `El anticipo de ${moneyText(v.anticipo.clp)} quedó como el primer cobro de la factura ${a.folio}, con el día en que llegó.`,
+        deshacer: async () => { await c.send("/v2/commands/unlink-advance-from-invoice", { opportunity_id: a.casoId, opportunity_version: num(r, "opportunity_version"), invoice_id: str(r, "invoice_id"), invoice_version: num(r, "invoice_version"), payment_id: str(r, "payment_id"), note: DESHECHO }); },
       };
     }
     case "pago_pedidos": {

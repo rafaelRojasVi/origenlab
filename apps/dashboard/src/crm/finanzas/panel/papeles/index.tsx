@@ -14,6 +14,7 @@ import { FinShell } from "../shell/FinShell";
 import type { Panel } from "../shell/store";
 import { CompraTable, SIN_NO_INCLUIR } from "./CompraTable";
 import { OtrosTable } from "./OtrosTable";
+import { LigarAnticipo } from "../kit/LigarAnticipo";
 import { DocDrawer } from "./DocDrawer";
 import { EmitirTable } from "./EmitirTable";
 import { FaltanView } from "./FaltanView";
@@ -89,6 +90,7 @@ function Abierta({ S, ir, abierto, cerrar }: Pick<Panel, "S" | "ir"> & { abierto
         extra={<div className="space-y-3">
           {fi ? <section aria-label="Financiamiento de factura (factoring)" className="rounded-lg border border-line bg-canvas-sunken p-3 text-[13px]"><h3 className="text-xs font-semibold text-ink-muted">Financiamiento de factura (factoring)</h3><CesionAcciones i={fi} /></section> : <div className="flex flex-wrap gap-2"><CederFactura f={f} quiet={false} /></div>}
           <PagosDeFactura f={f} />
+          {ventaOf(S, f.caso) ? <div className="flex flex-wrap gap-2"><LigarAnticipo v={ventaOf(S, f.caso)!} folio={f.folio} /></div> : null}
         </div>}
         fuente={`${f.fuente || "sin dato"}. Montos de la factura: neto, IVA y total con IVA.`} />
     );

@@ -246,6 +246,8 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
     ganado = saldo = None
     if half is not None and collectable > 0:
         ganado = _r(Decimal(half) * dic / collectable)
+        if half > 0:
+            ganado = min(ganado, half)  # more arrived than the sale leaves (an advance next to a ceded invoice): never more than the whole half
         saldo = min(_r(Decimal(half) * min(por_cobrar, collectable) / collectable), max(half - ganado, 0)) if half > 0 else _r(Decimal(half) * min(por_cobrar, collectable) / collectable)
     elif half is not None:
         ganado = saldo = 0
@@ -277,6 +279,9 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
     if f.get("cedido_sin_liquidar"):
         faltan.append({"tipo": "plata", "texto": "Factura cedida: la financiera aún no deposita", "fuente": "cesión sin liquidación"})
     recibido = dic + antes
+    if collectable > 0 and recibido > collectable + INVOICE_TOLERANCE:
+        faltan.append({"tipo": "dato", "texto": f"Lo recibido (${_es(recibido)} con IVA) supera lo que se puede cobrar (${_es(collectable)}): ¿el anticipo ya está dentro de lo que depositó la financiera? Revisa antes de repartir",
+                       "fuente": "anticipo + cobros de la venta"})
     full = recibido >= collectable - INVOICE_TOLERANCE
     waiting = any(o["case_id"] == case_id and o["currency"] != "CLP" and not o.get("received_on") for o in orders)
     if sin_costo:
@@ -305,7 +310,7 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
                      **({"falta": "falta el flete y la aduana del envío (ninguna cotización lo estima): la ganancia es provisoria"} if import_missing else {})},
         "mitad_cada_uno": {"sebastian": half, "tatiana": half, "nota": "Los dos reciben lo mismo; si la ganancia es impar, el peso sobrante queda en la empresa."},
         "por_socio": {"tatiana": parte, "sebastian": dict(parte)},
-        "pct_cobrado": round(100 * dic / collectable, 1) if collectable > 0 else 0.0,
+        "pct_cobrado": min(round(100 * dic / collectable, 1), 100.0) if collectable > 0 else 0.0,
         "cobrado_en_dic_con_iva": dic, "cobrado_antes_del_1_dic_con_iva": antes, "cobrado_total_con_iva": recibido,
         "por_cobrar_con_iva": por_cobrar, "descuento_factoring": factoring,
         "facturas": facturas, "pagos": pagos, "falta": faltan, "estado": estado, "estado_texto": texto,

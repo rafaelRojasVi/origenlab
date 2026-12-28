@@ -49,13 +49,13 @@ def test_every_payment_row_is_shown_with_its_id_date_and_amount_and_the_invoice_
     assert [(p["id"], p["paid_on"], p["amount_clp"]) for p in row["payments"]] == [("p1", "2026-11-20", 600_000), ("p2", "2026-12-03", 1_000_000)]
 
 
-def test_an_advance_above_what_the_facturas_collected_is_listed_apart_so_the_two_totals_reconcile() -> None:
+def test_an_advance_is_listed_apart_whole_so_the_two_totals_reconcile() -> None:
     from origenlab_api.v2.finance.ventas_facturas import anticipos_sin_factura
 
-    rows = [{"case_id": "c1", "title": "Estufa", "org_name": "Instituto Ficticio", "on": date(2026, 11, 3), "advance": 1_666_000, "paid": 0},
-            {"case_id": "c2", "title": "Balanza", "org_name": None, "on": date(2026, 11, 4), "advance": 100_000, "paid": 100_000},
-            {"case_id": "c3", "title": "Mufla", "org_name": None, "on": date(2026, 11, 5), "advance": 300_000, "paid": 120_000}]
-    assert [(a["case_id"], a["amount_clp"]) for a in anticipos_sin_factura(rows)] == [("c1", 1_666_000), ("c3", 180_000)]
+    rows = [{"case_id": "c1", "title": "Estufa", "org_name": "Instituto Ficticio", "on": date(2026, 11, 3), "advance": 1_666_000},
+            {"case_id": "c2", "title": "Balanza", "org_name": None, "on": date(2026, 11, 4), "advance": 100_000}]
+    # the payments of the facturas are other money: each advance counts whole (the same money typed twice is linked or removed by a person)
+    assert [(a["case_id"], a["amount_clp"]) for a in anticipos_sin_factura(rows)] == [("c1", 1_666_000), ("c2", 100_000)]
 
 
 def test_a_row_links_to_its_sale_and_says_when_the_invoice_names_someone_other_than_the_cases_client() -> None:

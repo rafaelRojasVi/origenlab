@@ -84,11 +84,8 @@ select so.id::text as order_id, so.version as order_version, so.assumed_pay_on, 
 # the line starts with, so recording a payment never makes Sebastián's figure worse.
 # shortcut: only recorded advances count as cash; paid facturas do not (no sale is marked «repartida» yet and there is
 # no bank balance). Replace with the bank balance once «Movimientos» reads the bank.
-_EN_CUENTA_SQL = f"""
-with invoice_balance as ({INVOICE_BALANCE_SQL})
-select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp,
-       coalesce((select sum(b.paid) from crm.invoice i join invoice_balance b on b.invoice_id = i.id
-                  where i.opportunity_id = o.id), 0) as invoice_paid
+_EN_CUENTA_SQL = """
+select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won' and o.advance_received_clp is not null and o.distributed_on is null
@@ -370,7 +367,7 @@ def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[st
 
 
 def _net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    left = {r["case_id"]: max(int(r["advance_received_clp"]) - int(r.get("invoice_paid", 0)), 0) for r in en_cuenta}
+    left = {r["case_id"]: int(r["advance_received_clp"]) for r in en_cuenta}  # the advance is its own money: the payments of the facturas are other money
     out = []
     for inv in invoices:
         take = min(left.get(inv["case_id"], 0), int(inv["balance"]))
@@ -384,8 +381,8 @@ def _net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, A
 def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The open facturas less the advance of their own case that is already in the account (`en_cuenta` counts it as cash).
 
-    Only the part of the advance that no paid factura already accounts for is taken off, oldest factura first; a
-    factura left with nothing to collect is dropped. Without this, advance + factura of one sale count twice.
+    The whole advance is taken off (a payment recorded on a factura is other money, `venta.cobrado`), oldest factura first; a
+    factura left with nothing to collect is dropped. Without this, what the client already paid counts again as still to come.
     What the facturas did not use comes off the not-yet-invoiced remainder (`advance_unused` on the won row)."""
     return _net_of_advances(invoices, en_cuenta)[0]
 

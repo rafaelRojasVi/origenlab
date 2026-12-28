@@ -313,8 +313,8 @@ def test_a_hand_set_import_estimate_beats_the_quotes_counts_once_and_real_docume
         assert l["estimado"] and "estimación anotada por Operadora Dos el 2026-12-20" in l["fuente"] and "640" not in l["fuente"]
     [e] = [e for e in p["calendario"]["sin_fecha"] if e["tipo"] == "importacion_envio"]
     assert (e["monto"], e["import_estimate_clp"], e["estimacion"]) == (900_000, 900_000, {"por": "Operadora Dos", "el": "2026-12-20"})
-    assert e["pedidos"] == [{"id": "oa", "version": 2, "fecha_supuesta": None, "import_estimate_clp": 800_000},
-                            {"id": "ob", "version": 4, "fecha_supuesta": None, "import_estimate_clp": 900_000}]
+    assert e["pedidos"] == [{"id": "oa", "version": 2, "fecha_supuesta": None, "import_estimate_clp": 800_000, "import_estimate_at": "2026-12-18T09:00:00", "import_estimate_by_id": None},
+                            {"id": "ob", "version": 4, "fecha_supuesta": None, "import_estimate_clp": 900_000, "import_estimate_at": "2026-12-20T09:00:00", "import_estimate_by_id": None}]
     assert p["socios"]["sebastian"]["capital_por_poner"]["clp"] == 900_000
     # cleared: back to the quote's own estimate
     none = {k: {**v, "import_estimate_clp": None} for k, v in facts.items()}
@@ -664,3 +664,18 @@ def test_a_rent_share_of_zero_means_none_of_the_rent_counts_and_no_rule_means_al
     assert (none, half, full) == (0, 50_000, 100_000)
     # no rent_pct at all (no partner rule on file): the rent counts in full
     assert build_panel(reads(**base), TODAY)["socios"]["gastos_empresa"]["total"] == 100_000
+
+
+def test_an_advance_next_to_a_ceded_invoice_never_collects_more_than_the_sale_leaves_and_says_so() -> None:
+    case = "77777777-aaaa-4aaa-8aaa-000000000007"
+    f = ficha(case, "Empresa Ficticia", 1_000_000, [line("pedido", "Proveedor Ficticio", 400_000, paid_on=date(2026, 12, 3)),
+                                                    line("factoring", "Factoring · Financiera Ficticia", 70_000, paid_on=date(2026, 12, 20))],
+              por_cobrar=0, facturado=1_190_000, factoring=70_000)
+    cesion = {"id": "c1", "ceded_on": "2026-12-15", "factor_name": "Financiera Ficticia", "factor_rut": None, "amount_ceded": 1_190_000, "recibido_clp": 1_120_000,
+              "descuento_clp": 70_000, "payouts": [{"id": "p1", "kind": "payout", "paid_on": "2026-12-20", "amount_clp": 1_120_000, "retained_clp": 0, "document_id": None}]}
+    adv = [{"case_id": case, "title": "Empresa Ficticia", "org_name": "Empresa Ficticia", "received_on": "2026-12-02", "advance_clp": 595_000, "amount_clp": 595_000}]
+    p = build_panel(reads(fichas=[f], facturas={"rows": [factura(case, "Empresa Ficticia", 9002, 1_000_000, 0, cesion=cesion)], "anticipos_sin_factura": adv}), TODAY)
+    [v] = p["ventas"]
+    assert v["cobrado_total_con_iva"] == 1_715_000 and v["pct_cobrado"] == 100.0  # more arrived than the sale leaves: shown as it is, never above 100 %
+    assert v["por_socio"]["tatiana"]["ganado"] <= v["mitad_cada_uno"]["tatiana"] and v["por_socio"]["sebastian"]["ganado"] <= v["mitad_cada_uno"]["sebastian"]
+    assert any("supera lo que se puede cobrar" in x["texto"] for x in v["falta"])

@@ -51,7 +51,7 @@ export function Campos({ S, f, setF, malos, filas }: { S: PanelSnapshot; f: Form
               <input id="r-reemplaza" type="checkbox" className="mt-0.5" checked={f.reemplaza} aria-invalid={malos.includes("r-reemplaza") || undefined} onChange={(e) => set({ reemplaza: e.target.checked })} />
               <span>Cambiar el anticipo a {f.monto > 0 ? <b className="tabular-nums">{clp(f.monto)}</b> : "este monto"} (reemplaza al de {clp(venta.anticipo.clp)}; «Deshacer» lo devuelve)</span>
             </label>
-            {facturasPagables(venta).length ? <p className="text-xs text-ink-muted">Si el cliente pagó una factura, elige la factura arriba: ese cobro se suma sin tocar el anticipo.</p> : <p className="text-xs text-ink-muted">Cuando la venta tenga factura, un cobro sobre la factura se suma sin tocar el anticipo.</p>}
+            {facturasPagables(venta).length ? <p className="text-xs text-ink-muted">Si el cliente pagó una factura, elige la factura arriba: ese cobro se SUMA al anticipo (son plata distinta). Si el anticipo ya es parte de esa factura, no lo registres otra vez: usa «Ligar el anticipo a la factura» en la venta.</p> : <p className="text-xs text-ink-muted">Cuando la venta tenga factura, un cobro sobre la factura se SUMA al anticipo; si el anticipo ya es parte de la factura, se liga a ella desde la venta.</p>}
           </div>
         ) : null}
       </>

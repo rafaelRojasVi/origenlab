@@ -21,6 +21,17 @@ describe("propuestas", () => {
     expect(L[5].accion).toMatchObject({ tipo: "ir", tab: "ventas", id: "00000000-0000-4000-8000-000000000003" });
   });
 
+  it("proposes linking a sale's loose advance to its open invoice only when that invoice's balance can hold it", () => {
+    const S = snapshotDePrueba();
+    const i = S.ventas.findIndex((v) => v.facturas.some((f) => f.folio !== null && f.saldo > 0 && !f.cedida && v.por_cobrar_con_iva > 0));
+    const f = S.ventas[i].facturas.find((x) => x.saldo > 0)!;
+    S.ventas[i] = { ...S.ventas[i], anticipo: { on: "2026-12-02", clp: f.saldo } };
+    const p = propuestas(S, new Set()).find((x) => x.id === `ant-${S.ventas[i].caso_id}`);
+    expect(p?.accion).toEqual({ tipo: "ligar", casoId: S.ventas[i].caso_id, folio: f.folio });
+    S.ventas[i] = { ...S.ventas[i], anticipo: { on: "2026-12-02", clp: f.saldo + 1 } }; // more than the invoice has left: the money is surely on it already
+    expect(propuestas(S, new Set()).map((x) => x.id)).not.toContain(`ant-${S.ventas[i].caso_id}`);
+  });
+
   it("leaves hidden ones out and drops the tax registration once the ledger holds it", () => {
     const S = snapshotDePrueba();
     expect(propuestas(S, new Set(["tr-m4", "comp"])).map((p) => p.id)).not.toContain("tr-m4");

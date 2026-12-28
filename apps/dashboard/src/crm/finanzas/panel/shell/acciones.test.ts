@@ -54,6 +54,18 @@ describe("ejecutar: each action calls its existing command and says how to take 
     expect(llamadas[1][1]).toMatchObject({ advance_received_on: null, advance_received_clp: null });
   });
 
+  it("anticipo_ligar → link-advance-to-invoice with both versions; undo → unlink-advance-from-invoice with the versions and the payment it answered", async () => {
+    const { ctx, llamadas } = fake();
+    const S = snap();
+    S.ventas[1] = { ...S.ventas[1], caso_id: "caso-2", caso_version: 5, anticipo: { on: "2026-12-02", clp: 700 } };
+    S.facturas.ventas[0] = { ...S.facturas.ventas[0], id: "inv-1", version: 7, folio: 101 };
+    const h = await ejecutar({ k: "anticipo_ligar", casoId: "caso-2", folio: 101 }, ctx, S);
+    expect(llamadas[0]).toEqual(["/v2/commands/link-advance-to-invoice", expect.objectContaining({ opportunity_id: "caso-2", opportunity_version: 5, invoice_id: "inv-1", invoice_version: 7 })]);
+    await h.deshacer!();
+    expect(llamadas[1]).toEqual(["/v2/commands/unlink-advance-from-invoice", expect.objectContaining({ opportunity_id: "caso-2", opportunity_version: 9, invoice_id: "inv-1", invoice_version: 8, payment_id: "pay-1" })]);
+    await expect(ejecutar({ k: "anticipo_ligar", casoId: "caso-1", folio: 101 }, ctx, snap())).rejects.toThrow(/ya no tiene un anticipo suelto/);
+  });
+
   it("anticipo on a sale that already has one is refused unless the person agreed to replace it; the undo puts the old one back", async () => {
     const { ctx, llamadas } = fake();
     await expect(ejecutar({ k: "anticipo", casoId: "caso-2", fecha: "2026-12-10", monto: 5000 }, ctx, snap())).rejects.toThrow(/ya tiene un anticipo de \$\s700/);

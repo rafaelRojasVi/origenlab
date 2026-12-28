@@ -15,7 +15,7 @@ import { SHOW, porConfirmar, propuestas, textoPropuesta, type Propuesta } from "
 
 const LEAVE_MS = 180;
 
-function Fila({ p, puede, onConfirmar, onAnotar, onOcultar }: { p: Propuesta; puede: boolean; onConfirmar: () => void; onAnotar: () => void; onOcultar: () => void }) {
+function Fila({ p, puede, onConfirmar, onAnotar, onLigar, onOcultar }: { p: Propuesta; puede: boolean; onConfirmar: () => void; onAnotar: () => void; onLigar: () => void; onOcultar: () => void }) {
   const { leaving, leave } = useLeave(p);
   const label = textoPropuesta(p);
   const salir = (fn: () => void) => {
@@ -33,6 +33,7 @@ function Fila({ p, puede, onConfirmar, onAnotar, onOcultar }: { p: Propuesta; pu
       <div className="flex items-center gap-1">
         {a.tipo === "confirmar" ? (puede ? <Button variant="quiet" aria-label={`Confirmar: ${label}`} onClick={() => salir(onConfirmar)}>Confirmar</Button> : <span className="text-[11px] text-ink-muted" title="La confirma otra persona: no quien la anotó ni quien la editó por última vez">la confirma otra persona</span>) : null}
         {a.tipo === "anotar" ? <Button variant="quiet" aria-label={`Anotar: ${label}`} onClick={onAnotar}>Anotar</Button> : null}
+        {a.tipo === "ligar" ? <Button variant="quiet" aria-label={`Ligar el anticipo a la factura ${a.folio}: ${label}`} onClick={onLigar}>Ligar a la factura {a.folio}</Button> : null}
         {a.tipo === "ir" ? <IrLink tab={a.tab} id={a.id} quiet label={`${a.texto}: ${label}`}>{a.texto}</IrLink> : null}
         <Button variant="quiet" aria-label={`Ocultar por ahora: ${label}`} title="Solo la oculta en esta pantalla hasta que recargues; no guarda nada" onClick={() => salir(onOcultar)}>Ocultar</Button>
       </div>
@@ -69,7 +70,7 @@ export function PorRegistrar() {
   };
 
   const fila = (p: Propuesta) => (
-    <Fila key={p.id} p={p} puede={mias(p)} onConfirmar={() => confirmar(p)} onAnotar={() => p.accion.tipo === "anotar" && registrarAbrir(p.accion.preset)} onOcultar={() => ocultar(p)} />
+    <Fila key={p.id} p={p} puede={mias(p)} onConfirmar={() => confirmar(p)} onAnotar={() => p.accion.tipo === "anotar" && registrarAbrir(p.accion.preset)} onLigar={() => p.accion.tipo === "ligar" && void guardar({ k: "anticipo_ligar", casoId: p.accion.casoId, folio: p.accion.folio })} onOcultar={() => ocultar(p)} />
   );
   const resto = L.slice(SHOW);
   return (

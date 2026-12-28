@@ -196,22 +196,16 @@ def reparto(month: str, payments: list[dict[str, Any]], fichas: dict[str, dict[s
     }
 
 
-def advance_payments(fichas: dict[str, dict[str, Any]], payments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A received advance is money in the account, part of the sale: for each sale whose advance is above what its payments
-    already show, one more «anticipo» payment of the difference, dated the day it arrived. `venta.cobrado` is the one rule
-    (the larger of the two, never the sum), the same figure the ficha / «Ventas» reports."""
-    paid: dict[str, int] = {}
-    for p in payments:
-        if p["case_id"]:
-            paid[p["case_id"]] = paid.get(p["case_id"], 0) + int(p["amount"])
+def advance_payments(fichas: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """A received advance is money in the account, part of the sale: for each sale with one, one more «anticipo» payment of its amount, dated the
+    day it arrived. `venta.cobrado` is the one rule (payments of the facturas plus the advance still on its own, never the larger of the two), the
+    same figure the ficha / «Ventas» reports. An advance typed as a payment too is the person's to link or remove."""
     out = []
     for case_id, f in fichas.items():
         if f["advance_received"] is None or f["sale"] is None:
             continue
-        extra = cobrado(paid.get(case_id, 0), int(f["advance_received"]["clp"])) - paid.get(case_id, 0)
-        if extra > 0:
-            out.append({"case_id": case_id, "invoice_id": None, "folio": "anticipo", "paid_on": date.fromisoformat(f["advance_received"]["on"]),
-                        "amount": extra, "title": f.get("title"), "org_name": f.get("org_name")})
+        out.append({"case_id": case_id, "invoice_id": None, "folio": "anticipo", "paid_on": date.fromisoformat(f["advance_received"]["on"]),
+                    "amount": int(f["advance_received"]["clp"]), "title": f.get("title"), "org_name": f.get("org_name")})
     return out
 
 
@@ -233,8 +227,8 @@ def _compute(repo: Any, month: str, start: date, end: date, expenses_query: tupl
     # One load for every case paid in the period (not one per case): `_load` is one batch.
     fichas = {f["case_id"]: f for f in _load(repo, None, False, only=ids)[1]} if ids else {}
     if with_advances:  # only the total: an advance has no payment month, and a month's cash is what its payments say
-        payments = [*payments, *(a for a in advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}}, [*payments, *earlier])
-                                 if desde is None or a["paid_on"] >= desde)]  # `earlier`: an advance is compared with ALL the case's payments
+        payments = [*payments, *(a for a in advance_payments({k: f for k, f in fichas.items() if k in {r["case_id"] for r in advance_rows}})
+                                 if desde is None or a["paid_on"] >= desde)]
     out = reparto(month, payments, fichas, expenses, rule, {r["case_id"]: int(r["amount"]) for r in earlier})
     if todo:  # the first rule's day, or None while there is no rule: «Mi plata» counts its transfers from it too
         out["desde"] = desde.isoformat() if desde else None

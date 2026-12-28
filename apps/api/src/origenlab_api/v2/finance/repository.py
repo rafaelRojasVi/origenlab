@@ -87,7 +87,10 @@ from origenlab_api.v2.finance.commands import (
     REMOVE_CESSION_CLIENT_PAYMENT,
     SET_ASSUMED_PAY_ON,
     SET_IMPORT_ESTIMATE,
+    LINK_ADVANCE_TO_INVOICE,
+    UNLINK_ADVANCE_FROM_INVOICE,
 )
+from origenlab_api.v2.finance.advance_link import AdvanceLinkCommands
 from origenlab_api.v2.finance.facts import FactCommands
 from origenlab_api.v2.finance.sii_compras import CREDIT_NOTE, classify
 from origenlab_api.v2.finance.transfers import TransferCommands
@@ -103,7 +106,7 @@ def _stale(kind: str, expected: int, found: int) -> CommandRefused:
     )
 
 
-class FinanceCommandRepository(FactCommands, TransferCommands, CommandTransaction):
+class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferCommands, CommandTransaction):
     """`upsert_expense`, `upsert_supplier_order`, `set_monthly_target`, `set_partner_rule`."""
 
     def _upsert_expense(
@@ -891,4 +894,6 @@ class FinanceCommandRepository(FactCommands, TransferCommands, CommandTransactio
         REMOVE_CESSION_CLIENT_PAYMENT: FactCommands._remove_cession_client_payment,
         SET_ASSUMED_PAY_ON: FactCommands._set_assumed_pay_on,
         SET_IMPORT_ESTIMATE: FactCommands._set_import_estimate,
+        LINK_ADVANCE_TO_INVOICE: AdvanceLinkCommands._link_advance_to_invoice,
+        UNLINK_ADVANCE_FROM_INVOICE: AdvanceLinkCommands._unlink_advance_from_invoice,
     }

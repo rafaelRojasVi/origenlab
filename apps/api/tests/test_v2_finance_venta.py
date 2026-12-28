@@ -102,17 +102,27 @@ def test_a_sale_a_factor_has_settled_is_fully_collected_the_discount_is_a_cost_a
     assert (f["cost"]["kind"], f["factoring_clp"], f["estado_cobro"], f["ganancia_final"]) == ("sin_costo", 40_000, "completo", False)
 
 
-def test_a_received_advance_counts_as_cobrado_once_even_when_its_factura_is_paid_later() -> None:
+def test_a_received_advance_adds_to_what_the_factura_collects_later_never_the_larger_of_the_two() -> None:
     case = {"id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio",
             "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}
     f = ficha(_inp(case=case, orders=[_order("P", 119_000)]))
     assert f["cobrado"] == 595_000 and f["por_cobrar"] == 1_190_000 - 595_000
     assert f["advance_received"] == {"on": "2026-12-02", "clp": 595_000}
-    # Its factura issued and paid: the same money, not counted twice.
-    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 12, 5), "paid_on": date(2026, 12, 6), "total_amount": 595_000,
-           "paid": 595_000, "balance": 0}
-    f = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[inv]))
-    assert f["cobrado"] == 595_000 and f["por_cobrar"] == 595_000
+    # The factura is then issued for the FULL amount and the client pays the rest: 595.000 + 595.000 (before the fix: max = 595.000, half the sale lost).
+    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 12, 5), "paid_on": date(2026, 12, 20), "total_amount": 1_190_000, "paid": 595_000, "balance": 595_000}
+    pay = {"invoice_id": "i1", "paid_on": date(2026, 12, 20), "amount": 595_000}
+    waiting = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[{**inv, "paid": 0, "balance": 1_190_000, "paid_on": None}]))
+    assert (waiting["cobrado"], waiting["por_cobrar"], waiting["estado_cobro"]) == (595_000, 595_000, "parcial")
+    f = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[inv], payments=[pay]))
+    assert (f["cobrado"], f["por_cobrar"], f["estado_cobro"]) == (1_190_000, 0, "completo")
+    # the same money typed twice (an advance AND an equal payment of its factura): both count until a person links or removes one, and the ficha says so
+    assert any(w.startswith("revisar: el anticipo y un cobro de la factura 77") for w in f["warnings"])
+    # Linked (`link-advance-to-invoice`): the advance IS the factura's first payment, with its own day, and no standalone advance is left: same total, no warning.
+    linked = {**case, "advance_received_on": None, "advance_received_clp": None}
+    first = {"invoice_id": "i1", "paid_on": date(2026, 12, 2), "amount": 595_000}
+    g = ficha(_inp(case=linked, orders=[_order("P", 119_000)], invoices=[{**inv, "paid": 1_190_000, "balance": 0}], payments=[first, pay]))
+    assert (g["cobrado"], g["por_cobrar"], g["estado_cobro"], g["advance_received"]) == (1_190_000, 0, "completo", None)
+    assert not any("anticipo" in w for w in g["warnings"])
 
 
 def test_timeline_is_dated_in_order_with_estimated_flags() -> None:

@@ -5,6 +5,7 @@
  */
 import { daysBetween } from "../../nueva/impuestosCalc";
 import { moneyText } from "../kit/Monto";
+import { facturasParaLigar } from "../registrar/formulario";
 import type { Iso, MovimientoSocio, PanelSnapshot, PanelTab, RegistrarPreset, Socio, Venta } from "../snapshot/types";
 
 export const LINES = 5;
@@ -108,6 +109,7 @@ export function alertas(S: PanelSnapshot): Alerta[] {
 export type Accion =
   | { tipo: "confirmar"; mv: MovimientoSocio }
   | { tipo: "anotar"; preset: RegistrarPreset }
+  | { tipo: "ligar"; casoId: string; folio: number }
   | { tipo: "ir"; tab: PanelTab; id?: string | null; texto: string };
 
 export interface Propuesta {
@@ -161,6 +163,16 @@ export function propuestas(S: PanelSnapshot, ocultas: ReadonlySet<string>): Prop
       antes: `Falta emitir ${seguida ? "otra factura" : "la factura"} de `, negrita: quien(f.cliente), despues: `: ${moneyText(f.falta_facturar_con_iva, { base: "con_iva" })}.`, sub: "",
       tip: `${f.cotizacion ? `Cotización ${f.cotizacion}` : "Sin cotización"}${seguida ? `; ya se facturaron ${moneyText(f.ya_facturado_con_iva)} de ${moneyText(f.venta_con_iva)}` : ""}. Se emite según la entrega.`,
       accion: { tipo: "ir", tab: "papeles", texto: "Ver en Papeles" },
+    });
+  }
+  for (const v of S.ventas) {
+    const f = facturasParaLigar(v)[0];
+    if (!v.anticipo || !f) continue;
+    L.push({
+      id: `ant-${v.caso_id}`, rank: 2, monto: v.anticipo.clp, etiqueta: "Anticipo", tono: "neutral",
+      antes: "El anticipo de ", negrita: `${quien(v.cliente)}: ${moneyText(v.anticipo.clp, { base: "con_iva" })}`, despues: ` está suelto y la factura ${f.folio} aún lo cuenta por cobrar. Si es la misma plata, ligarlo.`, sub: "",
+      tip: "Si el cliente ya pagó el resto sobre la factura, el anticipo es plata distinta y no se liga. Se puede deshacer.",
+      accion: { tipo: "ligar", casoId: v.caso_id, folio: f.folio },
     });
   }
   const sin = S.movimientos.socios.filter((x) => x.estado !== "quitada" && !x.comprobante).length;
