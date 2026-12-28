@@ -28,7 +28,7 @@ from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, shared_part
 
 _TRANSFERS_SQL = """
 select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.before_start, t.version,
-       t.registered_by_operator_id::text as registered_by_id, reg.display_name as registered_by_name,
+       t.registered_by_operator_id::text as registered_by_id, reg.display_name as registered_by_name, t.updated_by_operator_id::text as updated_by_id,
        t.confirmed_at, t.confirmed_by_operator_id::text as confirmed_by_id, conf.display_name as confirmed_by_name,
        t.removed_at, rem.display_name as removed_by_name, t.remove_reason
   from crm.partner_transfer t
@@ -94,7 +94,7 @@ def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[s
     return {
         "id": t["id"], "kind": kind, "partner": paid_by_to_json(t["partner"]), "direction": t["direction"],
         "date": t["transferred_on"].isoformat(), "amount_clp": int(t["amount_clp"]), "paid_to": t["paid_to"], "notes": t["notes"],
-        "version": int(t["version"]), "registered_by": _person(t["registered_by_id"], t["registered_by_name"]),
+        "version": int(t["version"]), "registered_by": _person(t["registered_by_id"], t["registered_by_name"]), "updated_by_id": t.get("updated_by_id"),
         "confirmed": ({"at": t["confirmed_at"].isoformat(), "by": _person(t["confirmed_by_id"], t["confirmed_by_name"])}
                       if t["confirmed_at"] else None),
         "status": "quitada" if removed else "confirmada" if t["confirmed_at"] else "por_confirmar",

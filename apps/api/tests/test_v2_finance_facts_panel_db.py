@@ -37,7 +37,7 @@ from origenlab_api.v2.finance.panel import read_panel
 from origenlab_api.v2.finance.reads import FinanceReadRepository
 
 from test_v2_finance_cession_db import _cede, _invoice  # noqa: F401
-from test_v2_finance_links_db import _order, _run, needs_db, runtime_dsn, world  # noqa: F401
+from test_v2_finance_links_db import _order, _owner, _run, needs_db, runtime_dsn, world  # noqa: F401
 from v2_command_harness import build_disposable_database
 
 TODAY = date(2026, 12, 28)
@@ -118,6 +118,19 @@ def test_every_fact_a_person_types_shows_in_the_snapshot_and_its_undo_takes_it_a
     [back] = _events(_panel(world), "envio_proveedor")
     assert (back["fecha"], back["fecha_supuesta"]) == ("2026-11-02", False)
     # a hand-set import estimate: the new columns are read on a real schema (a CLP order has no shipment to estimate; the split is tested on `build_panel`)
-    _run(world, SET_IMPORT_ESTIMATE, SetImportEstimateBody(order_id=order, expected_version=3, import_estimate_clp=750_000, note="cotización"))
+    _run(world, SET_IMPORT_ESTIMATE, SetImportEstimateBody(order_id=order, expected_version=3, import_estimate_clp=640_000, note="cotización"))
     assert _panel(world)["meta"] and _events(_panel(world), "importacion_envio") == []
     _run(world, SET_IMPORT_ESTIMATE, SetImportEstimateBody(order_id=order, expected_version=4, import_estimate_clp=None, note="ya no"))
+
+
+@needs_db
+def test_a_document_opens_only_through_the_row_it_belongs_to(world) -> None:
+    order, other = _order(world), _order(world, supplier="Otro Proveedor")
+    sha = "b" * 64
+    [(doc,)] = _owner(world["db"], "insert into crm.finance_document (subject_kind, subject_id, kind, storage_path, sha256, content_type, byte_size, original_filename, "
+                      "attached_by_operator_id) values ('supplier_order', %s, 'comprobante', %s, %s, 'application/pdf', 10, 'prueba.pdf', %s) returning id::text",
+                      order, f"finance/{sha}.pdf", sha, world["op"])
+    repo = FinanceReadRepository(psycopg.connect, runtime_dsn(world["db"]), clock=lambda: TODAY)
+    assert repo.finance_document(doc)["original_filename"] == "prueba.pdf"
+    assert repo.finance_document(doc, ("supplier_order", order))["original_filename"] == "prueba.pdf"
+    assert repo.finance_document(doc, ("supplier_order", other)) is None and repo.finance_document(doc, ("expense", order)) is None

@@ -335,12 +335,14 @@ def test_every_row_that_can_have_files_carries_them() -> None:
     row = {**factura(case, "Instituto Ficticio", 9001, 2_000_000, 1_190_000), "documents": [d("f1", "factura.pdf", "factura")]}
     oc = lambda i, kind, other="x": {"id": i, "case_id": other if other != "x" else case, "kind": kind, "document_number": "N-1", "original_filename": f"{i}.pdf",  # noqa: E731
                                      "content_type": "application/pdf", "attached_at": "2026-12-03 10:00:00+00"}
-    p = build_panel(reads(fichas=[f], facturas={"rows": [row], "anticipos_sin_factura": []}, expenses=[gasto(96_000)],
+    orders = [{"id": "so1", "case_id": case, "supplier_name": "Proveedor Ficticio", "currency": "CLP", "amount_original": Decimal("1190000"), "ordered_on": date(2026, 12, 2), "paid_on": None},
+              {"id": "so2", "case_id": "99999999-0000-4000-8000-000000000001", "supplier_name": "Otro Ficticio", "currency": "USD", "amount_original": Decimal("10.50"), "ordered_on": date(2026, 12, 1), "paid_on": None}]
+    p = build_panel(reads(fichas=[f], orders=orders, facturas={"rows": [row], "anticipos_sin_factura": []}, expenses=[gasto(96_000)],
                           transfers=[traspaso("t1", "retiro", 100_000)], giros=[giro(555, date(2026, 12, 1))],
-                          compras=[{"doc_type": 33, "supplier": "Proveedor Ficticio", "folio": 4001, "date": "2026-12-06", "neto": 100, "iva": 19, "total": 119,
+                          compras=[{"id": "pd-1", "doc_type": 33, "supplier": "Proveedor Ficticio", "folio": 4001, "date": "2026-12-06", "neto": 100, "iva": 19, "total": 119,
                                     "classification": "mercaderia", "paid_by": None, "case": None, "documents": [d("c1", "compra.pdf", "factura")]}],
                           ledger={"items": [ledger_item("2026-12-05", 0, 96_000, -96_000, {"kind": "expense", "id": "e1"}), ledger_item("2026-12-06", 0, 5, -96_005)], "saldo": -96_005},
-                          docs={("expense", "e1"): [d("x1", "boleta.pdf", "boleta")], ("tax_giro", "g555"): [d("gg", "giro.pdf", "otro")]},
+                          docs={("expense", "e1"): [d("x1", "boleta.pdf", "boleta")], ("tax_giro", "g555"): [d("gg", "giro.pdf", "otro")], ("supplier_order", "so1"): [d("p1", "din.pdf", "aduana")]},
                           oc_docs=[oc("o1", "purchase_order"), oc("o2", "supplier_order"), oc("o3", "purchase_order", other="99999999-0000-4000-8000-000000000000")]), TODAY)
     shown = lambda x: [{"id": "f1", "kind": "factura", "filename": "factura.pdf", "content_type": "application/pdf"}] if x else []  # noqa: E731
     assert p["facturas"]["ventas"][0]["documents"] == shown(True) and p["ventas"][0]["facturas"][0]["documents"] == shown(True)
@@ -349,8 +351,40 @@ def test_every_row_that_can_have_files_carries_them() -> None:
     assert [x["documents"] for x in p["movimientos"]["caja"]] == [[{"id": "x1", "kind": "boleta", "filename": "boleta.pdf", "content_type": "application/pdf"}], []]
     assert p["socios"]["gastos_empresa"]["items"][0]["documents"][0]["id"] == "x1"
     assert p["impuestos"]["giros"][0]["documents"][0]["filename"] == "giro.pdf"
+    # «Otros papeles»: the supplier orders of the sales shown (an order of a sale not shown, with no file, is left out), each with its papers
+    assert [(x["id"], x["proveedor"], x["cliente"], x["moneda"], x["documents"][0]["kind"]) for x in p["facturas"]["pedidos"]] == [("so1", "Proveedor Ficticio", "Instituto Ficticio", "CLP", "aduana")]
+    # every row a save or a file attaches to carries its own id (and version): no save needs a second read to find it
+    assert p["impuestos"]["giros"][0]["id"] == "g555" and p["facturas"]["compras"][0]["id"] == "pd-1"
+    assert (p["facturas"]["ventas"][0]["id"], p["ventas"][0]["facturas"][0]["id"]) == ("inv-9001", "inv-9001")
+    assert [x["sujeto"] for x in p["movimientos"]["caja"]] == [{"tipo": "expense", "id": "e1"}, None]
     assert [(x["id"], x["tipo"], x["caso"], x["cliente"], x["numero"], x["archivo"], x["fecha"]) for x in p["facturas"]["ocs"]] == [
         ("o1", "cliente", case, "Instituto Ficticio", "N-1", "o1.pdf", "2026-12-03"), ("o2", "proveedor", case, "Instituto Ficticio", "N-1", "o2.pdf", "2026-12-03")]  # a case not on the screen has none
+
+
+def test_a_sale_and_a_transfer_carry_what_their_saves_need() -> None:
+    case = "77777777-aaaa-4aaa-8aaa-000000000007"
+    f = ficha(case, "Instituto Ficticio", 2_000_000, [line("pedido", "Proveedor Ficticio", 1_000_000, paid_on=date(2026, 12, 3))], por_cobrar=1_190_000, facturado=2_380_000)
+    f["won_amount"] = {"quoted_net": 1_900_000, "oc_net": 2_000_000, "case_version": 7}
+    f["advance_received"] = {"on": "2026-12-02", "clp": 500_000}
+    f["distributed_on"] = "2026-12-20"
+    t = {**traspaso("t1", "entrega", 100_000, "por_confirmar"), "version": 3, "registered_by": {"id": "op-1", "name": "Persona Uno"}, "updated_by_id": "op-2"}
+    row = {**factura(case, "Instituto Ficticio", 9001, 2_000_000, 1_190_000), "version": 4}
+    p = build_panel(reads(fichas=[f], facturas={"rows": [row], "anticipos_sin_factura": []}, transfers=[t],
+                          iva_rows=[{"period": "2026-11", "due_on": "2026-12-21", "status": "pagado", "to_pay": 0, "vat_debit": 1, "vat_credit": 1, "carried_credit": 0,
+                                     "recorded": {"source": "f29", "version": 6, "ppm_rate": "0.00125", "ppm_amount": 0, "f29_total": 0, "paid_amount": 0}}]), TODAY)
+    v = p["ventas"][0]
+    assert (v["caso_version"], v["anticipo"], v["repartida_el"]) == (7, {"on": "2026-12-02", "clp": 500_000}, "2026-12-20")
+    assert v["monto_oc"] == {"neto": 2_000_000, "motivo": "", "antes": 1_900_000}
+    assert v["facturas"][0]["version"] == 4 and p["facturas"]["ventas"][0]["version"] == 4
+    s = p["movimientos"]["socios"][0]
+    assert (s["version"], s["registrada_por"], s["editada_por_id"]) == (3, {"id": "op-1", "name": "Persona Uno"}, "op-2")
+    assert p["impuestos"]["periodos_f29"][0]["version"] == 6
+
+
+def test_a_sale_without_the_case_facts_says_nothing_instead_of_inventing_them() -> None:
+    f, rows = half_paid_sale()
+    v = build_panel(reads(fichas=[f], facturas={"rows": rows, "anticipos_sin_factura": []}), TODAY)["ventas"][0]
+    assert (v["caso_version"], v["anticipo"], v["repartida_el"], v["monto_oc"]) == (None, None, None, None) and "envio" not in v["costo"]
 
 
 def test_a_sale_with_no_cost_stays_out_of_the_headline_and_is_named_with_what_it_leaves_out() -> None:

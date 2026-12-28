@@ -49,8 +49,9 @@ class _Reads:
     def __init__(self, document):
         self._document = document
 
-    def finance_document(self, document_id):
-        return self._document if document_id == DOC else None
+    def finance_document(self, document_id, subject=None):
+        self.asked = (document_id, subject)
+        return self._document if document_id == DOC and subject in (None, ("partner_transfer", ROW)) else None
 
     def check_finance_subject(self, kind, subject_id):
         if subject_id == GONE:
@@ -142,6 +143,14 @@ def test_the_signed_link_opens_a_live_document_and_a_removed_one_is_a_404() -> N
     ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS)
     assert ok.status_code == 200 and ok.json()["filename"] == "c.pdf" and ok.headers["cache-control"] == "no-store"
     assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS).status_code == 404
+
+
+def test_the_signed_link_asked_with_a_row_opens_only_that_rows_document() -> None:
+    _, client = _client(document={"storage_path": "finance/" + "a" * 64 + ".pdf", "original_filename": "c.pdf"})
+    url = f"/v2/workspace/finance/finance-documents/{DOC}/url"
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": ROW}).status_code == 200
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": GONE}).status_code == 404
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer"}).status_code == 422  # one half of the pair is no question
 
 
 def test_the_read_routes_are_get_only_and_validate_their_query() -> None:
