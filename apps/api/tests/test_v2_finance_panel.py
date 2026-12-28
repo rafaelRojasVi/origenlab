@@ -166,6 +166,28 @@ def test_two_sales_of_one_shipment_share_one_estimate_by_dollars() -> None:
     assert sum(1 for x in p["pendientes"] if "Envío" in x["texto"]) == 1
 
 
+def test_one_supplier_with_two_orders_is_two_shipments_and_a_sale_in_both_gets_both_estimates() -> None:
+    a_id, b_id = "55555555-eeee-4eee-8eee-000000000005", "66666666-ffff-4fff-8fff-000000000006"
+    s2, s3 = "Maker Ficticio — pedido 2-26", "MAKER FICTICIO, pedido 003-26"
+    # Sale A has goods in order 2-26 and in order 3-26; sale B only in 3-26 (spelled another way: still the same shipment).
+    a = ficha(a_id, "Cliente A Ficticio", 4_000_000, [line("pedido", s2, 3_000_000, paid_on=date(2026, 12, 3), currency="USD"),
+                                                      line("pedido", s3, 1_000_000, paid_on=date(2026, 12, 3), currency="USD"),
+                                                      line("est_import", "Gastos de importación (estimado)", 800_000)], kind="mixto")
+    b = ficha(b_id, "Cliente B Ficticio", 1_000_000, [line("pedido", s3, 1_000_000, paid_on=date(2026, 12, 3), currency="USD")])
+    order = lambda c, name, usd, i=None: {"case_id": c, "supplier_name": name, "currency": "USD", "amount_original": Decimal(usd),  # noqa: E731
+                                          "amount_clp": int(Decimal(usd)) * 1000, **({"id": i} if i else {})}
+    orders = [order(a_id, s2, "3000", "o2"), order(a_id, s3, "1000"), order(b_id, "Maker Ficticio - pedido 3-26", "1000")]
+    facts = {"o2": {"version": 1, "assumed_pay_on": None, "import_estimate_clp": 300_000, "import_estimate_at": datetime(2026, 12, 20, 10, 0), "import_estimate_by": "Tatiana"}}
+    p = build_panel(reads(fichas=[a, b], orders=orders, order_facts=facts), TODAY)
+    va = next(v for v in p["ventas"] if v["cliente"] == "Cliente A Ficticio")
+    vb = next(v for v in p["ventas"] if v["cliente"] == "Cliente B Ficticio")
+    assert len(va["costo"]["envios"]) == 2 and len(vb["costo"]["envios"]) == 1  # 2-26 and 3-26 are two shipments, not one per supplier
+    # 2-26 is all A's: its typed 300.000. 3-26 splits the quote's 800.000 by dollars, 1:1 → 400.000 each. A takes BOTH of its shipments' shares.
+    assert [x["neto"] for x in va["costo"]["lineas"] if x["concepto"] == "importacion_estimada"] == [300_000, 400_000]
+    assert va["costo"]["importacion_estimada_neto"] == 700_000 and vb["costo"]["importacion_estimada_neto"] == 400_000
+    assert va["costo"]["neto_con_importacion"] == va["costo"]["neto"] + 700_000
+
+
 def test_an_empty_database_gives_zeros_and_nulls_not_a_crash() -> None:
     p = build_panel({}, TODAY)
     assert p["ventas"] == [] and p["financiamientos"]["items"] == [] and p["movimientos"]["socios"] == []

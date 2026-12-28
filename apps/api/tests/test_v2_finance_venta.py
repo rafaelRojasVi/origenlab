@@ -549,3 +549,14 @@ def test_the_quote_import_costs_stay_with_a_real_order_even_when_a_quote_line_ha
     f = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[_order("Proveedor Uno", 2_000_000, "USD")]))
     assert f["cost"]["kind"] == "mixto" and f["cost"]["neto"] == 2_000_000 + 310_000
     assert not any("flete y la aduana" in w for w in f["warnings"])
+
+
+def test_a_credit_note_is_flagged_for_a_person_and_does_not_change_the_sale_amount() -> None:
+    # Sale 1.190.000 with IVA, one factura of the same total, a nota de crédito for 238.000 (billed = 952.000). The sale stays the OC's / quote's.
+    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 11, 25), "paid_on": None, "total_amount": 1_190_000, "billed": 952_000,
+           "paid": 0, "balance": 952_000}
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[inv]))
+    assert f["sale"]["total"] == 1_190_000
+    assert any("notas de crédito" in w and "238.000" in w for w in f["warnings"])
+    clean = ficha(_inp(orders=[_order("P", 119_000)], invoices=[{**inv, "billed": 1_190_000, "balance": 1_190_000}]))
+    assert not any("notas de crédito" in w for w in clean["warnings"])

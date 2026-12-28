@@ -21,7 +21,8 @@ She invoices as a persona natural, so IVA is never profit and the income tax is 
   the ganancia (`crm.partner_rule`, default 0.5); Tatiana the rest of the ganancia;
 * IVA a pagar de la venta = IVA de la venta − IVA de la compra (an estimate has no IVA de compra: 0).
 
-shortcuts: no notas de crédito on the sale side (the sale is the quote's, not the facturas'); a purchase
+shortcuts: the sale amount is the quote's / the OC's, never the facturas': a nota de crédito leaves it as it is (the factura balance and what is owed do
+follow it) and is flagged for a person to correct the OC amount; a purchase
 document with no order is not netted against the quote; upgrade when a real case needs them.
 """
 
@@ -401,6 +402,12 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
     invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
+    # What the notas de crédito / débito of its facturas take off (or add): the invoice balance already counts them, the sale amount (the OC's or the
+    # quote's) does not move on its own. A credit note may be a refund or only a re-issue of the factura: a person says which, so it is flagged, not guessed.
+    credited = sum(int(i["total_amount"]) - int(i["billed"]) for i in inp["invoices"] if i.get("billed") is not None)
+    if credited > INVOICE_TOLERANCE:
+        warnings.append(f"revisar: las notas de crédito de sus facturas suman ${_es(credited)} con IVA; el monto de la venta sigue siendo el de la OC o la cotización: "
+                        "si el cliente ya no paga eso, corrige el monto de la OC")
     paid = sum(int(i["paid"]) for i in inp["invoices"])
     advance = int(case.get("advance_received_clp") or 0)
     collected = cobrado(paid, advance)
@@ -516,7 +523,7 @@ select distinct on (currency, rate_date) currency, rate_date, clp_per_unit
 _INVOICES_BY_CASE_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
 select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, i.issued_on, i.paid_on,
-       i.total_amount, b.paid, b.balance, b.cedido_sin_liquidar
+       i.total_amount, b.billed, b.paid, b.balance, b.cedido_sin_liquidar
   from crm.invoice i join invoice_balance b on b.invoice_id = i.id
  where i.opportunity_id::text = any(%(ids)s)
 """

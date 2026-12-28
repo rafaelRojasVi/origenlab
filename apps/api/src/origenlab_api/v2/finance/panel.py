@@ -127,7 +127,7 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts:
     currency: dict[str, str] = {}
     for o in orders:
         if o["currency"] != "CLP":
-            key = " ".join(str(o["supplier_name"]).casefold().split())
+            key = _ship_key(o["supplier_name"])
             foreign.setdefault(key, {}).setdefault(o["case_id"], Decimal(0))
             foreign[key][o["case_id"]] += Decimal(str(o["amount_original"]))
             currency[key] = o["currency"]
@@ -149,7 +149,7 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts:
             parts[c] = _share(estimate, members[c], before, whole) if estimate is not None else None
             before += members[c]
         goods = sum(int(x["neto"]) + int(x.get("iva") or 0) for c in members for x in by_case[c]["cost"]["lines"] if x.get("kind") == "pedido")
-        out[key] = {"key": key, "supplier": next(str(o["supplier_name"]) for o in orders if " ".join(str(o["supplier_name"]).casefold().split()) == key),
+        out[key] = {"key": key, "supplier": next(str(o["supplier_name"]) for o in orders if _ship_key(o["supplier_name"]) == key),
                     "currency": currency[key], "weights": members, "dollars": whole, "estimate": estimate, "estimate_typed": ({"por": facts[typed[1]].get("import_estimate_by"), "el": str(typed[0])[:10]} if typed else None), "parts": parts, "goods_clp": goods,
                     "assumed_pay_on": max((facts[i]["assumed_pay_on"] for i in ids if facts[i]["assumed_pay_on"]), default=None),
                     "sin_pedido_real": bool(ids) and all(facts[i].get("is_estimate") for i in ids),  # every order of it is only a cost taken from a quote
@@ -163,12 +163,13 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts:
 
 # ── ventas ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def _lineas(f: dict[str, Any], ship: dict[str, Any] | None) -> tuple[list[dict[str, Any]], int, int | None]:
-    """The cost lines of a sale (the quote's estimated import line is replaced by the shipment's share) -> (lines, costo neto, import share)."""
+def _lineas(f: dict[str, Any], ships: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int | None]:
+    """The cost lines of a sale (the quote's estimated import line is replaced by the share of EACH shipment the sale is in) -> (lines, costo neto,
+    import share: the sum of its shares, None while some shipment has no estimate)."""
     lines, costo = [], 0
     for x in f["cost"]["lines"]:
         kind = x.get("kind")
-        if ship is not None and kind == "est_import":
+        if ships and kind == "est_import":
             continue
         est = kind in ("est_import", "est_producto") or (x.get("currency", "CLP") != "CLP" and (x.get("fx") or {}).get("kind") == "estimado") or \
             (x.get("currency", "CLP") != "CLP" and kind == "pedido" and not x.get("paid_on"))
@@ -177,9 +178,10 @@ def _lineas(f: dict[str, Any], ship: dict[str, Any] | None) -> tuple[list[dict[s
                       "con_iva": int(x["total"]), "pagado_el": _iso(x.get("paid_on")), "estimado": est,
                       **({"falta": "estimado de la cotización: falta el costo real"} if kind in ("est_import", "est_producto") else {}),
                       "fuente": x["source"]})
-    part = None
-    if ship is not None:
+    parts: list[int | None] = []
+    for ship in ships:
         part = ship["parts"].get(f["case_id"])
+        parts.append(part)
         if part is not None:
             lines.append({"concepto": "importacion_estimada", "proveedor": "Flete + aduana (estimado)", "neto": part, "iva": None, "con_iva": None,
                           "pagado_el": None, "estimado": True,
@@ -189,7 +191,7 @@ def _lineas(f: dict[str, Any], ship: dict[str, Any] | None) -> tuple[list[dict[s
             lines.append({"concepto": "importacion_estimada", "proveedor": "Flete + aduana (sin estimar)", "neto": None, "iva": None, "con_iva": None,
                           "pagado_el": None, "estimado": True, "falta": "ninguna cotización del envío estima el flete y la aduana",
                           "fuente": f"Envío «{ship['supplier']}»: sin estimación"})
-    return lines, costo, part
+    return lines, costo, (None if not parts or None in parts else sum(parts))  # type: ignore[arg-type]
 
 
 def _origen(ship: dict[str, Any]) -> str:
@@ -225,25 +227,25 @@ def _pagos(case_id: str, rows: list[dict[str, Any]], anticipos: list[dict[str, A
     return sorted(out, key=lambda p: p["fecha"])
 
 
-def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | None, meta: dict[str, Any], rows: list[dict[str, Any]],
+def venta(f: dict[str, Any], today: date, inicio: date, ships: list[dict[str, Any]], meta: dict[str, Any], rows: list[dict[str, Any]],
           anticipos: list[dict[str, Any]], orders: list[dict[str, Any]]) -> dict[str, Any] | None:
     """One sale of the snapshot, or None while its sale amount is unknown (a quote in dollars with no OC: no neto to split)."""
     if f["sale"] is None:
         return None
     sale, case_id = f["sale"], f["case_id"]
-    lineas, costo, part = _lineas(f, ship)
+    lineas, costo, part = _lineas(f, ships)
     sin_costo = f["cost"]["kind"] == "sin_costo"
     ppm = int(f["renta"]["reserva"])
     factoring = int(f.get("factoring_clp") or 0)
     # the missing import estimate of a shipment: the profit is only provisional
-    import_missing = ship is not None and part is None
+    import_missing = bool(ships) and part is None
     pagos = _pagos(case_id, rows, anticipos)
     dic = sum(p["monto_con_iva"] for p in pagos if p["fecha"] >= inicio.isoformat())
     antes = sum(p["monto_con_iva"] for p in pagos if p["fecha"] < inicio.isoformat())
     collectable = sale["total"] - factoring
     por_cobrar = max(int(f["por_cobrar"]) if f["por_cobrar"] is not None else collectable - dic - antes, 0)
     ganancia = None if sin_costo else sale["neto"] - costo - (part or 0) - ppm
-    estimado = sin_costo or f["cost"]["kind"] != "real" or ship is not None or any(x["estimado"] for x in lineas)
+    estimado = sin_costo or f["cost"]["kind"] != "real" or bool(ships) or any(x["estimado"] for x in lineas)
     half = None if ganancia is None else _half(ganancia)
     ganado = saldo = None
     if half is not None and collectable > 0:
@@ -267,9 +269,9 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
     if sin_costo:
         faltan.append({"tipo": "costo", "texto": "Falta el costo de la compra: sin pedido, sin facturas de compra y la cotización no lo completa",
                        "fuente": "pedidos y facturas de compra del caso"})
-    if ship is not None:
+    for ship in ships:
         faltan.append({"tipo": "costo", "fuente": f"envío «{ship['supplier']}»",
-                       "texto": ("El flete y la aduana son una estimación del envío; falta el documento real" if part is not None
+                       "texto": ("El flete y la aduana son una estimación del envío; falta el documento real" if ship["parts"].get(case_id) is not None
                                  else "Falta el flete y la aduana: ninguna cotización del envío los estima")})
     faltan += [{"tipo": "plata", "texto": f"Falta pagar el pedido a {x['proveedor']}", "fuente": "pedidos al proveedor"}
                for x in lineas if x["concepto"] == "pedido" and x["con_iva"] and not x["pagado_el"]]
@@ -287,6 +289,8 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
     for w in f.get("warnings") or []:  # the ficha's own hint: an advance and a payment of the same amount may be one money typed twice
         if w.startswith("revisar: el anticipo y un cobro"):
             faltan.append({"tipo": "dato", "texto": w.removeprefix("revisar: ").capitalize(), "fuente": "anticipo y cobros de la factura"})
+        elif w.startswith("revisar: las notas de crédito"):
+            faltan.append({"tipo": "dato", "texto": w.removeprefix("revisar: ").capitalize(), "fuente": "notas de crédito de las facturas de la venta"})
     full = recibido >= collectable - INVOICE_TOLERANCE
     waiting = any(o["case_id"] == case_id and o["currency"] != "CLP" and not o.get("received_on") for o in orders)
     if sin_costo:
@@ -306,11 +310,11 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
         "venta": {"neto": sale["neto"], "iva": sale["iva"], "total_con_iva": sale["total"],
                   "fuente": "ficha de la venta (OC del cliente o cotización ganada)"},
         "costo": {"neto": None if sin_costo else costo, "lineas": lineas, "importacion_estimada_neto": part,
-                  **({"importacion_fuente": next(x["fuente"] for x in lineas if x["concepto"] == "importacion_estimada")} if ship is not None else {}),
+                  **({"importacion_fuente": next(x["fuente"] for x in lineas if x["concepto"] == "importacion_estimada")} if ships else {}),
                   "ppm_neto": ppm, "ppm_tasa": f["renta"]["rate"], "neto_con_importacion": None if sin_costo else costo + (part or 0)},
         "ganancia": {"neto": ganancia, "estimado": estimado, "formula": "venta neto − costo neto − PPM 0,125 % de la venta neto",
                      "fuente": ("falta el costo de la compra" if sin_costo else
-                                "costo real de los pedidos y las facturas de compra" + (" más una estimación de flete y aduana por envío" if ship is not None else "")),
+                                "costo real de los pedidos y las facturas de compra" + (" más una estimación de flete y aduana por envío" if ships else "")),
                      **({"falta": "falta el costo de la compra"} if sin_costo else {}),
                      **({"falta": "falta el flete y la aduana del envío (ninguna cotización lo estima): la ganancia es provisoria"} if import_missing else {})},
         "mitad_cada_uno": {"sebastian": half, "tatiana": half, "nota": "Los dos reciben lo mismo; si la ganancia es impar, el peso sobrante queda en la empresa."},
@@ -325,9 +329,10 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
         "monto_oc": ({"neto": int(f["won_amount"]["oc_net"]), "motivo": "", "antes": int(f["won_amount"]["quoted_net"] or 0)}
                      if (f.get("won_amount") or {}).get("oc_net") is not None else None),
     }
-    if ship is not None:  # the orders of the shipment: where its freight + customs estimate and its assumed pay day are set
-        out["costo"]["envio"] = {"proveedor": ship["supplier"], "estimacion_clp": ship["estimate"], "estimacion_anotada": ship["estimate_typed"],
-                                 "fecha_supuesta": _iso(ship["assumed_pay_on"]), "pedidos": ship["pedidos"]}
+    if ships:  # the orders of each shipment: where its freight + customs estimate and its assumed pay day are set (`envio` = the first, for older screens)
+        out["costo"]["envios"] = [{"proveedor": s["supplier"], "estimacion_clp": s["estimate"], "estimacion_anotada": s["estimate_typed"],
+                                   "fecha_supuesta": _iso(s["assumed_pay_on"]), "pedidos": s["pedidos"]} for s in ships]
+        out["costo"]["envio"] = out["costo"]["envios"][0]
     return out
 
 
@@ -601,8 +606,19 @@ def estimated_orders(salidas: list[dict[str, Any]]) -> set[str]:
     return {oid for r in salidas if r.get("estado") == "estimado" and (oid := (r.get("refs") or {}).get("supplier_order_id"))}
 
 
+_ORDER_NUMBER = re.compile(r"(?<![\d-])0*(\d{1,5})\s*-\s*(\d{2})(?![\d-])")
+
+
 def _ship_key(name: Any) -> str:
-    return " ".join(str(name).casefold().split())
+    """What identifies a shipment: the supplier and the number of its order («Maker — pedido 2-26» and «MAKER, pedido 002-26» are the same shipment; «… 3-26» is
+    another). A name with no order number is keyed by the whole name. shortcut: the number is read from the supplier name only; use an order reference
+    column once supplier orders have one."""
+    text = " ".join(str(name).casefold().split())
+    m = _ORDER_NUMBER.search(text)
+    if not m:
+        return text
+    supplier = " ".join(re.sub(r"[^\w]+", " ", re.sub(r"\b(pedido|orden|oc)\b", " ", _ORDER_NUMBER.sub(" ", text))).split())
+    return f"{supplier}#{int(m.group(1))}-{m.group(2)}"
 
 
 def pedidos(rows: list[dict[str, Any]], ventas: list[dict[str, Any]], ships: dict[str, dict[str, Any]], facts: dict[str, dict[str, Any]],
@@ -990,10 +1006,13 @@ def build_panel(reads: dict[str, Any], today: date) -> dict[str, Any]:
     transfers = reads.get("transfers") or []
     docs = reads.get("docs") or {}
     ships = shipments(fichas, orders, reads.get("order_facts"))
-    ship_of = {c: s for s in ships.values() for c in s["weights"]}
+    ships_of: dict[str, list[dict[str, Any]]] = {}  # a sale can be in more than one shipment: each one's share counts
+    for s in ships.values():
+        for c in s["weights"]:
+            ships_of.setdefault(c, []).append(s)
     ventas, skipped = [], []
     for f in fichas:
-        v = venta(f, today, inicio, ship_of.get(f["case_id"]), (reads.get("case_meta") or {}).get(f["case_id"], {}), rows, anticipos, orders)
+        v = venta(f, today, inicio, ships_of.get(f["case_id"], []), (reads.get("case_meta") or {}).get(f["case_id"], {}), rows, anticipos, orders)
         if v is None:
             skipped.append(f)
         elif v["por_cobrar_con_iva"] > INVOICE_TOLERANCE or v["cobrado_en_dic_con_iva"] > 0 or (v["ganada_el"] or "") >= inicio.isoformat():
