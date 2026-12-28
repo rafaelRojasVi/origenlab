@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { fetchJsonGet, operatorApiUrl } from "../../../../api/operatorClient";
 import type { PartesDePago } from "../snapshot/types";
 
-export interface RepartoExacto { caso_id: string; monto: number; partes: PartesDePago | null; estimado: boolean; falta_cobrar_antes: number; falta_cobrar_despues: number; pasa_de_lo_que_falta: boolean; texto: string }
+export interface RepartoExacto { caso_id: string; monto: number; partes: PartesDePago | null; estimado: boolean; falta_cobrar_antes: number; falta_cobrar_despues: number; pasa_de_lo_que_falta: boolean; /** The API says why there is no split; `null` when it has one. */ texto: string | null }
 export type EstadoReparto = { estado: "nada" | "calculando" | "listo" | "error"; datos: RepartoExacto | null };
 const NADA: EstadoReparto = { estado: "nada", datos: null };
 
@@ -15,7 +15,7 @@ export function useRepartoExacto(casoId: string, monto: number, activo: boolean,
     let vigente = true;
     const t = window.setTimeout(() => {
       fetchJsonGet<RepartoExacto>(operatorApiUrl(`/v2/workspace/finance/venta/${encodeURIComponent(casoId)}/reparto?monto=${monto}`))
-        .then((datos) => { if (vigente && datos && typeof datos.texto === "string") setR({ clave, e: { estado: "listo", datos } }); else if (vigente) setR({ clave, e: { estado: "error", datos: null } }); })
+        .then((datos) => { if (vigente && datos && (datos.texto === null || typeof datos.texto === "string") && (datos.texto !== null || datos.partes)) setR({ clave, e: { estado: "listo", datos } }); else if (vigente) setR({ clave, e: { estado: "error", datos: null } }); })
         .catch(() => { if (vigente) setR({ clave, e: { estado: "error", datos: null } }); });
     }, esperaMs);
     return () => { vigente = false; window.clearTimeout(t); };

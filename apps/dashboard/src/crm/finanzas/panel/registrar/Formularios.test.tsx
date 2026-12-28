@@ -183,6 +183,12 @@ describe("«Qué va a pasar» of a cobro with the exact split from the API", () 
     expect(frase()).not.toContain("Calculando");
     expect(vi.mocked(fetchJsonGet).mock.calls.at(-1)?.[0]).toMatch(/\/reparto\?monto=12345$/);
   });
+  it("the real endpoint sends texto: null when it has the split: the figures still show (W8)", async () => {
+    vi.mocked(fetchJsonGet).mockResolvedValue({ caso_id: "x", monto: 100000, partes: { tatiana: 12618, sebastian: 12618, impuestos: 16071, capital: 58693 }, estimado: true, falta_cobrar_antes: 919275, falta_cobrar_despues: 819275, pasa_de_lo_que_falta: false, texto: null, fuente: "la ganancia de la venta" });
+    abrir();
+    fireEvent.change(screen.getByLabelText("Monto cobrado, con IVA"), { target: { value: "100000" } });
+    await waitFor(() => expect(frase()).toMatch(/Se reparte así \(aproximado[^:]*\): \$\s12\.618 con IVA a Tatiana/));
+  });
   it("when the call fails the plain sentence stays and nothing says «calculando»", async () => {
     vi.mocked(fetchJsonGet).mockRejectedValue(new Error("sin red"));
     abrir();

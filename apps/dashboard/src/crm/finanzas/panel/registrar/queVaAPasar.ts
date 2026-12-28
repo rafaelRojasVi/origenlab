@@ -57,7 +57,7 @@ export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = [], e
         const x = d.partes;
         L.push(`Se reparte así${d.estimado ? " (aproximado, porque la venta aún tiene costos estimados)" : ""}: ${con(x.tatiana)} a Tatiana, ${con(x.sebastian)} a Sebastián (su mitad), ${con(x.capital)} de capital que Sebastián puso y ${con(x.impuestos)} de impuestos (IVA y PPM).`);
         L.push(d.pasa_de_lo_que_falta ? "Ese monto pasa de lo que falta cobrar de la venta." : `Después de este cobro faltan ${con(d.falta_cobrar_despues)} por cobrar de la venta (antes: ${con(d.falta_cobrar_antes)}).`);
-      } else if (d) L.push(d.texto);
+      } else if (d?.texto) L.push(d.texto);
       else if (partes) L.push(`Es el cobro que se esperaba (${con(f.monto)}). Se reparte así: ${con(partes.tatiana)} a Tatiana, ${con(partes.sebastian)} a Sebastián (su mitad), ${con(partes.capital)} de capital que Sebastián puso y ${con(partes.impuestos)} de impuestos (IVA y PPM).`);
       else if (v && f.monto > 0) L.push("No es el monto esperado de esta venta: el reparto exacto aparece al guardar, en el aviso.");
       if (exacto.estado === "calculando") L.push("Calculando el reparto exacto de este monto…");
