@@ -19,6 +19,7 @@
 | `POST /v2/commands/remove-purchase-allocation` | take one allocation away (reason required; the row stays) |
 | `POST /v2/commands/reclassify-purchase` | correct a purchase document's class (gasto, mercadería, flete); its expense is removed or restored |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
+| `POST /v2/commands/remove-tax-period` | take a month's F29 noted by mistake out (the month returns to «falta anotar»; history stays) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
 | `POST /v2/commands/import-sii-purchases` | multipart: one SII «Registro de Compras» CSV (`file`); one expense per new document |
@@ -127,12 +128,14 @@ from origenlab_api.v2.finance.commands import (
     IMPORT_SII_GIROS,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
+    REMOVE_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
     RecordTaxPeriodBody,
+    RemoveTaxPeriodBody,
     RemoveExpenseBody,
     SetMonthlyTargetBody,
     SetPartnerRuleBody,
@@ -448,6 +451,12 @@ def record_tax_period(
     """Record a month's F29 (PPM, total, the day and amount paid)."""
     return _run(command_name=RECORD_TAX_PERIOD, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-tax-period")
+def remove_tax_period(body: RemoveTaxPeriodBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a month's F29 noted by mistake out (the month returns to «falta anotar»; the row and its history stay). The undo is `record-tax-period`."""
+    return _run(command_name=REMOVE_TAX_PERIOD, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
 
 
 @finance_command_router.post("/import-sii-giros")

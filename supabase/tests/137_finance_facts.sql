@@ -2,7 +2,7 @@
 -- columns on crm.invoice_cession and crm.supplier_order.assumed_pay_on / import_estimate_*. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(73);
 
 grant origenlab_api to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -152,6 +152,28 @@ select ok(crm.domain_event_is_valid('tax_giro', 'tax_giro.tgr_total_read', 1::sm
 select ok((select pg_get_constraintdef(oid) from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass)
       like all (array['%invoice_cession.client_paid_undone%', '%tgr_agreement.instalment_unpaid%', '%bank_balance.removed%', '%supplier_payee.saved%']),
   'the new event types are listed and the older ones kept');
+
+-- row_payment: the entrega a payment with Sebastián's money recorded
+insert into crm.partner_transfer (id, partner, direction, transferred_on, amount_clp, paid_to, registered_by_operator_id)
+  values ('99000000-0000-4000-8000-0000000000e8', 'partner_b', 'in', date '2026-12-10', 119000, 'proveedor', '99000000-0000-4000-8000-0000000000e0');
+select has_column('crm', 'row_payment', 'partner_transfer_id', 'a payment remembers the entrega it recorded');
+select has_column('crm', 'row_payment', 'partner_entrega_clp', 'and how many pesos of it');
+select ok(exists (select 1 from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
+                   where i.indrelid = 'crm.row_payment'::regclass and a.attname = 'partner_transfer_id'), 'the foreign key is indexed');
+select is(pg_temp.run_as('origenlab_api', $$ insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, recorded_by_operator_id, partner_transfer_id, partner_entrega_clp)
+  values (gen_random_uuid(), 'expense', gen_random_uuid(), date '2026-12-10', 119000, 'partner_b', '99000000-0000-4000-8000-0000000000e0', '99000000-0000-4000-8000-0000000000e8', 119000) $$), 'ok',
+  'the API records a payment with its entrega');
+select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, recorded_by_operator_id, partner_transfer_id)
+  values (gen_random_uuid(), 'expense', gen_random_uuid(), date '2026-12-10', 1, 'partner_b', '99000000-0000-4000-8000-0000000000e0', '99000000-0000-4000-8000-0000000000e8') $$), 5), '23514', 'the transfer and its pesos go together');
+select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, recorded_by_operator_id, partner_transfer_id, partner_entrega_clp)
+  values (gen_random_uuid(), 'expense', gen_random_uuid(), date '2026-12-10', 1, 'partner_b', '99000000-0000-4000-8000-0000000000e0', '99000000-0000-4000-8000-0000000000e8', 0) $$), 5), '23514', 'an entrega of zero pesos is refused');
+select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, recorded_by_operator_id, partner_transfer_id, partner_entrega_clp)
+  values (gen_random_uuid(), 'expense', gen_random_uuid(), date '2026-12-10', 1, 'partner_b', '99000000-0000-4000-8000-0000000000e0', gen_random_uuid(), 1) $$), 5), '23503', 'the transfer must exist');
+
+-- a month''s F29 noted by mistake is removed with its own event
+select ok(crm.domain_event_is_valid('tax_period', 'tax_period.removed', 1::smallint, '{}'::jsonb)
+      and not crm.domain_event_is_valid('expense', 'tax_period.removed', 1::smallint, '{}'::jsonb),
+  'domain_event accepts «tax_period.removed», only on a tax period');
 
 select * from finish();
 rollback;

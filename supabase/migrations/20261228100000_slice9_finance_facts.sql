@@ -20,7 +20,7 @@
 --     day a person read it (the Certificado de Deuda Fiscal). The SII balance of a giro carries none of them. Set together, overwritten by a newer read.
 --   * crm.domain_event: aggregate kinds bank_balance and tgr_agreement; events bank_balance.recorded / .removed,
 --     tgr_agreement.recorded / .removed / .instalment_paid / .instalment_unpaid, tax_giro.tgr_total_read, invoice_cession.client_due_set / .client_paid /
---     .client_paid_undone. (A supplier order's assumed day and import estimate travel in the existing supplier_order.updated.)
+--     .client_paid_undone, tax_period.removed (a month's F29 noted by mistake, back to «falta anotar»). (A supplier order's assumed day and import estimate travel in the existing supplier_order.updated.)
 
 set role origenlab_owner;
 
@@ -185,6 +185,19 @@ alter table crm.expense
 comment on column crm.expense.retencion_clp is 'Withholding of a boleta de honorarios, in whole CLP, that the company pays to the SII (so the person receives amount_clp - retencion_clp); null = none. Table-level update grant already covers it.';
 comment on column crm.expense.sin_iva is 'true = the amount carries no IVA (exempt or a fee), so the panel shows it as «sin IVA» and never as «con IVA».';
 
+-- ── crm.row_payment: the entrega that a payment with Sebastián's money recorded ────────────────
+-- `add-row-payment` with `with_partner_entrega` records, in the same transaction, his entrega (crm.partner_transfer, paid to the supplier,
+-- por confirmar) split onto the purchase documents it paid. Each payment row remembers which transfer and how many pesos of it, so the
+-- inverse (`remove-row-payment`) takes back exactly that and `restore-row-payment` puts it back.
+alter table crm.row_payment
+  add column partner_transfer_id uuid references crm.partner_transfer (id),
+  add column partner_entrega_clp bigint,
+  add constraint row_payment_entrega_together check ((partner_transfer_id is null) = (partner_entrega_clp is null)),
+  add constraint row_payment_entrega_positive check (partner_entrega_clp is null or partner_entrega_clp > 0);
+comment on column crm.row_payment.partner_transfer_id is 'The partner entrega (crm.partner_transfer) this payment recorded when it was paid with Sebastián''s money; null = none. Set together with partner_entrega_clp, on insert only.';
+comment on column crm.row_payment.partner_entrega_clp is 'The pesos of that entrega split onto this payment''s purchase document (at most the payment''s amount: what he had already put in for that document is not counted twice).';
+create index row_payment_partner_transfer_idx on crm.row_payment (partner_transfer_id);
+
 -- One rewrite of the three lists (function, aggregate kinds, event types); each replace must really change the text.
 do $$
 declare
@@ -207,7 +220,7 @@ begin
 
   select pg_get_constraintdef(oid) into def from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass;
   prev := def;
-  def := replace(def, '''supplier_payee.saved''::text', '''supplier_payee.saved''::text, ''bank_balance.recorded''::text, ''bank_balance.removed''::text, ''tgr_agreement.recorded''::text, ''tgr_agreement.removed''::text, ''tgr_agreement.instalment_paid''::text, ''tgr_agreement.instalment_unpaid''::text, ''tax_giro.tgr_total_read''::text, ''invoice_cession.client_due_set''::text, ''invoice_cession.client_paid''::text, ''invoice_cession.client_paid_undone''::text');
+  def := replace(def, '''supplier_payee.saved''::text', '''supplier_payee.saved''::text, ''bank_balance.recorded''::text, ''bank_balance.removed''::text, ''tgr_agreement.recorded''::text, ''tgr_agreement.removed''::text, ''tgr_agreement.instalment_paid''::text, ''tgr_agreement.instalment_unpaid''::text, ''tax_giro.tgr_total_read''::text, ''invoice_cession.client_due_set''::text, ''invoice_cession.client_paid''::text, ''invoice_cession.client_paid_undone''::text, ''tax_period.removed''::text');
   if def = prev then raise exception 'slice9: domain_event_type_check was not changed (finance facts events)'; end if;
   alter table crm.domain_event drop constraint domain_event_type_check;
   execute 'alter table crm.domain_event add constraint domain_event_type_check ' || def;

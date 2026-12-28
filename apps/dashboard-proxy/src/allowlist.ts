@@ -464,6 +464,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/set-case-payment-terms$/,
   // «Registrar F29» (2026-12-05): a month's PPM, F29 total and payment (`record-tax-period`).
   /^\/v2\/commands\/record-tax-period$/,
+  // «Quitar este F29» (2026-12-28): a month's F29 noted by mistake goes back to «falta anotar» (`remove-tax-period`); the undo is `record-tax-period`.
+  /^\/v2\/commands\/remove-tax-period$/,
   // «Importaciones» (2026-12-06): assign a purchase document to cases, or take one allocation away.
   /^\/v2\/commands\/allocate-purchase$/,
   /^\/v2\/commands\/remove-purchase-allocation$/,

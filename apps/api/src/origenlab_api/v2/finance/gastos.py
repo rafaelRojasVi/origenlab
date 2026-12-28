@@ -42,7 +42,8 @@ select d.id::text as id, d.doc_type, d.supplier_rut, d.supplier_name, d.folio, d
   left join crm.organization org on org.id = o.organization_id
 """
 _EXPENSES_SQL = """
-select e.id::text as id, e.version, e.month, e.spent_on, e.paid_on, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref
+select e.id::text as id, e.version, e.month, e.spent_on, e.paid_on, e.category, e.amount_clp, e.paid_by, e.notes, e.source, e.external_ref,
+       e.retencion_clp, e.sin_iva
   from crm.expense e where e.removed_at is null
 """
 # The discount a factoring company kept of each ceded invoice with a payout: a cost of that sale, money that never arrived.
@@ -252,6 +253,8 @@ def gastos(orders: list[dict[str, Any]], docs: list[dict[str, Any]], expenses: l
                    refs=_refs(expense_id=e["id"], purchase_document_ids=list(dict.fromkeys(d["id"] for d in ds))), source="sii" if ds else "manual",
                    amount_kind=kind_, paid_by=e["paid_by"] or next((d.get("paid_by") for d in ds if d.get("paid_by")), None),
                    paid_on=e.get("paid_on") or next((d.get("paid_on") for d in ds if d.get("paid_on")), None), version=e["version"])
+        # what the edit form must load and send back, or an edit would reset them
+        row.update({"categoria": e["category"], "retencion_clp": e.get("retencion_clp"), "sin_iva": bool(e.get("sin_iva"))})
         row["_docs"] = ds
         rows.append(row)
     for g in giros:

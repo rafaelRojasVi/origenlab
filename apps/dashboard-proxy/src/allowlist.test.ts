@@ -557,6 +557,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-case-payment-terms",
       // «Registrar F29» (2026-12-05).
       "/v2/commands/record-tax-period",
+      "/v2/commands/remove-tax-period",
       // «Importaciones» (2026-12-06).
       "/v2/commands/allocate-purchase",
       "/v2/commands/remove-purchase-allocation",

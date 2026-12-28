@@ -71,6 +71,7 @@ from origenlab_api.v2.finance.commands import (
     IMPORT_SII_GIROS,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
+    REMOVE_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
@@ -569,6 +570,39 @@ class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferComman
         return {"command": RECORD_TAX_PERIOD, "tax_period_id": tax_id, "version": int(version),
                 "period": fields["period"].isoformat()}
 
+    def _remove_tax_period(
+        self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
+    ) -> dict[str, Any]:
+        """A month's F29 noted by mistake goes back to «falta anotar»: the row stays (one per month, read by the IVA chain) with the F29's figures emptied
+        and `source` estimado; the event keeps every figure it had. Refused while its payment is noted, unless `clear_payment` takes that out too."""
+        cur.execute("select id::text, version, source, vat_debit, vat_credit, carried_credit, ppm_rate::float8, ppm_amount, f29_total, paid_on, paid_amount, notes "
+                    "from crm.tax_period where period = %s for update", (fields["period"],))
+        row = cur.fetchone()
+        if row is None:
+            raise CommandRefused(404, "tax_period_not_found", "este mes no tiene registro")
+        tax_id, version, source, debit, credit, carried, rate, ppm, total, paid_on, paid_amount, notes = row
+        if int(version) != fields["expected_version"]:
+            raise _stale("tax period", fields["expected_version"], int(version))
+        if source != "f29":
+            raise CommandRefused(409, "tax_period_not_noted", "este mes no tiene un F29 anotado: no hay nada que quitar")
+        if paid_on is not None and not fields["clear_payment"]:
+            raise CommandRefused(409, "tax_period_has_payment",
+                                 f"este F29 tiene su pago anotado (${int(paid_amount):,} el {paid_on:%d-%m-%Y}): quítalo junto con el F29, o no se quita nada".replace(",", "."),
+                                 {"paid_on": paid_on.isoformat(), "paid_amount": int(paid_amount)})
+        cur.execute("update crm.tax_period set source = 'estimado', vat_debit = null, vat_credit = null, carried_credit = null, ppm_amount = null, f29_total = null, "
+                    "paid_on = null, paid_amount = null, notes = null, set_by_operator_id = %s, version = version + 1, updated_at = now() "
+                    "where id = %s returning version", (operator.operator_id, tax_id))
+        new_version = cur.fetchone()[0]
+        before = {"source": source, "vat_debit": debit, "vat_credit": credit, "carried_credit": carried, "ppm_rate": rate, "ppm_amount": ppm,
+                  "f29_total": total, "paid_on": paid_on.isoformat() if paid_on else None, "paid_amount": paid_amount, "notes": notes}
+        self._append_event(
+            cur, aggregate_kind="tax_period", aggregate_id=tax_id, event_type="tax_period.removed",
+            payload={"period": fields["period"].isoformat(), "reason": fields["note"], "note": fields["note"], "payment_removed": paid_on is not None, "before": before},
+            operator=operator, receipt_id=receipt_id)
+        # `before` is answered too, so the undo notes the F29 again with exactly these values
+        return {"command": REMOVE_TAX_PERIOD, "tax_period_id": tax_id, "version": int(new_version), "period": fields["period"].isoformat(),
+                "event_type": "tax_period.removed", "before": before}
+
     def _allocate_purchase(
         self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str
     ) -> dict[str, Any]:
@@ -878,6 +912,7 @@ class FinanceCommandRepository(AdvanceLinkCommands, FactCommands, TransferComman
         REMOVE_PURCHASE_ALLOCATION: _remove_purchase_allocation,
         RECLASSIFY_PURCHASE: _reclassify_purchase,
         RECORD_TAX_PERIOD: _record_tax_period,
+        REMOVE_TAX_PERIOD: _remove_tax_period,
         IMPORT_SII_PURCHASES: _import_sii_purchases,
         UPSERT_EXPENSE: _upsert_expense,
         REMOVE_EXPENSE: _remove_expense,

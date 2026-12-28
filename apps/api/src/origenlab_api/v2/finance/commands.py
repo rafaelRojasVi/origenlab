@@ -64,6 +64,7 @@ SET_PARTNER_RULE = "set_partner_rule"
 IMPORT_SII_PURCHASES = "import_sii_purchases"
 REMOVE_EXPENSE = "remove_expense"
 RECORD_TAX_PERIOD = "record_tax_period"
+REMOVE_TAX_PERIOD = "remove_tax_period"
 ALLOCATE_PURCHASE = "allocate_purchase"
 REMOVE_PURCHASE_ALLOCATION = "remove_purchase_allocation"
 RECLASSIFY_PURCHASE = "reclassify_purchase"
@@ -137,6 +138,7 @@ FINANCE_COMMAND_NAMES: tuple[str, ...] = (
     IMPORT_SII_PURCHASES,
     REMOVE_EXPENSE,
     RECORD_TAX_PERIOD,
+    REMOVE_TAX_PERIOD,
     ALLOCATE_PURCHASE,
     REMOVE_PURCHASE_ALLOCATION,
     RECLASSIFY_PURCHASE,
@@ -313,6 +315,16 @@ class RecordTaxPeriodBody(DecisionBody):
     paid_amount: Annotated[StrictInt, Field(ge=0)] | None = None
     source: str | None = None
     tax_notes: str | None = None
+
+
+class RemoveTaxPeriodBody(DecisionBody):
+    """Take a month's F29 that was noted by mistake out: the month goes back to «falta anotar» (`source` estimado, the F29's figures empty; the PPM rate stays),
+    keeping its history. `note` is the reason. `expected_version` is the row's. 409 `tax_period_has_payment` while the F29 has its payment noted, unless
+    `clear_payment` says that payment goes too. The undo is `record-tax-period` again with the same values."""
+
+    period: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    expected_version: Annotated[StrictInt, Field(ge=1)]
+    clear_payment: bool = False
 
 
 class UpsertSupplierOrderBody(DecisionBody):
@@ -526,10 +538,16 @@ class RowPaymentLine(BaseModel):
 class AddRowPaymentBody(DecisionBody):
     """One payment (a bank transfer, a receipt) against one or several rows. A row is paid in full when its payments reach its total;
     `lines` split one transfer across rows (each row's payments may not exceed its total). `finance_document_id` is the comprobante
-    already attached to one of the rows. `paid_by` omitted or null = nobody said."""
+    already attached to one of the rows. `paid_by` omitted or null = nobody said.
+
+    `with_partner_entrega` (only with `paid_by` Sebastián, and with at least one purchase document among the rows): his money paid it, so the same
+    transaction also records his entrega (paid to the supplier, por confirmar) split onto the purchase documents, exactly as paying an order by
+    him does. What he had already put in for a document (an entrega already split onto it) is not counted twice. `remove-row-payment` takes the
+    entrega back with the payment and `restore-row-payment` brings both back."""
 
     paid_on: PastDate
     paid_by: str | None = None
+    with_partner_entrega: bool = False
     finance_document_id: str | None = None
     lines: Annotated[list[RowPaymentLine], Field(min_length=1, max_length=20)]
 
@@ -874,6 +892,9 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
             "tax_notes": (body.tax_notes or "").strip() or None,
         })
 
+    elif isinstance(body, RemoveTaxPeriodBody):
+        fields.update({"period": date.fromisoformat(body.period + "-01"), "expected_version": body.expected_version, "clear_payment": body.clear_payment})
+
     elif isinstance(body, UpsertSupplierOrderBody):
         if body.expected_arrival_on is not None and body.expected_arrival_on < body.ordered_on:
             raise CommandRefused(422, "arrival_before_ordered",
@@ -997,7 +1018,11 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         lines = [{"subject_kind": x.subject_kind, "subject_id": str(as_uuid(x.subject_id, "subject_id")), "amount_clp": x.amount_clp} for x in body.lines]
         if len({(x["subject_kind"], x["subject_id"]) for x in lines}) != len(lines):
             raise CommandRefused(422, "duplicate_payment_row", "a row appears twice in the same payment; add its amounts together")
-        fields.update({"paid_on": body.paid_on, "paid_by": paid_by, "lines": lines,
+        if body.with_partner_entrega and paid_by != "partner_b":
+            raise CommandRefused(422, "entrega_needs_sebastian", "solo un pago con plata de Sebastián registra su entrega: elige «Pagó con: Sebastián»")
+        if body.with_partner_entrega and not any(x["subject_kind"] == "purchase_document" for x in lines):
+            raise CommandRefused(422, "entrega_needs_purchase_document", "la entrega se registra al pagar facturas de compra; un pedido se paga con «Pago a proveedor» de Sebastián")
+        fields.update({"paid_on": body.paid_on, "paid_by": paid_by, "lines": lines, "with_partner_entrega": body.with_partner_entrega,
                        "finance_document_id": str(as_uuid(body.finance_document_id, "finance_document_id")) if body.finance_document_id else None})
 
     elif isinstance(body, RemoveRowPaymentBody):

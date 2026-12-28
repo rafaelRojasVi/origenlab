@@ -99,6 +99,13 @@ def test_an_sii_expense_is_one_row_with_its_document_and_a_manual_one_has_no_iva
     assert all(r["kind"] == "empresa" for r in out["rows"])
 
 
+def test_an_expense_row_carries_its_category_withholding_and_sin_iva_so_an_edit_does_not_reset_them() -> None:
+    honorarios = {**_expense("e1", 100_000, category="honorarios"), "retencion_clp": 13_750, "sin_iva": True}
+    by = {r["refs"]["expense_id"]: r for r in _build(expenses=[honorarios, _expense("e2")])["rows"]}
+    assert (by["e1"]["categoria"], by["e1"]["retencion_clp"], by["e1"]["sin_iva"]) == ("honorarios", 13_750, True)
+    assert (by["e2"]["categoria"], by["e2"]["retencion_clp"], by["e2"]["sin_iva"]) == ("servidores", None, False)
+
+
 def test_giros_are_impuestos_and_the_period_filters_by_the_row_date() -> None:
     out = _build(giros=[GIRO], orders=[_order("o9", day=3)])
     assert sorted(r["kind"] for r in out["rows"]) == ["caso", "impuesto"]

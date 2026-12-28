@@ -900,7 +900,7 @@ def impuestos(iva_rows: list[dict[str, Any]], giros: list[dict[str, Any]], today
         if not rec:
             continue
         official = rec.get("source") == "f29"
-        periodos.append({"periodo": r["period"], "version": rec.get("version"), "debito": r["vat_debit"] if official else None, "credito": r["vat_credit"] if official else None,
+        periodos.append({"periodo": r["period"], "version": rec.get("version"), "anotado": official, "debito": r["vat_debit"] if official else None, "credito": r["vat_credit"] if official else None,
                          "remanente_anterior": r["carried_credit"] if official else None, "ppm_tasa": float(rec["ppm_rate"]) if rec.get("ppm_rate") is not None else None,
                          "ppm": rec.get("ppm_amount"), "total_f29": int(rec.get("f29_total") or 0), "pagado_el": _iso(rec.get("paid_on")),
                          "pagado": int(rec.get("paid_amount") or 0), **({"nota": rec["notes"]} if rec.get("notes") else {}),
