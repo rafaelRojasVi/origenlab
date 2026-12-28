@@ -2,7 +2,7 @@
 -- columns on crm.invoice_cession and crm.supplier_order.assumed_pay_on / import_estimate_*. Fictitious fixtures only; everything is rolled back.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(52);
 
 grant origenlab_api to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -110,6 +110,14 @@ select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set impor
   import_estimate_at = now(), version = version + 1 where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'the API records an import estimate');
 select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set import_estimate_clp = null, import_estimate_by_operator_id = null,
   import_estimate_at = null, version = version + 1 where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'and clears it');
+
+select has_column('crm', 'supplier_order', 'import_estimate_by_operator_id', 'an estimate carries who typed it');
+select has_column('crm', 'supplier_order', 'import_estimate_at', 'and when');
+select has_column('crm', 'supplier_order', 'is_estimate', 'a supplier order says whether it is only a cost taken from a quote');
+select col_type_is('crm', 'supplier_order', 'is_estimate', 'boolean', 'the flag is a boolean');
+select col_not_null('crm', 'supplier_order', 'is_estimate', 'and never null');
+select col_default_is('crm', 'supplier_order', 'is_estimate', 'false', 'and a new order is a real one unless it says otherwise');
+select is(pg_temp.run_as('origenlab_api', $$ update crm.supplier_order set is_estimate = true, version = version + 1 where id = '99000000-0000-4000-8000-0000000000e3' $$), 'ok', 'the API flags an order as an estimate (and a save clears it)');
 
 -- domain events
 select ok(crm.domain_event_is_valid('bank_balance', 'bank_balance.recorded', 1::smallint, '{}'::jsonb)
