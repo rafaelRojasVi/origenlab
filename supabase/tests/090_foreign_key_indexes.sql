@@ -113,11 +113,11 @@ select is(
 -- (d) The census. A foreign key added without updating this count fails here even when it is
 --     covered, so new relations are reviewed rather than absorbed silently.
 select is(
-  (select count(*)::int from ol_fk), 256,
-  'the seven application schemas declare 256 foreign keys');
+  (select count(*)::int from ol_fk), 257,
+  'the seven application schemas declare 257 foreign keys');
 select is(
-  (select count(*)::int from ol_fk_coverage where coverage = 'full'), 204,
-  '204 foreign keys are covered by an unconditional index');
+  (select count(*)::int from ol_fk_coverage where coverage = 'full'), 205,
+  '205 foreign keys are covered by an unconditional index');
 select is(
   (select count(*)::int from ol_fk_coverage where coverage = 'implied-partial'), 52,
   '52 foreign keys are covered by a partial index whose predicate the lookup implies');
