@@ -679,3 +679,11 @@ def test_an_advance_next_to_a_ceded_invoice_never_collects_more_than_the_sale_le
     assert v["cobrado_total_con_iva"] == 1_715_000 and v["pct_cobrado"] == 100.0  # more arrived than the sale leaves: shown as it is, never above 100 %
     assert v["por_socio"]["tatiana"]["ganado"] <= v["mitad_cada_uno"]["tatiana"] and v["por_socio"]["sebastian"]["ganado"] <= v["mitad_cada_uno"]["sebastian"]
     assert any("supera lo que se puede cobrar" in x["texto"] for x in v["falta"])
+
+
+def test_an_advance_and_a_payment_of_the_same_amount_are_flagged_on_the_sale_without_changing_a_figure() -> None:
+    case = "77777777-aaaa-4aaa-8aaa-000000000008"
+    f = ficha(case, "Empresa Ficticia", 1_000_000, [line("pedido", "Proveedor Ficticio", 400_000, paid_on=date(2026, 12, 3))], por_cobrar=0, facturado=1_190_000)
+    f["warnings"] = ["revisar: el anticipo y un cobro de la factura 9003 son del mismo monto; si es la misma plata, liga el anticipo a esa factura o quítalo (hoy se cuentan los dos)"]
+    [v] = build_panel(reads(fichas=[f], facturas={"rows": [factura(case, "Empresa Ficticia", 9003, 1_000_000, 1_190_000)], "anticipos_sin_factura": []}), TODAY)["ventas"]
+    assert any(x["texto"].startswith("El anticipo y un cobro de la factura 9003") for x in v["falta"])

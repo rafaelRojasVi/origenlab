@@ -282,6 +282,9 @@ def venta(f: dict[str, Any], today: date, inicio: date, ship: dict[str, Any] | N
     if collectable > 0 and recibido > collectable + INVOICE_TOLERANCE:
         faltan.append({"tipo": "dato", "texto": f"Lo recibido (${_es(recibido)} con IVA) supera lo que se puede cobrar (${_es(collectable)}): ¿el anticipo ya está dentro de lo que depositó la financiera? Revisa antes de repartir",
                        "fuente": "anticipo + cobros de la venta"})
+    for w in f.get("warnings") or []:  # the ficha's own hint: an advance and a payment of the same amount may be one money typed twice
+        if w.startswith("revisar: el anticipo y un cobro"):
+            faltan.append({"tipo": "dato", "texto": w.removeprefix("revisar: ").capitalize(), "fuente": "anticipo y cobros de la factura"})
     full = recibido >= collectable - INVOICE_TOLERANCE
     waiting = any(o["case_id"] == case_id and o["currency"] != "CLP" and not o.get("received_on") for o in orders)
     if sin_costo:
