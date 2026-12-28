@@ -45,8 +45,8 @@ function Vuelve({ p, ir, S }: { p: PedidoFila; ir: Panel["ir"]; S: Panel["S"] })
     <ul className="space-y-1">
       {p.ventas.slice(0, 2).map((v) => (
         <li key={v.caso_id} className="leading-tight">
-          <span className="block whitespace-normal"><LinkVenta S={S} caso={v.caso_id} ir={ir} texto={nombreDeCaso(S, v.caso_id, v.cliente).texto} /></span>
-          <small className="block text-xs text-ink-muted">con IVA: vendido <Monto clp={v.vendido_con_iva} /> · cobrado <Monto clp={v.cobrado_con_iva} /> · falta cobrar <Monto clp={v.por_cobrar_con_iva} /></small>
+          <span className="block whitespace-normal [overflow-wrap:anywhere]"><LinkVenta S={S} caso={v.caso_id} ir={ir} texto={nombreDeCaso(S, v.caso_id, v.cliente).texto} /></span>
+          <small className="block text-xs text-ink-muted [overflow-wrap:anywhere]">con IVA: vendido <Monto clp={v.vendido_con_iva} /> · cobrado <Monto clp={v.cobrado_con_iva} /> · falta cobrar <Monto clp={v.por_cobrar_con_iva} /></small>
         </li>
       ))}
       {p.ventas.length > 2 ? <li className="text-xs text-ink-muted">y {p.ventas.length - 2} más: abre el pedido</li> : null}
@@ -71,18 +71,18 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
   // Four columns, so the table fits next to the calendar at 1280 px without a sideways scroll: what it is (and its files), how much, how it stands, which sales.
   const cols: Col<PedidoFila>[] = [
     { key: "prov", label: "Pedido", cell: (p) => (
-      <span className="block w-[11rem] whitespace-normal leading-tight"><b className="block truncate font-semibold text-ink" title={p.proveedor}>{p.proveedor}</b><small className="block truncate text-xs text-ink-muted" title={p.referencia ?? undefined}>{p.referencia ?? "sin referencia"}</small>
+      <span className="block w-[9rem] whitespace-normal leading-tight"><b className="block truncate font-semibold text-ink" title={p.proveedor}>{p.proveedor}</b><small className="block truncate text-xs text-ink-muted" title={p.referencia ?? undefined}>{p.referencia ?? "sin referencia"}</small>
         <small className="block text-xs text-ink-faint">del {fechaCorta(p.pedido_el, hoy)}</small>
         <span className="mt-1 block" onClick={(e) => e.stopPropagation()}><Archivos titulo={`Pedido a ${p.proveedor}`} sujeto={{ tipo: "supplier_order", id: p.id }} docs={p.documents} tipo="oc" /></span></span>) },
     { key: "monto", label: "Monto", cell: (p) => (
       <span className="block w-[8rem] whitespace-normal leading-tight"><b className="block font-semibold tabular-nums text-ink">{montoOriginal(p)}</b>
         {p.monto_clp !== null ? <small className="block text-xs text-ink-muted"><Monto clp={p.monto_clp} estimado={!!p.dolar?.estimado} /> {p.moneda === "CLP" ? "con IVA" : "sin IVA"}</small> : <small className="block text-xs text-warn">sin pesos: falta el dólar</small>}
         {dolarTexto(p) ? <small className="block text-xs text-ink-faint">{dolarTexto(p)}</small> : null}
-        {p.envio ? <small className="mt-1 block text-xs text-ink-muted">flete y aduana: {p.envio.estimacion_neto === null ? <EstBadge kind="falta">sin estimar</EstBadge> : <><EstBadge kind="estimado">estimado: aún no hay factura del flete ni DIN</EstBadge> <Monto clp={p.envio.estimacion_neto} base="neto" /> todo el envío ({p.envio.ventas} {p.envio.ventas === 1 ? "venta" : "ventas"})</>}</small> : null}</span>) },
+        {p.envio ? <small className="mt-1 block text-xs text-ink-muted">flete y aduana: {p.envio.estimacion_neto === null ? <EstBadge kind="falta">sin estimar</EstBadge> : <><EstBadge kind="estimado">estimado</EstBadge> <Monto clp={p.envio.estimacion_neto} base="neto" /> todo el envío (aún no hay factura del flete ni DIN) ({p.envio.ventas} {p.envio.ventas === 1 ? "venta" : "ventas"})</>}</small> : null}</span>) },
     { key: "pago", label: "Pago y llegada", cell: (p) => (
-      <span className="block w-[7rem] whitespace-normal leading-tight"><Pago p={p} hoy={hoy} />
+      <span className="block w-[6rem] whitespace-normal leading-tight"><Pago p={p} hoy={hoy} />
         <small className="mt-1 block text-xs text-ink-muted">{p.recibido_el ? `recibido el ${fechaCorta(p.recibido_el, hoy)}` : p.esperado_el ? `llega el ${fechaCorta(p.esperado_el, hoy)}` : "sin fecha de llegada"}</small></span>) },
-    { key: "vuelve", label: "Ventas y lo que vuelve", cell: (p) => <span className="block w-[9rem] whitespace-normal"><Vuelve p={p} ir={ir} S={S} /></span> },
+    { key: "vuelve", label: "Ventas y lo que vuelve", cell: (p) => <span className="block w-[7rem] whitespace-normal"><Vuelve p={p} ir={ir} S={S} /></span> },
   ];
   return (
     <div className="space-y-2">

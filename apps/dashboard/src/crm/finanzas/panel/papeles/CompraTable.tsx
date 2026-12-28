@@ -23,15 +23,12 @@ export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
   const lista = facturasCompra(S), periodo = S.impuestos.proximo_f29?.periodo ?? null, iva = ivaDelMes(S, periodo);
   const desde = lista.map((c) => c.fecha).sort()[0], dinNota = S.facturas.notas?.find((n) => /DIN/.test(n));
   const cols: Col<Compra>[] = [
-    { key: "prov", label: "Proveedor", cell: (c) => <span className="block max-w-[6.5rem] truncate" title={`${c.proveedor} · N.º ${c.folio} · ${fmtDate(c.fecha)}`}>{c.proveedor}</span> },
-    { key: "tipo", label: "Tipo", cell: (c) => (c.no_incluir ? <Badge tone="good">No incluida</Badge> : <span className="text-ink-muted">{TIPO_COMPRA[c.clasificacion] ?? c.clasificacion}</span>) },
-    { key: "neto", label: "Neto", align: "right", cell: (c) => <Monto clp={c.neto} base="neto" /> },
-    { key: "iva", label: "IVA recuperable", align: "right", cell: (c) => <Monto clp={c.iva_recuperable} base="iva" /> },
-    { key: "pago", label: "Pagó", cell: (c) => quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? <span className="text-ink-faint">no aplica</span> : <Badge tone="warn">falta dato</Badge>) },
-    { key: "mes", label: "Mes del SII", cell: (c) => mesLabel(c.periodo_sii) ?? <span className="text-ink-faint">sin mes</span> },
-    { key: "archivos", label: "Archivos", cell: (c) => <Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /> },
+    // Five columns so the table fits next to the calendar at 1280 px: the type sits under the supplier, the IVA under the neto, the SII month under who paid.
+    { key: "prov", label: "Proveedor", cell: (c) => <span className="block max-w-[9rem] whitespace-normal leading-snug"><span className="block truncate" title={`${c.proveedor} · N.º ${c.folio} · ${fmtDate(c.fecha)}`}>{c.proveedor}</span>{c.no_incluir ? <Badge tone="good">No incluida</Badge> : <small className="block text-xs text-ink-muted">{TIPO_COMPRA[c.clasificacion] ?? c.clasificacion}</small>}<span className="mt-1 block" onClick={(e) => e.stopPropagation()}><Archivos titulo={`${c.proveedor} · N.º ${c.folio}`} sujeto={{ tipo: "purchase_document", id: c.id }} docs={c.documents} tipo="factura" /></span></span> },
+    { key: "neto", label: "Neto e IVA recuperable", align: "right", cell: (c) => <span className="block leading-snug"><Monto clp={c.neto} base="neto" /><small className="block text-xs text-ink-muted">IVA <Monto clp={c.iva_recuperable} base="iva" /></small></span> },
+    { key: "pago", label: "Pagó y mes del SII", cell: (c) => <span className="block leading-snug">{quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? <span className="text-ink-faint">no aplica</span> : <Badge tone="warn">falta dato</Badge>)}<small className="block text-xs text-ink-muted">{mesLabel(c.periodo_sii) ?? "sin mes"}</small></span> },
     { key: "venta", label: "Venta", align: "right", cell: (c) => (conIva(c)
-        ? <span className="block max-w-[11rem] whitespace-normal text-xs leading-snug text-ink-muted" title={`${SIN_NO_INCLUIR} ${AVISO_NO_INCLUIR}`}>{c.no_incluir ? "ya no incluida" : <>pasar a «No incluir» en el SII<small className="block text-ink-faint">{c.periodo_sii ? estadoF29(S, c.periodo_sii).texto : AVISO_NO_INCLUIR}</small></>}</span>
+        ? <span className="block max-w-[9rem] whitespace-normal text-xs leading-snug text-ink-muted" title={`${SIN_NO_INCLUIR} ${AVISO_NO_INCLUIR}`}>{c.no_incluir ? "ya no incluida" : <>pasar a «No incluir» en el SII<small className="block text-ink-faint">{c.periodo_sii ? estadoF29(S, c.periodo_sii).texto : AVISO_NO_INCLUIR}</small></>}</span>
         : ventaOf(S, c.caso) ? <LinkVenta S={S} caso={ventaOf(S, c.caso)!.caso_id} ir={ir} texto={nombreVenta(S, ventaOf(S, c.caso)!).corto} /> : c.clasificacion === "personal" ? <span className="text-ink-faint">ninguna</span> : c.caso ? <span title="Hay más de una venta con ese nombre: abre la factura para ver cuál">{c.caso}</span> : <Badge tone="warn">sin venta</Badge>) },
   ];
   return (

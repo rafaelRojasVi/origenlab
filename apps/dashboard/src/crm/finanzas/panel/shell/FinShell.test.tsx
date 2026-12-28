@@ -34,6 +34,17 @@ describe("FinShell", () => {
     expect(screen.getByRole("button", { name: "Registrar" })).toBeEnabled();
   });
 
+  it("on a phone there is ONE «Registrar» (the bar at the bottom), on a desktop the one in the header", () => {
+    const media = (telefono: boolean) => vi.stubGlobal("matchMedia", (q: string) => ({ matches: telefono && q.includes("max-width: 767px"), media: q, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
+    media(true);
+    const { unmount } = render(<PanelProvider initial={structuredClone(fixtureSnapshot)}><ResumenPage /></PanelProvider>);
+    expect(screen.getAllByRole("button", { name: "Registrar" })).toHaveLength(1);
+    unmount();
+    media(false);
+    render(<PanelProvider initial={structuredClone(fixtureSnapshot)}><ResumenPage /></PanelProvider>);
+    expect(screen.getAllByRole("button", { name: "Registrar" })).toHaveLength(1);
+  });
+
   it("dates the data by the OLDEST reading, not by today", () => {
     const S = structuredClone(fixtureSnapshot);
     S.meta.fecha_datos = "2026-12-28";

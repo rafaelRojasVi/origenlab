@@ -13,12 +13,9 @@ import { fechaCorta, LinkVenta } from "./Piezas";
 export function OtrosTable({ S, ir }: Pick<Panel, "S" | "ir">) {
   const lista = S.facturas.pedidos ?? [], hoy = S.calendario.hoy;
   const cols: Col<PedidoProveedor>[] = [
-    { key: "prov", label: "Pedido a proveedor", cell: (p) => <span className="block max-w-[13rem] truncate" title={p.proveedor}>{p.proveedor}</span> },
-    { key: "venta", label: "Venta", cell: (p) => { const n = nombreDeCaso(S, p.caso, p.cliente); return <span className="block max-w-[16rem] whitespace-normal py-1 leading-snug">{ventaOf(S, p.caso) ? <LinkVenta S={S} caso={p.caso} ir={ir} texto={n.corto} /> : <span className="text-ink-faint">{p.cliente ?? "otra venta"}</span>}{n.razon ? <small className="block text-xs text-ink-muted">factura a nombre de {n.razon}</small> : null}</span>; } },
-    { key: "fecha", label: "Pedido", cell: (p) => (p.fecha ? fechaCorta(p.fecha, hoy) : "") },
-    { key: "monto", label: "Monto", align: "right", cell: (p) => <span className="tabular-nums">{p.moneda} {Number(p.monto_original).toLocaleString("es-CL", { maximumFractionDigits: 2 })}</span> },
-    { key: "pago", label: "Pago", cell: (p) => (p.pagado_el ? <Badge tone="good">pagado el {fmtDate(p.pagado_el)}</Badge> : <Badge tone="warn">sin pagar</Badge>) },
-    { key: "archivos", label: "Papeles", cell: (p) => <Archivos titulo={p.proveedor} sujeto={{ tipo: "supplier_order", id: p.id }} docs={p.documents} tipo="otro" /> },
+    { key: "prov", label: "Pedido a proveedor", cell: (p) => <span className="block max-w-[12rem] whitespace-normal leading-snug"><span className="block truncate" title={p.proveedor}>{p.proveedor}</span>{p.fecha ? <small className="block text-xs text-ink-muted">del {fechaCorta(p.fecha, hoy)}</small> : null}<span className="mt-1 block"><Archivos titulo={p.proveedor} sujeto={{ tipo: "supplier_order", id: p.id }} docs={p.documents} tipo="otro" /></span></span> },
+    { key: "venta", label: "Venta", cell: (p) => { const n = nombreDeCaso(S, p.caso, p.cliente); return <span className="block max-w-[12rem] whitespace-normal py-1 leading-snug">{ventaOf(S, p.caso) ? <LinkVenta S={S} caso={p.caso} ir={ir} texto={n.corto} /> : <span className="text-ink-faint">{p.cliente ?? "otra venta"}</span>}{n.razon ? <small className="block text-xs text-ink-muted">factura a nombre de {n.razon}</small> : null}</span>; } },
+    { key: "monto", label: "Monto y pago", align: "right", cell: (p) => <span className="block leading-snug"><span className="tabular-nums">{p.moneda} {Number(p.monto_original).toLocaleString("es-CL", { maximumFractionDigits: 2 })}</span><span className="block">{p.pagado_el ? <Badge tone="good">pagado el {fmtDate(p.pagado_el)}</Badge> : <Badge tone="warn">sin pagar</Badge>}</span></span> },
   ];
   return (
     <div className="space-y-2">

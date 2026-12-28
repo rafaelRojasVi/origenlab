@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import { ComoPersona } from "../shell/personaPrueba";
@@ -28,6 +28,20 @@ describe("PapelesTab", () => {
     fireEvent.click(chip(/^Facturas de compra/));
     expect(screen.getByRole("table", { name: /Facturas de compra/ })).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: /Facturas de venta/ })).not.toBeInTheDocument();
+  });
+
+  it("on a phone the paid invoices fold under «Ya pagadas o anuladas», the open ones stay in the list; on a desktop nothing folds", () => {
+    const S = structuredClone(fixtureSnapshot);
+    const paga = S.facturas.ventas.find((f) => f.saldo <= 0 && f.pagado > 0 && !f.cedida);
+    const abierta = S.facturas.ventas.find((f) => f.saldo > 0);
+    if (!paga || !abierta) throw new Error("fixture needs a paid and an open invoice");
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width: 639px"), media: q, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
+    render(<PanelProvider initial={S}><PapelesTab /></PanelProvider>);
+    expect(screen.getByText(/^Ya pagadas o anuladas \(\d+\)/)).toBeInTheDocument();
+    cleanup();
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
+    render(<PanelProvider initial={S}><PapelesTab /></PanelProvider>);
+    expect(screen.queryByText(/^Ya pagadas o anuladas/)).toBeNull();
   });
 
   it("«Por emitir» has no fake «Marcar emitida»: it says how an invoice enters and offers the real SII upload", () => {

@@ -13,6 +13,7 @@ import { fechaCorta, VentaDeFactura } from "./Piezas";
 import { facturasVenta, type FacturaVenta } from "./tipos";
 
 export function VentaTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen: (f: FacturaVenta) => void }) {
+  const telefono = useMediaQuery("(max-width: 639px)"); // on a phone the paid and cancelled invoices fold away: a 17-card column is not a list anyone reads
   const ancho = useMediaQuery("(min-width: 1440px)"); // below it the main column is under 700 px: «Cobrado» moves to the drawer
   const hoy = S.calendario.hoy, lista = facturasVenta(S);
   const porCobrarTotal = lista.reduce((a, f) => a + porCobrar(S, f), 0), n = lista.filter((f) => porCobrar(S, f) > 0).length;
@@ -33,14 +34,29 @@ export function VentaTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen
     { key: "archivos", label: "Archivos", cell: (r) => { const f = r.kind === "nc" ? r.n : r.f; return f.id ? <Archivos titulo={`${r.kind === "nc" ? "Nota de crédito" : "Factura"} N.º ${f.folio ?? "nueva"}`} sujeto={{ tipo: "invoice", id: f.id }} docs={f.documents} tipo="factura" /> : null; } },
     { key: "estado", label: "Estado", cell: (r) => { if (r.kind === "nc") return null; const e = estadoFactura(S, r.f); return <Badge tone={e.tone} title={`${e.nota ?? ""}${r.ncs ? " Menos nota de crédito." : ""}`.trim() || undefined}>{e.label}</Badge>; } },
   ];
+  // A paid or cancelled invoice stays with its credit notes; only on a phone do they leave the main list.
+  const todas = filasVenta(S);
+  const resueltaDe = (r: FilaVenta) => r.kind === "factura" && ["Pagada", "Anulada"].includes(estadoFactura(S, r.f).label);
+  const grupos: FilaVenta[][] = [];
+  for (const r of todas) { if (r.kind === "factura") grupos.push([r]); else grupos.at(-1)?.push(r); }
+  const aparte = telefono ? grupos.filter((g) => resueltaDe(g[0])) : [];
+  const resueltas = aparte.flat();
+  const abiertas = telefono ? grupos.filter((g) => !resueltaDe(g[0])).flat() : todas;
   return (
     <div className="space-y-2">
       <p className="text-[13px] text-ink-muted">
         Facturas desde el {fmtDate(desde)}: <b className="text-ink">{lista.length}</b> · Por cobrar (con IVA): <b className="text-ink"><Monto clp={porCobrarTotal} /></b> en {n} factura{n === 1 ? "" : "s"}
       </p>
-      <FinTable label="Facturas de venta, montos en pesos" cols={cols} rows={filasVenta(S)} rowKey={(r) => (r.kind === "nc" ? `nc${r.n.folio}` : facturaKey(r.f))}
+      <FinTable label="Facturas de venta, montos en pesos" cols={cols} rows={abiertas} rowKey={(r) => (r.kind === "nc" ? `nc${r.n.folio}` : facturaKey(r.f))}
         rowClass={(r) => (r.kind === "nc" ? "bg-canvas-sunken text-ink-muted" : "")} maxHeight="none" empty="Todavía no hay facturas de venta." rowLabel={(r) => `Abrir la factura N.º ${(r.kind === "nc" ? r.n.folio : r.f.folio) ?? "nueva"}`}
         onOpen={(r) => onOpen(r.kind === "nc" ? r.n : r.f)} />
+      {resueltas.length ? (
+        <Plegable titulo={`Ya pagadas o anuladas (${resueltas.filter((r) => r.kind === "factura").length})`}>
+          <FinTable label="Facturas de venta pagadas o anuladas, montos en pesos" cols={cols} rows={resueltas} rowKey={(r) => (r.kind === "nc" ? `nc${r.n.folio}` : facturaKey(r.f))}
+            rowClass={(r) => (r.kind === "nc" ? "bg-canvas-sunken text-ink-muted" : "")} maxHeight="none" empty="" rowLabel={(r) => `Abrir la factura N.º ${(r.kind === "nc" ? r.n.folio : r.f.folio) ?? "nueva"}`}
+            onOpen={(r) => onOpen(r.kind === "nc" ? r.n : r.f)} />
+        </Plegable>
+      ) : null}
       <Plegable titulo="Cómo leer esta tabla">
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-faint">
           <li><Termino id="neto" /> es el monto sin IVA. El total es <Termino id="con_iva" />.</li>

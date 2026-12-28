@@ -19,6 +19,7 @@ import { usePanelStore, type Panel } from "./store";
 export function FinShell({ active, children }: { active: PanelTab; children: (panel: Panel) => ReactNode }) {
   const store = usePanelStore();
   const wide = useMediaQuery("(min-width: 1280px)");
+  const telefono = useMediaQuery("(max-width: 767px)"); // on a phone «Registrar» is the bar at the bottom: one button, not two
   const { S } = store;
   const body = (
     <ResourceGate state={store.carga} reload={store.recargar} skeleton={<Skeleton rows={6} />} errorTitle="No se pudo leer el panel de Finanzas">
@@ -30,7 +31,7 @@ export function FinShell({ active, children }: { active: PanelTab; children: (pa
       <PageHeader
         title="Finanzas (nuevo)"
         subtitle={S ? `Cuentas desde el ${fmtDate(S.meta.inicio_cuentas)} · ${S.meta.datos_al ? `el dato más antiguo es del ${fmtDate(S.meta.datos_al)}` : `sin lecturas del SII ni del banco todavía`}` : undefined}
-        actions={<Button variant="primary" onClick={() => store.registrarAbrir()} disabled={!S}>Registrar</Button>}
+        actions={telefono ? undefined : <Button variant="primary" onClick={() => store.registrarAbrir()} disabled={!S}>Registrar</Button>}
       />
       {S ? <Fuentes fuentes={S.meta.fuentes} /> : null}
       <div className="mt-3 grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
