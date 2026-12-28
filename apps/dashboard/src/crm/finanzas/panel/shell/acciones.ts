@@ -5,12 +5,15 @@
  * The ids and versions a command needs are in the snapshot itself (`ejecutar` takes it): no save reads anything first.
  */
 import { newCaseCommandKey } from "../../../caseCommands";
-import { post } from "../../financeApi";
+import { post, type UpsertSupplierOrderArgs } from "../../financeApi";
 import { attachPurchaseOrder, removeCaseDocument } from "../../../caseDocuments";
+import { applyBulk, undoBulk, type BulkRow } from "../../nueva/bulkApply";
 import { attachDocument, type DocKind, type DocSubject } from "../../nueva/docsApi";
-import type { PaymentLine } from "../../nueva/gastosApi";
+import type { PaidBy, PaidSubject, PaymentLine } from "../../nueva/gastosApi";
+import { plainError } from "../../nueva/plainError";
+import { fxReceiptText } from "../../nueva/PedidoSheet";
 import { moneyText } from "../kit/Monto";
-import type { Clp, Iso, MovimientoSocio, PanelSnapshot, Socio } from "../snapshot/types";
+import type { Clp, Iso, MovimientoSocio, PanelSnapshot, PedidoFila, Socio } from "../snapshot/types";
 
 export const NOMBRE: Record<Socio, string> = { tatiana: "Tatiana", sebastian: "Sebastián" };
 export const otro = (w: Socio): Socio => (w === "tatiana" ? "sebastian" : "tatiana");
@@ -74,7 +77,25 @@ export type Accion =
   /** The day a person assumes a supplier order (or every order of a shipment) will be paid (`set-assumed-pay-on`). */
   | { k: "pedido_fecha"; pedidos: PedidoRef[]; dia: Iso | null }
   /** A person's estimate of the freight + customs of a shipment, neto (`set-import-estimate`); ONE per shipment, set on its first order. */
-  | { k: "envio_estimacion"; pedidos: PedidoRef[]; clp: Clp | null };
+  | { k: "envio_estimacion"; pedidos: PedidoRef[]; clp: Clp | null }
+  /** Add or change a supplier order (`upsert-supplier-order`); `antes` is the order as it was (null for a new one) so «Deshacer» can put it back. */
+  | { k: "pedido_guardar"; args: UpsertSupplierOrderArgs; antes: PedidoFila | null }
+  /** Take a supplier order off, with the reason (`remove-supplier-order`); «Deshacer» restores it. */
+  | { k: "pedido_quitar"; id: string; version: number; nombre: string; motivo: string }
+  /** Take one payment (a transfer over one or several rows) off (`remove-row-payment`); «Deshacer» restores the whole payment. */
+  | { k: "pago_quitar"; grupo: string; etiqueta: string }
+  /** Where to pay a supplier, or «nosotros», typed once (`upsert-supplier-payee`). `antes` is what was there (null: nothing). */
+  | { k: "payee"; supplierKey: string; nombre: string; details: string; version: number | null; antes: string | null }
+  /** Who paid an order or an expense (`set-paid-by`); `antes` is who it said before. */
+  | { k: "pagado_por"; sujeto: PaidSubject; id: string; version: number; nombre: string; valor: PaidBy | null; antes: PaidBy | null }
+  /** The day it was paid (`set-paid-on`); null clears it. */
+  | { k: "pagado_el"; sujeto: PaidSubject; id: string; version: number; nombre: string; valor: Iso | null; antes: Iso | null }
+  /** The same «Pagó con» and/or «Pagado el» on many rows, one command per row; a row that fails is reported and the rest are done. `progreso` and `fallas` let the table show them. */
+  | { k: "pagado_lote"; filas: BulkRow[]; cambio: { paid_by?: PaidBy; paid_on?: Iso }; nombres: Record<string, string>; progreso?: (hechas: number, total: number) => void; fallas?: (f: Array<{ id: string; nombre: string; motivo: string }>) => void }
+  /** «Es la misma compra» (`factura`) or «Son compras distintas» (`distinta`) between a supplier order and an SII purchase invoice (`link-order-document`). */
+  | { k: "compra_enlace"; pedidoId: string; documentoId: string; tipo: "factura" | "distinta" }
+  /** The sale a purchase document (an SII invoice, customs or freight) was for (`allocate-purchase`); «Deshacer» clears it. */
+  | { k: "compra_venta"; documentos: Array<{ id: string; nombre: string }>; casoId: string; fallas?: (f: Array<{ nombre: string; motivo: string }>) => void };
 
 /** A reason the saving cannot start, already in plain words (the store shows it as it is). */
 export class AccionError extends Error {}
@@ -131,6 +152,16 @@ async function conComprobante(c: Ctx, sujeto: DocSubject, id: string, file: File
 }
 const quitarDoc = (c: Ctx, docId: string | null) => (docId ? c.send("/v2/commands/remove-finance-document", { document_id: docId, note: DESHECHO }).then(() => undefined) : Promise.resolve());
 
+/** The body that writes an order as the snapshot has it (`paid_on` is only the day a person SAID: the one derived from payments is not sent back). */
+function cuerpoPedido(o: PedidoFila): Json {
+  return {
+    order_id: o.id, ...(o.caso_id ? { opportunity_id: o.caso_id } : {}), ...(o.cotizacion_id ? { quote_id: o.cotizacion_id } : {}), supplier_name: o.proveedor, ordered_on: o.pedido_el,
+    ...(o.pagado_el_dicho ? { paid_on: o.pagado_el_dicho } : {}), amount_original: o.monto_original, currency: o.moneda, ...(o.monto_clp ? { amount_clp: o.monto_clp } : {}),
+    ...(o.esperado_el ? { expected_arrival_on: o.esperado_el } : {}), ...(o.recibido_el ? { received_on: o.recibido_el } : {}), ...(o.referencia ? { order_notes: o.referencia } : {}),
+  };
+}
+const quienEs = (p: PaidBy | null) => (p === "sebastian" ? "Sebastián" : p === "tatiana" ? "Tatiana" : "falta dato");
+
 export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hecho> {
   switch (a.k) {
     case "cobro": {
@@ -154,15 +185,18 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       };
     }
     case "pago_pedidos": {
+      // Paid straight to the supplier the orders were also marked paid and re-costed: the undo puts each order back as the snapshot had it.
+      const antes = a.pedidoIds.map((id) => S.pedidos.items.find((x) => x.id === id));
       const r = await c.send("/v2/commands/pay-orders-by-partner", { order_ids: a.pedidoIds, paid_to: a.pagadoA, transferred_on: a.fecha, amount_clp: a.monto, note: `Sebastián pagó a ${a.proveedor}. ${DESDE}` });
       const d = await conComprobante(c, "partner_transfer", str(r, "transfer_id"), a.comprobante);
+      const volver = a.pagadoA === "proveedor" ? antes.filter((x): x is PedidoFila => !!x) : [];
       return {
         mensaje: `Pago a ${a.proveedor} guardado: la entrega de Sebastián queda por confirmar.${d.aviso}`,
-        // Paid straight to the supplier the orders were also marked paid and re-costed: no command gives that back.
-        deshacer: a.pagadoA === "proveedor" ? null : async () => {
+        deshacer: a.pagadoA === "proveedor" && volver.length !== antes.length ? null : async () => {
           await quitarDoc(c, d.docId);
           const sep = await c.send("/v2/commands/allocate-partner-transfer", { transfer_id: str(r, "transfer_id"), expected_version: num(r, "version"), allocations: [], note: DESHECHO });
           await c.send("/v2/commands/remove-partner-transfer", { transfer_id: str(sep, "transfer_id"), expected_version: num(sep, "version"), reason: DESHECHO, note: DESHECHO });
+          for (const o of volver) await c.send("/v2/commands/upsert-supplier-order", { ...cuerpoPedido(o), expected_version: o.version + 1, paid_by: o.pagado_por === "sebastian" || o.pagado_por === "tatiana" ? o.pagado_por : null, note: DESHECHO });
         },
       };
     }
@@ -340,6 +374,85 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       return {
         mensaje: a.clp === null ? "Se quitó la estimación anotada: vuelve la de las cotizaciones." : `Estimación de flete y aduana anotada: ${moneyText(a.clp)} neto para todo el envío.`,
         deshacer: async () => { for (const h of hechos) await c.send("/v2/commands/set-import-estimate", { order_id: h.p.id, expected_version: h.version, import_estimate_clp: h.p.import_estimate_clp, note: DESHECHO }); },
+      };
+    }
+    case "pedido_guardar": {
+      const antes = a.antes;
+      const args = { ...a.args, ...(antes?.cotizacion_id && !a.args.quote_id ? { quote_id: antes.cotizacion_id } : {}) };
+      const r = await c.send("/v2/commands/upsert-supplier-order", { ...args, note: `${antes ? "Pedido cambiado" : "Pedido agregado"}. ${DESDE}` });
+      const fx = fxReceiptText(r as { amount_clp?: number; fx?: { currency: string; rate: number; as_of: string; estimado: boolean } | null });
+      return {
+        mensaje: `${antes ? "Pedido guardado" : "Pedido agregado"}${fx ? `. ${fx}` : "."}`,
+        deshacer: async () => {
+          if (antes) await c.send("/v2/commands/upsert-supplier-order", { ...cuerpoPedido(antes), expected_version: num(r, "version"), paid_by: antes.pagado_por === "sebastian" || antes.pagado_por === "tatiana" ? antes.pagado_por : null, note: DESHECHO });
+          else await c.send("/v2/commands/remove-supplier-order", { order_id: str(r, "order_id"), expected_version: num(r, "version"), note: DESHECHO });
+        },
+      };
+    }
+    case "pedido_quitar": {
+      const r = await c.send("/v2/commands/remove-supplier-order", { order_id: a.id, expected_version: a.version, note: a.motivo });
+      return {
+        mensaje: `Pedido «${a.nombre}» quitado: queda en el Registro con su motivo.`,
+        deshacer: async () => { await c.send("/v2/commands/restore-supplier-order", { order_id: a.id, expected_version: num(r, "version"), note: "Devuelto desde Finanzas (nuevo)." }); },
+      };
+    }
+    case "pago_quitar": {
+      await c.send("/v2/commands/remove-row-payment", { payment_group: a.grupo, note: `Pago quitado. ${DESDE}` });
+      return { mensaje: `Pago a proveedor quitado: ${a.etiqueta}.`, deshacer: async () => { await c.send("/v2/commands/restore-row-payment", { payment_group: a.grupo, note: "Devuelto desde Finanzas (nuevo)." }); } };
+    }
+    case "payee": {
+      const r = await c.send("/v2/commands/upsert-supplier-payee", { supplier_key: a.supplierKey, details: a.details.trim(), ...(a.version !== null ? { expected_version: a.version } : {}), note: `${a.antes ? "Datos de pago cambiados" : "Datos de pago escritos"}. ${DESDE}` });
+      return {
+        mensaje: `Datos de pago de ${a.nombre} guardados: aparecen en cada uno de sus pedidos y en el mensaje para Sebastián.`,
+        // The first time there is nothing to go back to: no command deletes a payee.
+        deshacer: a.antes === null ? null : async () => { await c.send("/v2/commands/upsert-supplier-payee", { supplier_key: a.supplierKey, details: a.antes, expected_version: num(r, "version"), note: DESHECHO }); },
+      };
+    }
+    case "pagado_por": {
+      const r = await c.send("/v2/commands/set-paid-by", { subject_kind: a.sujeto, subject_id: a.id, expected_version: a.version, paid_by: a.valor, note: `Pagó con. ${DESDE}` });
+      return {
+        mensaje: `Pagó con: ${quienEs(a.valor)} (${a.nombre}).`,
+        deshacer: async () => { await c.send("/v2/commands/set-paid-by", { subject_kind: a.sujeto, subject_id: a.id, expected_version: num(r, "version"), paid_by: a.antes, note: DESHECHO }); },
+      };
+    }
+    case "pagado_el": {
+      const r = await c.send("/v2/commands/set-paid-on", { subject_kind: a.sujeto, subject_id: a.id, expected_version: a.version, paid_on: a.valor, note: `Fecha de pago. ${DESDE}` });
+      return {
+        mensaje: a.valor ? `Pagado el ${a.valor} (${a.nombre}).` : `Fecha de pago quitada (${a.nombre}).`,
+        deshacer: async () => { await c.send("/v2/commands/set-paid-on", { subject_kind: a.sujeto, subject_id: a.id, expected_version: num(r, "version"), paid_on: a.antes, note: DESHECHO }); },
+      };
+    }
+    case "pagado_lote": {
+      const api = {
+        setPaidBy: (kind: PaidSubject, id: string, version: number, p: PaidBy | null) => c.send("/v2/commands/set-paid-by", { subject_kind: kind, subject_id: id, expected_version: version, paid_by: p, note: `Pagó con, varias filas. ${DESDE}` }),
+        setPaidOn: (kind: PaidSubject, id: string, version: number, day: Iso | null) => c.send("/v2/commands/set-paid-on", { subject_kind: kind, subject_id: id, expected_version: version, paid_on: day, note: `Pagado el, varias filas. ${DESDE}` }),
+      };
+      const res = await applyBulk(a.filas, a.cambio, api, plainError, (n) => a.progreso?.(n, a.filas.length));
+      a.fallas?.(res.failed.map((f) => ({ id: f.row.id, nombre: a.nombres[f.row.id] ?? f.row.id, motivo: f.reason })));
+      if (!res.done.length) throw new AccionError(res.failed.length ? `No se guardó ninguna fila: ${res.failed[0].reason}` : "No había filas que guardar.");
+      return {
+        mensaje: `${res.done.length} ${res.done.length === 1 ? "fila guardada" : "filas guardadas"}${res.failed.length ? `, ${res.failed.length} con problema (siguen elegidas)` : ""}.`,
+        deshacer: async () => { const mal = await undoBulk(res.applied, api); if (mal) throw new AccionError(`Se deshizo, pero ${mal} ${mal === 1 ? "fila no volvió" : "filas no volvieron"}: revísalas.`); },
+      };
+    }
+    case "compra_enlace": {
+      const r = await c.send("/v2/commands/link-order-document", { supplier_order_id: a.pedidoId, purchase_document_id: a.documentoId, kind: a.tipo, note: `${a.tipo === "distinta" ? "Son compras distintas" : "Es la misma compra"}. ${DESDE}` });
+      return {
+        mensaje: a.tipo === "distinta" ? "Guardado: son compras distintas." : "Guardado: es la misma compra; el costo de la venta usa la factura.",
+        deshacer: async () => { await c.send("/v2/commands/unlink-order-document", { link_id: str(r, "link_id"), expected_version: num(r, "version"), reason: DESHECHO, note: DESHECHO }); },
+      };
+    }
+    case "compra_venta": {
+      const hechas: string[] = [], mal: Array<{ nombre: string; motivo: string }> = [];
+      for (const d of a.documentos) {
+        try { await c.send("/v2/commands/allocate-purchase", { purchase_document_id: d.id, allocations: [{ opportunity_id: a.casoId, share: 1 }], note: `Venta de la compra. ${DESDE}` }); hechas.push(d.id); } catch (e) { mal.push({ nombre: d.nombre, motivo: plainError(e) }); }
+      }
+      a.fallas?.(mal);
+      if (!hechas.length) throw new AccionError(`No se asignó ninguna compra: ${mal[0]?.motivo ?? "no había compras"}`);
+      return {
+        mensaje: `${hechas.length} ${hechas.length === 1 ? "compra asignada" : "compras asignadas"} a la venta${mal.length ? `, ${mal.length} con problema (siguen elegidas)` : ""}.`,
+        // The purchases had no sale before (that is the only time this is offered): clearing the split puts them back.
+        deshacer: async () => { for (const id of hechas) await c.send("/v2/commands/allocate-purchase", { purchase_document_id: id, allocations: [], note: DESHECHO }); },
       };
     }
   }

@@ -181,6 +181,25 @@ export const fixtureSnapshot: PanelSnapshot = {
     renta_at2027: null,
     regimen: "Régimen de prueba",
   },
+  pedidos: {
+    items: [
+      { id: "so-1", version: 2, proveedor: "Proveedor Demo — pedido 7-26", referencia: "Pedido ficticio 7", cotizacion_id: null, caso_id: ID(1), cliente: "Cliente Ficticio", moneda: "USD", monto_original: 3000, monto_clp: 3000000,
+        dolar: { tasa: 1000, estimado: true }, pagado_clp: 0, debe_clp: 3000000, pedido_el: "2026-12-02", pagado_el: null, pagado_el_dicho: null, pagado_por: null, esperado_el: "2027-01-20", recibido_el: null, fecha_supuesta: null,
+        envio: { proveedor: "Proveedor Demo — pedido 7-26", estimacion_neto: 640000, tu_parte_neto: 640000, origen: "la más alta de las cotizaciones del envío", ventas: 1 },
+        ventas: [{ caso_id: ID(1), cliente: "Cliente Ficticio", vendido_con_iva: 1190000, cobrado_con_iva: 1190000, por_cobrar_con_iva: 0 }], sin_venta: false, ya_transfirio_clp: 0, documents: [DOC("d7", "aduana")], pagos: [] },
+      { id: "so-2", version: 1, proveedor: "Otro Proveedor Demo", referencia: null, cotizacion_id: null, caso_id: ID(2), cliente: "Laboratorio Ficticio", moneda: "CLP", monto_original: 500000, monto_clp: 500000,
+        dolar: null, pagado_clp: 500000, debe_clp: 0, pedido_el: "2026-12-04", pagado_el: "2026-12-10", pagado_el_dicho: "2026-12-10", pagado_por: "tatiana", esperado_el: null, recibido_el: "2026-12-12", fecha_supuesta: null, envio: null,
+        ventas: [{ caso_id: ID(2), cliente: "Laboratorio Ficticio", vendido_con_iva: 2380000, cobrado_con_iva: 1190000, por_cobrar_con_iva: 1190000 }], sin_venta: false, ya_transfirio_clp: 0, documents: [],
+        pagos: [{ grupo: "g-1", fecha: "2026-12-10", monto: 500000, pagado_por: "tatiana", documento: null }] },
+    ],
+    por_pagar: {
+      transferir: [{ id: "so-1", supplier: "Proveedor Demo — pedido 7-26", ordered_on: "2026-12-02", supplier_key: "proveedor demo", payee: { id: "py-1", details: "Cuenta ficticia 000-1", version: 1 }, amount_clp: 3000000, overdue_days: 23, source: "pedido_pdf", sin_venta: false, held_clp: 0,
+        parts: [{ order_id: "so-1", version: 2, label: "Cliente Ficticio", case_id: ID(1), quote_id: null, amount_clp: 3000000, total_clp: 3000000, paid_clp: 0, currency: "USD", amount_original: 3000, ordered_on: "2026-12-02", supplier_name: "Proveedor Demo — pedido 7-26", expected_arrival_on: "2027-01-20", received_on: null, notes: null }] }],
+      total: 3000000,
+      nosotros: { id: "py-2", details: "Nuestra cuenta ficticia 000-2", version: 1 },
+    },
+  },
+  salidas: { period: null, rows: [], reviews: [], totals: { total: 0, count: 0, dinero_salido: { total: 0, count: 0 }, notas_credito: { total: 0, count: 0 }, paid_by: { sebastian: { total: 0, count: 0 }, tatiana: { total: 0, count: 0 }, sin_dato: { total: 0, count: 0 } }, estado: { pagado: { total: 0, count: 0 }, sin_fecha_de_pago: { total: 0, count: 0 }, por_pagar: { total: 0, count: 0 }, estimado: { total: 0, count: 0 }, aduana: { total: 0, count: 0 } } } },
   calendario: {
     hoy: "2026-12-25",
     hasta: "2027-03-25",

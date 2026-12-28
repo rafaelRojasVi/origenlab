@@ -6,9 +6,9 @@
 import { fetchJsonGet, operatorApiUrl } from "../../../../api/operatorClient";
 import type { PanelSnapshot } from "./types";
 
-const REQUIRED_KEYS = ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "calendario", "pendientes"] as const;
+const REQUIRED_KEYS = ["meta", "socios", "ventas", "financiamientos", "movimientos", "facturas", "impuestos", "pedidos", "salidas", "calendario", "pendientes"] as const;
 
-/** The nine blocks must be there; a block the API leaves out would crash a tab, so it is an error instead. */
+/** The eleven blocks must be there; a block the API leaves out would crash a tab, so it is an error instead. */
 export function snapshotFromApi(raw: unknown): PanelSnapshot {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   const missing = REQUIRED_KEYS.filter((k) => !o || o[k] === undefined || o[k] === null);

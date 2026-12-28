@@ -4,7 +4,9 @@
  * unknown and the nearby `falta` / `*_falta` / `nota` field says what is missing. Fields the prototype
  * only used as audit aids (`referencia_*`, `verificacion*`, `*_nota` diagnostics) are not typed.
  */
+import type { HoyTransfer, Payee } from "../../financeApi";
 import type { DocSubject } from "../../nueva/docsApi";
+import type { GastosData } from "../../nueva/gastosApi";
 export type Clp = number;
 /** A calendar day, "2026-12-25". */
 export type Iso = string;
@@ -356,6 +358,52 @@ export interface Facturas {
   notas?: string[];
 }
 
+/** A sale a supplier order serves and what comes back from it (the sale's own figures, con IVA). */
+export interface PedidoVenta { caso_id: string; cliente: string; vendido_con_iva: Clp; cobrado_con_iva: Clp; por_cobrar_con_iva: Clp }
+
+/** One live supplier order, as «Pedidos a proveedor» shows it. Pesos are `null` while the order has none (never 0). */
+export interface PedidoFila {
+  id: string;
+  /** An edit, a removal and a payment send it back as `expected_version`. */
+  version: number;
+  proveedor: string;
+  /** The order's own reference or note (the database keeps no separate order number). */
+  referencia: string | null;
+  cotizacion_id: string | null;
+  caso_id: string | null;
+  cliente: string | null;
+  moneda: string;
+  monto_original: number;
+  monto_clp: Clp | null;
+  /** Pesos per unit of the foreign currency the pesos were made with; `estimado` until the order is paid. */
+  dolar: { tasa: number; estimado: boolean } | null;
+  pagado_clp: Clp;
+  debe_clp: Clp | null;
+  pedido_el: Iso;
+  pagado_el: Iso | null;
+  /** The day a person typed on the order (`pagado_el` can also come from its payments). */
+  pagado_el_dicho: Iso | null;
+  pagado_por: "tatiana" | "sebastian" | "ambos" | null;
+  esperado_el: Iso | null;
+  recibido_el: Iso | null;
+  /** The day a person assumes it will be paid (calendar only). */
+  fecha_supuesta: Iso | null;
+  /** The shipment's ONE freight + customs estimate (neto), and this order's sale's share of it. */
+  envio: { proveedor: string; estimacion_neto: Clp | null; tu_parte_neto: Clp | null; origen: string | null; ventas: number } | null;
+  ventas: PedidoVenta[];
+  sin_venta: boolean;
+  /** Sebastián's money already split to this order. */
+  ya_transfirio_clp: Clp;
+  documents: Doc[];
+  pagos: Array<{ grupo: string; fecha: Iso; monto: Clp; pagado_por: string | null; documento: string | null }>;
+}
+
+export interface Pedidos {
+  items: PedidoFila[];
+  /** «Hay que pagar ahora»: the unpaid orders grouped by supplier and day, in the shape the current Finanzas uses. */
+  por_pagar: { transferir: HoyTransfer[]; total: Clp; nosotros: Payee | null };
+}
+
 export interface Cuota { id: string; version: number; numero: number; vence: Iso; monto: Clp; pagada_el: Iso | null; pagado: Clp | null; estado: "pagada" | "atrasada" | "por_pagar" }
 
 /** A Tesorería agreement typed by a person, with its instalments. */
@@ -531,6 +579,9 @@ export interface PanelSnapshot {
   movimientos: Movimientos;
   facturas: Facturas;
   impuestos: Impuestos;
+  pedidos: Pedidos;
+  /** Everything that goes out as the current Gastos lists it (orders, purchase invoices, expenses, giros, estimates), with `Pagó con` and `Pagado el`. */
+  salidas: GastosData;
   calendario: Calendario;
   pendientes: Pendiente[];
 }
@@ -552,6 +603,8 @@ export interface RegistrarPreset {
   socio?: Socio;
   /** The calendar event of the tax being paid. */
   eventoId?: string;
+  /** A supplier order (its id) a «pago a proveedor» starts with ticked. */
+  pedidoId?: string;
   /** The tax period «2026-11» (F29) being paid. */
   periodo?: string;
   /** A giro, by its folio. */

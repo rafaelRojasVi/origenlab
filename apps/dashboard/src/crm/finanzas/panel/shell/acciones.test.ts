@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { PanelSnapshot } from "../snapshot/types";
+import type { BulkRow } from "../../nueva/bulkApply";
 import { AccionError, ctxReal, ejecutar, type Accion, type Ctx } from "./acciones";
 
 type Llamada = [string, Record<string, unknown>];
@@ -303,5 +304,125 @@ describe("ctxReal.send: one request, its own idempotency key", () => {
     expect(keys[0]).toBeTruthy();
     expect(keys[0]).not.toBe(keys[1]);
     expect(JSON.parse(String(calls[0][1].body))).toMatchObject({ amount_clp: 1 });
+  });
+});
+
+describe("ejecutar: supplier orders and who paid (phase 2)", () => {
+  const nuevo = { supplier_name: "Proveedor Nuevo", ordered_on: "2026-12-10", amount_original: 1000, currency: "USD", opportunity_id: "caso-1" };
+
+  it("pedido_guardar (new) → upsert-supplier-order; undo → remove-supplier-order at the receipt's version", async () => {
+    const { ctx, llamadas } = fake();
+    const h = await ejecutar({ k: "pedido_guardar", args: nuevo, antes: null }, ctx, snap());
+    expect(llamadas[0]).toEqual(["/v2/commands/upsert-supplier-order", expect.objectContaining(nuevo)]);
+    expect(h.mensaje).toMatch(/^Pedido agregado/);
+    await h.deshacer!();
+    expect(llamadas[1][0]).toBe("/v2/commands/remove-supplier-order");
+    expect(llamadas[1][1]).toMatchObject({ expected_version: 4 });
+  });
+
+  it("pedido_guardar (edit) keeps the order's quote and its undo writes the old values back, clearing what the edit set", async () => {
+    const { ctx, llamadas } = fake();
+    const S = snap();
+    const antes = { ...S.pedidos.items[0], cotizacion_id: "q-1" };
+    await ejecutar({ k: "pedido_guardar", args: { ...nuevo, order_id: "so-1", expected_version: 2, paid_on: "2026-12-11" }, antes }, ctx, S);
+    expect(llamadas[0][1]).toMatchObject({ order_id: "so-1", expected_version: 2, quote_id: "q-1", paid_on: "2026-12-11" });
+    const h = await ejecutar({ k: "pedido_guardar", args: { ...nuevo, order_id: "so-1", expected_version: 2, paid_on: "2026-12-11" }, antes }, ctx, S);
+    await h.deshacer!();
+    const back = llamadas.at(-1)!;
+    expect(back[0]).toBe("/v2/commands/upsert-supplier-order");
+    expect(back[1]).toMatchObject({ order_id: "so-1", expected_version: 4, supplier_name: antes.proveedor, amount_original: 3000, currency: "USD", quote_id: "q-1", paid_by: null });
+    expect(back[1]).not.toHaveProperty("paid_on"); // the day the first version said (none) is not invented
+  });
+
+  it("pedido_quitar → remove-supplier-order with the reason; undo → restore-supplier-order", async () => {
+    const { ctx, llamadas } = fake();
+    const h = await ejecutar({ k: "pedido_quitar", id: "so-1", version: 2, nombre: "Proveedor Demo", motivo: "Duplicado" }, ctx, snap());
+    expect(llamadas[0]).toEqual(["/v2/commands/remove-supplier-order", expect.objectContaining({ order_id: "so-1", expected_version: 2, note: "Duplicado" })]);
+    await h.deshacer!();
+    expect(llamadas[1]).toEqual(["/v2/commands/restore-supplier-order", expect.objectContaining({ order_id: "so-1", expected_version: 4 })]);
+  });
+
+  it("pago_quitar → remove-row-payment; undo → restore-row-payment of the same group", async () => {
+    const { ctx, llamadas } = fake();
+    const h = await ejecutar({ k: "pago_quitar", grupo: "g-1", etiqueta: "Proveedor Demo" }, ctx, snap());
+    await h.deshacer!();
+    expect(llamadas.map((l) => [l[0].replace("/v2/commands/", ""), l[1].payment_group])).toEqual([["remove-row-payment", "g-1"], ["restore-row-payment", "g-1"]]);
+  });
+
+  it("payee → upsert-supplier-payee (new: no version, no undo; edit: version, undo writes the old text back)", async () => {
+    const { ctx, llamadas } = fake();
+    const nueva = await ejecutar({ k: "payee", supplierKey: "proveedor demo", nombre: "Proveedor Demo", details: " Cuenta 1 ", version: null, antes: null }, ctx, snap());
+    expect(llamadas[0][1]).toMatchObject({ supplier_key: "proveedor demo", details: "Cuenta 1" });
+    expect(llamadas[0][1]).not.toHaveProperty("expected_version");
+    expect(nueva.deshacer).toBeNull();
+    const h = await ejecutar({ k: "payee", supplierKey: "nosotros", nombre: "nosotros", details: "Cuenta 2", version: 1, antes: "Cuenta 1" }, ctx, snap());
+    expect(llamadas[1][1]).toMatchObject({ supplier_key: "nosotros", expected_version: 1 });
+    await h.deshacer!();
+    expect(llamadas[2][1]).toMatchObject({ supplier_key: "nosotros", details: "Cuenta 1", expected_version: 4 });
+  });
+
+  it("pago_pedidos paid direct to the supplier: undo clears the split, removes the transfer and puts each order back as it was", async () => {
+    const { ctx, llamadas } = fake();
+    const h = await ejecutar({ k: "pago_pedidos", pedidoIds: ["so-1"], pagadoA: "proveedor", fecha: "2026-12-10", monto: 3000000, proveedor: "Proveedor Demo" }, ctx, snap());
+    expect(h.deshacer).not.toBeNull();
+    await h.deshacer!();
+    expect(rutas(llamadas)).toEqual(["pay-orders-by-partner", "allocate-partner-transfer", "remove-partner-transfer", "upsert-supplier-order"]);
+    expect(llamadas[3][1]).toMatchObject({ order_id: "so-1", expected_version: 3, amount_original: 3000, currency: "USD", amount_clp: 3000000, paid_by: null });
+    expect(llamadas[3][1]).not.toHaveProperty("paid_on");
+  });
+
+  it("pagado_por / pagado_el → set-paid-by / set-paid-on; undo sends what was there before", async () => {
+    const { ctx, llamadas } = fake();
+    const por = await ejecutar({ k: "pagado_por", sujeto: "supplier_order", id: "so-1", version: 2, nombre: "Demo", valor: "sebastian", antes: null }, ctx, snap());
+    expect(llamadas[0]).toEqual(["/v2/commands/set-paid-by", expect.objectContaining({ subject_kind: "supplier_order", subject_id: "so-1", expected_version: 2, paid_by: "sebastian" })]);
+    await por.deshacer!();
+    expect(llamadas[1][1]).toMatchObject({ expected_version: 4, paid_by: null });
+    const el = await ejecutar({ k: "pagado_el", sujeto: "expense", id: "ex-9", version: 5, nombre: "Gasto", valor: "2026-12-10", antes: "2026-12-01" }, ctx, snap());
+    expect(llamadas[2]).toEqual(["/v2/commands/set-paid-on", expect.objectContaining({ subject_kind: "expense", subject_id: "ex-9", expected_version: 5, paid_on: "2026-12-10" })]);
+    await el.deshacer!();
+    expect(llamadas[3][1]).toMatchObject({ paid_on: "2026-12-01", expected_version: 4 });
+  });
+
+  const fila = (id: string, version: number): BulkRow => ({ id, kind: "expense", subjectId: `x-${id}`, version, paid_by: null, paid_on: null });
+  it("pagado_lote → one set-paid-by + set-paid-on per row with progress; a failed row is reported and the rest stay done; undo goes back", async () => {
+    const { ctx, llamadas } = fake();
+    const avance: number[] = [];
+    let fallas: unknown[] = [];
+    const h = await ejecutar({ k: "pagado_lote", filas: [fila("a", 1), fila("b", 1)], cambio: { paid_by: "tatiana", paid_on: "2026-12-10" }, nombres: { a: "A", b: "B" }, progreso: (n) => avance.push(n), fallas: (f) => { fallas = f; } }, ctx, snap());
+    expect(rutas(llamadas)).toEqual(["set-paid-by", "set-paid-on", "set-paid-by", "set-paid-on"]);
+    expect(avance).toEqual([1, 2]);
+    expect(fallas).toEqual([]);
+    await h.deshacer!();
+    expect(rutas(llamadas).slice(4)).toEqual(["set-paid-by", "set-paid-on", "set-paid-by", "set-paid-on"]);
+
+    const mal = fake();
+    mal.ctx.send = vi.fn(async (p, b) => { if (b.subject_id === "x-b") throw new Error("boom"); mal.llamadas.push([p, b]); return { version: 4 }; });
+    const parcial = await ejecutar({ k: "pagado_lote", filas: [fila("a", 1), fila("b", 1)], cambio: { paid_by: "tatiana" }, nombres: { a: "A", b: "B" }, fallas: (f) => { fallas = f; } }, mal.ctx, snap());
+    expect(parcial.mensaje).toMatch(/1 fila guardada, 1 con problema/);
+    expect(fallas).toHaveLength(1);
+    expect(fallas[0]).toMatchObject({ id: "b", nombre: "B" });
+  });
+
+  it("pagado_lote where every row fails is a refusal (the store reverts and shows it)", async () => {
+    const { ctx } = fake();
+    ctx.send = vi.fn(async () => { throw new Error("no"); });
+    await expect(ejecutar({ k: "pagado_lote", filas: [fila("a", 1)], cambio: { paid_by: "tatiana" }, nombres: {} }, ctx, snap())).rejects.toBeInstanceOf(AccionError);
+  });
+
+  it("compra_enlace → link-order-document factura|distinta; undo → unlink-order-document with the link's version", async () => {
+    const { ctx, llamadas } = fake();
+    const h = await ejecutar({ k: "compra_enlace", pedidoId: "so-1", documentoId: "pd-1", tipo: "distinta" }, ctx, snap());
+    expect(llamadas[0]).toEqual(["/v2/commands/link-order-document", expect.objectContaining({ supplier_order_id: "so-1", purchase_document_id: "pd-1", kind: "distinta" })]);
+    await h.deshacer!();
+    expect(llamadas[1][0]).toBe("/v2/commands/unlink-order-document");
+    expect(llamadas[1][1]).toMatchObject({ expected_version: 4 });
+  });
+
+  it("compra_venta → allocate-purchase of each purchase to the sale (share 1); undo clears each split", async () => {
+    const { ctx, llamadas } = fake();
+    const h = await ejecutar({ k: "compra_venta", documentos: [{ id: "pd-1", nombre: "A" }, { id: "pd-2", nombre: "B" }], casoId: "caso-1" }, ctx, snap());
+    expect(llamadas.map((l) => l[1])).toEqual([expect.objectContaining({ purchase_document_id: "pd-1", allocations: [{ opportunity_id: "caso-1", share: 1 }] }), expect.objectContaining({ purchase_document_id: "pd-2" })]);
+    await h.deshacer!();
+    expect(llamadas.slice(2).map((l) => [l[1].purchase_document_id, l[1].allocations])).toEqual([["pd-1", []], ["pd-2", []]]);
   });
 });
