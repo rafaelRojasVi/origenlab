@@ -6,8 +6,9 @@ import { useState } from "react";
 import { Button, ConfirmDialog, fmtDate } from "../../../ui";
 import { CederSheet, PayoutSheet } from "../../nueva/FactoringSheets";
 import { cesionAlerts, type Cesion } from "../../nueva/factoringCalc";
-import { amountEcho } from "../../nueva/TransferSheet";
-import { Campo, Hoja, INPUT } from "../kit/Hoja";
+import { Campo, Hoja } from "../kit/Hoja";
+import { FechaInput, useChequeoFechas } from "../kit/FechaInput";
+import { MontoInput } from "../kit/MontoInput";
 import { Monto, moneyText } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import type { FacturaVentaFila, Financiamiento, Liquidacion } from "../snapshot/types";
@@ -133,21 +134,23 @@ export function PagosDeFactura({ f }: { f: FacturaVentaFila }) {
 
 function CorregirCobro({ folio, tope, e, hoy, guardando, onSave, onClose }: { folio: number; tope: number; e: Edicion; hoy: string; guardando: boolean; onSave: (fecha: string, monto: number) => void; onClose: () => void }) {
   const [fecha, setFecha] = useState(e.fecha);
-  const [texto, setTexto] = useState(String(e.monto));
+  const [monto, setMonto] = useState(e.monto);
   const [error, setError] = useState<string | null>(null);
-  const m = amountEcho(texto);
+  const chequeo = useChequeoFechas();
   const enviar = () => {
+    const mal = chequeo.problema();
+    if (mal) return setError(mal);
     if (!fecha) return setError("Escribe el día del cobro.");
     if (fecha > hoy) return setError("Ese día todavía no ha llegado.");
-    if (m.value === null || m.value <= 0) return setError(m.error ?? "Escribe el monto en pesos.");
-    if (m.value > tope) return setError(`Pasa del total de la factura (${moneyText(tope, { base: "con_iva" })}).`);
+    if (!(monto > 0)) return setError("Escribe el monto en pesos.");
+    if (monto > tope) return setError(`Pasa del total de la factura (${moneyText(tope, { base: "con_iva" })}).`);
     setError(null);
-    onSave(fecha, m.value);
+    onSave(fecha, monto);
   };
   return (
     <Hoja titulo={`Corregir el cobro de la factura ${folio}`} subtitulo="Se anota el cobro correcto y se quita el equivocado: queda todo en el Registro." onClose={onClose} onSubmit={enviar} guardando={guardando} error={error}>
-      <Campo label="Día del cobro" htmlFor="cc-dia"><input id="cc-dia" type="date" max={hoy} value={fecha} onChange={(x) => setFecha(x.target.value)} className={INPUT} /></Campo>
-      <Campo label="Monto cobrado, con IVA" htmlFor="cc-monto" ayuda={m.error ?? (m.echo || undefined)}><input id="cc-monto" inputMode="numeric" value={texto} onChange={(x) => setTexto(x.target.value)} className={INPUT} /></Campo>
+      <Campo label="Día del cobro" htmlFor="cc-dia"><FechaInput id="cc-dia" label="Día del cobro" value={fecha} onChange={setFecha} hoy={hoy} {...chequeo.fecha("cc-dia")} /></Campo>
+      <Campo label="Monto cobrado, con IVA" htmlFor="cc-monto"><MontoInput id="cc-monto" label="Monto cobrado, con IVA" value={monto} onChange={setMonto} /></Campo>
     </Hoja>
   );
 }

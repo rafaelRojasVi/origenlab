@@ -11,8 +11,8 @@ import { loadPanelSnapshot } from "../snapshot/loader";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { RegistrarPreset } from "../snapshot/types";
 import { fetchJsonGet } from "../../../../api/operatorClient";
-import { EnteroInput } from "./EnteroInput";
-import { MontoInput } from "./MontoInput";
+import { EnteroInput } from "../kit/EnteroInput";
+import { MontoInput } from "../kit/MontoInput";
 import { Registrar } from "./Registrar";
 
 vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));

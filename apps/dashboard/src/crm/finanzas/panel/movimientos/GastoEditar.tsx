@@ -4,9 +4,9 @@ import { SelectInput } from "../../../ui";
 import { CATEGORY_LABEL } from "../../nueva/gastosCalc";
 import { singlePayer, type GastoRow, type PaidBy } from "../../nueva/gastosApi";
 import { Campo, Hoja, INPUT } from "../kit/Hoja";
-import { FechaInput } from "../registrar/FechaInput";
+import { FechaInput } from "../kit/FechaInput";
 import { SIN_IVA } from "../registrar/formulario";
-import { MontoInput } from "../registrar/MontoInput";
+import { MontoInput } from "../kit/MontoInput";
 import { usePanel } from "../shell/store";
 
 const CATEGORIAS = Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }));

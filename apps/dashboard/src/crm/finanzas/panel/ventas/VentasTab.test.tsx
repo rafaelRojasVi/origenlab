@@ -55,7 +55,7 @@ describe("Ventas tab", () => {
     vi.mocked(loadPanelSnapshot).mockResolvedValue(structuredClone(fixtureSnapshot));
     show(V4);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "✓ El cliente ya pagó a la financiera" }));
-    fireEvent.change(await screen.findByLabelText("Pagó el"), { target: { value: "2026-12-20" } });
+    fireEvent.change(await screen.findByLabelText("Pagó el"), { target: { value: "20-12-2026" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Guardar" }).at(-1)!);
     await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/record-cession-client-payment", expect.objectContaining({ cession_id: "ces-1", expected_version: 1, paid_on: "2026-12-20" })));
   });

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Editable } from "./Editable";
 
 function abrir(onSave = vi.fn()) {
-  render(<table><tbody><tr><td><Editable kind="fecha" valor="2026-12-10" texto="10 dic" ariaLabel="Fecha 10 dic: cambiar" titulo="Cambiar la fecha" onSave={onSave} /></td></tr></tbody></table>);
+  render(<table><tbody><tr><td><Editable kind="fecha" valor="2026-12-10" texto="10 dic" ariaLabel="Fecha 10 dic: cambiar" titulo="Cambiar la fecha" hoy="2026-12-28" onSave={onSave} /></td></tr></tbody></table>);
   fireEvent.click(screen.getByRole("button", { name: "Fecha 10 dic: cambiar" }));
   return { onSave, campo: screen.getByRole("textbox") as HTMLInputElement };
 }

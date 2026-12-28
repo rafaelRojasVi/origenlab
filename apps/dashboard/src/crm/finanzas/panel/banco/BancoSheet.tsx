@@ -2,7 +2,8 @@
 import { useState } from "react";
 import { Button, ConfirmDialog, fmtDate } from "../../../ui";
 import { Campo, Hoja, INPUT } from "../kit/Hoja";
-import { MontoInput } from "../registrar/MontoInput";
+import { FechaInput, useChequeoFechas } from "../kit/FechaInput";
+import { MontoInput } from "../kit/MontoInput";
 import { usePanel } from "../shell/store";
 
 export function BancoSheet({ onClose }: { onClose: () => void }) {
@@ -14,7 +15,10 @@ export function BancoSheet({ onClose }: { onClose: () => void }) {
   const [monto, setMonto] = useState(0);
   const [nota, setNota] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const chequeo = useChequeoFechas();
   const enviar = () => {
+    const mal = chequeo.problema();
+    if (mal) return setError(mal);
     if (!fecha || fecha > hoy) return setError("Escribe el día en que se leyó el saldo; no puede ser futuro.");
     if (!(monto > 0)) return setError("Escribe el saldo en pesos (distinto de cero).");
     setError(null);
@@ -22,7 +26,7 @@ export function BancoSheet({ onClose }: { onClose: () => void }) {
   };
   return (
     <Hoja titulo="Anotar el saldo del banco" subtitulo="Lo que dice la cartola o la app del banco, en pesos" onClose={onClose} onSubmit={enviar} guardando={guardando} error={error}>
-      <Campo label="Día en que se leyó" htmlFor="b-fecha"><input id="b-fecha" type="date" max={hoy} value={fecha} onChange={(e) => setFecha(e.target.value)} className={INPUT} /></Campo>
+      <Campo label="Día en que se leyó" htmlFor="b-fecha"><FechaInput id="b-fecha" label="Día en que se leyó" value={fecha} onChange={setFecha} hoy={hoy} {...chequeo.fecha("b-fecha")} /></Campo>
       <Campo label="Cuenta (banco y últimos dígitos)" htmlFor="b-cuenta" ayuda="Si es la suma de todas las cuentas, déjalo vacío. Una lectura por cuenta y por día."><input id="b-cuenta" value={cuenta} maxLength={60} onChange={(e) => setCuenta(e.target.value)} className={INPUT} placeholder="todas" /></Campo>
       <Campo label="Saldo (pesos)" htmlFor="b-monto" ayuda="Solo pesos enteros. Es lo que hay en el banco, no lo que anotamos nosotros."><MontoInput id="b-monto" value={monto} onChange={setMonto} label="Saldo en pesos" invalid={!!error && !(monto > 0)} /></Campo>
       <Campo label="De dónde se leyó (opcional)" htmlFor="b-nota"><input id="b-nota" value={nota} maxLength={500} onChange={(e) => setNota(e.target.value)} className={INPUT} placeholder="cartola del banco, app, correo…" /></Campo>

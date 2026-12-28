@@ -186,13 +186,13 @@ describe("Registrar: «Qué va a pasar» before saving", () => {
     expect(screen.queryByLabelText("Monto con IVA")).toBeNull();
     fireEvent.change(screen.getByLabelText("Monto bruto de la boleta"), { target: { value: "100000" } });
     fireEvent.change(screen.getByLabelText("Retención de la boleta"), { target: { value: "210000" } });
-    expect(frase()).toContain("La retención va en el detalle");
+    expect(frase()).toContain("La retención queda anotada en el gasto");
     expect(await screen.findByText("La retención no puede ser mayor que el monto bruto.")).toHaveAttribute("id", "r-retencion-error");
     expect(screen.getByRole("button", { name: /^Guardar el gasto/ })).toBeDisabled();
     expect(send).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Retención de la boleta"), { target: { value: "15250" } });
     fireEvent.click(screen.getByRole("button", { name: /^Guardar el gasto/ }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/upsert-expense", expect.objectContaining({ category: "honorarios", amount_clp: 100000, expense_notes: expect.stringMatching(/retención de la boleta: \$\s15\.250/) })));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("/v2/commands/upsert-expense", expect.objectContaining({ category: "honorarios", amount_clp: 100000, retencion_clp: 15250, sin_iva: true })));
   });
 
   it("an amount that cannot be read says so beside its field, in Spanish, and the field points to it; «Guardar» waits", () => {

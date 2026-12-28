@@ -140,7 +140,7 @@ describe("ImpuestosTab", () => {
     fireEvent.change(within(d).getByLabelText("Giros que cubre (folio del SII)"), { target: { value: "9002" } });
     fireEvent.change(within(d).getByLabelText("Total del convenio en pesos"), { target: { value: "60000" } });
     fireEvent.change(within(d).getByLabelText("Cuántas"), { target: { value: "2" } });
-    fireEvent.change(within(d).getByLabelText("Primera vence"), { target: { value: "2027-01-31" } });
+    fireEvent.change(within(d).getByLabelText("Primera vence"), { target: { value: "31-01-2027" } });
     fireEvent.change(within(d).getByLabelText("Monto de cada cuota en pesos"), { target: { value: "30000" } });
     fireEvent.click(within(d).getByRole("button", { name: "Armar las cuotas" }));
     expect(within(d).getByRole("list", { name: "Cuotas del convenio" }).children).toHaveLength(2);

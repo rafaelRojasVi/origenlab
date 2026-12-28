@@ -29,7 +29,7 @@ export function CesionAcciones({ i, quiet = false }: { i: Financiamiento; quiet?
       )}
       <Archivos titulo={`Cesión de la factura ${i.factura}`} sujeto={{ tipo: "invoice_cession", id: i.cesion_id }} docs={i.documents} tipo="otro" />
       {hoja === "vence" ? (
-        <FechaSheet titulo="Fecha en que el cliente le paga a la financiera" subtitulo={`Factura ${i.factura} · cedida el ${fmtDate(i.cedida_el)} a ${i.factora}`} etiqueta="El cliente debe pagarle a la financiera el" min={i.cedida_el} valor={i.vence_cliente_a_factora} guardando={guardando}
+        <FechaSheet titulo="Fecha en que el cliente le paga a la financiera" subtitulo={`Factura ${i.factura} · cedida el ${fmtDate(i.cedida_el)} a ${i.factora}`} etiqueta="El cliente debe pagarle a la financiera el" min={i.cedida_el} valor={i.vence_cliente_a_factora} guardando={guardando} hoy={hoy}
           ayuda="Es el día que dice el contrato o el aviso de cesión. No cambia ninguna cifra: solo fija cuándo está atrasado." onClose={cierra}
           onSave={(dia) => void guardar({ k: "cesion_vence", cesionId: i.cesion_id, version: i.cesion_version, dia, antes: i.vence_cliente_a_factora }, { alTerminar: cierra })} />
       ) : null}
@@ -38,7 +38,7 @@ export function CesionAcciones({ i, quiet = false }: { i: Financiamiento; quiet?
           onCancel={cierra} onConfirm={(motivo) => { cierra(); void guardar({ k: "cesion_cliente_no_pago", cesionId: i.cesion_id, version: i.cesion_version, fecha: pago.fecha, motivo }); }} />
       ) : null}
       {hoja === "pago" ? (
-        <FechaSheet titulo="El cliente ya pagó a la financiera" subtitulo={`Factura ${i.factura} · ${i.factora}`} etiqueta="Pagó el" min={i.cedida_el} max={hoy} valor={hoy} guardando={guardando}
+        <FechaSheet titulo="El cliente ya pagó a la financiera" subtitulo={`Factura ${i.factura} · ${i.factora}`} etiqueta="Pagó el" min={i.cedida_el} max={hoy} valor={hoy} guardando={guardando} hoy={hoy}
           ayuda="Anota solo lo que sabes: la financiera lo avisó o lo viste en un documento." onClose={cierra}
           onSave={(dia) => { if (dia) void guardar({ k: "cesion_cliente_pago", cesionId: i.cesion_id, version: i.cesion_version, fecha: dia }, { alTerminar: cierra }); }} />
       ) : null}

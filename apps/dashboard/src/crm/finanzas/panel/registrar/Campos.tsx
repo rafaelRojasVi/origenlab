@@ -6,8 +6,8 @@ import { shortName } from "../../nueva/gastosCalc";
 import { remaining } from "../../nueva/paymentCalc";
 import { clp } from "../../nueva/plataCalc";
 import type { PanelSnapshot, Socio } from "../snapshot/types";
-import { FechaInput } from "./FechaInput";
-import { MontoInput } from "./MontoInput";
+import { FechaInput } from "../kit/FechaInput";
+import { MontoInput } from "../kit/MontoInput";
 import { cedibles, CATEGORIAS, elegirVenta, facturasPagables, impuestosPagables, listaPagable, repartoDeEntrega, SIN_IVA, sumaDeFilas, ventasAbiertas, type Form, type PagoModo } from "./formulario";
 
 const corto = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

@@ -43,10 +43,10 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
     const signo = entra ? "+" : "−";
     const pie = `${entra ? "entra" : "sale"} · ${u.fuera ? "pagado directo por un socio, fuera de la caja" : u.kind === "gasto" && sinFactura.has(`${u.fecha}|${u.sale}`) ? SIN_FACTURA : UNIDAD[u.kind]}`;
     if (!u.editable) return <span title={SIN_ORDEN}>{signo} <Monto clp={n} /><small className="block whitespace-normal text-xs text-ink-faint">{pie}</small></span>;
-    return <span>{signo} <Editable kind="monto" valor={n} texto={clp(n)} ariaLabel={`Monto ${clp(n)}: cambiar`} titulo="Cambiar el monto: queda por confirmar otra vez" onSave={(v) => acc.monto(u, Number(v))} /><small className="block whitespace-normal text-xs text-ink-faint">{pie}</small></span>;
+    return <span>{signo} <Editable kind="monto" valor={n} texto={clp(n)} ariaLabel={`Monto ${clp(n)}: cambiar`} titulo="Cambiar el monto: queda por confirmar otra vez" hoy={S.meta.fecha_datos} onSave={(v) => acc.monto(u, Number(v))} /><small className="block whitespace-normal text-xs text-ink-faint">{pie}</small></span>;
   };
   const cols: Col<Unidad>[] = [
-    { key: "fecha", label: "Fecha", width: "5.5rem", cell: (u) => (u.editable ? <Editable kind="fecha" valor={u.fecha} texto={diaCorto(u.fecha)} ariaLabel={`Fecha ${fmtDate(u.fecha)}: cambiar`} titulo="Cambiar la fecha: queda por confirmar otra vez" onSave={(v) => acc.fecha(u, String(v))} /> : <span className="tabular-nums" title={SIN_ORDEN}>{diaCorto(u.fecha)}</span>) },
+    { key: "fecha", label: "Fecha", width: "5.5rem", cell: (u) => (u.editable ? <Editable kind="fecha" valor={u.fecha} texto={diaCorto(u.fecha)} ariaLabel={`Fecha ${fmtDate(u.fecha)}: cambiar`} titulo="Cambiar la fecha: queda por confirmar otra vez" hoy={S.meta.fecha_datos} onSave={(v) => acc.fecha(u, String(v))} /> : <span className="tabular-nums" title={SIN_ORDEN}>{diaCorto(u.fecha)}</span>) },
     { key: "que", label: "Qué pasó", cell: (u) => {
       const v = venta(u);
       const abierta = abiertas.has(u.key);

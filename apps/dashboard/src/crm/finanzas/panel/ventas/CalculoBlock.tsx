@@ -1,7 +1,7 @@
 /** «Cómo se calcula»: sale net, minus every cost line, minus PPM, = net profit, ÷ 2 for each partner. Net (no IVA) throughout. */
 import { useState } from "react";
 import { Button, ConfirmDialog, FormField, Panel, TextInput, fmtDate } from "../../../ui";
-import { amountEcho } from "../../nueva/TransferSheet";
+import { MontoInput } from "../kit/MontoInput";
 import { EstBadge } from "../kit/EstBadge";
 import { Termino } from "../kit/Glosario";
 import { Monto, moneyText } from "../kit/Monto";
@@ -25,14 +25,13 @@ function MontoOc({ m }: { m: VentaVM }) {
   const { guardar: guardarAccion, guardando } = usePanel();
   const { v } = m;
   const o = v.monto_oc;
-  const [n, setN] = useState(String(o ? o.neto : v.venta.neto));
+  const [n, setN] = useState(o ? o.neto : v.venta.neto);
   const [motivo, setMotivo] = useState("");
   const [quitando, setQuitando] = useState(false);
-  const a = amountEcho(n);
   const id = `oc-${v.id}`;
   const guardar = () => {
-    if (a.value === null || a.value <= 0) return;
-    void guardarAccion({ k: "monto_oc", casoId: v.caso_id, neto: a.value, motivo: motivo.trim() });
+    if (!(n > 0)) return;
+    void guardarAccion({ k: "monto_oc", casoId: v.caso_id, neto: n, motivo: motivo.trim() });
   };
   return (
     <div className="border-t border-line py-2 text-[13px]">
@@ -43,11 +42,11 @@ function MontoOc({ m }: { m: VentaVM }) {
       <details>
         <summary className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong px-2.5 font-medium text-accent hover:bg-brand-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"><span aria-hidden="true">✎</span>{o ? "Cambiar el monto según la OC" : "Anotar el monto según la OC"}</summary>
         <form className="mt-2 grid gap-2 sm:grid-cols-[1fr_1.4fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); guardar(); }}>
-          <FormField label="Neto según la OC (sin IVA)" htmlFor={id} hint={a.echo || "Se usa cuando la OC del cliente dice otro monto que la cotización."} error={a.error}>
-            <TextInput id={id} value={n} onChange={setN} />
+          <FormField label="Neto según la OC (sin IVA)" htmlFor={id} hint="Se usa cuando la OC del cliente dice otro monto que la cotización.">
+            <MontoInput id={id} label="Neto según la OC, sin IVA, en pesos" value={n} onChange={setN} />
           </FormField>
           <FormField label="Motivo (opcional)" htmlFor={`${id}-m`}><TextInput id={`${id}-m`} value={motivo} onChange={setMotivo} placeholder="Ej.: la OC trae otro precio" /></FormField>
-          <Button type="submit" variant="secondary" disabled={guardando || a.value === null || a.value <= 0}>Guardar</Button>
+          <Button type="submit" variant="secondary" disabled={guardando || !(n > 0)}>Guardar</Button>
         </form>
         {o ? <Button variant="quiet" disabled={guardando} onClick={() => setQuitando(true)}>Quitar lo anotado</Button> : null}
         {quitando ? <ConfirmDialog title="Quitar el monto según la OC" lines={[`Se vuelve al monto de la cotización (en vez de ${moneyText(o?.neto ?? 0)} neto).`, "Queda en el Registro con tu motivo. «Deshacer» vuelve a anotarlo."]} requireReason reasonMax={500} confirmLabel="Quitar"
