@@ -13,6 +13,7 @@ import { FIN_ROOT } from "../../nueva/NuevaHeader";
 import { CalendarColumn } from "../calendario/CalendarColumn";
 import { Registrar } from "../registrar/Registrar";
 import type { PanelTab } from "../snapshot/types";
+import { Fuentes } from "./Fuentes";
 import { usePanelStore, type Panel } from "./store";
 
 export function FinShell({ active, children }: { active: PanelTab; children: (panel: Panel) => ReactNode }) {
@@ -25,12 +26,13 @@ export function FinShell({ active, children }: { active: PanelTab; children: (pa
     </ResourceGate>
   );
   return (
-    <div className={FIN_ROOT} data-fin-tab={active}>
+    <div className={`${FIN_ROOT} fin-tap`} data-fin-tab={active}>
       <PageHeader
         title="Finanzas (nuevo)"
         subtitle={S ? `Cuentas desde el ${fmtDate(S.meta.inicio_cuentas)} · datos al ${fmtDate(S.meta.fecha_datos)}` : undefined}
         actions={<Button variant="primary" onClick={() => store.registrarAbrir()} disabled={!S}>Registrar</Button>}
       />
+      {S ? <Fuentes fuentes={S.meta.fuentes} /> : null}
       <div className="mt-3 grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0">
           {S && !wide ? (

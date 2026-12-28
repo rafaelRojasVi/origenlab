@@ -42,11 +42,56 @@ export interface DineroConfirmable extends Dinero {
   n_sin_comprobante: number;
 }
 
+/** How fresh one source of the numbers is: the SII is read by a robot, the bank balance is typed by a person, DHL has no source. */
+export interface Fuente {
+  clave: "sii" | "banco" | "dhl";
+  nombre: string;
+  estado: "leido" | "sin_lectura" | "a_mano" | "sin_dato" | "sin_conectar";
+  /** When it was read (a day or a moment), `null` when never. */
+  leido_el: string | null;
+  /** Who typed it (the bank balance). */
+  por: string | null;
+}
+
 export interface Meta {
   fecha_datos: Iso;
   inicio_cuentas: Iso;
   moneda: string;
+  fuentes?: Fuente[];
 }
+
+/** One sale's share of what was collected in a month (or in all): where each peso went. */
+export interface RepartoFila {
+  caso_id: string;
+  cliente: string;
+  /** Collected, con IVA. */
+  cobrado: Clp;
+  iva: Clp;
+  ppm: Clp;
+  tatiana: Clp;
+  sebastian: Clp;
+  /** What is left: the cost that goes back to whoever paid it (and the odd peso). */
+  capital: Clp;
+  estimado: boolean;
+  /** The sale has no cost yet: nothing is split. */
+  sin_ficha: boolean;
+}
+export interface RepartoMes {
+  mes: string;
+  entro: Clp;
+  iva: Clp;
+  ppm: Clp;
+  capital: Clp;
+  ganancia_repartida: Clp;
+  gastos_empresa: Clp;
+  gastos_cada_uno: Clp;
+  tatiana: Clp;
+  sebastian: Clp;
+  estimado: boolean;
+  ventas: RepartoFila[];
+  sin_ficha: RepartoFila[];
+}
+export interface Reparto { regla: string; meses: RepartoMes[]; por_venta: RepartoFila[] }
 
 export interface SociosBloque {
   desde: Iso;
@@ -595,6 +640,8 @@ export interface Pendiente {
 export interface PanelSnapshot {
   meta: Meta;
   socios: SociosBloque;
+  /** Where the money collected since the accounts' start went, by month and by sale (the same rule as `socios`). Absent from an older API. */
+  reparto?: Reparto;
   ventas: Venta[];
   financiamientos: {
     items: Financiamiento[];

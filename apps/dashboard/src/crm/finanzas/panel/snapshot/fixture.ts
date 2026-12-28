@@ -78,7 +78,27 @@ const gastoSuMitad = { clp: GASTO_CADA_UNO, estimado: false, fuente, neto: true 
 const DOC = (id: string, kind: string) => ({ id, kind, filename: `${id}.pdf`, content_type: "application/pdf" });
 
 export const fixtureSnapshot: PanelSnapshot = {
-  meta: { fecha_datos: "2026-12-25", inicio_cuentas: "2026-12-01", moneda: "CLP" },
+  meta: {
+    fecha_datos: "2026-12-25", inicio_cuentas: "2026-12-01", moneda: "CLP",
+    fuentes: [
+      { clave: "sii", nombre: "SII (facturas, compras y giros)", estado: "leido", leido_el: "2026-12-24T12:30:00+00:00", por: null },
+      { clave: "banco", nombre: "Saldo del banco", estado: "a_mano", leido_el: "2026-12-20", por: "Operadora Uno" },
+      { clave: "dhl", nombre: "DHL (flete)", estado: "sin_conectar", leido_el: null, por: null },
+    ],
+  },
+  reparto: {
+    regla: "De cada cobro desde el 1-dic: el IVA y el PPM van al SII, cada socio recibe su mitad y el resto es capital que vuelve.",
+    meses: [{
+      mes: "2026-12", entro: 1_190_000, iva: 190_000, ppm: 1_250, capital: 300_000, ganancia_repartida: 698_750, gastos_empresa: 96_000, gastos_cada_uno: 48_000,
+      tatiana: 301_375, sebastian: 301_375, estimado: false,
+      ventas: [{ caso_id: ID(1), cliente: "Cliente Ficticio", cobrado: 1_190_000, iva: 190_000, ppm: 1_250, tatiana: 349_375, sebastian: 349_375, capital: 300_000, estimado: false, sin_ficha: false }],
+      sin_ficha: [{ caso_id: ID(3), cliente: "Universidad Ejemplo", cobrado: 119_000, iva: 0, ppm: 0, tatiana: 0, sebastian: 0, capital: 0, estimado: false, sin_ficha: true }],
+    }],
+    por_venta: [
+      { caso_id: ID(1), cliente: "Cliente Ficticio", cobrado: 1_190_000, iva: 190_000, ppm: 1_250, tatiana: 349_375, sebastian: 349_375, capital: 300_000, estimado: false, sin_ficha: false },
+      { caso_id: ID(3), cliente: "Universidad Ejemplo", cobrado: 119_000, iva: 0, ppm: 0, tatiana: 0, sebastian: 0, capital: 0, estimado: false, sin_ficha: true },
+    ],
+  },
   socios: {
     desde: "2026-12-01",
     regla: "Mitad y mitad de la ganancia; el IVA no se reparte.",

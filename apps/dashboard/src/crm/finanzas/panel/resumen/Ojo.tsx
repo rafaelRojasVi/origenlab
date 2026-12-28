@@ -23,9 +23,9 @@ function Fila({ a }: { a: Alerta }) {
   const id = useId();
   return (
     <li className="px-3 py-0.5">
-      <div className="flex items-center gap-x-3">
+      <div className="flex flex-wrap items-center gap-x-3 sm:flex-nowrap">
         <span aria-hidden="true" className="w-4 shrink-0 text-center text-[13px] font-bold text-warn">!</span>
-        <p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink" title={a.texto}>{a.texto}</p>
+        <p className="min-w-0 flex-1 basis-40 text-[13px] font-semibold text-ink sm:truncate" title={a.texto}>{a.texto}</p>
         {a.monto ? <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-ink">{a.monto}</span> : null}
         {a.sub ? (
           <button type="button" aria-expanded={open} aria-controls={id} className={buttonClass("quiet")} onClick={() => setOpen((v) => !v)}>

@@ -7,6 +7,7 @@ import { fmtDate } from "../../../ui";
 import { FinShell } from "../shell/FinShell";
 import { Ojo } from "./Ojo";
 import { PorRegistrar } from "./PorRegistrar";
+import { Reparto } from "./Reparto";
 import { Socios } from "./Socios";
 import { VentasAbiertas } from "./VentasAbiertas";
 
@@ -23,6 +24,7 @@ export function ResumenPage() {
           <Ojo />
           <PorRegistrar />
           <VentasAbiertas />
+          <Reparto />
         </div>
       )}
     </FinShell>

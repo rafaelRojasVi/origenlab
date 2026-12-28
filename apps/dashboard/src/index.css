@@ -375,6 +375,21 @@ body {
   }
 }
 
+/* «Finanzas (nuevo)» on a phone: every button and link, however small it looks, takes taps in a 44 × 44 px
+   box around it (same trick as .tap-44, for the whole section). */
+@media (max-width: 640px) {
+  .fin-tap :is(button, a[href], summary):not(.absolute, .fixed, .sticky, .tap-44) { position: relative; }
+  .fin-tap :is(button, a[href], summary):not(.absolute, .fixed, .sticky)::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
 /* «Seguimiento»: the row a link (`?caso=`) or «Modo llamadas» points at glows for a moment. */
 @keyframes seg-flash {
   0%, 55% { background-color: var(--color-brand-100); }
