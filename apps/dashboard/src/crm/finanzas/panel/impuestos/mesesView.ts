@@ -27,7 +27,7 @@ export function mesesAnteriores(S: PanelSnapshot, hasta?: string): FilaMes[] {
   const out: FilaMes[] = [];
   for (let k = 0; k <= mdiff(primero, ultimo); k++) {
     const periodo = clave(primero, k), p = por.get(periodo) ?? null;
-    out.push({ periodo, p, giro: giros.find((g) => g.periodo === periodo) ?? null, falta: !p || DICE_QUE_FALTA.test(`${p.fuente} ${p.nota ?? ""}`) });
+    out.push({ periodo, p, giro: giros.find((g) => g.periodo === periodo) ?? null, falta: !p || p.anotado === false || DICE_QUE_FALTA.test(`${p.fuente} ${p.nota ?? ""}`) });
   }
   return out.reverse();
 }

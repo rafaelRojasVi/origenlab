@@ -28,6 +28,10 @@ export interface GastoRow {
   nota_credito?: boolean;
   /** The discount of a factoring cession: a cost of the sale that never left a partner's pocket. */
   descuento?: boolean;
+  /** Company expenses: the category, the withholding of a boleta de honorarios and «sin IVA», as stored (an edit must send them back). */
+  categoria?: string;
+  retencion_clp?: number | null;
+  sin_iva?: boolean;
   version: number;
   source: string;
   refs: { invoice_cession_id?: string | null; supplier_order_id: string | null; purchase_document_ids: string[]; expense_id: string | null; tax_giro_id: string | null; transfer_id: string | null };

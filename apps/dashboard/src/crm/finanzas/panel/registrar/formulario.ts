@@ -235,10 +235,9 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
     case "factoring":
       return f.factura ? { k: "cesion", folio: Number(f.factura), fecha: f.fecha, factora: f.factora, factoraRut: f.factoraRut, deposito: f.monto, comprobante } : null;
     case "gasto": {
-      // The API has no field for a retención: it travels in the detail, as typed from the boleta.
-      const sin = SIN_IVA[f.categoria];
-      const detalle = sin && f.retencion > 0 ? `${f.detalle.trim() ? `${f.detalle.trim()}. ` : ""}${sin.bruto}: ${clp(f.monto)}; ${sin.retencion.toLowerCase()}: ${clp(f.retencion)}.` : f.detalle;
-      return { k: "gasto", fecha: f.fecha, categoria: f.categoria, detalle, monto: f.monto, pagoCon: f.pagoCon, comprobante };
+      // honorarios and sueldos carry no IVA; the retención typed from the boleta is a field of the expense, not text in its note.
+      const sin = !!SIN_IVA[f.categoria];
+      return { k: "gasto", fecha: f.fecha, categoria: f.categoria, detalle: f.detalle, monto: f.monto, pagoCon: f.pagoCon, comprobante, ...(sin ? { sinIva: true, ...(f.retencion > 0 ? { retencion: f.retencion } : {}) } : {}) };
     }
     case "pago_proveedor": {
       if (f.pago === "aun_no") { const refs = pedidosDe(S, filas, f.pedidos); return refs?.length ? { k: "pedido_fecha", pedidos: refs, dia: f.fecha } : null; }
@@ -249,7 +248,7 @@ export function accionDe(S: PanelSnapshot, f: Form, filas: GastoRow[] = []): Acc
       if (pagoCon === "sebastian" && ordenes) {
         return { k: "pago_pedidos", pedidoIds: L.map((r) => r.refs.supplier_order_id as string), pagadoA: f.pagadoA, fecha: f.fecha, monto: f.monto, proveedor: L[0].supplier ?? "el proveedor", comprobante, registra: f.yo.nombre };
       }
-      return { k: "pago_filas", fecha: f.fecha, pagoCon, comprobante, lineas: L.map((r) => ({ subject_kind: docSubject(r)!.kind as "supplier_order" | "purchase_document", subject_id: docSubject(r)!.id, amount_clp: L.length === 1 ? f.monto : remaining(r) })) };
+      return { k: "pago_filas", fecha: f.fecha, pagoCon, comprobante, registra: f.yo.nombre, lineas: L.map((r) => ({ subject_kind: docSubject(r)!.kind as "supplier_order" | "purchase_document", subject_id: docSubject(r)!.id, amount_clp: L.length === 1 ? f.monto : remaining(r) })) };
     }
     case "impuesto": {
       const x = impuestosPagables(S).find((y) => y.id === f.impEv);

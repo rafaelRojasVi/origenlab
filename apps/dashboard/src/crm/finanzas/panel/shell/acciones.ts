@@ -45,11 +45,11 @@ export type Accion =
   /** Sebastián paid one or several supplier orders (`pay-orders-by-partner`). */
   | { k: "pago_pedidos"; pedidoIds: string[]; pagadoA: "empresa" | "proveedor"; fecha: Iso; monto: Clp; proveedor: string; comprobante?: File | null; /** Who is signed in, to name who confirms Sebastián's entrega. */ registra?: string }
   /** One payment over purchase rows or orders (`add-row-payment`). */
-  | { k: "pago_filas"; fecha: Iso; pagoCon: Socio; lineas: PaymentLine[]; comprobante?: File | null }
+  | { k: "pago_filas"; fecha: Iso; pagoCon: Socio; lineas: PaymentLine[]; comprobante?: File | null; /** Who is signed in, to name who confirms Sebastián's entrega. */ registra?: string }
   /** A company expense (`upsert-expense`). */
-  | { k: "gasto"; fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio; comprobante?: File | null }
+  | { k: "gasto"; fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio; comprobante?: File | null; /** Withholding of a boleta de honorarios (0 = none) and «sin IVA»: fields of the expense, not text in its note. */ retencion?: Clp; sinIva?: boolean }
   /** The same expense corrected (`upsert-expense` with its id and version); `antes` is what to put back on «Deshacer». */
-  | { k: "gasto_editar"; id: string; version: number; fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null; antes: { fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null } }
+  | { k: "gasto_editar"; id: string; version: number; fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null; retencion: Clp; sinIva: boolean; antes: { fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null; retencion: Clp; sinIva: boolean } }
   /** A transfer between a partner and the company (`upsert-partner-transfer`), to be confirmed by another person. */
   | { k: "traspaso"; tipo: TraspasoTipo; fecha: Iso; monto: Clp; registra: string; comprobante?: File | null }
   /** A cession of an invoice and what the financing company deposited (`cede-invoice` + `record-cession-payout`). */
@@ -74,6 +74,8 @@ export type Accion =
   | { k: "traspaso_restaurar"; id: string }
   /** A month's F29 as the person read it on the form (`record-tax-period`). The fields left out stay as they are. */
   | { k: "f29_mes"; periodo: string; args: Omit<RecordTaxPeriodArgs, "period" | "expected_version"> }
+  /** An F29 noted by mistake out, with the reason (`remove-tax-period`): the month returns to «falta anotar». `conPago` also takes out the payment noted with it. «Deshacer» notes it again with the values the command answered. */
+  | { k: "f29_quitar"; periodo: string; motivo: string; conPago: boolean }
   /** A Tesorería agreement out, with the reason (`remove-tgr-agreement`; the API refuses while an instalment is paid); «Deshacer» records it again. */
   | { k: "convenio_quitar"; id: string; motivo: string }
   /** Take a case document off its sale, with the reason (`remove-case-document`). Nothing gives it back: attach the file again. */
@@ -278,6 +280,8 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
     }
     case "pago_filas": {
       const primera = a.lineas[0];
+      // His money paid a purchase document: the same command records his entrega (por confirmar) and the one inverse takes both back.
+      const suEntrega = a.pagoCon === "sebastian" && a.lineas.some((l) => l.subject_kind === "purchase_document");
       let docId: string | null = null;
       let aviso = "";
       if (a.comprobante) {
@@ -285,18 +289,23 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       }
       let r: Json;
       try {
-        r = await c.send("/v2/commands/add-row-payment", { paid_on: a.fecha, paid_by: a.pagoCon, ...(docId ? { finance_document_id: docId } : {}), lines: a.lineas, note: `Pago a proveedor. ${DESDE}` });
+        r = await c.send("/v2/commands/add-row-payment", { paid_on: a.fecha, paid_by: a.pagoCon, ...(suEntrega ? { with_partner_entrega: true } : {}), ...(docId ? { finance_document_id: docId } : {}), lines: a.lineas, note: `Pago a proveedor. ${DESDE}` });
       } catch (err) {
         await quitarDoc(c, docId).catch(() => undefined); // refused or lost: the receipt must not stay on the row with no payment behind it
         throw err;
       }
+      const entrega = suEntrega && r.partner_transfer_id ? await conComprobante(c, "partner_transfer", str(r, "partner_transfer_id"), a.comprobante) : { docId: null, aviso: "" };
+      const frase = a.pagoCon === "tatiana" ? PAGO_EMPRESA
+        : !suEntrega ? "Anotado como pagado por Sebastián."
+        : r.partner_transfer_id ? `${PUSO_SEBASTIAN} ${a.registra ? fraseConfirma({ socio: socioDe(a.registra), nombre: a.registra }, "entrega") : "La confirma otra persona con su propio acceso."}`
+        : "Lo que puso Sebastián para esto ya estaba contado: no se suma otra vez.";
       return {
-        mensaje: `Pago a proveedor guardado en ${a.lineas.length} ${a.lineas.length === 1 ? "fila" : "filas"}. ${a.pagoCon === "tatiana" ? PAGO_EMPRESA : "Anotado como pagado por Sebastián."}${aviso}`,
-        deshacer: async () => { await c.send("/v2/commands/remove-row-payment", { payment_group: str(r, "payment_group"), note: DESHECHO }); await quitarDoc(c, docId); },
+        mensaje: `Pago a proveedor guardado en ${a.lineas.length} ${a.lineas.length === 1 ? "fila" : "filas"}. ${frase}${aviso}${entrega.aviso}`,
+        deshacer: async () => { await c.send("/v2/commands/remove-row-payment", { payment_group: str(r, "payment_group"), note: DESHECHO }); await quitarDoc(c, docId); await quitarDoc(c, entrega.docId); },
       };
     }
     case "gasto": {
-      const r = await c.send("/v2/commands/upsert-expense", { month: `${a.fecha.slice(0, 7)}-01`, spent_on: a.fecha, category: a.categoria, amount_clp: a.monto, paid_by: a.pagoCon, ...(a.detalle.trim() ? { expense_notes: a.detalle.trim() } : {}), note: `Gasto de la empresa. ${DESDE}` });
+      const r = await c.send("/v2/commands/upsert-expense", { month: `${a.fecha.slice(0, 7)}-01`, spent_on: a.fecha, category: a.categoria, amount_clp: a.monto, paid_by: a.pagoCon, ...(a.detalle.trim() ? { expense_notes: a.detalle.trim() } : {}), ...(a.retencion ? { retencion_clp: a.retencion } : {}), ...(a.sinIva ? { sin_iva: true } : {}), note: `Gasto de la empresa. ${DESDE}` });
       const d = await conComprobante(c, "expense", str(r, "expense_id"), a.comprobante);
       return {
         mensaje: `Gasto guardado.${d.aviso}`,
@@ -304,7 +313,8 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       };
     }
     case "gasto_editar": {
-      const cuerpo = (x: { fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null }) => ({ month: `${x.fecha.slice(0, 7)}-01`, spent_on: x.fecha, category: x.categoria, amount_clp: x.monto, paid_by: x.pagoCon, ...(x.detalle.trim() ? { expense_notes: x.detalle.trim() } : {}) });
+      // Every field of the expense travels on an edit, or the API would reset what is left out (category, withholding, «sin IVA»).
+      const cuerpo = (x: { fecha: Iso; categoria: string; detalle: string; monto: Clp; pagoCon: Socio | null; retencion: Clp; sinIva: boolean }) => ({ month: `${x.fecha.slice(0, 7)}-01`, spent_on: x.fecha, category: x.categoria, amount_clp: x.monto, paid_by: x.pagoCon, ...(x.detalle.trim() ? { expense_notes: x.detalle.trim() } : {}), ...(x.retencion ? { retencion_clp: x.retencion } : {}), sin_iva: x.sinIva });
       const r = await c.send("/v2/commands/upsert-expense", { ...cuerpo(a), expense_id: a.id, expected_version: a.version, note: `Gasto de la empresa corregido. ${DESDE}` });
       return {
         mensaje: "Gasto guardado.",
@@ -438,6 +448,17 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       return {
         mensaje: `F29 de ${a.periodo} guardado.${vuelve ? "" : " Esa parte no se puede quitar de nuevo: «Deshacer» no está disponible."}`,
         deshacer: vuelve ? async () => { await c.send("/v2/commands/record-tax-period", { period: a.periodo, expected_version: num(r, "version"), ...Object.fromEntries(tocados.map((k) => [k, previo[k]])), note: DESHECHO }); } : null,
+      };
+    }
+    case "f29_quitar": {
+      const mes = S.impuestos.periodos_f29.find((p) => p.periodo === a.periodo);
+      if (!mes?.version) throw new AccionError(`No encuentro un F29 anotado de ${a.periodo}. Recarga la página y vuelve a intentarlo.`);
+      const r = await c.send("/v2/commands/remove-tax-period", { period: a.periodo, expected_version: mes.version, clear_payment: a.conPago, note: a.motivo });
+      const antes = (r.before ?? {}) as Json;
+      const valores = Object.fromEntries((["vat_debit", "vat_credit", "carried_credit", "ppm_rate", "ppm_amount", "f29_total", "paid_on", "paid_amount"] as const).filter((k) => antes[k] != null).map((k) => [k, antes[k]]));
+      return {
+        mensaje: `F29 de ${a.periodo} quitado: el mes vuelve a «falta anotar». Queda en el Registro con su motivo.`,
+        deshacer: async () => { await c.send("/v2/commands/record-tax-period", { period: a.periodo, expected_version: num(r, "version"), ...valores, ...(antes.notes ? { tax_notes: antes.notes } : {}), note: DESHECHO }); },
       };
     }
     case "convenio_quitar": {

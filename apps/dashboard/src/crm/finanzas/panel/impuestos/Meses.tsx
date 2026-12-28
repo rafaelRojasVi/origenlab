@@ -1,6 +1,6 @@
 /** «Meses anteriores»: the F29 of each month as a finance table; a month with no row says «falta registrar». Folded closed. */
 import { useState } from "react";
-import { Badge, Button, Drawer, fmtDate } from "../../../ui";
+import { Badge, Button, ConfirmDialog, Drawer, fmtDate } from "../../../ui";
 import type { IvaMonth } from "../../financeApi";
 import { F29Sheet } from "../../nueva/F29Sheet";
 import { FinTable, type Col } from "../../nueva/FinTable";
@@ -18,7 +18,7 @@ const num = (n: number | null | undefined, base?: "iva" | "ppm") => (n == null ?
 const comoMes = (f: FilaMes, estimado: number | null): IvaMonth => ({ period: f.periodo, to_pay: estimado, recorded: f.p ? { version: f.p.version ?? 1, ppm_rate: f.p.ppm_tasa, ppm_amount: f.p.ppm, f29_total: f.p.total_f29 || null, paid_on: f.p.pagado_el, paid_amount: f.p.pagado || null, notes: f.p.nota ?? null } : null } as unknown as IvaMonth);
 
 export function Meses({ S }: Pick<PanelApi, "S" | "registrarAbrir">) {
-  const filas = mesesAnteriores(S), [abierto, setAbierto] = useState<string | null>(null), [anotando, setAnotando] = useState<FilaMes | null>(null), [eligiendo, setEligiendo] = useState(false);
+  const filas = mesesAnteriores(S), [abierto, setAbierto] = useState<string | null>(null), [quita, setQuita] = useState<FilaMes | null>(null), [anotando, setAnotando] = useState<FilaMes | null>(null), [eligiendo, setEligiendo] = useState(false);
   const { guardar } = usePanel();
   const fila = filas.find((x) => x.periodo === abierto), todos = mesesAnotables(S);
   const cols: Col<FilaMes>[] = [
@@ -44,7 +44,15 @@ export function Meses({ S }: Pick<PanelApi, "S" | "registrarAbrir">) {
           {fila.p.nota ? <p className="text-[13px] text-ink">{fila.p.nota}</p> : null}
           {fila.giro ? <p className="text-[13px] text-ink">El IVA de este mes pasó a un giro de <Monto clp={fila.giro.saldo_sii} base="iva" /> (saldo en el SII).</p> : null}
           <Fuente>{fila.p.fuente}</Fuente>
+          {fila.p.version ? <div><Button variant="quiet" onClick={() => setQuita(fila)}>Quitar este F29</Button></div> : null}
         </Drawer>
+      ) : null}
+      {quita?.p ? (
+        <ConfirmDialog title={`Quitar el F29 de ${periodText(quita.periodo)}`} requireReason reasonMax={500} confirmLabel="Quitar el F29"
+          lines={[`El mes vuelve a «falta anotar» y el IVA se calcula de nuevo con las facturas y compras registradas. La fila no se borra: queda en el Registro con tu motivo.`,
+            ...(quita.p.pagado_el ? [`Este F29 tiene un pago anotado (${quita.p.pagado.toLocaleString("es-CL")} pesos el ${fmtDate(quita.p.pagado_el)}): también se quita ese pago, solo del registro de la app; nada se paga ni se devuelve en el SII.`] : []),
+            "«Deshacer» anota el F29 otra vez con los mismos valores."]}
+          onCancel={() => setQuita(null)} onConfirm={(motivo) => { const m = quita; setQuita(null); setAbierto(null); void guardar({ k: "f29_quitar", periodo: m.periodo, motivo, conPago: !!m.p?.pagado_el }); }} />
       ) : null}
       {eligiendo && todos.length ? <ElegirMes meses={todos} inicial={(todos.find((f) => f.falta) ?? todos[0]).periodo} onClose={() => setEligiendo(false)} onElegir={(m) => { setEligiendo(false); setAnotando(m); }} /> : null}
       {anotando ? <F29Sheet month={comoMes(anotando, S.impuestos.proximo_f29?.periodo === anotando.periodo ? S.impuestos.proximo_f29.a_pagar : null)} today={S.meta.fecha_datos} onClose={() => setAnotando(null)} onSaved={() => undefined}

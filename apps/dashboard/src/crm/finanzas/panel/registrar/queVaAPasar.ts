@@ -80,7 +80,7 @@ export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = [], e
     case "gasto": {
       const sin = SIN_IVA[f.categoria];
       L.push(`Se guarda como «Gasto»${monto}${sin ? ` (${f.categoria === "sueldos" ? "sueldos" : "honorarios"}, bruto)` : ""}. Sale una vez de la ganancia a repartir: mitad cada socio, y nadie lo reembolsa (por confirmar con los socios). Baja ${T}; ${S_} no cambia, pero su mitad del gasto baja lo que se le debe.`);
-      if (sin) L.push("La retención va en el detalle, tal como sale en el papel: el sistema no la calcula. Si la empresa retiene, esa retención va en el F29 (código 151) y se declara en la DJ 1879 (SII).");
+      if (sin) L.push("La retención queda anotada en el gasto, tal como sale en el papel: el sistema no la calcula. Si la empresa retiene, esa retención va en el F29 (código 151) y se declara en la DJ 1879 (SII).");
       break;
     }
     case "pago_proveedor": {
@@ -91,7 +91,7 @@ export function queVaAPasar(S: PanelSnapshot, f: Form, filas: GastoRow[] = [], e
       else if (f.pago === "socio") {
         const ordenes = f.pedidos.length > 0 && f.pedidos.every((id) => filas.find((r) => r.id === id)?.refs.supplier_order_id);
         if (ordenes) L.push(`Se guarda como «Pago a proveedor» (${que}${cuanto}), con plata de Sebastián (${f.pagadoA === "empresa" ? "nos la transfirió y la empresa pagó" : "pagó directo al proveedor"}). Sube ${S_}. ${PUSO_SEBASTIAN} ${fraseConfirma(f.yo, "entrega")}`);
-        else L.push(`Se guarda como «Pago a proveedor» (${que}${cuanto}), anotado como pagado por Sebastián. Eso NO crea una Entrega suya: lo que él puso solo sube con una «Entrega de Sebastián» por esa plata. Si todavía no la registraste, hazla aparte; ahí puedes elegir esta compra y se guarda todo junto.`);
+        else L.push(`Se guarda como «Pago a proveedor» (${que}${cuanto}), con plata de Sebastián. Se registra también su Entrega, en el mismo paso: sube ${S_} por lo que esa compra aún no tenía contado (si ya había una entrega separada para ella, no se suma otra vez). ${PUSO_SEBASTIAN} ${fraseConfirma(f.yo, "entrega")} «Deshacer» quita el pago y la entrega juntos.`);
       } else L.push(`No se paga nada: se anota que ${que} se pagará el día que escribas. ${SOLO_DIA} Ninguna cifra de los socios cambia.`);
       L.push(f.pago === "aun_no" ? "El día queda en Papeles, «Pedidos a proveedor», y en el calendario." : DONDE.pago_proveedor);
       return L;

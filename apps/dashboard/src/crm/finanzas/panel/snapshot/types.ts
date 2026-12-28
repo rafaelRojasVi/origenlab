@@ -636,6 +636,8 @@ export interface Impuestos {
   periodos_f29: Array<{
     periodo: string;
     version: number | null;
+    /** `true` = an F29 was noted for this month; `false` = only an estimate row is left (a removed F29): the month is «falta anotar». */
+    anotado?: boolean;
     debito: Clp | null;
     credito: Clp | null;
     remanente_anterior: Clp | null;
