@@ -2,10 +2,11 @@
 import { useRef } from "react";
 import { Badge, Button, fmtDate } from "../../../ui";
 import { crmHash } from "../../../crmRoute";
+import { DOC_ACCEPT } from "../../nueva/docsApi";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { clp } from "../../nueva/plataCalc";
 import { Monto } from "../kit/Monto";
-import { NOMBRE } from "../registrar/efectos";
+import { NOMBRE } from "../shell/acciones";
 import { usePanel } from "../shell/store";
 import type { Socio } from "../snapshot/types";
 import { Editable } from "./Editable";
@@ -15,13 +16,15 @@ const UNIDAD: Record<string, string> = { cobro: "con IVA", pago_proveedor: "con 
 const quien = (u: Unidad) => u.who ?? (u.kind === "cobro" ? "el cliente" : u.kind === "factoring" ? "la financiera" : u.kind === "impuesto" ? "SII / TGR" : "sin dato");
 const diaCorto = (iso: string) => new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))).toLocaleDateString("es-CL", { day: "numeric", month: "short" }).replace(".", "");
 const corto = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Why a row that is not a partner transfer has no «Quitar», «Adjuntar» or edit here (no command takes it by this row). */
+const SIN_ORDEN = "Esta fila viene de un cobro, un gasto o un pago a proveedor: aún no hay una orden para cambiarla desde aquí. Se corrige en su venta o en Papeles.";
 
 export interface Acciones {
   me: Socio;
-  fecha: (u: Unidad, iso: string) => boolean;
-  monto: (u: Unidad, n: number) => boolean;
+  fecha: (u: Unidad, iso: string) => void;
+  monto: (u: Unidad, n: number) => void;
   confirmar: (u: Unidad) => void;
-  adjuntar: (u: Unidad, nombre: string) => void;
+  adjuntar: (u: Unidad, archivo: File) => void;
   quitar: (u: Unidad) => void;
 }
 
@@ -37,11 +40,11 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
     if (!n) return null;
     const signo = entra ? "+" : "−";
     const pie = `${entra ? "entra" : "sale"} · ${u.fuera ? "fuera de la caja" : UNIDAD[u.kind]}`;
-    if (u.fuera || !u.editMonto) return <span title={u.fuera ? "Lo pagó Sebastián directo: no pasa por la cuenta de la empresa" : "Un financiamiento o una compra leída no se edita aquí: quítalo y anótalo de nuevo"}>{signo} <Monto clp={n} /><small className="block text-[10px] text-ink-faint">{pie}</small></span>;
-    return <span>{signo} <Editable kind="monto" valor={n} texto={clp(n)} ariaLabel={`Monto ${clp(n)}: cambiar`} titulo={u.kind === "cobro" ? "Cambiar el monto: se recalcula la venta" : "Cambiar el monto"} onSave={(v) => acc.monto(u, Number(v))} /><small className="block text-[10px] text-ink-faint">{pie}</small></span>;
+    if (!u.editable) return <span title={SIN_ORDEN}>{signo} <Monto clp={n} /><small className="block text-[10px] text-ink-faint">{pie}</small></span>;
+    return <span>{signo} <Editable kind="monto" valor={n} texto={clp(n)} ariaLabel={`Monto ${clp(n)}: cambiar`} titulo="Cambiar el monto: queda por confirmar otra vez" onSave={(v) => acc.monto(u, Number(v))} /><small className="block text-[10px] text-ink-faint">{pie}</small></span>;
   };
   const cols: Col<Unidad>[] = [
-    { key: "fecha", label: "Fecha", width: "5.5rem", cell: (u) => <Editable kind="fecha" valor={u.fecha} texto={diaCorto(u.fecha)} ariaLabel={`Fecha ${fmtDate(u.fecha)}: cambiar`} titulo="Cambiar la fecha" onSave={(v) => acc.fecha(u, String(v))} /> },
+    { key: "fecha", label: "Fecha", width: "5.5rem", cell: (u) => (u.editable ? <Editable kind="fecha" valor={u.fecha} texto={diaCorto(u.fecha)} ariaLabel={`Fecha ${fmtDate(u.fecha)}: cambiar`} titulo="Cambiar la fecha: queda por confirmar otra vez" onSave={(v) => acc.fecha(u, String(v))} /> : <span className="tabular-nums" title={SIN_ORDEN}>{diaCorto(u.fecha)}</span>) },
     { key: "que", label: "Qué pasó", cell: (u) => {
       const v = venta(u);
       const abierta = abiertas.has(u.key);
@@ -67,19 +70,19 @@ export function TablaMovimientos({ rows, acc, abiertas, alternar }: { rows: Unid
         {u.comprobante === false ? (
           <>
             <Badge tone="warn">sin comprobante</Badge>
-            <Button variant="quiet" onClick={() => { para.current = u; archivo.current?.click(); }} aria-label={`Adjuntar comprobante de ${u.label} del ${fmtDate(u.fecha)}`}>Adjuntar</Button>
+            <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => { para.current = u; archivo.current?.click(); }} aria-label={`Adjuntar comprobante de ${u.label} del ${fmtDate(u.fecha)}`}>Adjuntar</Button>
           </>
         ) : u.archivo ? <span className="break-all text-[11px] text-ink-muted">📎 {u.archivo}</span> : null}
         {u.antes ? <Badge tone="neutral" title="Es de antes del 1 de diciembre: no cuenta en las cuentas de los socios">antes del 1 dic</Badge> : null}
-        <Button variant="quiet" disabled={!u.canRemove} title={u.canRemove ? undefined : "Un financiamiento ya leído del SII se corrige desde Papeles"} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>Quitar</Button>
+        <Button variant="quiet" disabled={!u.editable} title={u.editable ? undefined : SIN_ORDEN} onClick={() => acc.quitar(u)} aria-label={`Quitar ${u.label} de ${clp(u.monto)} del ${fmtDate(u.fecha)}`}>Quitar</Button>
       </div>
     ) },
   ];
   return (
     <>
-      <FinTable cols={cols} rows={rows} rowKey={(u) => u.key} rowClass={(u) => (u.nuevo ? "bg-brand-50" : "")} maxHeight="none" label="Movimientos de plata, el más nuevo primero"
+      <FinTable cols={cols} rows={rows} rowKey={(u) => u.key} maxHeight="none" label="Movimientos de plata, el más nuevo primero"
         empty={<>Ningún movimiento con ese filtro. Prueba otro filtro o borra la búsqueda.</>} />
-      <input ref={archivo} type="file" hidden accept=".pdf,image/*" aria-label="Comprobante" onChange={(e) => { const n = e.target.files?.[0]?.name; if (n && para.current) acc.adjuntar(para.current, n); e.target.value = ""; }} />
+      <input ref={archivo} type="file" hidden accept={DOC_ACCEPT} aria-label="Comprobante" onChange={(e) => { const x = e.target.files?.[0]; if (x && para.current) acc.adjuntar(para.current, x); e.target.value = ""; }} />
     </>
   );
 }

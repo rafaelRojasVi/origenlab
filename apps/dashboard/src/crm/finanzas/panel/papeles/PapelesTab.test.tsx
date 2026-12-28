@@ -26,16 +26,13 @@ describe("PapelesTab", () => {
     expect(screen.queryByRole("table", { name: /Facturas de venta/ })).not.toBeInTheDocument();
   });
 
-  it("«Marcar emitida» moves the sale to the sales invoices, and «Deshacer» brings it back", () => {
+  it("«Marcar emitida» is disabled and says why (no command marks an invoice by hand)", () => {
     montar();
     fireEvent.click(chip(/^Por emitir/));
-    fireEvent.click(screen.getAllByRole("button", { name: "Marcar emitida" })[0]);
-    expect(chip(/^Facturas de venta/)).toHaveTextContent("(3)");
-    expect(chip(/^Por emitir/)).toHaveTextContent("(0)");
-    expect(screen.getByText("No hay facturas por emitir.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Deshacer" }));
-    expect(chip(/^Facturas de venta/)).toHaveTextContent("(2)");
-    expect(chip(/^Por emitir/)).toHaveTextContent("(1)");
+    const b = screen.getAllByRole("button", { name: "Marcar emitida" })[0];
+    expect(b).toBeDisabled();
+    expect(b).toHaveAttribute("title", expect.stringContaining("todavía no guarda nada"));
+    expect(chip(/^Por emitir/)).toHaveTextContent("(1)"); // nothing moved
   });
 
   it("links a sale invoice to its sale through the tab router", () => {
@@ -44,13 +41,11 @@ describe("PapelesTab", () => {
     expect(window.location.hash).toContain("00000000-0000-4000-8000-000000000001");
   });
 
-  it("opens an invoice in a drawer and keeps the attached file name", () => {
+  it("opens an invoice in a drawer; «Adjuntar» is disabled with its reason", () => {
     montar();
     fireEvent.click(within(screen.getAllByRole("table")[0]).getByText("N.º 101"));
     const d = screen.getByRole("dialog");
-    expect(within(d).getByText("Todavía no hay archivo de este papel")).toBeInTheDocument();
-    const input = within(d).getByLabelText("Adjuntar el archivo", { selector: "input" });
-    fireEvent.change(input, { target: { files: [new File(["x"], "factura.pdf", { type: "application/pdf" })] } });
-    expect(within(d).getByText("factura.pdf")).toBeInTheDocument();
+    expect(within(d).getByText("Este papel todavía no se abre aquí")).toBeInTheDocument();
+    expect(within(d).getByRole("button", { name: "Adjuntar el archivo" })).toBeDisabled();
   });
 });

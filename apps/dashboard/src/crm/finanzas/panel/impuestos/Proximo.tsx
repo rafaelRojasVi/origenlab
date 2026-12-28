@@ -7,7 +7,7 @@ import { Plegable } from "../kit/Plegable";
 import type { Panel as PanelApi } from "../shell/store";
 import { dueText } from "../../nueva/impuestosCalc";
 import { mesLabel } from "../papeles/papelesView";
-import { todosLosEventos } from "../registrar/efectos";
+import { todosLosEventos } from "../registrar/formulario";
 import { proximoImpuesto } from "./proximo";
 
 export function QuienPaga({ S }: Pick<PanelApi, "S">) {

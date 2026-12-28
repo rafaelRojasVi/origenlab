@@ -3,12 +3,12 @@
  * button, the tab's content, and the calendar as a right-hand column (20 rem from `xl`; below it a
  * closed «Lo que viene» fold above the content). Usage in a tab:
  *   `<FinShell active="resumen">{({ S }) => <div>…</div>}</FinShell>`
- * The content is only rendered once the snapshot is loaded; until then the shell shows a skeleton, and with
- * no source at all the dashboard's empty state.
+ * The content is only rendered once the snapshot is loaded; until then the shell shows the dashboard's skeleton, and a
+ * failed read shows its own error state with «Reintentar» (`ResourceGate`).
  */
 import type { ReactNode } from "react";
 import { useMediaQuery } from "../../../motion";
-import { EmptyState, PageHeader, Button, Skeleton, fmtDate } from "../../../ui";
+import { PageHeader, Button, ResourceGate, Skeleton, fmtDate } from "../../../ui";
 import { FIN_ROOT } from "../../nueva/NuevaHeader";
 import { CalendarColumn } from "../calendario/CalendarColumn";
 import { Registrar } from "../registrar/Registrar";
@@ -19,7 +19,11 @@ export function FinShell({ active, children }: { active: PanelTab; children: (pa
   const store = usePanelStore();
   const wide = useMediaQuery("(min-width: 1280px)");
   const { S } = store;
-  const body = store.status === "loading" ? <Skeleton rows={6} /> : S ? children(store as Panel) : <EmptyState title="Todavía no hay datos del panel">Cuando el panel tenga datos aparecerán aquí.</EmptyState>;
+  const body = (
+    <ResourceGate state={store.carga} reload={store.recargar} skeleton={<Skeleton rows={6} />} errorTitle="No se pudo leer el panel de Finanzas">
+      {() => children(store as Panel)}
+    </ResourceGate>
+  );
   return (
     <div className={FIN_ROOT} data-fin-tab={active}>
       <PageHeader

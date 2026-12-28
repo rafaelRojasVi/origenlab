@@ -1,30 +1,40 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Ctx } from "../shell/acciones";
 import { PanelProvider, usePanel } from "../shell/store";
+import { loadPanelSnapshot } from "../snapshot/loader";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { RegistrarPreset } from "../snapshot/types";
 import { elegirRegistrandoComo } from "./registrandoComo";
 import { Registrar } from "./Registrar";
 
-/** Opens the drawer with a preset and shows two headline figures so the test can see what saving did. */
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
+
+/** Opens the drawer with a preset. */
 function Arnes({ preset }: { preset?: RegistrarPreset }) {
-  const { registrarAbrir, S, undo } = usePanel();
+  const { registrarAbrir } = usePanel();
   return (
     <>
       <button onClick={() => registrarAbrir(preset)}>abrir</button>
-      <button onClick={undo}>deshacer</button>
-      <output aria-label="caja">{S.movimientos.resumen.saldo_caja_en_la_base}</output>
-      <output aria-label="adelanto">{S.socios.tatiana.adelanto_tomado.clp}</output>
       <Registrar />
     </>
   );
 }
+/** Commands go to a fake `Ctx`; the reload answers a snapshot where Tatiana's advance grew by what was typed. */
+const send = vi.fn(async (_path: string, _body: Record<string, unknown>) => ({ transfer_id: "tr-1", version: 1 }));
+const ctx: Ctx = { send, attach: async () => "doc", refs: {} as Ctx["refs"] };
 const montar = (preset?: RegistrarPreset) => {
   elegirRegistrandoComo("tatiana");
-  render(<PanelProvider initial={structuredClone(fixtureSnapshot)}><Arnes preset={preset} /></PanelProvider>);
+  render(<PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}><Arnes preset={preset} /></PanelProvider>);
   fireEvent.click(screen.getByText("abrir"));
 };
+
+beforeEach(() => {
+  send.mockClear();
+  vi.mocked(loadPanelSnapshot).mockReset().mockResolvedValue(structuredClone(fixtureSnapshot));
+});
 
 describe("Registrar", () => {
   it("step 1 offers the eight plain choices and the arrow keys walk them", () => {
@@ -41,21 +51,17 @@ describe("Registrar", () => {
     expect(opciones[7]).toHaveFocus(); // wraps
   });
 
-  it("an adelanto: type the amount (formatted as you type), see «Cómo queda», save, and Deshacer brings it all back", () => {
+  it("an adelanto: the amount formats as you type, there is no «Cómo queda» strip, and saving sends ONE command, reloads and closes", async () => {
     montar({ tipo: "adelanto" });
     const monto = screen.getByLabelText("Monto");
-    fireEvent.change(monto, { target: { value: "150000" } });
-    expect(monto).toHaveValue("150.000");
-    const strip = screen.getByRole("region", { name: "Cómo queda" });
-    expect(within(strip).getByText(/Su mitad cobrada − su adelanto/)).toBeInTheDocument();
-    expect(within(strip).getAllByText("− $ 150.000").length).toBeGreaterThan(0); // the cash goes down
+    fireEvent.change(monto, { target: { value: "12000" } });
+    expect(monto).toHaveValue("12.000");
+    expect(screen.queryByRole("region", { name: "Cómo queda" })).toBeNull(); // the browser no longer computes the result
     fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByLabelText("adelanto")).toHaveTextContent("390000");
-    expect(screen.getByLabelText("caja")).toHaveTextContent("40000");
-    fireEvent.click(screen.getByText("deshacer"));
-    expect(screen.getByLabelText("adelanto")).toHaveTextContent("240000");
-    expect(screen.getByLabelText("caja")).toHaveTextContent("190000");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("/v2/commands/upsert-partner-transfer", expect.objectContaining({ partner: "tatiana", direction: "out", amount_clp: 12000, paid_to: "empresa" }));
+    expect(loadPanelSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to save without an amount and says what is missing", () => {
@@ -75,8 +81,8 @@ describe("Registrar", () => {
   it("the person typing is a choice: «Registrando como»", () => {
     montar({ tipo: "entrega" });
     fireEvent.change(screen.getByLabelText("Monto"), { target: { value: "1000" } });
-    expect(screen.getByText(/^Queda por confirmar por Sebastián/)).toBeInTheDocument();
+    expect(screen.getByText(/Lo confirma Sebastián/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sebastián", pressed: false }));
-    expect(screen.getByText(/^Queda por confirmar por Tatiana/)).toBeInTheDocument();
+    expect(screen.getByText(/Lo confirma Tatiana/)).toBeInTheDocument();
   });
 });

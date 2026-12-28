@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formularioInicial, registrar } from "../registrar/modelo";
-import { alertas, casoUuid, confirmarTraspasos, propuestas, quien, quienConfirma, ventasAbiertas } from "./resumenView";
+import { alertas, casoUuid, propuestas, quien, quienConfirma, ventasAbiertas } from "./resumenView";
 import { snapshotDePrueba } from "./prueba";
 
 const sp = (t: string | undefined) => t?.replace(/\u00a0/g, " "); // the money format keeps «$» and the number together with a no-break space
@@ -10,28 +9,6 @@ describe("quienConfirma: the other partner", () => {
     expect(quienConfirma({ tipo: "entrega" })).toBe("Tatiana");
     expect(quienConfirma({ tipo: "retiro" })).toBe("Sebastián");
     expect(quienConfirma({ tipo: "te_volvio" })).toBe("Sebastián");
-  });
-});
-
-describe("confirmarTraspasos", () => {
-  it("moves the amount from «por confirmar» to «confirmado» without changing the totals, and leaves the input alone", () => {
-    const S = snapshotDePrueba();
-    const before = structuredClone(S);
-    const out = confirmarTraspasos(S, ["m3"]);
-    expect(S).toEqual(before);
-    const a = out.socios.tatiana.adelanto_tomado;
-    expect([a.clp, a.por_confirmar, a.confirmado]).toEqual([240000, 0, 240000]);
-    expect(out.socios.sebastian.capital_puesto.por_confirmar).toBe(520000);
-    expect(out.movimientos.socios.find((x) => x.id === "m3")).toMatchObject({ estado: "confirmada", confirmado: true, confirmado_el: "2026-12-25" });
-    expect(out.movimientos.resumen).toMatchObject({ n_por_confirmar: 1, n_confirmados: 3 });
-  });
-
-  it("confirms several at once and ignores a transfer that is already confirmed", () => {
-    const S = snapshotDePrueba();
-    const out = confirmarTraspasos(S, ["m3", "m4", "m1"]);
-    expect(out.socios.sebastian.capital_puesto).toMatchObject({ por_confirmar: 0, confirmado: 2320000, clp: 2320000 });
-    expect(out.movimientos.resumen).toMatchObject({ n_por_confirmar: 0, n_confirmados: 4 });
-    expect(confirmarTraspasos(out, ["m3"])).toBe(out);
   });
 });
 
@@ -47,7 +24,7 @@ describe("propuestas", () => {
   it("leaves hidden ones out and drops the tax registration once the ledger holds it", () => {
     const S = snapshotDePrueba();
     expect(propuestas(S, new Set(["tr-m4", "comp"])).map((p) => p.id)).not.toContain("tr-m4");
-    S.movimientos.caja.push({ ...S.movimientos.caja[0], nuevo: true, kind: "impuesto" } as (typeof S.movimientos.caja)[number]);
+    S.pendientes = S.pendientes.filter((p) => p.id !== "p2"); // the API drops the pending line once the F29 is registered
     expect(propuestas(S, new Set()).map((p) => p.id)).not.toContain("pen-p2");
   });
 
@@ -55,7 +32,7 @@ describe("propuestas", () => {
     const S = snapshotDePrueba();
     S.pendientes = [{ id: "x", tipo: "dato", texto: "Dato suelto", caso: null, fuente: "", bloquea_cifras: false }];
     S.movimientos.socios.forEach((x) => (x.comprobante = true));
-    S.movimientos.socios = confirmarTraspasos(S, ["m3", "m4"]).movimientos.socios;
+    S.movimientos.socios = S.movimientos.socios.map((x) => ({ ...x, confirmado: true, estado: "confirmada" as const }));
     S.facturas.por_emitir = [];
     expect(propuestas(S, new Set())).toEqual([]);
   });
@@ -78,17 +55,6 @@ describe("alertas", () => {
     expect(A).toHaveLength(4);
     expect(A[0].id).toBe("deficit");
     expect(alertas(snapshotDePrueba()).some((x) => x.id === "deficit")).toBe(false);
-  });
-});
-
-describe("a proposal leaves once its registration is saved", () => {
-  it("the F29 proposal is gone after the registrar saves an impuesto, and back when that is undone", () => {
-    const S = snapshotDePrueba();
-    const hay = (X: typeof S) => propuestas(X, new Set()).some((p) => /F29/.test(p.despues));
-    expect(hay(S)).toBe(true);
-    const N = registrar(S, { ...formularioInicial(S, "impuesto", { tipo: "impuesto" }, "tatiana"), monto: 77000 });
-    expect(hay(N)).toBe(false);
-    expect(hay(S)).toBe(true); // `registrar` never touches the snapshot it is given: undo restores it as it was
   });
 });
 

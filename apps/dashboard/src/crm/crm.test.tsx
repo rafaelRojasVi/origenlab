@@ -558,7 +558,9 @@ describe("no write path in the CRM workspace", () => {
   //  - the «Finanzas» client (finanzas/financeApi.ts) POSTs four finance commands (upsert-expense, upsert-supplier-order, set-monthly-target, set-partner-rule).
   const FINANCE_API_CLIENT = "./finanzas/financeApi.ts";
   //  - the «Finanzas desde cero» clients: partner-transfer commands (Mi plata) and finance-document attach/remove.
-  const FINANZAS_NUEVA_CLIENTS = ["./finanzas/nueva/plataApi.ts", "./finanzas/nueva/docsApi.ts", "./finanzas/nueva/gastosApi.ts"];
+  const FINANZAS_NUEVA_CLIENTS = ["./finanzas/nueva/plataApi.ts", "./finanzas/nueva/docsApi.ts", "./finanzas/nueva/gastosApi.ts",
+    // the panel's one command layer (`Accion` → command)
+    "./finanzas/panel/shell/acciones.ts"];
 
   it("never issues a non-GET request or references a command route", () => {
     const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.tsx", "!./**/*.test.ts"], {

@@ -1,39 +1,89 @@
-import { act, renderHook } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { act, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Toaster } from "../../../ui";
+import { OperatorApiError } from "../../../../api/operatorClient";
+import { loadPanelSnapshot } from "../snapshot/loader";
 import { fixtureSnapshot } from "../snapshot/fixture";
-import { PanelProvider, usePanel } from "./store";
+import type { Ctx } from "./acciones";
+import { PanelProvider, cambioDeCifras, usePanel } from "./store";
 
-const wrapper = ({ children }: { children: ReactNode }) => <PanelProvider initial={structuredClone(fixtureSnapshot)}>{children}</PanelProvider>;
-const rename = (cliente: string) => (S: typeof fixtureSnapshot) => ({ ...S, ventas: S.ventas.map((v, i) => (i === 0 ? { ...v, cliente } : v)) });
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
+const cargar = vi.mocked(loadPanelSnapshot);
+
+/** The snapshot the API would answer after the save: Tatiana's «queda hoy» went up by 1.000. */
+const despues = (): typeof fixtureSnapshot => {
+  const S = structuredClone(fixtureSnapshot);
+  S.socios.tatiana.queda_hoy = { ...S.socios.tatiana.queda_hoy, clp: S.socios.tatiana.queda_hoy.clp + 1000 };
+  return S;
+};
+const accion = { k: "gasto", fecha: "2026-12-10", categoria: "oficina", detalle: "", monto: 1000, pagoCon: "tatiana" } as const;
+const ctxCon = (send: Ctx["send"]): Ctx => ({ send, attach: async () => "doc", refs: {} as Ctx["refs"] });
+const montar = (ctx: Ctx) => renderHook(() => usePanel(), { wrapper: ({ children }: { children: ReactNode }) => <PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}>{children}<Toaster /></PanelProvider> });
+
+/** Toasts live in module state and pile up across tests: the newest one is the last. */
+const ultimo = (role: "status" | "alert") => screen.getAllByRole(role).at(-1)!;
 
 describe("panel store", () => {
   beforeEach(() => {
     window.scrollTo = vi.fn(); // jsdom does not implement it
+    cargar.mockReset();
   });
 
-  it("apply then undo restores a deep-equal snapshot", () => {
-    const { result } = renderHook(() => usePanel(), { wrapper });
-    act(() => result.current.apply("Cambio de prueba", rename("Otro Cliente Ficticio")));
-    expect(result.current.S.ventas[0].cliente).toBe("Otro Cliente Ficticio");
-    expect(result.current.canUndo).toBe(true);
-    act(() => result.current.undo());
+  it("guardar: one command, one reload, then a toast with before → after and «Deshacer»", async () => {
+    const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({ expense_id: "e1", version: 1 }));
+    cargar.mockResolvedValue(despues());
+    const { result } = montar(ctxCon(send));
+    let ok = false;
+    await act(async () => { ok = await result.current.guardar(accion); });
+    expect(ok).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(cargar).toHaveBeenCalledTimes(1);
+    expect(result.current.S.socios.tatiana.queda_hoy.clp).toBe(fixtureSnapshot.socios.tatiana.queda_hoy.clp + 1000); // the reload is the truth
+    expect(ultimo("status")).toHaveTextContent(/Gasto guardado\. A Tatiana le queda hoy .* → .*\. A Sebastián \(lo que puso menos lo que le volvió\) .*\(igual\)/);
+    expect(screen.getAllByRole("button", { name: "Deshacer" }).length).toBeGreaterThan(0);
+  });
+
+  it("«Deshacer» sends the inverse command and reloads once more", async () => {
+    const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({ expense_id: "e1", version: 1 }));
+    cargar.mockResolvedValueOnce(despues()).mockResolvedValueOnce(structuredClone(fixtureSnapshot));
+    const { result } = montar(ctxCon(send));
+    await act(async () => { await result.current.guardar(accion); });
+    await act(async () => { screen.getAllByRole("button", { name: "Deshacer" }).at(-1)!.click(); });
+    expect(send.mock.calls.map((c) => c[0])).toEqual(["/v2/commands/upsert-expense", "/v2/commands/remove-expense"]);
+    expect(cargar).toHaveBeenCalledTimes(2);
     expect(result.current.S).toEqual(fixtureSnapshot);
-    expect(result.current.canUndo).toBe(false);
+    expect(ultimo("status")).toHaveTextContent("Deshecho.");
   });
 
-  it("undoes two applies in reverse order", () => {
-    const { result } = renderHook(() => usePanel(), { wrapper });
-    act(() => result.current.apply("Uno", rename("Uno")));
-    act(() => result.current.apply("Dos", rename("Dos")));
-    act(() => result.current.undo());
-    expect(result.current.S.ventas[0].cliente).toBe("Uno");
-    act(() => result.current.undo());
-    expect(result.current.S.ventas[0].cliente).toBe(fixtureSnapshot.ventas[0].cliente);
+  it("a refused save puts the screen back, shows the dashboard's refusal text and reads the snapshot again", async () => {
+    const send = vi.fn(async () => { throw new OperatorApiError(JSON.stringify({ error: { code: "conflict", message: "x", details: { code: "confirmation_by_registrant" } } }), 409); });
+    cargar.mockResolvedValue(structuredClone(fixtureSnapshot));
+    const ctx: Ctx = { ...ctxCon(send), refs: { traspasos: async (ids: string[]) => ids.map((id) => ({ id, version: 1 })) } as unknown as Ctx["refs"] };
+    const { result } = montar(ctx);
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.guardar({ k: "confirmar", ids: ["t1"] }, { optimista: (S) => ({ ...S, ventas: [] }) });
+    });
+    expect(ok).toBe(false);
+    expect(result.current.S).toEqual(fixtureSnapshot); // the optimistic patch is gone
+    expect(ultimo("alert")).toHaveTextContent("No la puedes confirmar tú");
+    expect(cargar).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refusal before any command (no version found) shows its own words and does not reload", async () => {
+    const send = vi.fn();
+    const ctx: Ctx = { ...ctxCon(send), refs: { traspasos: async () => [] } as unknown as Ctx["refs"] };
+    const { result } = montar(ctx);
+    await act(async () => { await result.current.guardar({ k: "quitar_traspaso", id: "x", motivo: "m" }); });
+    expect(send).not.toHaveBeenCalled();
+    expect(ultimo("alert")).toHaveTextContent("No encuentro ese traspaso.");
+    expect(cargar).not.toHaveBeenCalled();
   });
 
   it("opens and closes the registrar with a preset", () => {
-    const { result } = renderHook(() => usePanel(), { wrapper });
+    const { result } = montar(ctxCon(vi.fn()));
     expect(result.current.registrar).toBeNull();
     act(() => result.current.registrarAbrir({ tipo: "cobro", monto: 1000 }));
     expect(result.current.registrar).toEqual({ tipo: "cobro", monto: 1000 });
@@ -42,10 +92,18 @@ describe("panel store", () => {
   });
 
   it("ir changes the address to the tab, with the sale id", () => {
-    const { result } = renderHook(() => usePanel(), { wrapper });
+    const { result } = montar(ctxCon(vi.fn()));
     act(() => result.current.ir("ventas", fixtureSnapshot.ventas[1].caso_id));
     expect(window.location.hash).toBe(`#/finanzas-nuevo/ventas/${fixtureSnapshot.ventas[1].caso_id}`);
     act(() => result.current.ir("impuestos"));
     expect(window.location.hash).toBe("#/finanzas-nuevo/impuestos");
+  });
+});
+
+describe("cambioDeCifras", () => {
+  it("says «sin dato» for a headline the API could not give, never 0", () => {
+    const S = structuredClone(fixtureSnapshot);
+    (S.socios.tatiana.queda_hoy as { clp: number | null }).clp = null;
+    expect(cambioDeCifras(S, fixtureSnapshot)).toContain("sin dato →");
   });
 });

@@ -6,7 +6,7 @@ import { EstBadge } from "../kit/EstBadge";
 import { Monto } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import { Aviso, Fila } from "./bits";
-import { anotarOc, type Linea, type VentaVM } from "./ventasView";
+import type { Linea, VentaVM } from "./ventasView";
 
 const CONCEPTO: Record<string, string> = { pedido: "Pedido a proveedor", compra: "Factura de compra", factoring: "Financiamiento de factura", producto: "Equipo" };
 const etiqueta = (l: Linea) => `${CONCEPTO[l.concepto] ? `${CONCEPTO[l.concepto]} · ` : ""}${l.proveedor}`;
@@ -18,9 +18,9 @@ function LineaCosto({ l, pagado }: { l: Linea; pagado: string | null }) {
   return <Fila label={`− ${etiqueta(l)}`} fuente={fuente}><Monto clp={l.neto} estimado={l.estimado} /> <EstBadge kind={l.estimado ? "estimado" : "real"} /></Fila>;
 }
 
-/** «Monto según la OC»: a field that notes what the client's purchase order says; undoable, it does not recalculate the sale. */
+/** «Monto según la OC»: notes what the client's purchase order says (a real save, with «Deshacer»); the sale's own figures come back recalculated by the API. */
 function MontoOc({ m }: { m: VentaVM }) {
-  const { apply } = usePanel();
+  const { guardar: guardarAccion, guardando } = usePanel();
   const { v } = m;
   const o = v.monto_oc;
   const [n, setN] = useState(String(o ? o.neto : v.venta.neto));
@@ -29,13 +29,13 @@ function MontoOc({ m }: { m: VentaVM }) {
   const id = `oc-${v.id}`;
   const guardar = () => {
     if (a.value === null || a.value <= 0) return;
-    apply(`Monto según la OC de ${v.cliente} anotado`, (S) => anotarOc(S, v.caso_id, a.value, motivo.trim()));
+    void guardarAccion({ k: "monto_oc", casoId: v.caso_id, neto: a.value, motivo: motivo.trim() });
   };
   return (
     <div className="border-t border-line py-2 text-[13px]">
       {o ? (
         <p className="mb-1.5">Monto según la OC (neto): <Monto clp={o.neto} /> <EstBadge kind="real">anotado</EstBadge>
-          <span className="block text-[11px] text-ink-faint">{o.motivo ? `${o.motivo} · ` : ""}La cotización decía <Monto clp={o.antes} base="neto" />. Las cifras de esta ficha se recalculan cuando se registre de verdad.</span></p>
+          <span className="block text-[11px] text-ink-faint">{o.motivo ? `${o.motivo} · ` : ""}La cotización decía <Monto clp={o.antes} base="neto" />. </span></p>
       ) : null}
       <details>
         <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-accent underline underline-offset-2">Monto según la OC</summary>
@@ -44,9 +44,9 @@ function MontoOc({ m }: { m: VentaVM }) {
             <TextInput id={id} value={n} onChange={setN} />
           </FormField>
           <FormField label="Motivo (opcional)" htmlFor={`${id}-m`}><TextInput id={`${id}-m`} value={motivo} onChange={setMotivo} placeholder="Ej.: la OC trae otro precio" /></FormField>
-          <Button type="submit" variant="secondary" disabled={a.value === null || a.value <= 0}>Guardar</Button>
+          <Button type="submit" variant="secondary" disabled={guardando || a.value === null || a.value <= 0}>Guardar</Button>
         </form>
-        {o ? <Button variant="quiet" onClick={() => apply(`Se quitó el monto según la OC de ${v.cliente}`, (S) => anotarOc(S, v.caso_id, null, ""))}>Quitar lo anotado</Button> : null}
+        {o ? <Button variant="quiet" disabled={guardando} onClick={() => void guardarAccion({ k: "monto_oc", casoId: v.caso_id, neto: null, motivo: "" })}>Quitar lo anotado</Button> : null}
       </details>
     </div>
   );
@@ -57,9 +57,9 @@ export function CalculoBlock({ m }: { m: VentaVM }) {
   const c = v.costo, imp = c.importacion_estimada_neto, g = v.ganancia;
   const lineas = v.costo.lineas.filter((l) => l.concepto !== "importacion_estimada" && l.concepto !== "est_import");
   const suma = lineas.reduce((a, l) => a + (l.neto ?? 0), 0);
-  const ajuste = !inc && m.eq !== suma ? m.eq - suma : 0;
-  const chk = v.venta.neto - m.eq - (imp || 0) - c.ppm_neto;
-  const dif = g.neto == null ? 0 : g.neto - chk;
+  const ajuste = !inc && m.eq !== null && m.eq !== suma ? m.eq - suma : 0;
+  const chk = m.eq === null ? null : v.venta.neto - m.eq - (imp || 0) - c.ppm_neto;
+  const dif = g.neto == null || chk === null ? 0 : g.neto - chk;
   const redondeo = !inc && dif !== 0 && Math.abs(dif) <= 3 ? ` Diferencia de $ ${Math.abs(dif)} por redondeo.` : "";
   return (
     <Panel title="Cómo se calcula" note="neto, sin IVA" bodyClassName="px-3 pb-2">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { PanelSnapshot } from "../snapshot/types";
-import { adjuntarFalta, alternarNoIncluir, compraKey, contar, csvFilas, csvTexto, estadoFactura, faltanGrupos, filasOc, filasVenta, marcarEmitida, porCobrar } from "./papelesView";
+import { compraKey, contar, csvFilas, csvTexto, estadoFactura, faltanGrupos, filasOc, filasVenta, porCobrar } from "./papelesView";
 import { facturasCompra, facturasVenta } from "./tipos";
 
 const fuente = "Fixture de prueba";
@@ -40,43 +40,19 @@ describe("sales invoices", () => {
   });
 });
 
-describe("«Por emitir» → «Marcar emitida»", () => {
-  it("moves the amount to the sales invoices, leaves the sale's «Faltan» and does not touch the input", () => {
-    const S = datos(), antes = JSON.stringify(S);
-    S.ventas[2].falta.push({ tipo: "papel", texto: "Factura de venta", fuente });
-    const sinTocar = JSON.stringify(S);
-    const N = marcarEmitida(S, "V3");
-    expect(JSON.stringify(S)).toBe(sinTocar);
-    expect(antes).not.toBe(sinTocar);
-    expect(contar(S)).toMatchObject({ venta: 3, emitir: 1, faltan: 2 });
-    expect(contar(N)).toMatchObject({ venta: 4, emitir: 0, faltan: 1 });
-    expect(N.facturas.ventas.at(-1)).toMatchObject({ caso: "V3", total_con_iva: 595000, saldo: 595000, fecha: "2026-12-25" });
-    expect(N.ventas[2].facturas).toHaveLength(2);
-  });
-  it("ignores a sale that is not in the list", () => {
-    const S = datos();
-    expect(marcarEmitida(S, "no-existe")).toBe(S);
-  });
-});
-
 describe("compras and attachments", () => {
-  it("toggles «No incluir» on one purchase only", () => {
-    const S = datos(), k = compraKey(facturasCompra(S)[1]);
-    const N = alternarNoIncluir(S, k);
-    expect(facturasCompra(N).map((c) => !!c.no_incluir)).toEqual([false, true]);
-    expect(facturasCompra(alternarNoIncluir(N, k)).map((c) => !!c.no_incluir)).toEqual([false, false]);
+  it("gives each purchase its own key", () => {
+    const S = datos(), keys = facturasCompra(S).map(compraKey);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("groups what is missing by sale and keeps an attached file name", () => {
+  it("groups what is missing by sale", () => {
     const S = datos();
     S.pendientes.push({ id: "pp", tipo: "papel", texto: "Comprobante de prueba", caso: null, fuente, bloquea_cifras: true });
     const g = faltanGrupos(S);
     expect(g.map((x) => x.titulo)).toEqual(["Universidad Ejemplo", "Sin una venta en particular"]);
     const item = g[1].items[0];
     expect(item.bloquea).toBe(true);
-    const N = adjuntarFalta(S, item.origen, "comprobante.pdf");
-    expect(faltanGrupos(N)[1].items[0].adjunto).toBe("comprobante.pdf");
-    expect(faltanGrupos(S)[1].items[0].adjunto).toBeUndefined();
   });
 });
 

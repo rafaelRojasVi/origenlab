@@ -1,6 +1,6 @@
 /**
- * The ONE snapshot that feeds every tab of «Finanzas (nuevo)», the shape of the prototype's `window.FIN`
- * (Spanish field names kept so the port is mechanical). Amounts are whole CLP, signed; `null` means
+ * The ONE snapshot that feeds every tab of «Finanzas (nuevo)», as `GET /v2/workspace/finance/panel` answers it
+ * (Spanish field names). Amounts are whole CLP, signed; `null` means
  * unknown and the nearby `falta` / `*_falta` / `nota` field says what is missing. Fields the prototype
  * only used as audit aids (`referencia_*`, `verificacion*`, `*_nota` diagnostics) are not typed.
  */
@@ -63,11 +63,13 @@ export interface SociosBloque {
   };
 }
 
+/** `null` while the sale has no cost: `falta` says why and nothing is shared yet. */
 export interface ParteSocio {
-  ganado: Clp;
-  con_el_saldo: Clp;
-  total: Clp;
+  ganado: Clp | null;
+  con_el_saldo: Clp | null;
+  total: Clp | null;
   estimado: boolean;
+  falta?: string;
 }
 
 export type CostoConcepto = "pedido" | "producto" | "compra" | "flete" | "din" | "importacion_estimada" | "est_import" | "factoring";
@@ -106,7 +108,8 @@ export interface Venta {
   condiciones_pago: CondicionesPago | null;
   venta: { neto: Clp; iva: Clp; total_con_iva: Clp; fuente: string };
   costo: {
-    neto: Clp;
+    /** `null` while the sale has no cost line at all (the profit then is «sin dato»). */
+    neto: Clp | null;
     lineas: Array<{
       concepto: CostoConcepto;
       proveedor: string;
@@ -119,14 +122,14 @@ export interface Venta {
       falta?: string;
       fuente: string;
     }>;
-    importacion_estimada_neto: Clp;
+    importacion_estimada_neto: Clp | null;
     importacion_fuente?: string;
     ppm_neto: Clp;
     ppm_tasa: number;
-    neto_con_importacion: Clp;
+    neto_con_importacion: Clp | null;
   };
-  ganancia: { neto: Clp; estimado: boolean; formula: string; fuente: string };
-  mitad_cada_uno: { sebastian: Clp; tatiana: Clp; nota?: string };
+  ganancia: { neto: Clp | null; estimado: boolean; formula: string; fuente: string; falta?: string };
+  mitad_cada_uno: { sebastian: Clp | null; tatiana: Clp | null; nota?: string };
   por_socio: { tatiana: ParteSocio; sebastian: ParteSocio };
   /** The share collected, a PERCENT 0..100 (50 = half), never a fraction. */
   pct_cobrado: number;
@@ -246,6 +249,8 @@ export interface Movimientos {
     saldo_caja_nota?: string;
     /** The bank is not connected: entered by hand, or absent. */
     saldo_banco_real: { clp: Clp; fecha: Iso; detalle: string; fuente: string } | null;
+    /** Why the bank balance is `null`. */
+    saldo_banco_falta?: string;
     diferencia_con_el_banco?: Clp;
   };
   /** What each registration of this session changed, so it can be taken out again. */
@@ -323,6 +328,8 @@ export interface Impuestos {
     total_nota?: string;
     fuente: string;
   }>;
+  /** Why `convenios` is empty, when nothing stores the agreements yet. */
+  convenios_falta?: string;
   convenios: Array<{ resolucion: number; giro: number; con_condonacion: boolean; cuota: Clp; impagas: number; impaga_detalle?: string; proxima: Iso; proxima_n: number; ultima: Iso; fuente: string }>;
   deuda_tgr: { total_con_recargos: Clp; neta: Clp; reajuste: Clp; interes: Clp; multa: Clp; cuotas_a_pagar_31_dic: Clp; cuota_mensual: Clp; fuente: string } | null;
   giro_sin_convenio: { folio: number; saldo_sii: Clp; total_tgr: Clp; vencido_desde: Iso; fuente: string } | null;

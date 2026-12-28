@@ -60,7 +60,7 @@ const ventas = [
 
 /** The partner headlines are computed from the sales and the transfers below, as the real snapshot keeps them (queda = cobrado − adelanto; le debemos = puso + su mitad cobrada − devuelto). */
 const GASTO_CADA_UNO = 56000;
-const mitad = (campo: "ganado" | "con_el_saldo") => ventas.reduce((a, v) => a + v.por_socio.tatiana[campo], 0);
+const mitad = (campo: "ganado" | "con_el_saldo") => ventas.reduce((a, v) => a + (v.por_socio.tatiana[campo] ?? 0), 0);
 const ANTES = mitad("ganado");
 const COBRADA = ANTES - GASTO_CADA_UNO;
 const POR_COBRAR = mitad("con_el_saldo");

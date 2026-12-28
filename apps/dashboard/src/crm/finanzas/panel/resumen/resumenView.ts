@@ -1,11 +1,11 @@
 /**
  * Pure rules of the «Resumen» tab: what the partner lines list, the alerts of «Ojo esta semana», the
- * inbox «Por registrar» (derived from the snapshot on every render, never stored), and the one mutation
- * the inbox makes (confirm transfers). No React, no clock: «today» is `S.meta.fecha_datos`.
+ * inbox «Por registrar» (derived from the snapshot on every render, never stored). No React, no clock: «today» is
+ * `S.meta.fecha_datos`. Saving is `guardar(accion)` in the store, never here.
  */
 import { daysBetween } from "../../nueva/impuestosCalc";
 import { moneyText } from "../kit/Monto";
-import type { DineroConfirmable, Iso, MovimientoSocio, PanelSnapshot, PanelTab, RegistrarPreset, Socio, Venta } from "../snapshot/types";
+import type { Iso, MovimientoSocio, PanelSnapshot, PanelTab, RegistrarPreset, Socio, Venta } from "../snapshot/types";
 
 export const LINES = 5;
 export const SHOW = 3;
@@ -39,44 +39,21 @@ export const ventasAbiertas = (S: PanelSnapshot): Venta[] => S.ventas.filter((v)
 
 /** Sales that give this partner something (`ganado` already collected, `con_el_saldo` still to come), biggest first. */
 export function ventasDeSocio(S: PanelSnapshot, socio: Socio, campo: "ganado" | "con_el_saldo"): Venta[] {
-  return S.ventas.filter((v) => v.por_socio[socio][campo] > 0).sort((a, b) => b.por_socio[socio][campo] - a.por_socio[socio][campo]);
+  const monto = (v: Venta) => v.por_socio[socio][campo] ?? 0;
+  return S.ventas.filter((v) => monto(v) > 0).sort((a, b) => monto(b) - monto(a));
 }
 
 /** Partner transfers of one kind that count in the figures, newest first. */
 export const traspasosDe = (S: PanelSnapshot, tipo: MovimientoSocio["tipo"]): MovimientoSocio[] =>
   S.movimientos.socios.filter((x) => x.tipo === tipo && x.cuenta_en_las_cifras).sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
 
-/** Rule: the OTHER partner confirms. Sebastián's entrega → Tatiana; an adelanto or a devolución → Sebastián (he receives it, or he is the other one). */
-export const quienConfirma = (x: Pick<MovimientoSocio, "tipo">): "Tatiana" | "Sebastián" => (x.tipo === "entrega" ? "Tatiana" : "Sebastián");
+/** Rule: the OTHER partner confirms; the API says who (`confirma`). Sebastián's entrega → Tatiana; an adelanto or a devolución → Sebastián. */
+export const quienConfirma = (x: Pick<MovimientoSocio, "tipo" | "confirma">): "Tatiana" | "Sebastián" => ((x.confirma ?? (x.tipo === "entrega" ? "tatiana" : "sebastian")) === "tatiana" ? "Tatiana" : "Sebastián");
 
 const TIPO_TEXTO: Record<string, string> = { entrega: "entrega", te_volvio: "devolución", retiro: "adelanto", aporte: "aporte" };
 export const textoTraspaso = (x: Pick<MovimientoSocio, "tipo">): string => TIPO_TEXTO[x.tipo] ?? x.tipo;
 
 export const porConfirmar = (S: PanelSnapshot): MovimientoSocio[] => S.movimientos.socios.filter((x) => x.estado === "por_confirmar");
-
-/* ───────────── the one mutation: confirm transfers (pure; `apply` keeps the undo) ───────────── */
-
-const sube = (d: DineroConfirmable, monto: number): DineroConfirmable => ({ ...d, confirmado: d.confirmado + monto, por_confirmar: d.por_confirmar - monto });
-
-export function confirmarTraspasos(S: PanelSnapshot, ids: readonly string[]): PanelSnapshot {
-  const xs = S.movimientos.socios.filter((x) => ids.includes(x.id) && x.estado === "por_confirmar");
-  if (!xs.length) return S;
-  const sum = (tipo: MovimientoSocio["tipo"]) => xs.filter((x) => x.tipo === tipo).reduce((s, x) => s + x.monto, 0);
-  const { tatiana, sebastian } = S.socios;
-  return {
-    ...S,
-    socios: {
-      ...S.socios,
-      tatiana: { ...tatiana, adelanto_tomado: sube(tatiana.adelanto_tomado, sum("retiro")) },
-      sebastian: { ...sebastian, capital_puesto: sube(sebastian.capital_puesto, sum("entrega")), devuelto: sube(sebastian.devuelto, sum("te_volvio")) },
-    },
-    movimientos: {
-      ...S.movimientos,
-      socios: S.movimientos.socios.map((x) => (xs.includes(x) ? { ...x, confirmado: true, estado: "confirmada" as const, confirmado_el: S.meta.fecha_datos } : x)),
-      resumen: { ...S.movimientos.resumen, n_confirmados: S.movimientos.resumen.n_confirmados + xs.length, n_por_confirmar: S.movimientos.resumen.n_por_confirmar - xs.length },
-    },
-  };
-}
 
 /* ───────────── «Ojo esta semana»: at most four alerts ───────────── */
 
@@ -147,8 +124,6 @@ export interface Propuesta {
   accion: Accion;
 }
 
-/** A registration of this kind already sits in the cash ledger (the registrar marks new rows `nuevo` + `kind`): its proposal leaves. */
-const registrado = (S: PanelSnapshot, kind: string): boolean => S.movimientos.caja.some((c) => c.nuevo === true && c.kind === kind);
 
 function frase(x: MovimientoSocio): Pick<Propuesta, "antes" | "negrita" | "despues"> {
   const fecha = dia(x.fecha);
@@ -170,7 +145,6 @@ export function propuestas(S: PanelSnapshot, ocultas: ReadonlySet<string>): Prop
   const L: Propuesta[] = [];
   for (const p of S.pendientes) {
     if (!p.bloquea_cifras || p.tipo === "plata") continue;
-    if (p.tipo === "impuesto" && registrado(S, "impuesto")) continue;
     const tarea = p.tipo === "costo";
     const ventaId = casoUuid(S, p.caso);
     L.push({

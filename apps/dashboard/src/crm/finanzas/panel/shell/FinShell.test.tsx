@@ -1,25 +1,30 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import { ResumenPage } from "../resumen";
 import { PanelProvider } from "./store";
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  delete window.FIN;
-});
+afterEach(() => vi.unstubAllGlobals());
+
+const ok = () => new Response(JSON.stringify(fixtureSnapshot), { status: 200, headers: { "Content-Type": "application/json" } });
 
 describe("FinShell", () => {
-  it("shows the dashboard's empty state when no source answers", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("{}", { status: 404 }))));
-    window.FIN = undefined;
-    // jsdom does not run external scripts: the local script source times out → falls through to the API → 404 → empty
-    vi.useFakeTimers();
+  it("shows a skeleton while the panel loads, then the tab", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(ok())));
     render(<PanelProvider><ResumenPage /></PanelProvider>);
-    await vi.advanceTimersByTimeAsync(5000);
-    vi.useRealTimers();
-    expect(await screen.findByText("Todavía no hay datos del panel")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Resumen" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Resumen" })).toBeInTheDocument();
+  });
+
+  it("shows the dashboard's error state when the API fails, and «Reintentar» reads it again", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response("{}", { status: 500 })).mockResolvedValue(ok());
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PanelProvider><ResumenPage /></PanelProvider>);
+    expect(await screen.findByText("No se pudo leer el panel de Finanzas")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Reintentar/ }));
+    expect(await screen.findByRole("heading", { name: "Resumen" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("renders the tab with one real figure from the snapshot", () => {

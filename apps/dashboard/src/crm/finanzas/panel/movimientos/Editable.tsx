@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { DayInput } from "../../nueva/DayInput";
 import { MontoInput } from "../registrar/MontoInput";
 
-export function Editable({ kind, valor, texto, ariaLabel, titulo, onSave }: { kind: "fecha" | "monto"; valor: string | number; texto: string; ariaLabel: string; titulo: string; onSave: (v: string | number) => boolean }) {
+export function Editable({ kind, valor, texto, ariaLabel, titulo, onSave }: { kind: "fecha" | "monto"; valor: string | number; texto: string; ariaLabel: string; titulo: string; onSave: (v: string | number) => void }) {
   const [editando, setEditando] = useState(false);
   const [v, setV] = useState<string | number>(valor);
   const hecho = useRef(false);

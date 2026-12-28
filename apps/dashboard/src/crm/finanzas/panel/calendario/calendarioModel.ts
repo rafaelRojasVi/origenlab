@@ -163,6 +163,7 @@ export function splitOf(e: Ev, ventas: Venta[]): { tatiana: number; sebastian: n
   const v = saleOf(e, ventas);
   if (!v || e.direccion !== "entra" || !e.monto || !v.venta.total_con_iva) return null;
   const share = e.monto / v.venta.total_con_iva;
+  if (v.mitad_cada_uno.tatiana === null || v.mitad_cada_uno.sebastian === null) return null; // no profit yet: nothing to split
   const tatiana = v.mitad_cada_uno.tatiana * share, sebastian = v.mitad_cada_uno.sebastian * share;
   const impuestos = (v.venta.iva + v.costo.ppm_neto) * share;
   const capital = e.monto - tatiana - sebastian - impuestos;

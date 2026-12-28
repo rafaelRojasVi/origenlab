@@ -1,12 +1,17 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Ctx } from "../shell/acciones";
+import { loadPanelSnapshot } from "../snapshot/loader";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import { PanelProvider } from "../shell/store";
 import { VentasTab } from ".";
 
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
 const V4 = "00000000-0000-4000-8000-000000000004";
-const show = (id: string | null = null) => render(<PanelProvider initial={structuredClone(fixtureSnapshot)}><VentasTab id={id} /></PanelProvider>);
+const send = vi.fn(async (_p: string, _b: Record<string, unknown>) => ({}));
+const ctx: Ctx = { send, attach: async () => "d", refs: { caso: async () => ({ version: 3, anticipo: null, ocNeto: null, repartida: null }) } as unknown as Ctx["refs"] };
+const show = (id: string | null = null) => render(<PanelProvider initial={structuredClone(fixtureSnapshot)} ctx={ctx}><VentasTab id={id} /></PanelProvider>);
 afterEach(() => { window.location.hash = ""; });
 
 describe("Ventas tab", () => {
@@ -38,7 +43,9 @@ describe("Ventas tab", () => {
     const d = screen.getByRole("dialog");
     expect(within(d).getByText("Cómo se calcula")).toBeInTheDocument();
     expect(within(d).getByText("Financiamiento de factura (factoring)")).toBeInTheDocument();
-    expect(within(d).getByRole("button", { name: "✓ El cliente ya pagó a la financiera" })).toBeInTheDocument();
+    const yaPago = within(d).getByRole("button", { name: "✓ El cliente ya pagó a la financiera" });
+    expect(yaPago).toBeDisabled(); // no command records it: the reason is on screen
+    expect(yaPago).toHaveAttribute("title", expect.stringContaining("todavía no guarda nada"));
     // the invoice is already ceded: no «Financiar» button for it, but a sale with an uncollected invoice that is not ceded has one
     expect(within(d).queryByRole("button", { name: /^Financiar la factura/ })).not.toBeInTheDocument();
     expect(within(d).getByText("financiada")).toBeInTheDocument();
@@ -51,11 +58,24 @@ describe("Ventas tab", () => {
     expect(within(d).getAllByRole("button", { name: "Registrar cobro" }).length).toBeGreaterThan(0);
   });
 
-  it("marks a collected sale as shared out, and takes it back", () => {
+  it("«Marcar repartida» is a real save: set-case-distributed with the sale's version, then the snapshot is read again", async () => {
+    send.mockClear();
+    const despues = structuredClone(fixtureSnapshot);
+    despues.ventas[0].repartida_el = "2026-12-25";
+    vi.mocked(loadPanelSnapshot).mockResolvedValue(despues);
     show("00000000-0000-4000-8000-000000000001");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar repartida" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Quitar «repartida»" })).toBeInTheDocument(); // it comes from the reload
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("/v2/commands/set-case-distributed", expect.objectContaining({ opportunity_id: fixtureSnapshot.ventas[0].caso_id, opportunity_version: 3, distributed_on: expect.any(String) }));
+  });
+
+  it("a sale whose profit the API could not give shows «sin dato» and its reason, never $ 0", () => {
+    const S = structuredClone(fixtureSnapshot);
+    S.ventas[2].ganancia = { ...S.ventas[2].ganancia, neto: null, falta: "falta el costo del equipo" };
+    S.ventas[2].mitad_cada_uno = { tatiana: null, sebastian: null };
+    render(<PanelProvider initial={S} ctx={ctx}><VentasTab id={S.ventas[2].caso_id} /></PanelProvider>);
     const d = screen.getByRole("dialog");
-    fireEvent.click(within(d).getByRole("button", { name: "Marcar repartida" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Quitar «repartida»" }));
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar repartida" })).toBeEnabled();
+    expect(within(d).getAllByText(/sin dato/i).length).toBeGreaterThan(0);
   });
 });

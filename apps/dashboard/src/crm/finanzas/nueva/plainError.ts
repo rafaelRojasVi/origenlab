@@ -3,6 +3,7 @@ import { envelopeOfError, refusalOfError } from "../../../api/refusalEnvelope";
 
 const TEXT: Record<string, string> = {
   allocation_not_sebastian: "Solo se puede separar una entrega de Sebastián en compras que pagó él. Cambia «Pagó con» de esa compra, o elige otra.",
+  possible_duplicate_transfer: "Ese mismo traspaso se anotó hace un momento. Revisa Movimientos: si es otro distinto, cambia la fecha o el monto.",
   duplicate_payment_line: "Una fila aparece dos veces en el pago. Junta los montos en una sola línea.",
   row_has_payments: "Esta fila ya tiene pagos registrados, y quién pagó y cuándo salen de ellos. Para cambiarlo, edita o quita un pago en la lista de Pagos de la fila.",
   row_paid_by_hand: "Esta fila tiene una fecha de pago puesta a mano. Quita esa fecha (en «Pagado el») y luego registra el pago.",

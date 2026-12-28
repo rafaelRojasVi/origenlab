@@ -1,8 +1,8 @@
 /**
  * Pure rules of the «Ventas» tab: one view model per sale, filter, sort, group, totals, the split of
- * a payment, the CSV, and the three mutations (each returns a changed copy of the snapshot, so the
- * store's `apply` can undo it). No React, no clock: «today» is always a parameter. Every partner figure is
- * read from the snapshot; nothing here recomputes a partner's half.
+ * a payment and the CSV. No React, no clock: «today» is always a parameter. Every partner figure is
+ * read from the snapshot (a figure the API does not know is `null`: it shows «sin dato», is never summed as 0 and is
+ * counted in `sinDato`); nothing here recomputes a partner's half. Saving is `guardar(accion)`.
  */
 import { pctCobrado } from "../snapshot/pct";
 import type { EnvioAlSocio, Financiamiento, Iso, PanelSnapshot, ParteSocio, Venta } from "../snapshot/types";
@@ -50,8 +50,8 @@ export interface VentaVM {
   v: Venta;
   /** A cost line has no price yet (or the sale says «falta el costo»): every figure of the sale is provisional («≈»). */
   inc: boolean;
-  /** The cost of the equipment alone, as the snapshot gives it. */
-  eq: number;
+  /** The cost of the equipment alone, as the snapshot gives it (`null` with no cost line). */
+  eq: number | null;
   fin: Financiamiento[];
   items: FaltaItem[];
   n: number;
@@ -98,16 +98,16 @@ export const ORDEN_TEXTO: Array<{ value: Orden; label: string }> = [
   { value: "", label: "Orden de la lista" }, { value: "venta", label: "Venta (cliente)" }, { value: "neta", label: "Venta neta" }, { value: "ganancia", label: "Ganancia neta" },
   { value: "ganado", label: "Ya ganado" }, { value: "total", label: "Total de cada uno" }, { value: "cobrado", label: "Cobrado" }, { value: "falta", label: "Qué falta" },
 ];
-const VALOR: Record<Exclude<Orden, "">, (m: VentaVM) => number | string> = {
+const VALOR: Record<Exclude<Orden, "">, (m: VentaVM) => number | string | null> = {
   venta: (m) => m.v.cliente.toLowerCase(), neta: (m) => m.v.venta.neto, ganancia: (m) => m.v.ganancia.neto, ganado: (m) => m.T.ganado,
   total: (m) => m.T.total, cobrado: (m) => pctCobrado(m.v), falta: (m) => m.n,
 };
 
-/** `dir` 1 = ascending, -1 = descending. Equal values keep the list's order. */
+/** `dir` 1 = ascending, -1 = descending. Equal values keep the list's order; a sale with no figure («sin dato») goes last either way. */
 export function ordenar(ms: VentaVM[], orden: Orden, dir: 1 | -1): VentaVM[] {
   if (!orden) return ms;
   const f = VALOR[orden];
-  return ms.slice().sort((a, b) => { const x = f(a), y = f(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  return ms.slice().sort((a, b) => { const x = f(a), y = f(b); if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
 }
 
 export function filtrar(ms: VentaVM[], q: string): VentaVM[] {
@@ -121,15 +121,16 @@ export function agrupar(ms: VentaVM[]): Array<{ grupo: Grupo; ms: VentaVM[] }> {
   return (["abierta", "cobrada_en_diciembre", "anterior"] as Grupo[]).map((g) => ({ grupo: g, ms: ms.filter((m) => m.grp === g) })).filter((g) => g.ms.length > 0);
 }
 
-export interface Totales { neta: number; ganancia: number; ganado: number; saldo: number; total: number; pct: number; falta: number; provisorias: number; estimado: boolean }
+/** `sinDato`: sales whose profit or share is `null`; they are left out of the sums, which then are partial («≈»). */
+export interface Totales { neta: number; ganancia: number; ganado: number; saldo: number; total: number; pct: number; falta: number; provisorias: number; sinDato: number; estimado: boolean }
 export function totales(ms: VentaVM[]): Totales {
   const sum = (f: (m: VentaVM) => number) => ms.reduce((a, m) => a + (f(m) || 0), 0);
   const cobrado = sum((m) => m.v.cobrado_en_dic_con_iva);
   const base = sum((m) => m.v.venta.total_con_iva - (m.v.descuento_factoring || 0));
   const provisorias = ms.filter((m) => m.inc).length;
   return {
-    neta: sum((m) => m.v.venta.neto), ganancia: sum((m) => m.v.ganancia.neto), ganado: sum((m) => m.T.ganado), saldo: sum((m) => m.T.con_el_saldo), total: sum((m) => m.T.total),
-    pct: base ? Math.round((100 * cobrado) / base) : 0, falta: sum((m) => m.n), provisorias, estimado: provisorias > 0 || ms.some((m) => m.T.estimado),
+    neta: sum((m) => m.v.venta.neto), ganancia: sum((m) => m.v.ganancia.neto ?? 0), ganado: sum((m) => m.T.ganado ?? 0), saldo: sum((m) => m.T.con_el_saldo ?? 0), total: sum((m) => m.T.total ?? 0),
+    pct: base ? Math.round((100 * cobrado) / base) : 0, falta: sum((m) => m.n), provisorias, sinDato: ms.filter((m) => m.v.ganancia.neto === null).length, estimado: provisorias > 0 || ms.some((m) => m.T.estimado) || ms.some((m) => m.v.ganancia.neto === null),
   };
 }
 
@@ -144,6 +145,8 @@ export interface ParteDelCobro { base: number; tatiana: number; sebastian: numbe
  */
 export function partesDelCobro(v: Venta, monto?: number | null): ParteDelCobro {
   const { tatiana: T, sebastian: Sb } = v.por_socio;
+  // A partner's share the API does not know yet: nothing to split.
+  if (T.total === null || Sb.total === null || T.con_el_saldo === null || Sb.con_el_saldo === null) return { base: v.por_cobrar_con_iva, tatiana: 0, sebastian: 0, impuestos: 0, capital: 0, cabe: false, completa: v.por_cobrar_con_iva <= 0, proximo: false };
   const resto = v.por_cobrar_con_iva > 0;
   const total = v.venta.total_con_iva;
   let base: number, tatiana: number, sebastian: number, k = 1;
@@ -170,23 +173,13 @@ export function proximoCobro(S: PanelSnapshot, v: Venta) {
 /* ---------- download (CSV that Excel opens: «;» and a BOM) ---------- */
 export function csvDe(ms: Array<{ grupo: Grupo; ms: VentaVM[] }>): string {
   const L: Array<Array<string | number>> = [["Venta", "Cotización", "Grupo", "Venta neta", "Ganancia neta", "Ya ganado de cada uno", "Con el saldo de cada uno", "Total de cada uno", "Cobrado % (con IVA)", "Qué falta", "Provisoria (falta un costo)", "Estado"]];
-  for (const g of ms) for (const m of g.ms) L.push([m.v.cliente, m.v.cotizacion ?? "", GRUPO_TEXTO[g.grupo], m.v.venta.neto, m.v.ganancia.neto ?? "", m.T.ganado, m.T.con_el_saldo, m.T.total, pctCobrado(m.v), m.n, m.inc ? "sí" : "no", m.v.estado_texto]);
+  for (const g of ms) for (const m of g.ms) L.push([m.v.cliente, m.v.cotizacion ?? "", GRUPO_TEXTO[g.grupo], m.v.venta.neto, m.v.ganancia.neto ?? "sin dato", m.T.ganado ?? "sin dato", m.T.con_el_saldo ?? "sin dato", m.T.total ?? "sin dato", pctCobrado(m.v), m.n, m.inc ? "sí" : "no", m.v.estado_texto]);
   const celda = (x: string | number) => { const s = String(x); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return "\ufeff" + L.map((r) => r.map(celda).join(";")).join("\r\n");
 }
 
-/* ---------- changes: each returns a changed copy (the store keeps the old one for «Deshacer») ---------- */
-const conVenta = (S: PanelSnapshot, casoId: string, f: (v: Venta) => Venta): PanelSnapshot => ({ ...S, ventas: S.ventas.map((v) => (v.caso_id === casoId ? f(v) : v)) });
-
-/** `dia` = the day the profit was shared out; `null` takes it back. */
-export const marcarRepartida = (S: PanelSnapshot, casoId: string, dia: Iso | null) => conVenta(S, casoId, (v) => ({ ...v, repartida_el: dia }));
-/** The net amount the client's purchase order says; `null` takes it back. The sale's own figures are not recalculated. */
-export const anotarOc = (S: PanelSnapshot, casoId: string, neto: number | null, motivo: string) =>
-  conVenta(S, casoId, (v) => ({ ...v, monto_oc: neto === null ? null : { neto, motivo, antes: v.monto_oc?.antes ?? v.venta.neto } }));
-/** The client paid the financing company (`pago`), or «no sabemos» again (`null`). Moves the sale between groups by itself. */
-export const clienteYaPago = (S: PanelSnapshot, factura: number, pago: { fecha: Iso; monto: number } | null): PanelSnapshot => ({
-  ...S, financiamientos: { ...S.financiamientos, items: S.financiamientos.items.map((i) => (i.factura === factura ? { ...i, cliente_pago_a_la_factora: pago } : i)) },
-});
+/** Why «El cliente ya pagó a la financiera» is off: no command records the client's payment to the financing company. */
+export const SIN_YA_PAGO = "«El cliente ya pagó a la financiera» todavía no guarda nada: falta esa orden en el API.";
 
 /** Cessions of sales before 1 Dec: they have no row in the table, only this block. */
 export function financiadasAnteriores(S: PanelSnapshot): Financiamiento[] {

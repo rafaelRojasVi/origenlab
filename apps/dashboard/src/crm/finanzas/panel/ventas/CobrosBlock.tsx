@@ -1,6 +1,6 @@
 /**
  * «Cobros y lo que falta cobrar»: what the client has paid, what is still owed (here «saldo» is only that), the invoices, the payments
- * received, the next payment and how it splits (Tatiana / Sebastián / capital / taxes), and «Marcar repartida» with undo.
+ * received, the next payment and how it splits (Tatiana / Sebastián / capital / taxes), and «Marcar repartida» (a real save with «Deshacer»).
  */
 import { Badge, Button, Panel, fmtDate } from "../../../ui";
 import { EstBadge } from "../kit/EstBadge";
@@ -8,7 +8,7 @@ import { Monto, moneyText } from "../kit/Monto";
 import { SplitBar } from "../kit/SplitBar";
 import { usePanel } from "../shell/store";
 import { AbrirRegistrar, Fila } from "./bits";
-import { financiamientosDe, marcarRepartida, partesDelCobro, proximoCobro, vencimiento, type VentaVM } from "./ventasView";
+import { financiamientosDe, partesDelCobro, proximoCobro, vencimiento, type VentaVM } from "./ventasView";
 import { pctCobrado } from "../snapshot/pct";
 import type { RegistrarPreset } from "../snapshot/types";
 
@@ -30,7 +30,7 @@ function Reparto({ m }: { m: VentaVM }) {
 }
 
 export function CobrosBlock({ m }: { m: VentaVM }) {
-  const { S, apply, registrarAbrir } = usePanel();
+  const { S, guardar, guardando, registrarAbrir } = usePanel();
   const { v } = m;
   const hoy = S.calendario.hoy;
   const financiadas = financiamientosDe(S, v);
@@ -87,11 +87,11 @@ export function CobrosBlock({ m }: { m: VentaVM }) {
         {v.repartida_el ? (
           <>
             <EstBadge kind="real">repartida el {fmtDate(v.repartida_el)}</EstBadge>
-            <Button variant="quiet" onClick={() => apply(`Se quitó «repartida» de ${v.cliente}`, (s) => marcarRepartida(s, v.caso_id, null))}>Quitar «repartida»</Button>
+            <Button variant="quiet" disabled={guardando} onClick={() => void guardar({ k: "repartida", casoId: v.caso_id, dia: null })}>Quitar «repartida»</Button>
           </>
         ) : (
           <>
-            <Button variant="quiet" disabled={!puede} aria-describedby={puede ? undefined : `rp-${v.id}`} onClick={() => apply(`Venta de ${v.cliente} marcada como repartida`, (s) => marcarRepartida(s, v.caso_id, hoy))}>Marcar repartida</Button>
+            <Button variant="quiet" disabled={!puede || guardando} aria-describedby={puede ? undefined : `rp-${v.id}`} onClick={() => void guardar({ k: "repartida", casoId: v.caso_id, dia: hoy })}>Marcar repartida</Button>
             {puede ? null : <span id={`rp-${v.id}`} className="text-[11px] text-ink-faint">{pendiente ? "Cuando el cliente pague a la financiera." : "Cuando esté cobrada del todo."}</span>}
           </>
         )}

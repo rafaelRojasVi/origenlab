@@ -1,34 +1,31 @@
 /**
  * «Movimientos»: «Plata que entró y salió». One finance table of every cash row and partner row, newest first, with the
  * bank-versus-records note, chips with counts, search, month totals, «Registrando como» (who may press «Confirmar»),
- * «Confirmar todas (N)», editing of date and amount in the cell, «Adjuntar», «Quitar» (all undoable) and the downloads.
- * Every change is `apply(label, S => model(S, …))` from `movimientosModelo.ts`; nothing is fetched or posted.
+ * «Confirmar todas (N)», editing of date and amount in the cell, «Adjuntar», «Quitar» and the downloads. Each button is an
+ * `Accion` saved with `guardar` (partner transfers only: the other rows have no command to change them from here, and say so).
  */
 import { useMemo, useState } from "react";
 import { operatorApiUrl } from "../../../../api/operatorClient";
-import { buttonClass, Button, Panel, SearchInput, Segmented, toast } from "../../../ui";
+import { buttonClass, Button, SearchInput, Segmented, toast } from "../../../ui";
 import { ChipBar } from "../../nueva/ChipBar";
 import { RegistroPanel } from "../../nueva/RegistroPanel";
 import { Monto } from "../kit/Monto";
-import { NOMBRE } from "../registrar/efectos";
 import { useRegistrandoComo } from "../registrar/registrandoComo";
 import { FinShell } from "../shell/FinShell";
+import { NOMBRE } from "../shell/acciones";
 import { usePanel } from "../shell/store";
 import type { Socio } from "../snapshot/types";
 import { NotaBanco } from "./NotaBanco";
 import { TablaMovimientos, type Acciones } from "./TablaMovimientos";
-import { adjuntar, CHIPS, conteos, confirmar, confirmarTodas, csvDe, editarFecha, editarMonto, filas, pendientesDe, quitar, totalesPorMes, unidades, type ChipId, type Unidad } from "./movimientosModelo";
-import { clp } from "../../nueva/plataCalc";
+import { CHIPS, conteos, csvDe, filas, idsPorConfirmar, pendientesDe, totalesPorMes, unidades, type ChipId, type Unidad } from "./movimientosModelo";
 
 const mesTexto = (m: string) => new Intl.DateTimeFormat("es-CL", { month: "long", year: "numeric" }).format(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1));
-const hora = () => new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
 
 function Contenido() {
-  const { S, apply } = usePanel();
+  const { S, guardar } = usePanel();
   const [me, setMe] = useRegistrandoComo();
   const [chip, setChip] = useState<ChipId>("todo");
   const [q, setQ] = useState("");
-  const [historial, setHistorial] = useState(false);
   const [registro, setRegistro] = useState(false);
   const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
   const todas = useMemo(() => unidades(S), [S]);
@@ -37,21 +34,15 @@ function Contenido() {
   const meses = useMemo(() => totalesPorMes(rows), [rows]);
   const mias = pendientesDe(S, me);
   const quitadas = S.movimientos.socios.filter((r) => r.estado === "quitada").length;
-  const hist = S.movimientos.historial ?? [];
 
-  /** Runs a model edit: refused edits say why instead of changing anything. */
-  const editar = (label: string, hacer: (cur: typeof S) => typeof S | null, rechazo?: string): boolean => {
-    if (!hacer(S)) { if (rechazo) toast(rechazo, "warn"); return false; }
-    apply(label, (cur) => hacer(cur) ?? cur);
-    return true;
-  };
+  const id = (u: Unidad) => (u.socioRow as NonNullable<Unidad["socioRow"]>).id;
   const acc: Acciones = {
     me,
-    fecha: (u, iso) => editar(`Fecha cambiada: ${u.label}`, (cur) => editarFecha(cur, u.key, iso, hora()), "La fecha no puede ser futura"),
-    monto: (u, n) => editar(`Monto cambiado: ${u.label} a ${clp(n)}`, (cur) => editarMonto(cur, u.key, n, hora()), "Escribe un monto distinto de cero"),
-    confirmar: (u) => void editar(`Confirmado por ${NOMBRE[me]}: ${u.label} de ${clp(u.monto)}`, (cur) => confirmar(cur, u.key, me, hora())),
-    adjuntar: (u, nombre) => void editar(`Comprobante adjuntado: ${nombre}`, (cur) => adjuntar(cur, u.key, nombre, hora())),
-    quitar: (u) => void editar(`Quitado: ${u.label} de ${clp(u.monto)}`, (cur) => quitar(cur, u.key, hora())),
+    fecha: (u, iso) => { if (iso > S.meta.fecha_datos) toast("La fecha no puede ser futura", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), fecha: iso }); },
+    monto: (u, n) => { if (!(n > 0)) toast("Escribe un monto distinto de cero", "warn"); else void guardar({ k: "editar_traspaso", id: id(u), monto: n }); },
+    confirmar: (u) => void guardar({ k: "confirmar", ids: [id(u)] }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "confirmada", confirmado: true } : r)) } }) }),
+    adjuntar: (u, archivo) => void guardar({ k: "adjuntar", sujeto: "partner_transfer", id: id(u), archivo }),
+    quitar: (u) => void guardar({ k: "quitar_traspaso", id: id(u), motivo: "Quitada desde Movimientos." }, { optimista: (X) => ({ ...X, movimientos: { ...X.movimientos, socios: X.movimientos.socios.map((r) => (r.id === id(u) ? { ...r, estado: "quitada" } : r)) } }) }),
   };
   const descargar = () => {
     const a = document.createElement("a");
@@ -70,19 +61,12 @@ function Contenido() {
           <p className="mt-1 max-w-[60ch] text-[13px] text-ink-muted">Todo lo que pasó por la cuenta de la empresa, y lo que los socios pusieron o sacaron. Cada cosa una vez, la más nueva arriba.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" aria-expanded={historial} onClick={() => setHistorial((v) => !v)}>Historial de cambios</Button>
           <Button variant="secondary" onClick={() => setRegistro(true)}>Registro completo</Button>
           <Button variant="secondary" onClick={descargar}>Descargar lo que se ve (CSV)</Button>
           <a className={buttonClass("secondary")} href={operatorApiUrl("/v2/workspace/finance/export.xlsx")} download>Descargar Excel</a>
         </div>
       </div>
       <NotaBanco S={S} />
-      {historial ? (
-        <Panel title="Historial de cambios de esta sesión" note="lo que registres, edites o quites aparece aquí; Deshacer lo saca de la lista" bodyClassName="px-3 py-2">
-          {hist.length ? <ol className="space-y-1 text-[13px]">{hist.map((h, i) => <li key={i} className="grid grid-cols-[3.5rem_1fr] gap-3"><time className="tabular-nums text-ink-faint">{h.hora}</time><span className="text-ink">{h.texto}</span></li>)}</ol> : <p className="text-[13px] text-ink-muted">Todavía no hay cambios.</p>}
-          <p className="mt-2 text-[11px] text-ink-faint">El registro completo (quién, cuándo y por qué) está en «Registro completo».</p>
-        </Panel>
-      ) : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <SearchInput label="Buscar movimientos" placeholder="Buscar cliente, monto, fecha…" value={q} onChange={setQ} className="sm:w-72" />
         <span aria-live="polite" className="text-xs text-ink-muted">{rows.length} de {todas.length} movimientos{quitadas ? ` · ${quitadas} ${quitadas === 1 ? "quitado" : "quitados"} (no se muestra ni cuenta)` : ""}</span>
@@ -90,7 +74,7 @@ function Contenido() {
         <span className="flex items-center gap-2 text-xs text-ink-muted"><span>Registrando como</span>
           <Segmented<Socio> label="Registrando como" value={me} onChange={setMe} options={[{ value: "tatiana", label: "Tatiana" }, { value: "sebastian", label: "Sebastián" }]} /></span>
         <Button variant="secondary" disabled={!mias} title={mias ? `Confirma lo que ${NOMBRE[me]} tiene pendiente` : `No hay nada pendiente para ${NOMBRE[me]}`}
-          onClick={() => editar(`Confirmado por ${NOMBRE[me]}: ${mias} ${mias === 1 ? "movimiento" : "movimientos"}`, (cur) => confirmarTodas(cur, me, hora()))}>Confirmar todas ({mias})</Button>
+          onClick={() => void guardar({ k: "confirmar", ids: idsPorConfirmar(S, me) })}>Confirmar todas ({mias})</Button>
       </div>
       <ChipBar label="Filtros" value={chip} onChange={setChip} options={CHIPS.map((c) => ({ id: c.id, label: c.label, count: cuentas[c.id] }))} />
       {meses.length ? (

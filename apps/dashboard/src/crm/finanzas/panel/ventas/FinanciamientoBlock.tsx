@@ -8,13 +8,13 @@ import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
 import { usePanel } from "../shell/store";
 import { Fila } from "./bits";
-import { clienteYaPago, diasDesde, diasTexto, envios, financiamientosDe, vencimiento, type VentaVM } from "./ventasView";
+import { SIN_YA_PAGO, diasDesde, diasTexto, envios, financiamientosDe, vencimiento, type VentaVM } from "./ventasView";
 
 const fecha = (iso: string | null) => (iso ? fmtDate(iso) : "sin fecha");
 const pct = (n: number) => String(n).replace(".", ",");
 
 export function FinanciamientoBlock({ m }: { m: VentaVM }) {
-  const { S, apply } = usePanel();
+  const { S } = usePanel();
   const hoy = S.calendario.hoy;
   const its = financiamientosDe(S, m.v);
   if (!its.length) return null;
@@ -44,10 +44,11 @@ export function FinanciamientoBlock({ m }: { m: VentaVM }) {
             </dl>
             <div className="mt-2 flex flex-wrap gap-2">
               {pago ? (
-                <Button variant="quiet" onClick={() => apply(`Factura ${i.factura}: se quitó «el cliente ya pagó a la financiera»`, (s) => clienteYaPago(s, i.factura, null))}>Quitar «ya pagó»</Button>
+                <Button variant="quiet" disabled title={SIN_YA_PAGO}>Quitar «ya pagó»</Button>
               ) : (
-                <Button variant="secondary" onClick={() => apply(`Factura ${i.factura}: el cliente ya pagó a la financiera`, (s) => clienteYaPago(s, i.factura, { fecha: hoy, monto: i.monto_cedido_con_iva }))}>✓ El cliente ya pagó a la financiera</Button>
+                <Button variant="secondary" disabled title={SIN_YA_PAGO}>✓ El cliente ya pagó a la financiera</Button>
               )}
+              <span className="self-center text-[11px] text-ink-faint">{SIN_YA_PAGO}</span>
             </div>
           </div>
         );

@@ -134,41 +134,6 @@ export function filasOc(S: PanelSnapshot): FilaOc[] {
 }
 export const contar = (S: PanelSnapshot): Record<Modo, number> => ({ oc: (S.facturas.ocs ?? []).length, venta: S.facturas.ventas.length, compra: S.facturas.compras.length, emitir: S.facturas.por_emitir.length, faltan: faltanCount(S) });
 
-/* ---- mutations (pure) ---- */
-const FACTURA_FALTA = /^(2ª )?factura/i;
-
-/** «Marcar emitida»: the invoice moves from «Por emitir» to the sales invoices and leaves the sale's missing list. */
-export function marcarEmitida(S: PanelSnapshot, caso: string): PanelSnapshot {
-  const it = S.facturas.por_emitir.find((x) => x.caso === caso);
-  if (!it) return S;
-  const v = ventaOf(S, caso), tot = it.falta_facturar_con_iva;
-  const neto = v && v.venta.total_con_iva === tot ? v.venta.neto : Math.round(tot / 1.19); // ≤ $1 off when only part of the sale is invoiced
-  const nueva: FacturaVenta = { folio: null, tipo: 33, tipo_texto: "Factura", fecha: S.calendario.hoy, cliente: it.cliente, caso: it.caso, neto, iva: tot - neto, total_con_iva: tot, pagado: 0, saldo: tot, cedida: false, refiere_a: null, fuente: "marcada como emitida hoy (el SII le dará el folio al emitirla)" };
-  const salto = v ? v.falta.findIndex((x) => x.tipo === "papel" && FACTURA_FALTA.test(x.texto)) : -1;
-  return {
-    ...S,
-    facturas: { ...S.facturas, ventas: [...S.facturas.ventas, nueva], por_emitir: S.facturas.por_emitir.filter((x) => x !== it) },
-    ventas: S.ventas.map((x) => x === v ? { ...x, facturas: [...x.facturas, { folio: null, tipo: 33, fecha: nueva.fecha, neto, total_con_iva: tot, pagado: 0, saldo: tot, cedida: false }], falta: x.falta.filter((_, i) => i !== salto) } : x),
-  };
-}
-
-export function alternarNoIncluir(S: PanelSnapshot, key: string): PanelSnapshot {
-  return { ...S, facturas: { ...S.facturas, compras: facturasCompra(S).map((c) => (compraKey(c) === key ? { ...c, no_incluir: !c.no_incluir } : c)) } };
-}
-
-/** Attach a file NAME to an invoice (`key` from `facturaKey` / `compraKey`). The file itself is not stored yet. */
-export function adjuntarArchivo(S: PanelSnapshot, key: string, nombre: string): PanelSnapshot {
-  return key[0] === "c"
-    ? { ...S, facturas: { ...S.facturas, compras: facturasCompra(S).map((c) => (compraKey(c) === key ? { ...c, archivo: nombre } : c)) } }
-    : { ...S, facturas: { ...S.facturas, ventas: facturasVenta(S).map((f) => (facturaKey(f) === key ? { ...f, archivo: nombre } : f)) } };
-}
-
-export function adjuntarFalta(S: PanelSnapshot, origen: FaltaItem["origen"], nombre: string): PanelSnapshot {
-  return "venta" in origen
-    ? { ...S, ventas: S.ventas.map((v) => (v.caso_id === origen.venta ? { ...v, falta: v.falta.map((x, i) => (i === origen.i ? { ...x, adjunto: nombre } : x)) } : v)) }
-    : { ...S, pendientes: S.pendientes.map((p) => (p.id === origen.pend ? { ...p, adjunto: nombre } : p)) };
-}
-
 /* ---- CSV (one file per view; «;» separated, UTF-8 with BOM, opens in Excel) ---- */
 export function csvFilas(S: PanelSnapshot, modo: Modo): Array<Array<string | number>> {
   if (modo === "venta") return [["Factura", "Fecha", "Razón social", "Neto", "IVA", "Total con IVA", "Cobrado", "Saldo", "Estado", "Fuente"], ...facturasVenta(S).map((f) => [f.folio ?? "nueva", f.fecha, f.cliente, f.neto, f.iva, f.total_con_iva, f.pagado, f.saldo, estadoFactura(S, f).label, f.fuente])];

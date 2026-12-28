@@ -2,17 +2,21 @@
 import type { ReactNode } from "react";
 import { Segmented, SelectInput, TextInput } from "../../../ui";
 import { DayInput } from "../../nueva/DayInput";
+import type { GastoRow } from "../../nueva/gastosApi";
+import { shortName } from "../../nueva/gastosCalc";
+import { remaining } from "../../nueva/paymentCalc";
 import { clp } from "../../nueva/plataCalc";
 import type { PanelSnapshot, Socio } from "../snapshot/types";
 import { MontoInput } from "./MontoInput";
-import { cedibles, CONCEPTOS, elegirVenta, eventosImpuesto, facturasPagables, proveedoresDe, ventasAbiertas, type Form } from "./modelo";
+import { cedibles, CATEGORIAS, elegirVenta, eventosF29, facturasPagables, pagables, sumaDeFilas, ventasAbiertas, type Form } from "./formulario";
 
 const corto = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const Caja = ({ w, children }: { w: string; children: ReactNode }) => <span className={`inline-block max-w-full ${w}`}>{children}</span>;
 const Frase = ({ children, grande = true }: { children: ReactNode; grande?: boolean }) => <div className={`flex flex-wrap items-center gap-x-2 gap-y-2 text-ink ${grande ? "text-[15px]" : "text-[13px]"}`}>{children}</div>;
 const QUIEN: Array<{ value: Socio; label: string }> = [{ value: "sebastian", label: "Sebastián" }, { value: "tatiana", label: "Tatiana" }];
 
-export function Campos({ S, f, setF, malos }: { S: PanelSnapshot; f: Form; setF: (g: (p: Form) => Form) => void; malos: string[] }) {
+/** `filas`: the rows a «Pago a proveedor» can cover (the Gastos read), `null` while it loads, `"error"` when it failed. */
+export function Campos({ S, f, setF, malos, filas }: { S: PanelSnapshot; f: Form; setF: (g: (p: Form) => Form) => void; malos: string[]; filas: GastoRow[] | null | "error" }) {
   const set = (patch: Partial<Form>) => setF((p) => ({ ...p, ...patch }));
   const venta = S.ventas.find((v) => v.caso_id === f.ventaId) ?? null;
   const fecha = <Caja w="w-36"><DayInput id="r-fecha" label="Fecha" value={f.fecha} invalid={malos.includes("r-fecha")} onChange={(iso) => set({ fecha: iso })} /></Caja>;
@@ -36,8 +40,8 @@ export function Campos({ S, f, setF, malos }: { S: PanelSnapshot; f: Form; setF:
         </Frase>
         {venta ? (
           <Frase grande={false}>Es el cobro de
-            <Caja w="w-72"><SelectInput id="r-factura" ariaLabel="Factura" value={f.factura} onChange={(folio) => { const fx = facturasPagables(venta).find((x) => String(x.folio) === folio); setF((p) => ({ ...p, factura: folio, nota: undefined, monto: p.tocado ? p.monto : fx ? Math.min(fx.saldo, venta.por_cobrar_con_iva) : venta.por_cobrar_con_iva })); }}
-              options={[...facturasPagables(venta).map((x) => ({ value: String(x.folio), label: `la factura ${x.folio} (saldo ${clp(x.saldo)})` })), { value: "", label: "un cobro aún sin factura (anticipo o saldo)" }]} /></Caja>
+            <Caja w="w-72"><SelectInput id="r-factura" ariaLabel="Factura" value={f.factura} onChange={(folio) => { const fx = facturasPagables(venta).find((x) => String(x.folio) === folio); setF((p) => ({ ...p, factura: folio, nota: undefined, monto: p.tocado ? p.monto : fx ? fx.saldo : 0 })); }}
+              options={[...facturasPagables(venta).map((x) => ({ value: String(x.folio), label: `la factura ${x.folio} (saldo ${clp(x.saldo)})` })), { value: "", label: "un anticipo, aún sin factura" }]} /></Caja>
           </Frase>
         ) : null}
       </>
@@ -52,29 +56,55 @@ export function Campos({ S, f, setF, malos }: { S: PanelSnapshot; f: Form; setF:
         <Frase>El {fecha} cedimos
           <Caja w="w-64"><SelectInput id="r-ced" ariaLabel="Factura que se cede" value={`${f.ventaId}|${f.factura}`} invalid={malos.includes("r-ced")} placeholder={f.ventaId ? undefined : "elige la factura"}
             options={L.map((x) => ({ value: `${x.v.caso_id}|${x.folio}`, label: `la factura ${x.folio} · ${corto(x.v.cliente, 24)}` }))}
-            onChange={(val) => { const [id, folio] = val.split("|"); const c = L.find((x) => x.v.caso_id === id && String(x.folio) === folio); const d = S.financiamientos.totales; setF((p) => ({ ...p, nota: undefined, ventaId: id, factura: folio, monto: p.tocado || !c ? p.monto : Math.round(c.sal * (1 - (d.cedido ? d.descuento_perdido / d.cedido : 0))) })); }} /></Caja>
-          a la financiera y nos depositaron {monto("Monto depositado")}
+            onChange={(val) => { const [id, folio] = val.split("|"); setF((p) => ({ ...p, nota: undefined, ventaId: id, factura: folio })); }} /></Caja>
+          a
+          <label htmlFor="r-factora" className="sr-only">Financiera</label><Caja w="w-56"><TextInput id="r-factora" value={f.factora} placeholder="nombre de la financiera" invalid={malos.includes("r-factora")} onChange={(v) => set({ factora: v })} /></Caja>
+          y nos depositaron {monto("Monto depositado")}
         </Frase>
+        <Frase grande={false}>RUT de la financiera (opcional) <label htmlFor="r-factora-rut" className="sr-only">RUT de la financiera</label><Caja w="w-40"><TextInput id="r-factora-rut" value={f.factoraRut} placeholder="76.000.000-0" onChange={(v) => set({ factoraRut: v })} /></Caja></Frase>
       </>
     );
   }
   if (f.tipo === "pago_proveedor") {
+    const L = Array.isArray(filas) ? pagables(filas) : [];
+    const picked = f.pedidos;
+    const solo = Array.isArray(filas) && picked.length > 0 && picked.every((id) => filas.find((r) => r.id === id)?.refs.supplier_order_id);
+    const varias = picked.length > 1 && !(f.pagoCon === "sebastian" && solo);
+    const toggle = (id: string) => setF((p) => {
+      const pedidos = p.pedidos.includes(id) ? p.pedidos.filter((x) => x !== id) : [...p.pedidos, id];
+      const rows = Array.isArray(filas) ? filas : [];
+      const ordenes = pedidos.length > 0 && pedidos.every((i) => rows.find((x) => x.id === i)?.refs.supplier_order_id);
+      if (pedidos.length > 1 && !(p.pagoCon === "sebastian" && ordenes)) return { ...p, pedidos, monto: sumaDeFilas(rows, pedidos) };
+      const unica = pedidos.length === 1 ? rows.find((x) => x.id === pedidos[0]) : undefined;
+      return { ...p, pedidos, monto: !p.tocado && unica ? remaining(unica) : p.monto };
+    });
     return (
-      <Frase>El {fecha} {pagoCon} pagó {monto("Monto con IVA")} a
-        <Caja w="w-48"><input id="r-prov" list="r-provs" aria-label="Proveedor" autoComplete="off" placeholder="proveedor" value={f.proveedor} aria-invalid={malos.includes("r-prov") || undefined} onChange={(e) => set({ proveedor: e.target.value })}
-          className="w-full min-w-0 rounded-md border border-line bg-canvas-raised px-2.5 py-2 text-xs text-ink focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600" /></Caja>
-        <datalist id="r-provs">{proveedoresDe(S).map((p) => <option key={p} value={p} />)}</datalist>
-        por la venta
-        <Caja w="w-56"><SelectInput id="r-venta" ariaLabel="Venta (opcional)" value={f.ventaId} placeholder="ninguna en especial" options={S.ventas.map((v) => ({ value: v.caso_id, label: `${corto(v.cliente, 28)}${v.cotizacion ? ` · ${v.cotizacion}` : ""}` }))} onChange={(id) => setF((p) => elegirVenta(S, p, S.ventas.find((v) => v.caso_id === id) ?? null))} /></Caja>
-      </Frase>
+      <>
+        <Frase>El {fecha} {pagoCon} pagó {varias ? <b className="tabular-nums">{clp(f.monto)}</b> : monto("Monto con IVA")} a sus proveedores</Frase>
+        <fieldset id="r-pedidos" aria-invalid={malos.includes("r-pedidos") || undefined} className="space-y-1">
+          <legend className="text-xs font-medium text-ink">Qué se pagó</legend>
+          {filas === null ? <p className="text-xs text-ink-muted">Leyendo los pedidos y compras por pagar…</p> : filas === "error" ? <p role="alert" className="text-xs text-bad">No se pudo leer qué hay por pagar: cierra y vuelve a abrir.</p> : !L.length ? <p className="text-xs text-ink-muted">No hay pedidos ni compras con saldo por pagar.</p> : (
+            <ul className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-line p-2">
+              {L.slice(0, 80).map((r) => (
+                <li key={r.id}><label className="flex cursor-pointer items-start gap-2 text-[13px] text-ink"><input type="checkbox" className="mt-0.5" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} />
+                  <span className="min-w-0">{corto(shortName(r), 60)}<span className="block text-[11px] text-ink-muted">falta pagar {clp(remaining(r))} de {clp(r.total)}</span></span></label></li>
+              ))}
+            </ul>
+          )}
+        </fieldset>
+        {f.pagoCon === "sebastian" && solo ? (
+          <Frase grande={false}>Sebastián <Segmented label="Cómo pagó" value={f.pagadoA} options={[{ value: "empresa", label: "nos transfirió a nosotros" }, { value: "proveedor", label: "pagó directo al proveedor" }]} onChange={(v) => set({ pagadoA: v })} /></Frase>
+        ) : null}
+        {varias ? <p className="text-xs text-ink-muted">Con varias filas se paga lo que falta de cada una: el monto es la suma.</p> : null}
+      </>
     );
   }
   if (f.tipo === "gasto") {
     return (
       <>
-        <Frase>El {fecha} {pagoCon} pagó {monto("Monto con IVA")} de</Frase>
-        <Segmented label="Qué fue" value={f.concepto} options={CONCEPTOS.map((c) => ({ value: c, label: c }))} onChange={(c) => set({ concepto: c })} />
-        <Frase grande={false}>¿Tiene factura con IVA? <Segmented label="¿Tiene factura con IVA?" value={f.iva} options={[{ value: "si", label: "Con factura" }, { value: "no", label: "Sin factura" }]} onChange={(v) => set({ iva: v })} /></Frase>
+        <Frase>El {fecha} {pagoCon} pagó {monto("Monto con IVA")} de
+          <Caja w="w-44"><SelectInput id="r-cat" ariaLabel="Qué fue" value={f.categoria} options={CATEGORIAS} onChange={(c) => set({ categoria: c })} /></Caja>
+        </Frase>
         <div className="space-y-1"><label htmlFor="r-det" className="block text-xs font-medium text-ink">Detalle (opcional)</label><TextInput id="r-det" value={f.detalle} placeholder="Ej.: hosting de diciembre" onChange={(v) => set({ detalle: v })} /></div>
       </>
     );
@@ -82,13 +112,13 @@ export function Campos({ S, f, setF, malos }: { S: PanelSnapshot; f: Form; setF:
   if (f.tipo === "entrega") return <Frase>El {fecha} Sebastián puso {monto("Monto")} en la cuenta de la empresa</Frase>;
   if (f.tipo === "devolucion") return <Frase>El {fecha} le mandamos {monto("Monto")} a Sebastián</Frase>;
   if (f.tipo === "adelanto") return <Frase>El {fecha} Tatiana sacó {monto("Monto")} del banco, a cuenta de su mitad</Frase>;
-  const E = eventosImpuesto(S);
+  const E = eventosF29(S);
   return (
     <>
-      {f.impLabel ? <p className="rounded-md bg-canvas-sunken px-3 py-2 text-[13px] text-ink">Ese vencimiento no está en el calendario: se anota como «{f.impLabel}».</p> : null}
-      <Frase>El {fecha} pagamos {monto("Monto")} de
-        <Caja w="w-72"><SelectInput id="r-imp" ariaLabel="Qué impuesto" value={f.impEv} options={[...E.map((e) => ({ value: e.id, label: `${e.fecha ? e.fecha.split("-").reverse().join("-") : "sin fecha"} · ${corto(e.texto.split(":")[0], 40)}` })), { value: "", label: f.impLabel ?? "otro impuesto" }]}
-          onChange={(id) => { const ev = E.find((x) => x.id === id); setF((p) => ({ ...p, impEv: id, impLabel: id ? "" : p.impLabel, monto: p.tocado || !ev?.monto ? p.monto : ev.monto })); }} /></Caja>
+      {f.nota ? <p className="rounded-md bg-canvas-sunken px-3 py-2 text-[13px] text-ink">{f.nota}</p> : null}
+      <Frase>El {fecha} pagamos {monto("Monto")} del
+        <Caja w="w-80"><SelectInput id="r-imp" ariaLabel="Qué F29" value={f.impEv} placeholder="elige el F29" invalid={malos.includes("r-imp")} options={E.map((e) => ({ value: e.id, label: `${e.fecha ? e.fecha.split("-").reverse().join("-") : "sin fecha"} · ${corto(e.texto.split(":")[0], 44)}` }))}
+          onChange={(id) => { const ev = E.find((x) => x.id === id); setF((p) => ({ ...p, impEv: id, monto: p.tocado || !ev?.monto ? p.monto : ev.monto })); }} /></Caja>
       </Frase>
     </>
   );

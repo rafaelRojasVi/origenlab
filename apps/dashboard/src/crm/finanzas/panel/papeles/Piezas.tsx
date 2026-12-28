@@ -1,5 +1,4 @@
-/** Small pieces shared by the Papeles views: the link to a sale, the «Adjuntar» file button, the short date. */
-import { useRef } from "react";
+/** Small pieces shared by the Papeles views: the link to a sale, the disabled «Adjuntar», the short date. */
 import { crmHash } from "../../../crmRoute";
 import { Button, fmtDate } from "../../../ui";
 import type { PanelSnapshot, PanelTab } from "../snapshot/types";
@@ -28,14 +27,10 @@ export function VentaDeFactura({ S, f, ir, texto }: { S: PanelSnapshot; f: Factu
   return <span title="Sin venta ligada">{texto ?? <span className="text-ink-faint">sin venta</span>}</span>;
 }
 
-/** «Adjuntar»: a hidden file input behind a button; only the file NAME is kept for now. */
-export function Adjuntar({ etiqueta = "Adjuntar", onFile, variant = "quiet" }: { etiqueta?: string; onFile: (nombre: string) => void; variant?: "quiet" | "secondary" }) {
-  const pick = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <Button variant={variant} onClick={(e) => { e.stopPropagation(); pick.current?.click(); }}>{etiqueta}</Button>
-      <input ref={pick} type="file" tabIndex={-1} className="hidden" aria-label={etiqueta} onClick={(e) => e.stopPropagation()}
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f.name); }} />
-    </>
-  );
+/** Why a document cannot be attached from Papeles yet: the command exists, but these rows carry no document id (phase «documentos»). */
+export const SIN_ADJUNTAR = "Adjuntar desde aquí todavía no se puede: la fila aún no trae el id que pide la orden.";
+
+/** «Adjuntar», disabled with its reason: no fake saves. */
+export function Adjuntar({ etiqueta = "Adjuntar", variant = "quiet" }: { etiqueta?: string; variant?: "quiet" | "secondary" }) {
+  return <Button variant={variant} disabled title={SIN_ADJUNTAR} onClick={(e) => e.stopPropagation()}>{etiqueta}</Button>;
 }

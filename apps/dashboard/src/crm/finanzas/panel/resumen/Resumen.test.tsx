@@ -1,16 +1,19 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Ctx } from "../shell/acciones";
 import { PanelProvider, usePanel } from "../shell/store";
+import { loadPanelSnapshot } from "../snapshot/loader";
 import { ResumenPage } from ".";
 import { snapshotDePrueba } from "./prueba";
 
+vi.mock("../snapshot/loader", () => ({ loadPanelSnapshot: vi.fn() }));
+
 function Sonda() {
-  const { undo, registrar } = usePanel();
+  const { registrar } = usePanel();
   return (
     <>
-      <button type="button" onClick={undo}>sonda-deshacer</button>
       <output aria-label="sonda-registrar">{registrar ? JSON.stringify(registrar) : "cerrado"}</output>
     </>
   );
@@ -41,22 +44,25 @@ describe("Resumen", () => {
     expect(screen.getAllByRole("link", { name: "Ver en Movimientos" }).length).toBeGreaterThan(0);
   });
 
-  it("confirms one transfer, the «por confirmar» amount drops, and «Deshacer» brings it back", async () => {
-    const S = snapshotDePrueba();
-    render(<PanelProvider initial={S}><ResumenPage /><Sonda /></PanelProvider>);
+  it("«Confirmar» sends confirm-partner-transfer for that transfer, then shows the reloaded snapshot", async () => {
+    const send = vi.fn(async () => ({}));
+    const ctx: Ctx = { send, attach: async () => "d", refs: { traspasos: async (ids: string[]) => ids.map((id) => ({ id, version: 2 })) } as unknown as Ctx["refs"] };
+    const despues = snapshotDePrueba();
+    despues.socios.tatiana.adelanto_tomado = { ...despues.socios.tatiana.adelanto_tomado, por_confirmar: 0, confirmado: 240000 };
+    despues.movimientos.socios = despues.movimientos.socios.map((x) => (x.id === "m3" ? { ...x, confirmado: true, estado: "confirmada" as const } : x));
+    vi.mocked(loadPanelSnapshot).mockResolvedValue(despues);
+    render(<PanelProvider initial={snapshotDePrueba()} ctx={ctx}><ResumenPage /></PanelProvider>);
     const tatiana = () => screen.getByRole("region", { name: /Tatiana/ });
     expect(tatiana()).toHaveTextContent("por confirmar $ 240.000");
     fireEvent.click(screen.getByRole("button", { name: /^Confirmar: Adelanto de Tatiana/ }));
     await waitFor(() => expect(tatiana()).toHaveTextContent("todo confirmado"));
-    expect(screen.queryByRole("button", { name: /^Confirmar: Adelanto de Tatiana/ })).toBeNull();
-    act(() => screen.getByRole("button", { name: "sonda-deshacer" }).click());
-    await waitFor(() => expect(tatiana()).toHaveTextContent("por confirmar $ 240.000"));
-    expect(screen.getByRole("button", { name: /^Confirmar: Adelanto de Tatiana/ })).toBeInTheDocument();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("/v2/commands/confirm-partner-transfer", expect.objectContaining({ transfer_id: "m3", expected_version: 2 }));
   });
 
-  it("hides a proposal with «No es esto» and shows it again", async () => {
+  it("hides a proposal with «Ocultar» (view only, nothing saved) and shows it again", async () => {
     montar();
-    fireEvent.click(screen.getByRole("button", { name: /^No es esto: Entrega/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ocultar por ahora: Entrega/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Confirmar: Entrega/ })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Mostrar la propuesta oculta" }));
     expect(screen.getByRole("button", { name: /^Confirmar: Entrega/ })).toBeInTheDocument();
@@ -68,7 +74,7 @@ describe("Resumen", () => {
       return <><button type="button" onClick={() => setEn((v) => !v)}>cambiar-pestana</button>{en ? <ResumenPage /> : null}</>;
     }
     render(<PanelProvider initial={snapshotDePrueba()}><Pestana /></PanelProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /^No es esto: Entrega/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ocultar por ahora: Entrega/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Confirmar: Entrega/ })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "cambiar-pestana" }));
     fireEvent.click(screen.getByRole("button", { name: "cambiar-pestana" }));

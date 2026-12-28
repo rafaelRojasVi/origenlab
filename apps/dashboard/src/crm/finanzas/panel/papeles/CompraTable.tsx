@@ -1,10 +1,10 @@
-/** «Facturas de compra»: supplier, type, neto, IVA recuperable, who paid, the SII month and the sale; «No incluir» for a personal purchase. */
+/** «Facturas de compra»: supplier, type, neto, IVA recuperable, who paid, the SII month and the sale; «No incluir» is disabled (no command marks it from here). */
 import { useRef } from "react";
 import { Badge, Button, fmtDate, toast } from "../../../ui";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { Monto } from "../kit/Monto";
 import type { Panel } from "../shell/store";
-import { alternarNoIncluir, compraKey, comprasOrdenadas, conIva, ivaDelMes, mesLabel, quienPago, TIPO_COMPRA, ventaOf } from "./papelesView";
+import { compraKey, comprasOrdenadas, conIva, ivaDelMes, mesLabel, quienPago, TIPO_COMPRA, ventaOf } from "./papelesView";
 import { LinkVenta } from "./Piezas";
 import { facturasCompra, type Compra } from "./tipos";
 
@@ -21,10 +21,12 @@ function SubirSii() {
   );
 }
 
-export function CompraTable({ S, ir, apply, onOpen }: Pick<Panel, "S" | "ir" | "apply"> & { onOpen: (c: Compra) => void }) {
+/** Why «No incluir» is off: it is set in the SII's Registro de Compras; no command does it from here. */
+export const SIN_NO_INCLUIR = "«No incluir» todavía no guarda nada: se marca en el Registro de Compras del SII.";
+
+export function CompraTable({ S, ir, onOpen }: Pick<Panel, "S" | "ir"> & { onOpen: (c: Compra) => void }) {
   const lista = facturasCompra(S), periodo = S.impuestos.proximo_f29?.periodo ?? null, iva = ivaDelMes(S, periodo);
   const desde = lista.map((c) => c.fecha).sort()[0], dinNota = S.facturas.notas?.find((n) => /DIN/.test(n));
-  const alternar = (c: Compra) => apply(c.no_incluir ? `Compra de ${c.proveedor} vuelve a incluirse` : `Compra de ${c.proveedor} pasada a «No incluir»`, (X) => alternarNoIncluir(X, compraKey(c)));
   const cols: Col<Compra>[] = [
     { key: "prov", label: "Proveedor", cell: (c) => <span className="block max-w-[6.5rem] truncate" title={`${c.proveedor} · N.º ${c.folio} · ${fmtDate(c.fecha)}`}>{c.proveedor}</span> },
     { key: "tipo", label: "Tipo", cell: (c) => (c.no_incluir ? <Badge tone="good">No incluida</Badge> : <span className="text-ink-muted">{TIPO_COMPRA[c.clasificacion] ?? c.clasificacion}</span>) },
@@ -33,7 +35,7 @@ export function CompraTable({ S, ir, apply, onOpen }: Pick<Panel, "S" | "ir" | "
     { key: "pago", label: "Pagó", cell: (c) => quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? <span className="text-ink-faint">no aplica</span> : <Badge tone="warn">falta dato</Badge>) },
     { key: "mes", label: "Mes del SII", cell: (c) => mesLabel(c.periodo_sii) ?? <span className="text-ink-faint">sin mes</span> },
     { key: "venta", label: "Venta", align: "right", cell: (c) => (conIva(c)
-        ? <Button variant="quiet" onClick={(e) => { e.stopPropagation(); alternar(c); }}>{c.no_incluir ? "Volver a incluir" : "No incluir"}</Button>
+        ? <Button variant="quiet" disabled title={SIN_NO_INCLUIR} onClick={(e) => e.stopPropagation()}>{c.no_incluir ? "Volver a incluir" : "No incluir"}</Button>
         : ventaOf(S, c.caso) ? <LinkVenta S={S} caso={c.caso} ir={ir} /> : c.clasificacion === "personal" ? <span className="text-ink-faint">ninguna</span> : <Badge tone="warn">sin venta</Badge>) },
   ];
   return (
@@ -47,7 +49,7 @@ export function CompraTable({ S, ir, apply, onOpen }: Pick<Panel, "S" | "ir" | "
       </div>
       <FinTable label="Facturas de compra, montos en pesos" cols={cols} rows={comprasOrdenadas(S)} rowKey={compraKey} maxHeight="none" empty="Todavía no hay facturas de compra." onOpen={onOpen} />
       <p className="text-[11px] text-ink-faint">
-        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie lo ha anotado. Todavía no hay documento de importación (DIN), factura de flete de DHL ni del agente de aduana.{dinNota ? ` ${dinNota}` : ""}
+        Neto e IVA recuperable de cada factura. «Pagó» es lo anotado hasta hoy: donde dice «falta dato» nadie lo ha anotado. {SIN_NO_INCLUIR} Todavía no hay documento de importación (DIN), factura de flete de DHL ni del agente de aduana.{dinNota ? ` ${dinNota}` : ""}
       </p>
     </div>
   );

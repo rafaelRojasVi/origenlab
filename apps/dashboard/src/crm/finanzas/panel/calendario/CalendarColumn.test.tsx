@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePanel, PanelProvider } from "../shell/store";
 import { fixtureSnapshot } from "../snapshot/fixture";
@@ -76,15 +76,5 @@ describe("CalendarColumn", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mes" }));
     fireEvent.click(screen.getByRole("button", { name: /^30 de diciembre/ }));
     expect(screen.getByRole("region", { name: /Movimientos del/ })).toHaveTextContent("Saldo de Laboratorio Ficticio");
-  });
-
-  it("adds a registered cobro to today's cash and gives it back on undo", async () => {
-    // the 450 ms count-up needs animation frames, which starve while the whole suite runs: ask for reduced motion so the figure jumps
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
-    mount();
-    act(() => api.apply("Cobro", (S: PanelSnapshot) => ({ ...S, movimientos: { ...S.movimientos, caja: [...S.movimientos.caja, { fecha: "2026-12-25", tipo: "cobro", tipo_texto: "Cobro", texto: "x", entra: 500000, sale: 0, saldo_corrido: 0, fecha_estimada: false, fuente: "y", nuevo: true }] } })));
-    expect(await caja().findByText("$ 690.000")).toBeInTheDocument(); // the figure counts up for 450 ms
-    act(() => api.undo());
-    expect(await caja().findByText("$ 190.000")).toBeInTheDocument();
   });
 });

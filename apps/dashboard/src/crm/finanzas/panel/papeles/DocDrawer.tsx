@@ -1,20 +1,21 @@
 /**
  * The drawer of one document (an invoice, a purchase, a sale still to invoice): its fields, where the amounts
- * come from, and the file slot. The dashboard's own `DocViewer` shows signed files from the API; the panel holds
- * file NAMES only for now, so the slot is a placeholder with «Adjuntar».
+ * come from, and the file slot. The dashboard's own `DocViewer` shows signed files from the API; the rows of the
+ * snapshot do not carry document ids yet, so the slot says so and «Adjuntar» is disabled.
  */
 import type { ReactNode } from "react";
 import { Drawer } from "../../../ui";
 import { Fuente } from "../kit/Fuente";
-import { Adjuntar } from "./Piezas";
+import { Adjuntar, SIN_ADJUNTAR } from "./Piezas";
 
-export function DocDrawer({ titulo, subtitulo, campos, fuente, archivo, onAdjuntar, extra, onClose }: {
+export function DocDrawer({ titulo, subtitulo, campos, fuente, archivo, conArchivo, extra, onClose }: {
   titulo: string;
   subtitulo?: string;
   campos: Array<[string, ReactNode]>;
   fuente: string;
   archivo?: string;
-  onAdjuntar?: (nombre: string) => void;
+  /** Show the file slot (its button stays disabled until the rows carry document ids). */
+  conArchivo?: boolean;
   extra?: ReactNode;
   onClose: () => void;
 }) {
@@ -30,11 +31,11 @@ export function DocDrawer({ titulo, subtitulo, campos, fuente, archivo, onAdjunt
       </dl>
       {extra}
       <Fuente>{fuente}</Fuente>
-      {onAdjuntar ? (
+      {conArchivo ? (
         <section aria-label="Archivo del papel" className="grid place-items-center gap-2 rounded-lg border border-dashed border-line-strong bg-canvas-sunken p-5 text-center text-[13px] text-ink-muted">
-          {archivo ? <p><span className="font-semibold text-ink">{archivo}</span><br />Archivo anotado; todavía no se guarda el archivo, solo su nombre.</p>
-            : <p><span className="font-semibold text-ink">Todavía no hay archivo de este papel</span><br />Adjúntalo para dejarlo anotado.</p>}
-          <Adjuntar etiqueta={archivo ? "Cambiar el archivo" : "Adjuntar el archivo"} variant="secondary" onFile={onAdjuntar} />
+          {archivo ? <p><span className="font-semibold text-ink">{archivo}</span></p>
+            : <p><span className="font-semibold text-ink">Este papel todavía no se abre aquí</span><br />{SIN_ADJUNTAR}</p>}
+          <Adjuntar etiqueta={archivo ? "Cambiar el archivo" : "Adjuntar el archivo"} variant="secondary" />
         </section>
       ) : null}
     </Drawer>

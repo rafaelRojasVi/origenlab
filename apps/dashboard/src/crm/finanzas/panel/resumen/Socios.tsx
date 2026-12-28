@@ -117,7 +117,7 @@ export function Socios({ S }: { S: PanelSnapshot }) {
   const tFalta = T.queda_hoy.clp >= 0;
   const bFalta = B.puso_menos_le_volvio.clp >= 0;
   const bPendiente = B.capital_puesto.por_confirmar + B.devuelto.por_confirmar > 0;
-  const provisorio = S.ventas.filter(incompleta).reduce((s, v) => s + v.por_socio.tatiana.ganado, 0);
+  const provisorio = S.ventas.filter(incompleta).reduce((s, v) => s + (v.por_socio.tatiana.ganado ?? 0), 0);
   return (
     <section aria-labelledby="rs-socios" className="grid items-start gap-4 lg:grid-cols-2">
       <h2 id="rs-socios" className="sr-only">De quién es la plata</h2>

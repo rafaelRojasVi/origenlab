@@ -8,14 +8,14 @@ import { EstBadge } from "../kit/EstBadge";
 import { Fuente } from "../kit/Fuente";
 import { Monto } from "../kit/Monto";
 import { usePanel } from "../shell/store";
-import { clienteYaPago, diasDesde, diasTexto, financiadasAnteriores } from "./ventasView";
+import { SIN_YA_PAGO, diasDesde, diasTexto, financiadasAnteriores } from "./ventasView";
 import type { Financiamiento } from "../snapshot/types";
 
 const pequeno = "block whitespace-normal text-[11px] font-normal leading-4 text-ink-muted";
 const fecha = (iso: string | null) => (iso ? fmtDate(iso) : "sin fecha");
 
 export function FinanciamientosBlock() {
-  const { S, apply } = usePanel();
+  const { S } = usePanel();
   const hoy = S.calendario.hoy;
   const its = financiadasAnteriores(S);
   if (!its.length) return null;
@@ -35,7 +35,7 @@ export function FinanciamientosBlock() {
       return (
         <span className="block whitespace-normal py-1">
           {pago ? <EstBadge kind="real">el cliente pagó</EstBadge> : <>{d > 0 ? <EstBadge kind="vencido">vencida hace {diasTexto(d)}</EstBadge> : <EstBadge kind="estimado">no sabemos</EstBadge>}<span className={pequeno}>no sabemos si el cliente pagó</span></>}
-          <Button variant="quiet" onClick={() => apply(pago ? `Factura ${i.factura}: se quitó «el cliente ya pagó»` : `Factura ${i.factura}: el cliente ya pagó a la financiera`, (s) => clienteYaPago(s, i.factura, pago ? null : { fecha: hoy, monto: i.monto_cedido_con_iva }))}>{pago ? "Quitar «ya pagó»" : "El cliente ya pagó"}</Button>
+          <Button variant="quiet" disabled title={SIN_YA_PAGO}>{pago ? "Quitar «ya pagó»" : "El cliente ya pagó"}</Button>
         </span>
       );
     } },
@@ -43,7 +43,7 @@ export function FinanciamientosBlock() {
   return (
     <section className="mt-8" aria-label="Facturas financiadas de ventas anteriores al 1 de diciembre">
       <h3 className="text-[15px] font-bold text-ink">Facturas financiadas de ventas anteriores al 1 de diciembre</h3>
-      <p className="mb-3 mt-1 max-w-[80ch] text-xs text-ink-muted">Estas ventas son de antes de que empezaran las cuentas de los socios (1 dic), así que no tienen fila arriba. Pero la financiera sigue esperando que el cliente pague, y nadie ha dicho si ya lo hizo. Montos con IVA; el descuento es un costo de esa venta.</p>
+      <p className="mb-3 mt-1 max-w-[80ch] text-xs text-ink-muted">Estas ventas son de antes de que empezaran las cuentas de los socios (1 dic), así que no tienen fila arriba. Pero la financiera sigue esperando que el cliente pague, y nadie ha dicho si ya lo hizo. Montos con IVA; el descuento es un costo de esa venta. {SIN_YA_PAGO}</p>
       <FinTable label="Facturas financiadas de ventas anteriores" cols={cols} rows={its} rowKey={(i) => String(i.factura)} maxHeight="none" empty="Ninguna." />
       <div className="mt-1"><Fuente>{its[0].fuente}</Fuente></div>
     </section>
