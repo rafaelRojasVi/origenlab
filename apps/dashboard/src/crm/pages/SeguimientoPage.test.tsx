@@ -950,8 +950,9 @@ describe("Seguimiento QA fixes (2026-11-19)", () => {
     const last = within(row(B)).getByTestId("seg-last-note");
     expect(last).toHaveTextContent("Contestó · Karla · hoy 10:00");
     fireEvent.click(last);
+    // The open state is in an external store: when the row's subscription is only just made, React applies the change on its next tick, not inside the click (seen in 3 of 144 runs).
+    await waitFor(() => expect(within(row(B)).getByTestId("seg-notes-popover")).toHaveAttribute("data-open", "true"));
     const pop = within(row(B)).getByTestId("seg-notes-popover");
-    expect(pop).toHaveAttribute("data-open", "true");
     expect(pop).toHaveTextContent("Pide la ficha técnica del equipo ficticio antes de decidir.");
     expect(pop).toHaveTextContent("Buzón de voz");
   });
