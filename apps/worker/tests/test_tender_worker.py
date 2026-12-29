@@ -3,6 +3,7 @@ Drive settings the triage child loses, and refuses a model it cannot price. No d
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 
@@ -164,3 +165,24 @@ def test_a_tender_child_that_fails_at_runtime_serves_again_and_logs_only_the_cla
     out = capsys.readouterr().out
     assert out.count('"failed"') == 5 and "RuntimeError" in out and "texto-secreto-del-error" not in out
     assert len(tries) == 6 and waits == [30.0, 60.0, 120.0, 240.0, 300.0]
+
+
+@pytest.mark.parametrize("counts,outcome", [({"added": 3}, "done"), ({"added": 0, "error": "fit_failed"}, "failed")])
+def test_a_prospect_search_that_stopped_on_an_error_is_reported_as_failed(monkeypatch, capsys, counts, outcome) -> None:
+    """`run_search` returns its counts after closing the run as failed; the job must not report «done»."""
+    import contextlib
+    import types
+
+    from origenlab_worker import database, flags
+    from origenlab_worker.prospects import daily, fit
+
+    cursor = types.SimpleNamespace(execute=lambda *a: None, fetchone=lambda: ("run-1",))
+    conn = types.SimpleNamespace(cursor=lambda: contextlib.nullcontext(cursor))
+    monkeypatch.setattr(flags, "prospects_enabled", lambda env: True)
+    monkeypatch.setattr(fit, "model_from_env", lambda env: "model")
+    monkeypatch.setattr(triage_cli, "bid_config_from_env", lambda env: types.SimpleNamespace(database="target"))
+    monkeypatch.setattr(database, "open_verified_connection", lambda *a, **k: contextlib.nullcontext(conn))
+    monkeypatch.setattr(daily, "fail_stale_runs", lambda conn: 0)
+    monkeypatch.setattr(daily, "run_search", lambda conn, run_id, model, api_key=None: dict(counts))
+    assert triage_cli.run_prospect_search_once({}) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == outcome

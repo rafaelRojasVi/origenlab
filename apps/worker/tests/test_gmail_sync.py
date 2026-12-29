@@ -405,9 +405,9 @@ def test_whose_fault_a_failure_is() -> None:
     from origenlab_worker.gmail_sync import _own_fault
     from origenlab_worker.storage import StorageError
 
-    outage = (GmailUnavailable("http_503"), StorageError("storage_too_large_below_cap"), TimeoutError(),
+    outage = (GmailUnavailable("http_503"), StorageError("storage_too_large_below_cap"), TimeoutError(), MemoryError(),
               psycopg.OperationalError("connection lost"), psycopg.errors.InsufficientPrivilege("denied"))
-    assert [_own_fault(e) for e in outage] == [False] * 5
+    assert [_own_fault(e) for e in outage] == [False] * 6
     assert _own_fault(ValueError("a bug this message triggers")) and _own_fault(psycopg.DataError("bad value"))
 
 

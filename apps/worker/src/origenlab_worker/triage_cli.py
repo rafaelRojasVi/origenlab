@@ -741,7 +741,9 @@ def run_prospect_search_once(env: Mapping[str, str]) -> int:
         print(json.dumps({"outcome": "failed", "error": type(exc).__name__}, sort_keys=True), flush=True)
         return EXIT_OK
 
-    print(json.dumps({**counts, "outcome": "done"}, sort_keys=True, default=str), flush=True)
+    # A search that stopped on an error (`fit_failed`, `budget`) closed its run as failed: say so, or the job reports success.
+    print(json.dumps({**counts, "outcome": "failed" if counts.get("error") else "done"}, sort_keys=True, default=str),
+          flush=True)
     return EXIT_OK
 
 

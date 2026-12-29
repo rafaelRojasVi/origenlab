@@ -329,8 +329,9 @@ def _own_fault(exc: Exception) -> bool:
     """Is this failure about the message's own content, so that no retry can fix it? Only then may it
     be counted towards giving the message up. Gmail, Storage, the network and the database being down
     or refusing are never the message's fault: the run fails and the cursor stays, however long it
-    lasts, so an outage cannot make real mail `unreadable`. A value the database refuses is its fault."""
-    if isinstance(exc, (GmailError, StorageError, OSError)):
+    lasts, so an outage cannot make real mail `unreadable`. Nor is running out of memory (the cap keeps
+    a message small; the shortage is the machine's). A value the database refuses is its fault."""
+    if isinstance(exc, (GmailError, StorageError, OSError, MemoryError)):
         return False
     return isinstance(exc, psycopg.DataError) or not isinstance(exc, psycopg.Error)
 
