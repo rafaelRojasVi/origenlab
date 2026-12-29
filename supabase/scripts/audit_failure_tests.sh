@@ -99,14 +99,21 @@ run_audit_env() { # $1 = log file; $2.. = NAME=VALUE pairs, then `--`, then audi
 
 psql_was_invoked() { [[ -s "$STATE/psql_calls" ]]; }
 
-# The frozen Slice 0 baseline always refuses current head. A hostile environment must change nothing:
-# the report must carry the same verdict and the same blocking checks as the control run's report.
+# The frozen Slice 0 baseline always refuses current head, through the five schema-drift checks and no
+# other: every other required check still passes. A hostile environment must change nothing: its report
+# carries the same verdict and, check by check, the same status and findings as the control run's.
 declared_local_head_gap() { # $1 = a local-mode report; compared with $control_report
   python3 - "$control_report" "$1" <<'PY'
 import json, sys
 a, b = (json.load(open(p)) for p in sys.argv[1:3])
-key = lambda r: (r["verdict"]["verdict"], r["verdict"]["blocking_checks"], r["run"]["mode"], r["run"]["hosted_contacted"])
-sys.exit(0 if key(a) == key(b) and key(a)[0] == "LOCAL_FAIL" and key(a)[3] is False else 1)
+head = lambda r: (r["verdict"]["verdict"], r["verdict"]["blocking_checks"], r["run"]["mode"], r["run"]["hosted_contacted"])
+checks = lambda r: [(c["id"], c["status"], c["findings"]) for c in r["checks"]]
+blocking = ["a04", "a05", "a08", "a09", "a10"]
+ok = (head(a) == head(b) == ("LOCAL_FAIL", blocking, "local", False)
+      and checks(a) == checks(b)
+      and not a["verdict"]["incomplete_required_checks"]
+      and all(c["status"] == "PASS" for c in a["checks"] if c["required"] and c["id"] not in blocking))
+sys.exit(0 if ok else 1)
 PY
 }
 

@@ -24,9 +24,10 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 set -a; . "$ENV_FILE"; set +a
 [[ "${OL_TEST_CLUSTER:-}" =~ ^origenlab_apitest_[0-9a-f]{8}$ ]] || { echo "FAIL: no disposable cluster in $ENV_FILE" >&2; exit 1; }
-case "$ORIGENLAB_V2_TEST_DSN" in
-  *:54322/*|*:54332/*) echo "FAIL: refusing a persistent database" >&2; exit 1 ;;
-esac
+# A persistent Supabase port in any form psql accepts: a URI with or without a path, or `port=`.
+if [[ "$ORIGENLAB_V2_TEST_DSN ${PGPORT:+port=$PGPORT}" =~ (:|port=)(54322|54332)([^0-9]|$) ]]; then
+  echo "FAIL: refusing a persistent database" >&2; exit 1
+fi
 
 files=("$@")
 [[ ${#files[@]} -gt 0 ]] || files=("$ROOT"/supabase/tests/*.sql)
