@@ -39,6 +39,8 @@ from origenlab_api.v2.identity import OperatorIdentity
 DEFAULT_COMMAND_TIMEOUT_MS = 15_000
 # A command that waits this long on a row or advisory lock gives up (`errors.py` answers 409 «busy»).
 LOCK_TIMEOUT_MS = 5_000
+# A command's transaction left open and silent this long is ended by the database, so a hung process cannot hold its locks.
+IDLE_IN_TRANSACTION_TIMEOUT_MS = 60_000
 
 
 def json_payload(value: Any) -> str:
@@ -82,7 +84,8 @@ class CommandTransaction:
             try:
                 with conn.cursor() as cur:
                     cur.execute(f"begin; set local statement_timeout = {int(self._statement_timeout_ms)}; "
-                                f"set local lock_timeout = {LOCK_TIMEOUT_MS}")
+                                f"set local lock_timeout = {LOCK_TIMEOUT_MS}; "
+                                f"set local idle_in_transaction_session_timeout = {IDLE_IN_TRANSACTION_TIMEOUT_MS}")
                     try:
                         yield cur
                     except BaseException:

@@ -287,6 +287,8 @@ def test_a_command_gives_up_on_a_lock_another_transaction_holds(monkeypatch) -> 
     with repo._write() as cur:
         cur.execute("show lock_timeout")
         assert cur.fetchone()[0] == "5s"
+        cur.execute("show idle_in_transaction_session_timeout")
+        assert cur.fetchone()[0] == "1min"
 
     monkeypatch.setattr(command_core, "LOCK_TIMEOUT_MS", 200)
     with psycopg.connect(_TEST_DSN) as holder:

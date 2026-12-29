@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 import psycopg
+import psycopg_pool
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -211,6 +212,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(psycopg.errors.QueryCanceled)  # `statement_timeout` (57014)
+    @app.exception_handler(psycopg_pool.PoolTimeout)  # every pooled connection stayed busy for the pool's whole wait
     async def database_timeout_handler(request: Request, exc: psycopg.Error) -> JSONResponse:
         return json_error_response(
             503,

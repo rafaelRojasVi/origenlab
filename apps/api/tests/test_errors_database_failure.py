@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import psycopg
+import psycopg_pool
 from fastapi.testclient import TestClient
 
 from origenlab_api.main import create_app
@@ -43,12 +44,16 @@ def test_a_lock_wait_is_a_409_and_a_statement_timeout_a_503() -> None:
     def slow() -> None:
         raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
 
+    @app.get("/_no_connection")
+    def no_connection() -> None:
+        raise psycopg_pool.PoolTimeout("couldn't get a connection after 30.00 sec")
+
     client = TestClient(app, raise_server_exceptions=False)
     for path, status, code in (("/_locked", 409, "database_busy"), ("/_deadlock", 409, "database_busy"),
-                               ("/_slow", 503, "backend_unavailable")):
+                               ("/_slow", 503, "backend_unavailable"), ("/_no_connection", 503, "backend_unavailable")):
         r = client.get(path)
         assert (r.status_code, r.json()["error"]["code"]) == (status, code), path
-        assert not any(w in r.text.lower() for w in ("traceback", "psycopg", "/home/", "canceling", "process 41"))
+        assert not any(w in r.text.lower() for w in ("traceback", "psycopg", "/home/", "canceling", "process 41", "30.00 sec"))
 
 
 def test_a_mirror_read_that_fails_inside_the_connection_never_shows_the_driver_text(monkeypatch) -> None:
