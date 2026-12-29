@@ -136,8 +136,12 @@ export const ALLOWED_UPSTREAM_PATHS: readonly RegExp[] = [
   /^\/v2\/workspace\/finance\/facturas-venta$/,
   /^\/v2\/workspace\/finance\/separar-candidatos$/,
   /^\/v2\/workspace\/finance\/export\.xlsx$/,
+  // «Finanzas (nuevo)» (2026-12-28): the one live snapshot of the whole section, read-only, no query.
+  /^\/v2\/workspace\/finance\/panel$/,
   /^\/v2\/workspace\/finance\/finance-documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/url$/,
   /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  // the exact split of a client payment of `?monto=` pesos for one sale, read-only (2026-12-28)
+  /^\/v2\/workspace\/finance\/venta\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/reparto$/,
   // CRM authoring reads (ContactRedactingRoute; viewer sees addresses masked as ***@domain).
   // Three exact paths: person detail, organization authoring detail, and merge preview (with
   // query string). Named individually — not `/v2/workspace/.+` — so nothing else becomes
@@ -460,6 +464,8 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   /^\/v2\/commands\/set-case-payment-terms$/,
   // «Registrar F29» (2026-12-05): a month's PPM, F29 total and payment (`record-tax-period`).
   /^\/v2\/commands\/record-tax-period$/,
+  // «Quitar este F29» (2026-12-28): a month's F29 noted by mistake goes back to «falta anotar» (`remove-tax-period`); the undo is `record-tax-period`.
+  /^\/v2\/commands\/remove-tax-period$/,
   // «Importaciones» (2026-12-06): assign a purchase document to cases, or take one allocation away.
   /^\/v2\/commands\/allocate-purchase$/,
   /^\/v2\/commands\/remove-purchase-allocation$/,
@@ -516,6 +522,24 @@ export const CASE_COMMAND_POST_PATHS: readonly RegExp[] = [
   // «Hay que pagar ahora» (2026-12-16): where to pay a supplier, and Sebastián paying a group of orders (to us or to the supplier).
   /^\/v2\/commands\/upsert-supplier-payee$/,
   /^\/v2\/commands\/pay-orders-by-partner$/,
+  // «Finanzas (nuevo)» facts (2026-12-28): the bank balance a person read, Tesorería agreements and their instalments, a cession's client due day and
+  // client payment, an order's assumed pay day; each with its inverse.
+  /^\/v2\/commands\/record-bank-balance$/,
+  /^\/v2\/commands\/remove-bank-balance$/,
+  /^\/v2\/commands\/record-tgr-agreement$/,
+  /^\/v2\/commands\/remove-tgr-agreement$/,
+  /^\/v2\/commands\/record-tgr-instalment-payment$/,
+  /^\/v2\/commands\/remove-tgr-instalment-payment$/,
+  // what Tesorería charges for each giro with its surcharges, and the day it was read (2026-12-28)
+  /^\/v2\/commands\/record-tgr-giro-totals$/,
+  /^\/v2\/commands\/set-cession-client-due$/,
+  /^\/v2\/commands\/record-cession-client-payment$/,
+  /^\/v2\/commands\/remove-cession-client-payment$/,
+  /^\/v2\/commands\/set-assumed-pay-on$/,
+  /^\/v2\/commands\/set-import-estimate$/,
+  // a sale's advance becomes the first payment of its factura (one transaction) and the exact inverse (2026-12-28)
+  /^\/v2\/commands\/link-advance-to-invoice$/,
+  /^\/v2\/commands\/unlink-advance-from-invoice$/,
 ];
 
 /** A case command is UUIDs, a version, a stage, a revision or a quote number, and short texts. */

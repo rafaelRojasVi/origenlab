@@ -28,7 +28,7 @@ from origenlab_api.v2.finance.venta import DOC_SHARES_SQL, _es, shared_part
 
 _TRANSFERS_SQL = """
 select t.id::text as id, t.partner, t.direction, t.transferred_on, t.amount_clp, t.paid_to, t.notes, t.before_start, t.version,
-       t.registered_by_operator_id::text as registered_by_id, reg.display_name as registered_by_name,
+       t.registered_by_operator_id::text as registered_by_id, reg.display_name as registered_by_name, t.updated_by_operator_id::text as updated_by_id,
        t.confirmed_at, t.confirmed_by_operator_id::text as confirmed_by_id, conf.display_name as confirmed_by_name,
        t.removed_at, rem.display_name as removed_by_name, t.remove_reason
   from crm.partner_transfer t
@@ -57,6 +57,7 @@ select a.id::text as id, a.transfer_id::text as transfer_id, a.amount_clp, a.not
   left join crm.organization so_org on so_org.id = so_o.organization_id
   left join crm.organization pd_org on pd_org.id = pd_o.organization_id
  where a.removed_at is null
+ order by a.created_at, a.ctid  -- the rows of one command share now(): ctid keeps the order they were typed in, whatever plan the join takes
 """
 #: Live documents of every finance row (a transfer's, an order's, …), with who attached them.
 DOCUMENTS_SQL = """
@@ -78,8 +79,10 @@ _KIND = {("partner_b", "in"): "entrega", ("partner_b", "out"): "te_volvio", ("pa
 
 
 def document_item(d: dict[str, Any]) -> dict[str, Any]:
+    # the row the file hangs on travels with it: the viewer asks for the link with THIS pair, never with the row it happens to be shown under
     return {"id": d["id"], "kind": d["kind"], "filename": d["original_filename"], "content_type": d["content_type"],
-            "byte_size": d["byte_size"], "attached_at": d["attached_at"].isoformat(), "attached_by": d["attached_by_name"]}
+            "byte_size": d["byte_size"], "attached_at": d["attached_at"].isoformat(), "attached_by": d["attached_by_name"],
+            "subject_kind": d["subject_kind"], "subject_id": d["subject_id"]}
 
 
 def _person(id_: str | None, name: str | None) -> dict[str, Any] | None:
@@ -93,7 +96,7 @@ def _transfer(t: dict[str, Any], allocs: list[dict[str, Any]], docs: list[dict[s
     return {
         "id": t["id"], "kind": kind, "partner": paid_by_to_json(t["partner"]), "direction": t["direction"],
         "date": t["transferred_on"].isoformat(), "amount_clp": int(t["amount_clp"]), "paid_to": t["paid_to"], "notes": t["notes"],
-        "version": int(t["version"]), "registered_by": _person(t["registered_by_id"], t["registered_by_name"]),
+        "version": int(t["version"]), "registered_by": _person(t["registered_by_id"], t["registered_by_name"]), "updated_by_id": t.get("updated_by_id"),
         "confirmed": ({"at": t["confirmed_at"].isoformat(), "by": _person(t["confirmed_by_id"], t["confirmed_by_name"])}
                       if t["confirmed_at"] else None),
         "status": "quitada" if removed else "confirmada" if t["confirmed_at"] else "por_confirmar",

@@ -21,7 +21,9 @@ function initial(t: Transfer): Draft[] {
   });
 }
 
-export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, onSave }: {
+export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, onSave, retiro = "Retiro de Tatiana" }: {
+  /** What a split line that is Tatiana taking money is called (the new Finanzas says «Adelanto de Tatiana»). */
+  retiro?: string;
   transfer: Transfer;
   rows: Candidate[];
   rowsState: "loading" | "ready" | "error";
@@ -47,7 +49,7 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
     setLines((ls) => [...ls, { key: target.id, amount_clp: amount, text: amount ? String(amount) : "", label: [r.case?.org_name, r.label].filter(Boolean).join(" · "), target }]);
   };
   // A counter, not the list length: removing a line and adding another must not repeat a key.
-  const addRetiro = () => { const k = `retiro-${++retiroSeq.current}`; setLines((ls) => [...ls, { key: k, amount_clp: 0, text: String(Math.max(0, left) || ""), label: "Retiro de Tatiana", target: { field: "is_retiro", id: k } }]); };
+  const addRetiro = () => { const k = `retiro-${++retiroSeq.current}`; setLines((ls) => [...ls, { key: k, amount_clp: 0, text: String(Math.max(0, left) || ""), label: retiro, target: { field: "is_retiro", id: k } }]); };
   const valid = parsed.every((l) => l.ok) && left >= 0;
   return (
     <FormSheet wide title={`Separar ${clp(transfer.amount_clp)}`} subtitle="Elige en qué compras se fue esta plata." onClose={onClose}
@@ -80,7 +82,7 @@ export function SepararSheet({ transfer, rows, rowsState, busy, error, onClose, 
       <div>
         <div className="mb-1 flex items-center justify-between">
           <h3 className="text-[13px] font-bold text-ink">Lo que vas a separar</h3>
-          <button type="button" onClick={addRetiro} className="text-[12px] text-accent underline underline-offset-2">+ Retiro de Tatiana</button>
+          <button type="button" onClick={addRetiro} className="text-[12px] text-accent underline underline-offset-2">+ {retiro}</button>
         </div>
         {lines.length === 0 ? <p className="text-[12px] text-ink-muted">Toca una compra de la lista para agregarla aquí.</p> : (
           <ul className="space-y-2">

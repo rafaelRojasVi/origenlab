@@ -11,7 +11,8 @@ from typing import Any
 from origenlab_api.v2.finance.partners import paid_by_to_json
 
 AGGREGATES = ("partner_transfer", "finance_document", "expense", "supplier_order", "purchase_document", "purchase_allocation",
-              "tax_giro", "tax_period", "monthly_target", "partner_rule", "supplier_order_document", "row_payment", "invoice_cession")
+              "tax_giro", "tax_period", "monthly_target", "partner_rule", "supplier_order_document", "row_payment", "invoice_cession",
+              "bank_balance", "tgr_agreement")
 
 WHAT = {
     "partner_transfer.registered": "Registró una transferencia", "partner_transfer.updated": "Editó una transferencia",
@@ -30,6 +31,12 @@ WHAT = {
     "supplier_order_document.linked": "Enlazó un pedido con una factura",
     "supplier_order_document.unlinked": "Quitó el enlace pedido-factura",
     "tax_giro.recorded": "Registró un giro del SII", "tax_giro.closed": "Cerró un giro del SII",
+    "tax_giro.tgr_total_read": "Anotó lo que cobra la Tesorería por un giro, con recargos",
+    "bank_balance.recorded": "Anotó el saldo del banco", "bank_balance.removed": "Quitó una lectura del saldo del banco",
+    "tgr_agreement.recorded": "Registró un convenio de la Tesorería", "tgr_agreement.removed": "Quitó un convenio de la Tesorería",
+    "tgr_agreement.instalment_paid": "Marcó una cuota de convenio como pagada", "tgr_agreement.instalment_unpaid": "Desmarcó una cuota de convenio",
+    "invoice_cession.client_due_set": "Anotó cuándo debe pagar el cliente a la financiera", "invoice_cession.client_paid": "Anotó que el cliente pagó a la financiera",
+    "invoice_cession.client_paid_undone": "Deshizo «el cliente pagó a la financiera»",
     "tax_period.recorded": "Registró un periodo de IVA", "monthly_target.set": "Fijó la meta del mes", "partner_rule.set": "Cambió la regla de reparto",
 }
 FIELD_LABELS = {
@@ -38,6 +45,8 @@ FIELD_LABELS = {
     "currency": "Moneda", "classification": "Clasificación", "kind": "Tipo", "original_filename": "Archivo", "share": "Parte",
     "balance": "Saldo", "due_on": "Vence", "folio": "Folio", "confirmed": "Confirmada", "period": "Periodo", "ppm_amount": "PPM",
     "f29_total": "Total F29", "paid_amount": "Monto pagado", "paid_on": "Pagado el",
+    "total_clp": "Total", "resolution": "Resolución", "read_on": "Leído el", "account": "Cuenta", "client_due_on": "Vence para el cliente",
+    "assumed_pay_on": "Fecha supuesta de pago",
 }
 _TARGET = {"supplier_order": "pedido", "purchase_document": "factura de compra", "expense": "gasto", "case": "caso", "retiro": "retiro"}
 _PARTNER_FIELDS = {"paid_by", "partner"}

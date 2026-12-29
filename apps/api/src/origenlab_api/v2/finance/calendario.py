@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 from origenlab_api.v2.case_commands import DEFAULT_PAYMENT_TERMS
-from origenlab_api.v2.finance._util import _next_month, _r, _rows, order_owed_original, order_paid_clp, order_paid_on
+from origenlab_api.v2.finance._util import _next_month, _r, _rows, business_day, order_owed_original, order_paid_clp, order_paid_on
 from origenlab_api.v2.finance.iva import GIROS_QUERIES, IVA_QUERIES, giros_from, iva_due_on, iva_inputs, iva_inputs_from, iva_months, iva_paid_part, personales_from, read_giros
 from origenlab_api.v2.finance.reads import HAS_COST_SQL
 from origenlab_api.v2.finance.won_amount import estimate_factor, won_net_sql, won_total_sql
@@ -74,7 +74,7 @@ select o.id::text as case_id, o.title, org.name as org_name,
 """
 
 _ORDERS_SQL = f"""
-select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp - {order_paid_clp()} as amount_clp, {order_owed_original()} as amount_original, so.currency, so.opportunity_id::text as case_id
+select so.id::text as order_id, so.version as order_version, so.assumed_pay_on, so.supplier_name, so.ordered_on, so.amount_clp - {order_paid_clp()} as amount_clp, {order_owed_original()} as amount_original, so.currency, so.opportunity_id::text as case_id
   from crm.supplier_order so
  where so.removed_at is null and so.amount_clp is not null and so.amount_clp > 0 and {order_paid_on()} is null
 """
@@ -84,11 +84,8 @@ select so.id::text as order_id, so.supplier_name, so.ordered_on, so.amount_clp -
 # the line starts with, so recording a payment never makes Sebastián's figure worse.
 # shortcut: only recorded advances count as cash; paid facturas do not (no sale is marked «repartida» yet and there is
 # no bank balance). Replace with the bank balance once «Movimientos» reads the bank.
-_EN_CUENTA_SQL = f"""
-with invoice_balance as ({INVOICE_BALANCE_SQL})
-select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp,
-       coalesce((select sum(b.paid) from crm.invoice i join invoice_balance b on b.invoice_id = i.id
-                  where i.opportunity_id = o.id), 0) as invoice_paid
+_EN_CUENTA_SQL = """
+select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on, o.advance_received_clp
   from crm.opportunity o
   left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won' and o.advance_received_clp is not null and o.distributed_on is null
@@ -150,16 +147,18 @@ def expected_movements(
             rest, rest_kind = max(total - int(w["advance_received_clp"]), 0), "saldo"
         elif terms.startswith("anticipo_50"):
             half = total // 2
-            out.append(_move(w["won_on"], half, "entra", "anticipo", label, w["case_id"], False, today))
+            out.append(_move(w["won_on"], half, "entra", "anticipo", f"{label} · anticipo del 50 %", w["case_id"], False, today))
             rest, rest_kind = total - half, "saldo"
         # The factura is assumed on the delivery day; the client pays PAYMENT_GAP_DAYS later, or on delivery.
-        pay_on = delivery if terms == "anticipo_50_entrega" else delivery + timedelta(days=PAYMENT_GAP_DAYS)
+        pay_on = business_day(delivery if terms == "anticipo_50_entrega" else delivery + timedelta(days=PAYMENT_GAP_DAYS))  # an assumed day is never a weekend or a holiday
         if rest > INVOICE_TOLERANCE:
-            out.append(_move(pay_on, rest, "entra", rest_kind, label, w["case_id"], True, today))
+            out.append(_move(pay_on, rest, "entra", rest_kind, f"{label} · saldo del 50 %" if rest_kind == "saldo" and terms.startswith("anticipo_50") and not w.get("invoiced") and not w.get("advance_received_clp") else label, w["case_id"], True, today))
     for o in orders:
         foreign = o.get("currency", "CLP") != "CLP"  # the peso amount of a foreign order is an estimate at some day's rate
-        m = _move(o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
+        assumed = o.get("assumed_pay_on")  # a person's assumed pay day (`set-assumed-pay-on`) replaces the day the order was placed
+        m = _move(assumed or o["ordered_on"], int(o["amount_clp"]), "sale", "pedido_proveedor",
                   f"{o['supplier_name']} · pedido a proveedor", o["case_id"], False, today)
+        m = {**m, "order_id": o.get("order_id"), "order_version": o.get("order_version"), "assumed_pay_on": assumed.isoformat() if assumed else None}
         out.append({**m, "estimado": True, "original": {"amount": float(o["amount_original"]), "currency": o["currency"]}} if foreign else m)
     horizon = today + timedelta(days=horizon_days)
     kept = [m for m in out if m["overdue"] or date.fromisoformat(m["date"]) <= horizon]
@@ -222,9 +221,9 @@ def iva_movements(
         month = max(_month(date.fromisoformat(c["date"])), current)
         credit[month] = credit.get(month, 0) + c["iva_credit"]
     out: list[dict[str, Any]] = [
-        {**_move(g["due_on"], int(g["balance"]), "sale", "iva",
+        {**_move(g["due_on"], int(g.get("tgr_total_clp") or g["balance"]), "sale", "iva",
                  f"Giro SII folio {g['folio']} · período {g['period'].strftime('%Y-%m')}", None, False, today),
-         "folio": g["folio"]} for g in giros or []]  # a convenio typed by hand does not change the SII's saldo: every giro vigente is owed
+         "folio": g["folio"], "tgr_read_on": g.get("tgr_read_on").isoformat() if g.get("tgr_total_clp") and g.get("tgr_read_on") else None} for g in giros or []]  # a convenio typed by hand does not change the SII's saldo: every giro vigente is owed
     carry = 0
     for row in iva_rows:
         month = date.fromisoformat(row["period"] + "-01")
@@ -244,15 +243,14 @@ def iva_movements(
             n = row.get("personales") or 0
             if n:
                 label += f" · antes: «No incluir» en {n} compra{'s' if n > 1 else ''} personal{'es' if n > 1 else ''}"
-            out.append(_move(date.fromisoformat(row["due_on"]), max(0, amount), "sale", "iva", label, None, estimated, today))
+            out.append({**_move(date.fromisoformat(row["due_on"]), max(0, amount), "sale", "iva", label, None, estimated, today), "period": row["period"]})
     last = _month(today + timedelta(days=horizon_days))
     month = _next_month(current)
     while month <= last:
         net = debit.get(month, 0) - credit.get(month, 0) - carry
         carry = max(0, -net)
         if month not in paid_months and net > 0 and not (giro_cutoff is not None and month <= giro_cutoff):
-            out.append(_move(iva_due_on(month), net, "sale", "iva",
-                             f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today))
+            out.append({**_move(iva_due_on(month), net, "sale", "iva", f"IVA al SII · período {month.strftime('%Y-%m')}", None, True, today), "period": month.strftime("%Y-%m")})
         month = _next_month(month)
     return out
 
@@ -368,7 +366,7 @@ def en_cuenta_movements(today: date, rows: list[dict[str, Any]]) -> list[dict[st
 
 
 def _net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    left = {r["case_id"]: max(int(r["advance_received_clp"]) - int(r.get("invoice_paid", 0)), 0) for r in en_cuenta}
+    left = {r["case_id"]: int(r["advance_received_clp"]) for r in en_cuenta}  # the advance is its own money: the payments of the facturas are other money
     out = []
     for inv in invoices:
         take = min(left.get(inv["case_id"], 0), int(inv["balance"]))
@@ -382,8 +380,8 @@ def _net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, A
 def net_of_advances(invoices: list[dict[str, Any]], en_cuenta: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The open facturas less the advance of their own case that is already in the account (`en_cuenta` counts it as cash).
 
-    Only the part of the advance that no paid factura already accounts for is taken off, oldest factura first; a
-    factura left with nothing to collect is dropped. Without this, advance + factura of one sale count twice.
+    The whole advance is taken off (a payment recorded on a factura is other money, `venta.cobrado`), oldest factura first; a
+    factura left with nothing to collect is dropped. Without this, what the client already paid counts again as still to come.
     What the facturas did not use comes off the not-yet-invoiced remainder (`advance_unused` on the won row)."""
     return _net_of_advances(invoices, en_cuenta)[0]
 

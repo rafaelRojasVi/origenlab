@@ -49,8 +49,9 @@ class _Reads:
     def __init__(self, document):
         self._document = document
 
-    def finance_document(self, document_id):
-        return self._document if document_id == DOC else None
+    def finance_document(self, document_id, subject):
+        self.asked = (document_id, subject)
+        return self._document if document_id == DOC and subject == ("partner_transfer", ROW) else None
 
     def check_finance_subject(self, kind, subject_id):
         if subject_id == GONE:
@@ -139,9 +140,20 @@ def test_an_upload_of_the_wrong_type_or_without_storage_or_with_a_bad_subject_is
 
 def test_the_signed_link_opens_a_live_document_and_a_removed_one_is_a_404() -> None:
     _, client = _client(document={"storage_path": "finance/" + "a" * 64 + ".pdf", "original_filename": "c.pdf"})
-    ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS)
+    own = {"subject_kind": "partner_transfer", "subject_id": ROW}
+    ok = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS, params=own)
     assert ok.status_code == 200 and ok.json()["filename"] == "c.pdf" and ok.headers["cache-control"] == "no-store"
-    assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS).status_code == 404
+    assert client.get(f"/v2/workspace/finance/finance-documents/{ROW}/url", headers=HEADERS, params=own).status_code == 404
+
+
+def test_the_signed_link_asked_with_a_row_opens_only_that_rows_document() -> None:
+    _, client = _client(document={"storage_path": "finance/" + "a" * 64 + ".pdf", "original_filename": "c.pdf"})
+    url = f"/v2/workspace/finance/finance-documents/{DOC}/url"
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": ROW}).status_code == 200
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": GONE}).status_code == 404
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "partner_transfer"}).status_code == 422  # one half of the pair is no question
+    assert client.get(url, headers=HEADERS).status_code == 422  # and neither is none: a link is only asked for with the row the document hangs on
+    assert client.get(url, headers=HEADERS, params={"subject_kind": "supplier_order", "subject_id": ROW}).status_code == 404  # the right id under the wrong kind of row
 
 
 def test_the_read_routes_are_get_only_and_validate_their_query() -> None:
@@ -187,6 +199,21 @@ def test_payee_and_pay_orders_reach_the_repository_and_validate_their_body() -> 
     assert client.post("/v2/commands/pay-orders-by-partner", headers=_ikey(), json={**pay, "paid_to": "tatiana"}).status_code == 422
     assert client.post("/v2/commands/upsert-supplier-payee", headers=_ikey(), json={"supplier_key": "x", "details": "   ", "note": "d"}).status_code == 422
 
+def test_the_new_commands_of_the_last_pass_reach_the_repository_and_validate_their_body() -> None:
+    app, client = _client()
+    removal = {"period": "2026-11", "expected_version": 1, "clear_payment": True, "note": "lo anoté por error"}
+    assert client.post("/v2/commands/remove-tax-period", headers=_ikey(), json=removal).status_code == 200
+    call = app.state.v2_finance_command_repository.calls[-1]
+    assert call["command_name"] == "remove_tax_period" and call["fields"]["period"].isoformat() == "2026-11-01" and call["fields"]["clear_payment"] is True
+    assert client.post("/v2/commands/remove-tax-period", headers=_ikey(), json={**removal, "period": "2026-13"}).status_code == 422
+    assert client.post("/v2/commands/remove-tax-period", headers=_ikey(), json={k: v for k, v in removal.items() if k != "expected_version"}).status_code == 422
+    row = {"paid_on": "2026-12-10", "paid_by": "sebastian", "with_partner_entrega": True, "note": "pago",
+           "lines": [{"subject_kind": "purchase_document", "subject_id": ROW, "amount_clp": 119000}]}
+    assert client.post("/v2/commands/add-row-payment", headers=_ikey(), json=row).status_code == 200
+    assert app.state.v2_finance_command_repository.calls[-1]["fields"]["with_partner_entrega"] is True
+    assert client.post("/v2/commands/add-row-payment", headers=_ikey(), json={**row, "paid_by": "tatiana"}).status_code == 422  # his entrega is for his money only
+
+
 def test_an_upload_to_a_row_that_is_not_there_stores_no_object() -> None:
     app, client = _client()
     r = _upload(client, subject_id=GONE)
@@ -219,7 +246,7 @@ def test_a_bank_notice_as_text_is_a_comprobante_only_stored_as_text_and_always_d
     assert _upload(client, NOTICE, kind="factura").status_code == 415
     for bad in (b"<html><script>alert(1)</script></html>", b"\x00\x01binary", "aviso \xe1".encode("latin-1"), b"x" * (256 * 1024 + 1), b"   \n "):
         assert _upload(client, bad).status_code == 415, bad[:20]
-    link = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS).json()["url"]
+    link = client.get(f"/v2/workspace/finance/finance-documents/{DOC}/url", headers=HEADERS, params={"subject_kind": "partner_transfer", "subject_id": ROW}).json()["url"]
     assert link.endswith("&download=aviso%201.eml")
 
 

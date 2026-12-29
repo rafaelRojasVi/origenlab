@@ -557,6 +557,7 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/set-case-payment-terms",
       // «Registrar F29» (2026-12-05).
       "/v2/commands/record-tax-period",
+      "/v2/commands/remove-tax-period",
       // «Importaciones» (2026-12-06).
       "/v2/commands/allocate-purchase",
       "/v2/commands/remove-purchase-allocation",
@@ -600,8 +601,22 @@ describe("V2 durable read boundary allowlist", () => {
       "/v2/commands/unlink-order-document",
       "/v2/commands/upsert-supplier-payee",
       "/v2/commands/pay-orders-by-partner",
+      "/v2/commands/record-bank-balance",
+      "/v2/commands/remove-bank-balance",
+      "/v2/commands/record-tgr-agreement",
+      "/v2/commands/remove-tgr-agreement",
+      "/v2/commands/record-tgr-instalment-payment",
+      "/v2/commands/remove-tgr-instalment-payment",
+      "/v2/commands/record-tgr-giro-totals",
+      "/v2/commands/set-cession-client-due",
+      "/v2/commands/record-cession-client-payment",
+      "/v2/commands/remove-cession-client-payment",
+      "/v2/commands/set-assumed-pay-on",
+      "/v2/commands/set-import-estimate",
+      "/v2/commands/link-advance-to-invoice",
+      "/v2/commands/unlink-advance-from-invoice",
     ];
-    expect(CASE_COMMAND_POST_PATHS).toHaveLength(69);
+    expect(CASE_COMMAND_POST_PATHS).toHaveLength(84);
     for (const path of allowed) {
       expect(isAllowedCaseCommandPostPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(true);
@@ -829,6 +844,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/caja?desde=2026-12-01&saldo_inicial=0",
       "/v2/workspace/finance/hoy",
       "/v2/workspace/finance/ventas",
+      "/v2/workspace/finance/panel",
       "/v2/workspace/finance/reparto",
       "/v2/workspace/finance/mi-plata",
       "/v2/workspace/finance/gastos?period=2026-11",
@@ -839,6 +855,7 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/export.xlsx?period=2026",
       "/v2/workspace/finance/finance-documents/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/url",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11",
+      "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/reparto?monto=1190000",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(true);
       expect(isAllowedPostPath(path), path).toBe(false);
@@ -864,9 +881,13 @@ describe("«Finanzas» v3 allowlist", () => {
       "/v2/workspace/finance/venta",
       "/v2/workspace/finance/reparto/",
       "/v2/workspace/finance/reparto/extra",
+      "/v2/workspace/finance/panel/",
+      "/v2/workspace/finance/panel/extra",
       "/v2/workspace/finance/venta/not-a-uuid",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/",
       "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/extra",
+      "/v2/workspace/finance/venta/6c1f1b7e-0a43-4d3a-9d52-1f0e2f6a8b11/reparto/",
+      "/v2/workspace/finance/venta/not-a-uuid/reparto",
     ]) {
       expect(isAllowedUpstreamPath(path), path).toBe(false);
     }

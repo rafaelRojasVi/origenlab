@@ -402,27 +402,118 @@ class TransferCommands:
                 raise CommandRefused(409, "document_not_on_row", "the comprobante is attached to another row: attach it to one of the rows being paid first")
         cur.execute("select gen_random_uuid()::text")
         group = cur.fetchone()[0]
+        entrega, transfer_id = {}, None
+        if fields.get("with_partner_entrega"):
+            entrega = self._his_part_of(cur, lines, fields["paid_on"])
+            if entrega:  # his money paid it: the entrega is registered (por confirmar) and split onto what it paid, in this same transaction
+                transfer_id = self._record_entrega(cur, operator, fields, receipt_id, entrega)
         out = []
         for x in lines:
-            cur.execute("insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, finance_document_id, recorded_by_operator_id) "
-                        "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
-                        (group, x["subject_kind"], x["subject_id"], fields["paid_on"], x["amount_clp"], fields["paid_by"], fields["finance_document_id"], operator.operator_id))
+            part = entrega.get(x["subject_id"]) if x["subject_kind"] == "purchase_document" else None
+            cur.execute("insert into crm.row_payment (payment_group, subject_kind, subject_id, paid_on, amount, paid_by, finance_document_id, recorded_by_operator_id, "
+                        "partner_transfer_id, partner_entrega_clp) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
+                        (group, x["subject_kind"], x["subject_id"], fields["paid_on"], x["amount_clp"], fields["paid_by"], fields["finance_document_id"],
+                         operator.operator_id, transfer_id if part else None, part))
             out.append({**x, "id": cur.fetchone()[0]})
         self._append_event(cur, aggregate_kind="row_payment", aggregate_id=group, event_type="row_payment.added",
                            payload={"paid_on": fields["paid_on"].isoformat(), "paid_by": fields["paid_by"], "lines": [
                                {"subject_kind": x["subject_kind"], "subject_id": x["subject_id"], "amount_clp": x["amount_clp"]} for x in out],
-                               "finance_document_id": fields["finance_document_id"], "note": fields["note"]}, operator=operator, receipt_id=receipt_id)
-        return {"command": ADD_ROW_PAYMENT, "payment_group": group, "payments": out, "event_type": "row_payment.added"}
+                               "finance_document_id": fields["finance_document_id"], "note": fields["note"],
+                               **({"partner_transfer_id": transfer_id, "entrega_clp": sum(entrega.values())} if fields.get("with_partner_entrega") else {})},
+                           operator=operator, receipt_id=receipt_id)
+        res = {"command": ADD_ROW_PAYMENT, "payment_group": group, "payments": out, "event_type": "row_payment.added"}
+        if fields.get("with_partner_entrega"):
+            res |= {"partner_transfer_id": transfer_id, "entrega_clp": sum(entrega.values())}
+        return res
+
+    @staticmethod
+    def _his_part_of(cur: Any, lines: list[dict[str, Any]], paid_on: Any) -> dict[str, int]:
+        """For each purchase document of a payment made with Sebastián's money, the pesos of his entrega this payment adds: the payment less what he had
+        put in for that document without a payment yet (an entrega already split onto it), so nothing is counted twice. Documents with nothing to add are left out."""
+        part: dict[str, int] = {}
+        for x in lines:
+            if x["subject_kind"] != "purchase_document":
+                continue
+            cur.execute("select coalesce(sum(a.amount_clp), 0) from crm.partner_transfer_allocation a join crm.partner_transfer t on t.id = a.transfer_id "
+                        "where a.purchase_document_id = %s and a.removed_at is null and t.removed_at is null and t.partner = 'partner_b' and t.direction = 'in'", (x["subject_id"],))
+            put = int(cur.fetchone()[0])
+            cur.execute("select coalesce(sum(amount), 0) from crm.row_payment where subject_kind = 'purchase_document' and subject_id = %s and paid_by = 'partner_b' and removed_at is null",
+                        (x["subject_id"],))
+            paid_before = int(cur.fetchone()[0])
+            new = x["amount_clp"] - max(0, put - paid_before)
+            if new > 0:
+                part[x["subject_id"]] = new
+        return part
+
+    def _record_entrega(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str, parts: dict[str, int]) -> str:
+        """His entrega for a payment: paid to the supplier, por confirmar (the other person confirms it), split onto the documents it paid."""
+        transfer = self._upsert_partner_transfer(cur, operator, {
+            "transfer_id": None, "expected_version": None, "partner": "partner_b", "direction": "in", "transferred_on": fields["paid_on"],
+            "amount_clp": sum(parts.values()), "paid_to": "proveedor", "transfer_notes": "Pago de facturas de compra con plata de Sebastián",
+            "confirm_duplicate": True, "before_start": None, "note": fields["note"]}, receipt_id)
+        self._allocate_partner_transfer(cur, operator, {
+            "transfer_id": transfer["transfer_id"], "expected_version": transfer["version"], "note": fields["note"],
+            "allocations": [{"amount_clp": v, "supplier_order_id": None, "purchase_document_id": k, "expense_id": None, "opportunity_id": None,
+                             "is_retiro": False, "note": None} for k, v in parts.items()]}, receipt_id)
+        return transfer["transfer_id"]
+
+    def _entrega_of(self, cur: Any, rows: list[tuple]) -> tuple[dict[str, Any], dict[str, int]] | None:
+        """The transfer a payment's rows recorded and what it must still hold (document → pesos); None when they recorded none."""
+        tids = {r[0] for r in rows if r[0]}
+        if not tids:
+            return None
+        (tid,) = tids  # one payment records one entrega
+        want: dict[str, int] = {}
+        for r in rows:
+            if r[0]:
+                want[r[2]] = want.get(r[2], 0) + int(r[1])
+        return self._transfer(cur, tid), want
+
+    def _undo_entrega(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str, rows: list[tuple]) -> None:
+        """Remove the entrega a payment recorded, with its split. Refused when someone changed that split since (a person decides what to do with it)."""
+        found = self._entrega_of(cur, rows)
+        if found is None or found[0]["removed_at"] is not None:
+            return
+        t, want = found
+        cur.execute("select purchase_document_id::text, coalesce(sum(amount_clp), 0)::bigint from crm.partner_transfer_allocation "
+                    "where transfer_id = %s and removed_at is null group by purchase_document_id", (t["id"],))
+        have = {k: int(v) for k, v in cur.fetchall()}
+        if int(t["amount_clp"]) != sum(want.values()):
+            raise CommandRefused(409, "payment_entrega_changed", "la entrega de este pago cambió de monto: corrígela o quítala a mano antes de quitar el pago")
+        if have and have != want:
+            raise CommandRefused(409, "payment_entrega_changed", "la entrega de este pago ya se repartió de otra forma: déjala como estaba (o vacía su reparto) antes de quitar el pago")
+        if have:
+            version = self._allocate_partner_transfer(cur, operator, {"transfer_id": t["id"], "expected_version": int(t["version"]), "allocations": [], "note": fields["note"]}, receipt_id)["version"]
+        else:
+            version = t["version"]
+        self._remove_partner_transfer(cur, operator, {"transfer_id": t["id"], "expected_version": int(version), "reason": fields["note"], "note": fields["note"]}, receipt_id)
+
+    def _redo_entrega(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str, rows: list[tuple]) -> None:
+        """The inverse of `_undo_entrega`: bring the transfer and its split back."""
+        found = self._entrega_of(cur, rows)
+        if found is None:
+            return
+        t, want = found
+        version = int(t["version"])
+        if t["removed_at"] is not None:
+            version = self._restore_partner_transfer(cur, operator, {"transfer_id": t["id"], "expected_version": version, "note": fields["note"]}, receipt_id)["version"]
+        elif int(t["allocated"]):
+            return  # someone brought it back by hand: nothing to do
+        self._allocate_partner_transfer(cur, operator, {
+            "transfer_id": t["id"], "expected_version": int(version), "note": fields["note"],
+            "allocations": [{"amount_clp": v, "supplier_order_id": None, "purchase_document_id": k, "expense_id": None, "opportunity_id": None,
+                             "is_retiro": False, "note": None} for k, v in want.items()]}, receipt_id)
 
     def _remove_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
-        cur.execute("select id::text, subject_kind, subject_id::text, amount, removed_at is not null, paid_on from crm.row_payment where payment_group = %s "
-                    "order by subject_kind, subject_id for update", (fields["payment_group"],))
+        cur.execute("select id::text, subject_kind, subject_id::text, amount, removed_at is not null, paid_on, partner_transfer_id::text, partner_entrega_clp "
+                    "from crm.row_payment where payment_group = %s order by subject_kind, subject_id for update", (fields["payment_group"],))
         rows = cur.fetchall()
         if not rows:
             raise CommandRefused(404, "payment_not_found", "no such payment")
         if all(r[4] for r in rows):
             raise CommandRefused(409, "payment_already_removed", "this payment was already removed")
         live = [r for r in rows if not r[4]]
+        self._undo_entrega(cur, operator, fields, receipt_id, [(r[6], r[7], r[2]) for r in live])
         cur.execute("update crm.row_payment set removed_at = now(), removed_by_operator_id = %s, remove_reason = %s where payment_group = %s and removed_at is null",
                     (operator.operator_id, fields["note"], fields["payment_group"]))
         self._append_event(cur, aggregate_kind="row_payment", aggregate_id=fields["payment_group"], event_type="row_payment.removed",
@@ -431,8 +522,8 @@ class TransferCommands:
         return {"command": REMOVE_ROW_PAYMENT, "payment_group": fields["payment_group"], "removed": len(live), "event_type": "row_payment.removed"}
 
     def _restore_row_payment(self, cur: Any, operator: OperatorIdentity, fields: dict[str, Any], receipt_id: str) -> dict[str, Any]:
-        cur.execute("select id::text, subject_kind, subject_id::text, amount, removed_at is not null, paid_on, paid_by from crm.row_payment where payment_group = %s "
-                    "order by subject_kind, subject_id for update", (fields["payment_group"],))
+        cur.execute("select id::text, subject_kind, subject_id::text, amount, removed_at is not null, paid_on, paid_by, partner_transfer_id::text, partner_entrega_clp "
+                    "from crm.row_payment where payment_group = %s order by subject_kind, subject_id for update", (fields["payment_group"],))
         rows = cur.fetchall()
         if not rows:
             raise CommandRefused(404, "payment_not_found", "no such payment")
@@ -451,6 +542,7 @@ class TransferCommands:
                 raise CommandRefused(409, "payment_exceeds_row", "the row has been paid since: this payment no longer fits")
         cur.execute("update crm.row_payment set removed_at = null, removed_by_operator_id = null, remove_reason = null where payment_group = %s and removed_at is not null",
                     (fields["payment_group"],))
+        self._redo_entrega(cur, operator, fields, receipt_id, [(r[7], r[8], r[2]) for r in removed])
         self._append_event(cur, aggregate_kind="row_payment", aggregate_id=fields["payment_group"], event_type="row_payment.added",
                            payload={"restored": True, "paid_on": removed[0][5].isoformat(), "paid_by": removed[0][6], "lines": [
                                {"subject_kind": r[1], "subject_id": r[2], "amount_clp": int(r[3])} for r in removed], "note": fields["note"]},
@@ -797,7 +889,7 @@ class TransferCommands:
                     "order_id": o["id"], "expected_version": int(o["version"]), "opportunity_id": o["opportunity_id"], "quote_id": o["quote_id"],
                     "supplier_name": o["supplier_name"], "ordered_on": o["ordered_on"], "paid_on": fields["transferred_on"],
                     "amount_original": o["amount_original"], "currency": o["currency"], "amount_clp": s, "expected_arrival_on": o["expected_arrival_on"],
-                    "received_on": o["received_on"], "order_notes": o["notes"], "paid_by_said": True, "paid_by": "partner_b", "note": fields["note"]}, receipt_id)
+                    "received_on": o["received_on"], "order_notes": o["notes"], "paid_by_said": True, "paid_by": "partner_b", "is_estimate": False, "note": fields["note"]}, receipt_id)
         return {"command": PAY_ORDERS_BY_PARTNER, "transfer_id": transfer["transfer_id"], "version": split["version"],
                 "event_type": "partner_transfer.registered", "orders": [{"order_id": o["id"], "amount_clp": s} for o, s in zip(orders, shares, strict=True)]}
 

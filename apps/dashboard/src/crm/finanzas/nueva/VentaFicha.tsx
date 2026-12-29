@@ -229,7 +229,7 @@ export function Papeles({ c, onChanged }: { c: OcCase; onChanged: () => void }) 
         {c.supplier_orders.length === 0 ? <AttachButton c={c} kind="supplier_order" label="Adjuntar pedido a proveedor" ariaLabel={`Archivo del pedido a proveedor de ${c.title}`} onChanged={onChanged} onError={setErr} /> : null}
       </div>
       {err ? <p role="alert" className="text-xs text-bad">{err}</p> : null}
-      {open ? <DocViewer title={saleName(c)} docs={all} docId={open} onSelect={setOpen} onClose={() => setOpen(null)} getUrl={(id) => caseIds.has(id) ? fetchCaseDocumentUrl(c.opportunity_id, id) : documentUrl(id).then((r) => r.url)} /> : null}
+      {open ? <DocViewer title={saleName(c)} docs={all} docId={open} onSelect={setOpen} onClose={() => setOpen(null)} getUrl={(id) => caseIds.has(id) ? fetchCaseDocumentUrl(c.opportunity_id, id) : documentUrl(id, { kind: all.find((d) => d.id === id)?.subject_kind ?? "", id: all.find((d) => d.id === id)?.subject_id ?? "" }).then((r) => r.url)} /> : null}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import {
   type ButtonHTMLAttributes,
   type ChangeEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { Provenance } from "./crmTypes";
 import type { ResourceState } from "./useResource";
@@ -535,6 +536,53 @@ export function ResourceGate<T>({
 
 /* ─────────────────────────────────────────────────────────────── drawer ── */
 
+/** Open layers, oldest first: Escape and Tab belong to the last one only (a dialog inside a drawer closes alone). */
+const capas: Array<RefObject<HTMLElement | null>> = [];
+/** The top layer: the last one opened that has no other layer inside it (a child's effect runs before its parent's, so order alone is not enough). */
+const esLaDeArriba = (caja: RefObject<HTMLElement | null>) => {
+  const hojas = capas.filter((c) => !capas.some((o) => o !== c && o.current && c.current?.contains(o.current)));
+  return hojas[hojas.length - 1] === caja;
+};
+const ENFOCABLE = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+const enfocables = (caja: HTMLElement) =>
+  [...caja.querySelectorAll<HTMLElement>(ENFOCABLE)].filter((e) => !e.matches(":disabled") && !e.closest("[hidden], [inert]") && getComputedStyle(e).display !== "none");
+
+/**
+ * One layer of the screen (drawer, dialog): Escape closes it only when it is the top layer, Tab never leaves it,
+ * and focus goes back to what opened it when it closes. `alEscape` may be a new function on every render.
+ */
+export function useCapa(abierta: boolean, caja: RefObject<HTMLElement | null>, alEscape: () => void, inicial?: () => HTMLElement | null | undefined) {
+  const esc = useRef(alEscape);
+  esc.current = alEscape;
+  const primero = useRef(inicial);
+  primero.current = inicial;
+  useEffect(() => {
+    if (!abierta) return;
+    capas.push(caja);
+    const previo = document.activeElement as HTMLElement | null;
+    (primero.current?.() ?? (caja.current ? enfocables(caja.current)[0] : null))?.focus();
+    const alTeclear = (e: KeyboardEvent) => {
+      if (!esLaDeArriba(caja)) return;
+      if (e.key === "Escape") { esc.current(); return; }
+      if (e.key !== "Tab" || !caja.current) return;
+      const lista = enfocables(caja.current);
+      if (!lista.length) { e.preventDefault(); return; }
+      const ahora = document.activeElement;
+      const dentro = ahora instanceof HTMLElement && caja.current.contains(ahora);
+      if (!dentro || (e.shiftKey && ahora === lista[0]) || (!e.shiftKey && ahora === lista[lista.length - 1])) {
+        e.preventDefault();
+        lista[e.shiftKey && dentro ? lista.length - 1 : 0].focus();
+      }
+    };
+    document.addEventListener("keydown", alTeclear);
+    return () => {
+      document.removeEventListener("keydown", alTeclear);
+      capas.splice(capas.indexOf(caja), 1);
+      if (previo?.isConnected) previo.focus();
+    };
+  }, [abierta, caja]);
+}
+
 export function Drawer({
   open,
   onClose,
@@ -564,28 +612,16 @@ export function Drawer({
   children: ReactNode;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
-  // Read through a ref: callers pass a new arrow on every render, and re-running the focus effect
+  const cajaRef = useRef<HTMLElement>(null);
+  // `useCapa` reads onClose through a ref: callers pass a new arrow on every render, and re-running the focus effect
   // on each refresh would pull the cursor back to ✕ after every save.
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      previous?.focus?.();
-    };
-  }, [open]);
+  useCapa(open, cajaRef, onClose, () => closeRef.current);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-40" role="presentation">
       <div className="absolute inset-0 bg-scrim" onClick={onClose} aria-hidden="true" />
       <aside
+        ref={cajaRef}
         role="dialog"
         aria-modal="true"
         aria-label={label ?? (typeof title === "string" ? title : "Detalle")}
@@ -642,23 +678,7 @@ export function Modal({
   children: ReactNode;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    const first = boxRef.current?.querySelector<HTMLElement>("input, textarea, select, button:not([data-modal-close])");
-    first?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busyRef.current) onCloseRef.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      previous?.focus?.();
-    };
-  }, []);
+  useCapa(true, boxRef, () => { if (!busy) onClose(); }, () => boxRef.current?.querySelector<HTMLElement>("input, textarea, select, button:not([data-modal-close])"));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
       <div className="absolute inset-0 bg-scrim" onClick={busy ? undefined : onClose} aria-hidden="true" />
@@ -967,12 +987,9 @@ export function ConfirmDialog({
 }) {
   const [checked, setChecked] = useState(false);
   const [reason, setReason] = useState("");
-  // Esc cancels, like every other sheet (not while the command is running).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onCancel(); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [busy, onCancel]);
+  // Esc cancels (not while the command is running), Tab stays inside, focus goes back to the button that opened it.
+  const caja = useRef<HTMLDivElement>(null);
+  useCapa(true, caja, () => { if (!busy) onCancel(); }, () => caja.current?.querySelector<HTMLElement>("textarea, input"));
   const canSubmit = checked && (!requireReason || reason.trim().length > 0) && !busy;
 
   return (
@@ -983,7 +1000,7 @@ export function ConfirmDialog({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <div className="absolute inset-0 bg-scrim" onClick={busy ? undefined : onCancel} aria-hidden="true" />
-      <div className="relative max-h-[90dvh] w-full max-w-md min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-canvas-raised p-5 shadow-xl">
+      <div ref={caja} className="relative max-h-[90dvh] w-full max-w-md min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-line bg-canvas-raised p-5 shadow-xl">
         <h2 id="confirm-dialog-title" className="text-base font-semibold text-ink">
           {title}
         </h2>

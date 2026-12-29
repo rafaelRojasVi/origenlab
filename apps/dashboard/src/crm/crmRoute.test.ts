@@ -40,6 +40,11 @@ describe("section paths", () => {
       "fin-gastos": "finanzas/gastos",
       "fin-financiamiento": "finanzas/financiamiento",
       "fin-socios": "finanzas/socios",
+      "fn-resumen": "finanzas-nuevo/resumen",
+      "fn-ventas": "finanzas-nuevo/ventas",
+      "fn-movimientos": "finanzas-nuevo/movimientos",
+      "fn-papeles": "finanzas-nuevo/papeles",
+      "fn-impuestos": "finanzas-nuevo/impuestos",
       catalogo: "catalogo",
       "catalogo-web": "catalogo/web",
       datos: "ajustes/operaciones",
@@ -58,6 +63,7 @@ describe("section paths", () => {
     expect(areaOf("oportunidades")).toBe("ventas");
     expect(areaOf("marketing")).toBe("ventas");
     expect(areaOf("pagos")).toBe("finanzas");
+    expect(areaOf("fn-ventas")).toBe("finanzas-nuevo");
     expect(areaOf("catalogo-web")).toBe("catalogo");
     expect(areaOf("historial")).toBe("ajustes");
   });
@@ -77,6 +83,8 @@ describe("section paths", () => {
     expect(parseCrmHash("#/catalogo/web/up400st")).toEqual({ section: "catalogo-web", id: "up400st" });
     expect(parseCrmHash(`#/ventas/licitaciones/mp-${ID}`).id).toBe(`mp-${ID}`);
     expect(parseCrmHash("#/ventas/cotizaciones/rentabilidad")).toEqual({ section: "cotizador", id: null, pane: "rentabilidad" });
+    expect(crmHash("fn-ventas", ID)).toBe(`#/finanzas-nuevo/ventas/${ID}`);
+    expect(parseCrmHash(`#/finanzas-nuevo/ventas/${ID}`)).toEqual({ section: "fn-ventas", id: ID });
   });
 
   it("reads the optional first tab of Clientes and Listas", () => {
@@ -104,7 +112,7 @@ describe("section paths", () => {
 
 describe("isShellHash", () => {
   it("recognises the five areas and nothing else", () => {
-    for (const h of ["#/hoy", "#/ventas", "#/ventas/pipeline", "#/finanzas/por-cobrar", "#/catalogo?q=x", "#/ajustes/"]) {
+    for (const h of ["#/hoy", "#/ventas", "#/ventas/pipeline", "#/finanzas/por-cobrar", "#/finanzas-nuevo/resumen", "#/catalogo?q=x", "#/ajustes/"]) {
       expect(isShellHash(h), h).toBe(true);
     }
     for (const h of ["", "#/", "#/crm", "#/crm/resumen", "#/hoyx", "#/catalogos", "#/pipeline"]) {

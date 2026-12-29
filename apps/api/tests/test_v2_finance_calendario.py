@@ -64,14 +64,14 @@ def test_a_won_case_without_factura_uses_delivery_then_30_days() -> None:
     moves = expected_movements(TODAY, [], [_won(delivery=date(2026, 12, 20))], [])
     assert _dates(moves) == [("2027-01-19", 1_190_000, "factura", True, False)]
     # No delivery day: the win plus 30 days is the assumed delivery.
-    assert _dates(expected_movements(TODAY, [], [_won()], [])) == [("2027-01-30", 1_190_000, "factura", True, False)]
+    assert _dates(expected_movements(TODAY, [], [_won()], [])) == [("2027-02-01", 1_190_000, "factura", True, False)]
 
 
 def test_a_won_case_with_an_advance_asks_half_at_the_oc_and_the_rest_by_term() -> None:
     moves = expected_movements(TODAY, [], [_won("anticipo_50_factura_30", delivery=date(2026, 12, 20))], [])
     assert _dates(moves) == [("2026-12-01", 595_000, "anticipo", False, True), ("2027-01-19", 595_000, "saldo", True, False)]
     moves = expected_movements(TODAY, [], [_won("anticipo_50_entrega", delivery=date(2026, 12, 20))], [])
-    assert _dates(moves) == [("2026-12-01", 595_000, "anticipo", False, True), ("2026-12-20", 595_000, "saldo", True, False)]
+    assert _dates(moves) == [("2026-12-01", 595_000, "anticipo", False, True), ("2026-12-21", 595_000, "saldo", True, False)]
 
 
 def test_a_received_advance_removes_the_advance_inflow_and_leaves_the_rest() -> None:
@@ -115,7 +115,7 @@ def test_a_case_invoiced_in_full_has_no_remainder_and_a_credit_note_gives_it_bac
     assert _dates(em(TODAY, [_inv(date(2026, 12, 1), 1_190_000)], [], [])) == [("2026-12-31", 1_190_000, "factura", False, False)]
     # A credit note reduces what is invoiced: the SQL then lists the case again with the amount back as remainder.
     back = _won(amount=1_190_000) | {"invoiced": 0}
-    assert _dates(em(TODAY, [], [back], [])) == [("2027-01-30", 1_190_000, "factura", True, False)]
+    assert _dates(em(TODAY, [], [back], [])) == [("2027-02-01", 1_190_000, "factura", True, False)]
 
 
 def test_an_unpaid_supplier_order_leaves_on_its_order_day() -> None:
@@ -385,7 +385,7 @@ def test_a_received_advance_is_not_also_expected_from_the_factura_of_the_same_sa
     # the account (en_cuenta), the factura is the rest, and the won remainder (what is not invoiced) is the advance:
     # the three sources must add up to the sale, not to 1.785.000.
     cash = [{"case_id": "c2", "title": "Balanza", "org_name": None, "advance_received_on": date(2026, 12, 2),
-             "advance_received_clp": 595_000, "invoice_paid": 0}]
+             "advance_received_clp": 595_000}]
     factura = _inv(date(2026, 12, 1), 595_000, terms="anticipo_50_factura_30") | {"case_id": "c2"}
     won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=595_000) | {
         "invoiced": 595_000, "advance_received_clp": 595_000}
@@ -394,8 +394,8 @@ def test_a_received_advance_is_not_also_expected_from_the_factura_of_the_same_sa
     # A factura for the FULL amount, issued after the advance, expects only what the advance did not cover.
     full = _inv(date(2026, 12, 3), 1_190_000) | {"case_id": "c2"}
     assert [i["balance"] for i in net_of_advances([full], cash)] == [595_000]
-    # An advance already matched by a paid factura (the advance was invoiced and paid) reduces nothing.
-    assert [i["balance"] for i in net_of_advances([full], [{**cash[0], "invoice_paid": 595_000}])] == [1_190_000]
+    # What the client paid ON the factura is other money: with half of it paid (balance 595.000) the advance still comes off, and nothing is left to expect.
+    assert net_of_advances([full | {"balance": 595_000}], cash) == []
     # Another case's factura is untouched, and so is a factura with no case.
     other = _inv(date(2026, 12, 3), 50_000) | {"case_id": "c9"}
     assert [i["balance"] for i in net_of_advances([other], cash)] == [50_000]
@@ -405,7 +405,7 @@ def test_an_advance_larger_than_the_open_factura_is_not_counted_again_on_the_rem
     # Sale 1.000 (IVA incl.), advance 500 in the bank, one open factura of 300: the factura is covered by the
     # advance, the 200 left over also comes off the 700 not yet invoiced. The sources add up to the sale.
     cash = [{"case_id": "c2", "title": "Balanza", "org_name": None, "advance_received_on": date(2026, 12, 2),
-             "advance_received_clp": 500, "invoice_paid": 0}]
+             "advance_received_clp": 500}]
     factura = _inv(date(2026, 12, 1), 300) | {"case_id": "c2"}
     won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20), amount=700) | {
         "invoiced": 300, "advance_received_clp": 500}
@@ -451,3 +451,17 @@ def test_every_past_due_giro_is_a_calendar_movement_so_it_adds_up_to_what_impues
              _giro(900403, 1_210_000, date(2026, 8, 1), date(2026, 11, 20))]
     moves = iva_movements(TODAY, [], [], [], set(), 120, giros=giros, giro_cutoff=date(2026, 8, 1))
     assert sum(m["amount_clp"] for m in moves if m["overdue"]) == 2_000_000
+
+
+def test_an_assumed_payment_day_never_sits_on_a_weekend_or_a_holiday() -> None:
+    from origenlab_api.v2.finance._util import business_day
+    from origenlab_api.v2.finance.iva import iva_due_on
+
+    assert business_day(date(2027, 1, 30)) == date(2027, 2, 1)  # a Saturday goes to Monday
+    assert business_day(date(2026, 12, 27)) == date(2026, 12, 28)  # a Sunday too
+    assert business_day(date(2027, 1, 1)) == date(2027, 1, 4)  # New Year's Day (Friday) goes to Monday
+    assert business_day(date(2026, 12, 24)) == date(2026, 12, 24)  # an ordinary Thursday stays
+    assert iva_due_on(date(2026, 11, 1)) == date(2026, 12, 21)  # the F29 of November: the 20th was a Sunday
+    assert iva_due_on(date(2027, 1, 1)) == date(2027, 2, 22)  # the F29 of January: the 20th of February is a Saturday
+    won = _won("anticipo_50_factura_30", delivery=date(2026, 12, 20))
+    assert all(date.fromisoformat(m["date"]).weekday() < 5 for m in expected_movements(TODAY, [], [won], []) if m["estimated"])

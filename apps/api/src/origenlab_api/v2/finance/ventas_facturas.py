@@ -21,11 +21,9 @@ select i.id::text as id, i.doc_type, i.folio, i.issued_on, i.client_rut, i.clien
 _PAYMENTS_SQL = """
 select p.id::text as id, p.invoice_id::text as invoice_id, p.paid_on, p.amount, p.created_at from crm.invoice_payment p where p.removed_at is null order by p.paid_on, p.created_at
 """
-# The advance a client paid with the OC that no invoice payment shows yet (K4): money in the account, not on any factura.
+# The advance a client paid with the OC that was not recorded as a payment of a factura (K4): money in the account, not on any factura.
 _ADVANCES_SQL = """
-select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on as on, o.advance_received_clp as advance,
-       coalesce((select sum(p.amount) from crm.invoice_payment p join crm.invoice i on i.id = p.invoice_id
-                  where i.opportunity_id = o.id and p.removed_at is null and i.doc_type in (33, 34)), 0) as paid
+select o.id::text as case_id, o.title, org.name as org_name, o.advance_received_on as on, o.advance_received_clp as advance
   from crm.opportunity o left join crm.organization org on org.id = o.organization_id
  where o.stage = 'won' and o.advance_received_clp > 0
 """
@@ -59,10 +57,10 @@ def cesion(c: dict[str, Any], payouts: list[dict[str, Any]], docs: list[dict[str
 
 
 def anticipos_sin_factura(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The advances above what each case's facturas have collected: the same rule as `venta.cobrado` (the larger of the two, never the sum),
-    so «cobrado de las facturas» + these = the «cobrado» of Ventas, Reparto and Mi plata."""
+    """The advances that are still their own money: the same rule as `venta.cobrado` (payments of the facturas plus these, never the larger of
+    the two), so «cobrado de las facturas» + these = the «cobrado» of Ventas, Reparto and Mi plata."""
     out = [{"case_id": r["case_id"], "title": r["title"], "org_name": r["org_name"], "received_on": r["on"].isoformat(),
-            "advance_clp": int(r["advance"]), "amount_clp": int(r["advance"]) - int(r["paid"])} for r in rows if int(r["advance"]) > int(r["paid"])]
+            "advance_clp": int(r["advance"]), "amount_clp": int(r["advance"])} for r in rows if int(r["advance"]) > 0]
     return sorted(out, key=lambda a: (a["received_on"], a["title"] or ""))
 
 

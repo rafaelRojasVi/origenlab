@@ -18,7 +18,7 @@ export interface Col<R> {
 /** Optional checkboxes: one per row that can be picked, plus «select all shown» in the header. */
 export interface Selection<R> { selected: ReadonlySet<string>; canSelect?: (r: R) => boolean; onToggle: (r: R) => void; onToggleAll: () => void }
 
-export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHeight = "60vh", label, selection, onRowKey }: {
+export function FinTable<R>({ cols, rows, rowKey, onOpen, rowLabel, rowClass, empty, maxHeight = "60vh", label, selection, onRowKey }: {
   selection?: Selection<R>;
   /** A key pressed on a focused row (not inside a control): S / T in Gastos. Return true when handled. */
   onRowKey?: (e: KeyboardEvent<HTMLElement>, r: R) => boolean;
@@ -26,11 +26,15 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
   rows: R[];
   rowKey: (r: R) => string;
   onOpen?: (r: R) => void;
+  /** What a screen reader says for a row that opens: «Abrir …». Without it the row is named by its cells. */
+  rowLabel?: (r: R) => string;
   rowClass?: (r: R) => string;
   empty: ReactNode;
   maxHeight?: string;
   label: string;
 }) {
+  // Phone: cards come 30 at a time, so a long list is not one endless column.
+  const [cardLimit, setCardLimit] = useState(30);
   if (rows.length === 0) return <div className="rounded-lg border border-line bg-canvas-raised px-4 py-6 text-[13px] text-ink-muted">{empty}</div>;
   const hasTotals = cols.some((c) => c.total !== undefined);
   const pickable = selection ? rows.filter((r) => selection.canSelect?.(r) ?? true) : [];
@@ -48,15 +52,13 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
     // Enter opens the row, but not when it came from a button inside it.
     if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } // preventDefault: else the same Enter «clicks» the drawer's focused close button
   };
-  // Phone: cards come 30 at a time, so a long list is not one endless column.
-  const [cardLimit, setCardLimit] = useState(30);
   const [head, ...rest] = cols;
   return (
     <>
     {/* Phone: one card per row (first column is its title), 44 px to tap, no sideways scroll. */}
     <ul className="space-y-2 sm:hidden" aria-label={`${label} (tarjetas)`}>
       {rows.slice(0, cardLimit).map((r) => (
-        <li key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } }}
+        <li key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} aria-label={onOpen ? rowLabel?.(r) : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onOpen?.(r); } }}
           className={`min-h-11 rounded-lg border border-line bg-canvas-raised p-3 ${onOpen ? "cursor-pointer" : ""} ${rowClass?.(r) ?? ""}`}>
           <p className="mb-1.5 flex items-center gap-2 text-[14px] font-semibold text-ink">{check(r)}<span className="min-w-0">{head.cell(r)}</span></p>
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[13px]">
@@ -82,7 +84,7 @@ export function FinTable<R>({ cols, rows, rowKey, onOpen, rowClass, empty, maxHe
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => onKey(e, r)}
+            <tr key={rowKey(r)} tabIndex={onOpen ? 0 : undefined} aria-label={onOpen ? rowLabel?.(r) : undefined} aria-keyshortcuts={onOpen ? "Enter" : undefined} onClick={onOpen ? () => onOpen(r) : undefined} onKeyDown={(e) => onKey(e, r)}
               className={`h-10 motion-safe:animate-fade-in-up transition-colors hover:bg-canvas-sunken focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-600 ${onOpen ? "cursor-pointer" : ""} ${rowClass?.(r) ?? ""}`}>
               {selection ? <td className="border-b border-line px-3">{check(r)}</td> : null}
               {cols.map((c) => (

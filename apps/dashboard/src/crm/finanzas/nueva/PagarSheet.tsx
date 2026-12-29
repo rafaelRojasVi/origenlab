@@ -4,6 +4,9 @@ import { keyAfterFailure, newCaseCommandKey } from "../../caseCommands";
 import { crmHash } from "../../crmRoute";
 import { Badge, Button, Drawer, FormField, TextareaInput, TextInput, toast } from "../../ui";
 import type { HoyPart, HoyTransfer, Payee, VentaFicha } from "../financeApi";
+
+/** The few figures of a sale that «Para quién es y cuánta plata vuelve» reads: a `VentaFicha` has them, so has the new Finanzas' own sale. */
+export type VentaCobro = Pick<VentaFicha, "case_id" | "cobrado" | "por_cobrar"> & { sale: { total: number } | null };
 import { foreignText, owedForeign, supplierOf } from "../HoyColumns";
 import { shortDate } from "../hoyFormat";
 import { DayInput } from "./DayInput";
@@ -19,8 +22,8 @@ import { amountEcho } from "./TransferSheet";
 const link = "font-medium text-accent underline underline-offset-2";
 
 /** The parts of some orders by case, each sale once: what we pay for it and, from Ventas, what the client pays and what is left to collect. */
-export function casosDe(parts: HoyPart[], ventas: VentaFicha[] | null) {
-  const byCase = new Map<string, { key: string; case_id: string | null; label: string; parts: HoyPart[]; venta: VentaFicha | null }>();
+export function casosDe(parts: HoyPart[], ventas: VentaCobro[] | null) {
+  const byCase = new Map<string, { key: string; case_id: string | null; label: string; parts: HoyPart[]; venta: VentaCobro | null }>();
   for (const p of parts) {
     const key = p.case_id ?? `sin-venta-${p.order_id}`;
     const row = byCase.get(key) ?? { key, case_id: p.case_id, label: p.label, parts: [], venta: ventas?.find((v) => v.case_id === p.case_id) ?? null };
@@ -28,7 +31,7 @@ export function casosDe(parts: HoyPart[], ventas: VentaFicha[] | null) {
     byCase.set(key, row);
   }
   const rows = [...byCase.values()].map((r) => ({ ...r, clp: r.parts.reduce((a, p) => a + p.amount_clp, 0), foreign: owedForeign(r.parts) }));
-  const sum = (f: (v: VentaFicha) => number) => rows.reduce((a, r) => a + (r.venta ? f(r.venta) : 0), 0);
+  const sum = (f: (v: VentaCobro) => number) => rows.reduce((a, r) => a + (r.venta ? f(r.venta) : 0), 0);
   return { rows, total: { clp: rows.reduce((a, r) => a + r.clp, 0), venta: sum((v) => v.sale?.total ?? 0), cobrado: sum((v) => v.cobrado), falta: sum((v) => v.por_cobrar ?? 0) } };
 }
 
@@ -43,16 +46,26 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => toast("Datos copiados", "good"), () => toast("No se pudo copiar", "bad"));
 
+/** How the new Finanzas saves through its store (one reload, one toast with «Deshacer»). Without it the sheets call the API themselves, as the current Finanzas does. Each answers true when the save went through. */
+export interface PagarStore {
+  pagar: (a: { to: "empresa" | "proveedor"; fecha: string; monto: number; archivo: File | null }) => Promise<boolean>;
+  payee: (a: { supplierKey: string; nombre: string; details: string; version: number | null; antes: string | null }) => Promise<boolean>;
+  adjuntar: (orderId: string, f: File) => Promise<boolean>;
+  /** «¿Lo pagó Tatiana?»: opens the registration of her payment instead of the old Gastos page. */
+  tatiana?: () => void;
+}
+
 type View = { k: "main" } | { k: "doc"; docs: FinDocument[]; id: string } | { k: "payee"; nosotros: boolean } | { k: "pay"; to: "empresa" | "proveedor" };
 
-export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDone }: {
+export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDone, store }: {
   item: HoyTransfer;
-  ventas: VentaFicha[] | null;
+  ventas: VentaCobro[] | null;
   nosotros?: Payee | null;
   today: string;
   onClose: () => void;
   /** Something was saved: reload what the sheet shows. */
   onDone: () => void;
+  store?: PagarStore;
 }) {
   const [view, setView] = useState<View>({ k: "main" });
   const [attaching, setAttaching] = useState(false);
@@ -65,6 +78,7 @@ export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDo
     const problem = docProblem(f);
     if (problem) { toast(problem, "bad"); return; }
     setAttaching(true);
+    if (store) { await store.adjuntar(orderId, f); setAttaching(false); return; }
     try { await attachDocument("supplier_order", orderId, f, "oc"); toast("Archivo adjuntado", "good"); onDone(); }
     catch (e) { toast(plainError(e), "bad"); }
     finally { setAttaching(false); }
@@ -75,9 +89,9 @@ export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDo
     return <PayeeSheet supplierKey={view.nosotros ? "nosotros" : item.supplier_key} payee={view.nosotros ? nosotros : item.payee}
       title={view.nosotros ? "Datos de nuestra cuenta" : `Datos para pagar a ${who}`} label={view.nosotros ? "Datos para pagarnos" : `Datos para pagar a ${who}`}
       saved={view.nosotros ? "Datos guardados: aparecen en el mensaje para Sebastián." : `Datos de ${who} guardados: aparecen en cada uno de sus pedidos.`}
-      onClose={back} onDone={() => { onDone(); back(); }} />;
+      store={store} nombre={view.nosotros ? "nosotros" : who} onClose={back} onDone={() => { onDone(); back(); }} />;
   }
-  if (view.k === "pay") return <PaySheet item={item} who={who} to={view.to} today={today} onClose={back} onDone={() => { onDone(); onClose(); }} />;
+  if (view.k === "pay") return <PaySheet item={item} who={who} to={view.to} today={today} store={store} onClose={back} onDone={() => { onDone(); onClose(); }} />;
 
   const approx = rows.some((r) => r.foreign.length) ? "≈ " : "";
   return (
@@ -161,15 +175,15 @@ export function PagarSheet({ item, ventas, nosotros = null, today, onClose, onDo
               <Button variant="primary" className="mt-2.5 w-full" onClick={() => setView({ k: "pay", to: "proveedor" })}>Sebastián pagó directo</Button>
             </div>
           </div>}
-          <p className="mt-3">¿Lo pagó Tatiana con plata de la empresa? <a className={link} href={crmHash("fin-gastos", item.parts[0]?.order_id ?? null)}>Marcar pagado</a></p>
+          <p className="mt-3">¿Lo pagó Tatiana con plata de la empresa? {store?.tatiana ? <button type="button" className={link} onClick={store.tatiana}>Registrar su pago</button> : <a className={link} href={crmHash("fin-gastos", item.parts[0]?.order_id ?? null)}>Marcar pagado</a>}</p>
         </Section>
       </div>
     </Drawer>
   );
 }
 
-function PayeeSheet({ supplierKey, payee, title, label, saved, onClose, onDone }: {
-  supplierKey: string; payee: Payee | null; title: string; label: string; saved: string; onClose: () => void; onDone: () => void;
+export function PayeeSheet({ supplierKey, payee, title, label, saved, onClose, onDone, store, nombre = supplierKey }: {
+  supplierKey: string; payee: Payee | null; title: string; label: string; saved: string; onClose: () => void; onDone: () => void; store?: PagarStore; nombre?: string;
 }) {
   const [text, setText] = useState(payee?.details ?? "");
   const [busy, setBusy] = useState(false);
@@ -177,6 +191,7 @@ function PayeeSheet({ supplierKey, payee, title, label, saved, onClose, onDone }
   const key = useRef(newCaseCommandKey());  // kept after a lost answer (the retry is not a second save), renewed after a refusal
   const save = async () => {
     setBusy(true); setError(null);
+    if (store) { const ok = await store.payee({ supplierKey, nombre, details: text, version: payee?.version ?? null, antes: payee?.details ?? null }); if (ok) onDone(); else setBusy(false); return; }
     try {
       await upsertSupplierPayee({ supplier_key: supplierKey, details: text.trim(), ...(payee ? { expected_version: payee.version } : {}),
         note: payee ? "Cambiados desde «Hay que pagar»." : "Escritos desde «Hay que pagar»." }, key.current);
@@ -193,7 +208,7 @@ function PayeeSheet({ supplierKey, payee, title, label, saved, onClose, onDone }
   );
 }
 
-function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer; who: string; to: "empresa" | "proveedor"; today: string; onClose: () => void; onDone: () => void }) {
+export function PaySheet({ item, who, to, today, onClose, onDone, store }: { item: HoyTransfer; who: string; to: "empresa" | "proveedor"; today: string; onClose: () => void; onDone: () => void; store?: PagarStore }) {
   const direct = to === "proveedor";
   const [date, setDate] = useState(today);
   const [amount, setAmount] = useState(direct ? "" : String(item.amount_clp));
@@ -208,6 +223,7 @@ function PaySheet({ item, who, to, today, onClose, onDone }: { item: HoyTransfer
   const save = async () => {
     if (a.value === null) return;
     setBusy(true); setError(null);
+    if (store) { const ok = await store.pagar({ to, fecha: date, monto: a.value, archivo: file }); if (ok) onDone(); else setBusy(false); return; }
     try {
       const out = await payOrdersByPartner({ order_ids: item.parts.map((p) => p.order_id), paid_to: to, transferred_on: date, amount_clp: a.value,
         note: direct ? `Sebastián pagó directo a ${who}, desde «Hay que pagar».` : `Sebastián transfirió para pagar a ${who}, desde «Hay que pagar».` }, key.current);

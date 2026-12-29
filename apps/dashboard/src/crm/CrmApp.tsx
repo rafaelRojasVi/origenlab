@@ -2,7 +2,9 @@ import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, ty
 import { SHARED_ACCOUNT, asShared } from "./sharedAccount";
 import { MailSyncBanner } from "./MailSyncBanner";
 import { KeepStaleReads } from "./staleReads";
-import { Skeleton, Toaster } from "./ui";
+import { PanelProvider } from "./finanzas/panel/shell/store";
+import { useNavCounts } from "./finanzas/panel/shell/navCounts";
+import { Badge, Skeleton, Toaster } from "./ui";
 import { googleLoginUrl } from "../api/authClient";
 import { useAuthSession } from "../context/AuthSessionContext";
 import { REDACTION_NOTICE, contactAddressesRedacted } from "./redaction";
@@ -37,6 +39,12 @@ const VentasPage = lazyPage(() => import("./finanzas/nueva/VentasPage").then((m)
 const FacturasPage = lazyPage(() => import("./finanzas/nueva/FacturasPage").then((m) => m.FacturasPage));
 const ImpuestosPage = lazyPage(() => import("./finanzas/nueva/ImpuestosPage").then((m) => m.ImpuestosPage));
 const CalendarioPage = lazyPage(() => import("./finanzas/nueva/CalendarioPage").then((m) => m.CalendarioPage));
+// «Finanzas (nuevo)»: the rebuilt section (panel/), side by side with the current one until the switch
+const FnResumenPage = lazyPage(() => import("./finanzas/panel/resumen").then((m) => m.ResumenPage));
+const FnVentasTab = lazyPage(() => import("./finanzas/panel/ventas").then((m) => m.VentasTab));
+const FnMovimientosTab = lazyPage(() => import("./finanzas/panel/movimientos").then((m) => m.MovimientosTab));
+const FnPapelesTab = lazyPage(() => import("./finanzas/panel/papeles").then((m) => m.PapelesTab));
+const FnImpuestosTab = lazyPage(() => import("./finanzas/panel/impuestos").then((m) => m.ImpuestosTab));
 const MarketingPage = lazyPage(() => import("./pages/MarketingPage").then((m) => m.MarketingPage));
 const HistoryPage = lazyPage(() => import("./pages/HistoryPage").then((m) => m.HistoryPage));
 const OperacionesPage = lazyPage(() => import("./pages/OperacionesPage").then((m) => m.OperacionesPage));
@@ -77,7 +85,7 @@ export function CrmApp({ route }: { route: ShellRoute }) {
   }, []);
   const title = sectionTitle(route.section);
   // The Tablero, Cotizador, and Hoy use the whole screen; reading pages keep a comfortable line length.
-  const wide = ["oportunidades", "seguimiento", "cotizador", "resumen", "llamadas", "buscar-telefono", "embudo"].includes(route.section);
+  const wide = ["oportunidades", "seguimiento", "cotizador", "resumen", "llamadas", "buscar-telefono", "embudo", "fn-resumen", "fn-ventas", "fn-movimientos", "fn-papeles", "fn-impuestos"].includes(route.section);
   // A «Datos» tab is part of the address: a link to another tab remounts the page on it.
   const routeKey = route.tab ? `${route.section}/${route.tab}` : route.section;
 
@@ -110,6 +118,8 @@ export function CrmApp({ route }: { route: ShellRoute }) {
       </a>
       <TopBar onMenu={() => setMenuOpen((v) => !v)} menuOpen={menuOpen} wide={wide} />
       <MailSyncBanner refreshKey={routeKey} />
+      {/* The panel store sits above the keyed page and the nav: its snapshot and undo stack outlive a tab change, and the nav badges read it. */}
+      <PanelProvider active={areaOf(route.section) === "finanzas-nuevo"}>
       <div className={`mx-auto flex w-full ${wide ? "max-w-none" : "max-w-[1600px]"}`}>
         <SideNav route={route} navigate={navigate} open={menuOpen} collapsed={collapsed} onToggle={toggleCollapsed} />
         <main id="crm-main" tabIndex={-1} className="min-w-0 flex-1 px-4 pb-10 pt-4 focus:outline-none sm:px-6">
@@ -121,6 +131,7 @@ export function CrmApp({ route }: { route: ShellRoute }) {
           </div>
         </main>
       </div>
+      </PanelProvider>
       <Toaster />
     </div>
   );
@@ -180,6 +191,16 @@ function Section({
       return <KeepStaleReads><ImpuestosPage navigate={navigate} /></KeepStaleReads>;
     case "fin-calendario":
       return <KeepStaleReads><CalendarioPage navigate={navigate} /></KeepStaleReads>;
+    case "fn-resumen":
+      return <FnResumenPage />;
+    case "fn-ventas":
+      return <FnVentasTab id={id} />;
+    case "fn-movimientos":
+      return <FnMovimientosTab />;
+    case "fn-papeles":
+      return <FnPapelesTab />;
+    case "fn-impuestos":
+      return <FnImpuestosTab />;
     case "marketing":
       return <MarketingPage />;
     case "historial":
@@ -400,6 +421,7 @@ function SideNav({
 }) {
   const activeArea = areaOf(route.section);
   const access = useNavAccess();
+  const counts = useNavCounts();
   return (
     <nav
       id="crm-sidenav"
@@ -428,7 +450,7 @@ function SideNav({
       <ul className="space-y-px">
         {AREAS.map((area) => {
           const current = area.key === activeArea;
-          const areaTabs = visibleTabs(area, access);
+          const areaTabs = visibleTabs(area, access, counts);
           const tabs = current ? areaTabs : [];
           return (
             <li key={area.key}>
@@ -466,6 +488,7 @@ function SideNav({
                           }`}
                         >
                           <span className="truncate">{tab.label}</span>
+                          <TabCount tab={tab} className="ml-auto" />
                         </a>
                       </li>
                     );
@@ -480,6 +503,16 @@ function SideNav({
         Cada cambio queda registrado con quién lo hizo y cuándo.
       </p>
     </nav>
+  );
+}
+
+/** The number of things waiting in a tab, in the dashboard's badge; nothing when there are none. */
+function TabCount({ tab, className }: { tab: AreaTab; className: string }) {
+  if (!tab.count) return null;
+  return (
+    <span className={className}>
+      <Badge tone="info" glyph={false} title={`${tab.count} por revisar`}>{tab.count}</Badge>
+    </span>
   );
 }
 
@@ -501,7 +534,7 @@ function SubNav({
   menuOpen: boolean;
 }) {
   const area = AREAS.find((a) => a.key === areaOf(section))!;
-  const tabs = visibleTabs(area, useNavAccess());
+  const tabs = visibleTabs(area, useNavAccess(), useNavCounts());
   if (tabs.length === 0) return null;
   const open: AreaTab | undefined = tabs.find((t) => t.sections.includes(section));
   const go = (s: CrmSection) => (e: MouseEvent<HTMLAnchorElement>) => {
@@ -525,6 +558,7 @@ function SubNav({
                   }`}
                 >
                   {tab.label}
+                  <TabCount tab={tab} className="ml-1.5" />
                 </a>
               </li>
             );
@@ -560,6 +594,7 @@ const ICON_PATHS: Record<AreaKey, string> = {
   hoy: "M3 6.5h10M5.5 2.5v2M10.5 2.5v2M3.5 4.5h9a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 10l1.5 1.5L10.5 8.5",
   ventas: "M2.5 3.5h3v9h-3zM6.5 3.5h3v6h-3zM10.5 3.5h3v4h-3z",
   finanzas: "M2.5 4.5h11v7h-11zM2.5 6.5h11M4.5 9.5h2.5",
+  "finanzas-nuevo": "M2.5 4.5h11v7h-11zM2.5 6.5h11M4.5 9.5h2.5",
   catalogo: "M3 2.5h7.5l2.5 2.5v8.5H3zM10.5 2.5V5H13M5.5 7.5h5M5.5 10h5",
   ajustes: "M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M10 3v3M6 10v3",
 };

@@ -40,8 +40,10 @@ export async function attachDocument(subject: DocSubject, subjectId: string, fil
 export const removeDocument = (documentId: string, note: string, key = newCaseCommandKey()) =>
   post("/v2/commands/remove-finance-document", { document_id: documentId, note }, key);
 
-export const documentUrl = (documentId: string) =>
-  fetchJsonGet<{ url: string; expires_in: number; filename: string }>(operatorApiUrl(`/v2/workspace/finance/finance-documents/${documentId}/url`));
+/** The signed link of a file, asked with the row it hangs on (each document of a read carries its own pair): the API opens it only for that row. */
+export const documentUrl = (documentId: string, subject: { kind: string; id: string }) =>
+  fetchJsonGet<{ url: string; expires_in: number; filename: string }>(
+    operatorApiUrl(`/v2/workspace/finance/finance-documents/${documentId}/url`, { subject_kind: subject.kind, subject_id: subject.id }));
 
 export interface RegistroItem {
   at: string;

@@ -60,6 +60,15 @@
   --chart-cat-2: #eb6834;
   --chart-cat-3: #6250d6;
   --chart-cat-4: #e87ba4;
+
+  /* «Finanzas (nuevo)»: colour = person. Tatiana green, Sebastián blue, capital amber; -v (taxes) is the
+     neutral and is always drawn hatched. The three hues were run through the dataviz validator per theme
+     (--pairs all: lightness band, chroma floor, CVD and normal-vision separation, ≥ 3:1 on the card surface);
+     the neutral is exempt (context, hatched). Marks only: text stays in the ink tokens. */
+  --color-person-t: #0a9a6c;
+  --color-person-s: #2a6bd6;
+  --color-person-c: #d97706;
+  --color-person-v: #57534e;
 }
 
 /* Dark theme: warm near-black surfaces (same stone family as light), lighter tonal status
@@ -122,6 +131,11 @@
     --chart-cat-2: #d95926;
     --chart-cat-3: #9085e9;
     --chart-cat-4: #d55181;
+
+    --color-person-t: #2fb37a;
+    --color-person-s: #3987e5;
+    --color-person-c: #c98500;
+    --color-person-v: #6f6a65;
   }
 }
 
@@ -209,7 +223,8 @@
 }
 
 .crm-rise {
-  animation: crm-rise 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* backwards, not both: a transform kept after the end would trap every fixed dialog opened inside the section. */
+  animation: crm-rise 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 
@@ -351,6 +366,21 @@ body {
 @media (max-width: 640px) {
   .tap-44 { position: relative; }
   .tap-44::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* «Finanzas (nuevo)» on a phone: every button and link, however small it looks, takes taps in a 44 × 44 px
+   box around it (same trick as .tap-44, for the whole section). */
+@media (max-width: 640px) {
+  .fin-tap :is(button, a[href], summary):not(.absolute, .fixed, .sticky, .tap-44) { position: relative; }
+  .fin-tap :is(button, a[href], summary):not(.absolute, .fixed, .sticky)::after {
     content: "";
     position: absolute;
     left: 50%;

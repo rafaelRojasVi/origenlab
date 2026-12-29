@@ -159,6 +159,16 @@ def test_an_upload_stores_the_register_month_and_a_second_upload_fills_in_the_on
 
 
 @needs_db
+def test_a_fee_expense_keeps_its_withholding_and_sin_iva_and_the_withholding_never_passes_the_amount(world) -> None:
+    created = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
+        month=date(2026, 11, 1), category="honorarios", amount_clp=100_000, retencion_clp=15_250, sin_iva=True, note="boleta de honorarios"))
+    assert _owner(world["db"], "select retencion_clp, sin_iva from crm.expense where id = %s", created["expense_id"]) == [(15_250, True)]
+    with pytest.raises(CommandRefused) as refused:
+        validated_finance(UPSERT_EXPENSE, UpsertExpenseBody(month=date(2026, 11, 1), category="honorarios", amount_clp=100_000, retencion_clp=100_001, note="x"))
+    assert refused.value.code == "expense_retencion_above_amount"
+
+
+@needs_db
 def test_an_expense_is_recorded_and_updated_only_at_the_version_read(world) -> None:
     created = _run(world, UPSERT_EXPENSE, UpsertExpenseBody(
         month=date(2026, 11, 1), category="servidores", amount_clp=45000, paid_by=None, note="hosting"))

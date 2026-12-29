@@ -13,6 +13,8 @@ export interface Person { id: string; name: string }
 
 export interface FinDocument {
   id: string; kind: string; filename: string; content_type: string; byte_size: number; attached_at: string; attached_by: string;
+  /** The row this file hangs on: the link is asked for with THIS pair, never with the row the file is shown under. Absent on a file not read back yet or a case document (own link). */
+  subject_kind?: string; subject_id?: string;
 }
 export interface AllocationTarget { kind: string; id: string | null; label: string }
 export interface Allocation { id: string; amount_clp: number; note: string | null; target: AllocationTarget }

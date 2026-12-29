@@ -67,10 +67,11 @@ def test_two_payments_of_the_same_sale_count_the_sale_once_in_total() -> None:
     assert r["ganancia"] == 497_500
 
 
-def test_rent_counts_in_full_without_a_company_share_and_a_partner_b_expense_goes_to_sebastian() -> None:
+def test_rent_counts_in_full_without_a_rule_a_zero_share_counts_none_and_a_partner_b_expense_goes_to_sebastian() -> None:
     exp = [{"category": "arriendo", "amount_clp": 100_000, "paid_by": None},
            {"category": "otros", "amount_clp": 10_000, "paid_by": "partner_b"}]
-    r = reparto("2026-11", [], {}, exp, {"arriendo_pct_empresa": Decimal("0"), "split_pct": Decimal("0.5")})
+    assert reparto("2026-11", [], {}, exp, {"arriendo_pct_empresa": Decimal("0"), "split_pct": Decimal("0.5")})["gastos"] == 10_000  # 0 means 0
+    r = reparto("2026-11", [], {}, exp, None)  # no rule on file: the rent counts in full
     assert r["gastos"] == 110_000 and r["a_repartir"] == -110_000
     assert r["sebastian"]["reembolso"] == 10_000 and r["tatiana"]["reembolso"] == 0
     assert "el mes no alcanza a cubrir los gastos" in r["warnings"]
@@ -162,17 +163,16 @@ def _with_advance(clp=500_000, case_id="c1"):
 def test_a_received_advance_counts_as_collected_the_same_cobrado_the_ventas_screen_reports() -> None:
     f = _with_advance()
     assert f["cobrado"] == 500_000
-    assert advance_payments({"c1": f}, []) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000, "title": "Balanza", "org_name": "Instituto Ficticio"}]
-    r = reparto("todo", advance_payments({"c1": f}, []), {"c1": f}, [], RULE)
+    assert advance_payments({"c1": f}) == [{"case_id": "c1", "invoice_id": None, "folio": "anticipo", "paid_on": date(2026, 11, 5), "amount": 500_000, "title": "Balanza", "org_name": "Instituto Ficticio"}]
+    r = reparto("todo", advance_payments({"c1": f}), {"c1": f}, [], RULE)
     assert (r["entro"], [v["case_id"] for v in r["ventas"]]) == (500_000, ["c1"])
     assert r["capital"] > 0 and r["sebastian_antes"] > r["capital"]
 
 
-def test_an_advance_is_never_added_to_the_payments_of_its_own_factura() -> None:
+def test_an_advance_adds_to_the_payments_of_the_factura_it_is_not_the_larger_of_the_two() -> None:
     f = _with_advance(500_000)
-    assert advance_payments({"c1": f}, [_pay(500_000)]) == []  # the factura took it over: cobrado stays the larger, never the sum
-    [extra] = advance_payments({"c1": f}, [_pay(200_000)])
-    assert extra["amount"] == 300_000 and f["cobrado"] == 500_000
+    [extra] = advance_payments({"c1": f})  # different money adds; the same money typed twice is linked or removed by a person (`link-advance-to-invoice`)
+    assert extra["amount"] == 500_000 and f["cobrado"] == 500_000
 
 
 def test_the_per_case_te_devuelve_adds_up_to_the_headline_to_the_peso() -> None:

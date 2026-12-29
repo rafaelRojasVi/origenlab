@@ -21,7 +21,8 @@ She invoices as a persona natural, so IVA is never profit and the income tax is 
   the ganancia (`crm.partner_rule`, default 0.5); Tatiana the rest of the ganancia;
 * IVA a pagar de la venta = IVA de la venta − IVA de la compra (an estimate has no IVA de compra: 0).
 
-shortcuts: no notas de crédito on the sale side (the sale is the quote's, not the facturas'); a purchase
+shortcuts: the sale amount is the quote's / the OC's, never the facturas' — except what the notas de crédito take off (`credited_by_notes`; an OC amount
+edited by hand after the credit note is not told apart: the rule is always applied); a purchase
 document with no order is not netted against the quote; upgrade when a real case needs them.
 """
 
@@ -112,9 +113,14 @@ def shared_part(total: int, before: Decimal, share: Decimal) -> int:
 
 
 def cobrado(paid: int, advance: int) -> int:
-    """What a sale has collected: the advance is also paid on its own factura once issued, so the larger of the two, never the sum.
-    The one rule behind the ficha («Ventas»), «Mi plata» and the reparto."""
-    return max(paid, advance)
+    """What a sale has collected: the payments recorded on its facturas PLUS the advance that is still on its own (`crm.opportunity.advance_received_*`).
+
+    THE rule («Ventas», «Mi plata», the reparto, the panel): different money adds. An advance that was already typed as a payment of its factura is
+    the same money: it must not be recorded twice. The two ways to say so are «Ligar el anticipo a la factura» (`link-advance-to-invoice`: the advance
+    becomes the factura's first payment, with its own day, and stops being a separate figure) or «Quitar» the advance. Until then an advance and a payment
+    of the SAME amount only warn («revisar», see `ficha`): a heuristic may warn, only certainty changes a number. Never the larger of the two: that
+    hid the rest of a factura issued in full after a 50 % advance."""
+    return paid + advance
 
 
 #: One live `crm.purchase_allocation` row per case, with the share already given to the cases before it (ordered like `_ALLOCATIONS_SQL`).
@@ -355,6 +361,23 @@ def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]
     return [{"date": d.isoformat(), "kind": k, "label": t, "estimated": e, "amount": a} for d, k, t, e, a in steps]
 
 
+def credited_by_notes(invoices: list[dict[str, Any]]) -> int:
+    """What the notas de crédito take off the sale, con IVA: for each factura, total_amount − billed. A factura annulled in full (billed 0) while another factura of
+    the same sale has the same total_amount and was issued on or after it is a RE-ISSUE and lowers nothing; every other credit is a refund. The one rule every
+    reader of the sale amount follows (the ficha lowers the sale with it; Ventas, Resumen and the split all read the ficha)."""
+    total = 0
+    for i in invoices:
+        if i.get("billed") is None:
+            continue
+        credit = int(i["total_amount"]) - int(i["billed"])
+        if credit <= INVOICE_TOLERANCE:
+            continue
+        if int(i["billed"]) == 0 and any(o is not i and (o.get("billed") is None or int(o["billed"]) > 0) and int(o["total_amount"]) == int(i["total_amount"]) and o["issued_on"] >= i["issued_on"] for o in invoices):
+            continue
+        total += credit
+    return total
+
+
 def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     """One sale's ficha from plain inputs (see the module docstring); every amount is whole CLP."""
     warnings: list[str] = []
@@ -368,6 +391,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
                            "distributed": {"sebastian": case.get("distributed_sebastian"), "tatiana": case.get("distributed_tatiana")}
                            if case.get("distributed_on") else None}
     sale_net = inp["sale_net"]
+    credited = credited_by_notes(inp["invoices"])
     out["won_amount"] = {"quoted_net": inp.get("quoted_net"), "oc_net": inp.get("won_net_override"),
                          "case_version": case.get("case_version")}
     # The cost needs no sale: a historical-import quote (no currency, no net) with live allocations still has its real lines.
@@ -377,6 +401,10 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         sale = None
     else:
         rate = inp["tax_rate"] if inp["tax_rate"] is not None else Decimal("0.19")
+        if credited > INVOICE_TOLERANCE:  # neto and IVA fall in the same proportion as the total (an exempt sale: neto only); never below 0
+            old_total = sale_net + _r(sale_net * rate)
+            sale_net = _r(Decimal(sale_net) * max(old_total - credited, 0) / old_total)
+            warnings.append(f"La venta bajó ${_es(min(credited, old_total))} con IVA por nota(s) de crédito")
         iva = _r(sale_net * rate)
         sale = {"neto": sale_net, "iva": iva, "total": sale_net + iva}
     ppm = inp["ppm_rate"]
@@ -395,7 +423,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         split = {"sebastian": {"capital": cost["total"] - factoring, "capital_puesto": puesto, "mitad": half_seba,
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
-    invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
+    invoiced = sum(int(i["billed"] if i.get("billed") is not None else i["total_amount"]) for i in inp["invoices"])  # after notas de crédito: an annulled factura invoices nothing
     paid = sum(int(i["paid"]) for i in inp["invoices"])
     advance = int(case.get("advance_received_clp") or 0)
     collected = cobrado(paid, advance)
@@ -407,8 +435,13 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         if sale is not None and invoiced < sale["total"] - INVOICE_TOLERANCE:
             warnings.append("faltan facturas: lo facturado es menos que el total de la venta")
             por_cobrar += sale["total"] - invoiced
-    if advance > paid and sale is not None:
-        por_cobrar = max(sale["total"] - collected, 0)
+    if advance and por_cobrar is not None:
+        por_cobrar = max(por_cobrar - advance, 0)  # the advance is money in hand that no factura shows
+    # The advance and a payment of the same amount may be one and the same money typed twice: say so (nothing changes until a person links or removes it).
+    same = next((p for p in inp["payments"] if advance and int(p["amount"]) == advance), None)
+    if same is not None:
+        folio = next((i["folio"] for i in inp["invoices"] if i["invoice_id"] == same["invoice_id"]), None)
+        warnings.append(f"revisar: el anticipo y un cobro de la factura {folio} son del mismo monto; si es la misma plata, liga el anticipo a esa factura o quítalo (hoy se cuentan los dos)")
     # What the screen needs to word the state without guessing (L6): a cost line that is only «in» another document, and whether the
     # profit is final (a real cost, every line paid, everything collected) or still an estimate.
     pending_cost = [x for x in cost["lines"] if x.get("kind") in ("est_producto", "est_import") or (x.get("kind") == "pedido" and x["total"] and not x.get("paid_on"))]
@@ -506,7 +539,7 @@ select distinct on (currency, rate_date) currency, rate_date, clp_per_unit
 _INVOICES_BY_CASE_SQL = f"""
 with invoice_balance as ({INVOICE_BALANCE_SQL})
 select i.opportunity_id::text as case_id, i.id::text as invoice_id, i.folio, i.issued_on, i.paid_on,
-       i.total_amount, b.paid, b.balance, b.cedido_sin_liquidar
+       i.total_amount, b.billed, b.paid, b.balance, b.cedido_sin_liquidar
   from crm.invoice i join invoice_balance b on b.invoice_id = i.id
  where i.opportunity_id::text = any(%(ids)s)
 """

@@ -8,7 +8,7 @@ const isImage = (d: FinDocument) => d.content_type.startsWith("image/");
 /** A bank notice as text is downloaded, never opened in the browser. */
 const isText = (d: FinDocument) => /^(text|message)\//.test(d.content_type);
 
-export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onRemove, busy, getUrl = (id) => documentUrl(id).then((r) => r.url) }: {
+export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onRemove, busy, getUrl }: {
   title: string;
   docs: FinDocument[];
   docId: string;
@@ -17,7 +17,7 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
   onAttach?: (f: File) => void;
   onRemove?: (d: FinDocument) => void;
   busy?: boolean;
-  /** The signed link of a document; finance files by default, case documents (OC) for Ventas. */
+  /** The signed link of a document; finance files by default (with the document's own row), case documents (OC) for Ventas. */
   getUrl?: (id: string) => Promise<string>;
 }) {
   const found = docs.findIndex((d) => d.id === docId);
@@ -29,7 +29,8 @@ export function DocViewer({ title, docs, docId, onSelect, onClose, onAttach, onR
   useEffect(() => {
     if (!id || id.startsWith("tmp-")) return;
     let live = true;
-    getUrl(id).then((url) => live && setLink({ id, url })).catch((e: unknown) => live && setLink({ id, error: true, status: (e as { status?: number })?.status ?? 0 }));
+    const own = docs.find((x) => x.id === id);
+    (getUrl ? getUrl(id) : documentUrl(id, { kind: own?.subject_kind ?? "", id: own?.subject_id ?? "" }).then((r) => r.url)).then((url) => live && setLink({ id, url })).catch((e: unknown) => live && setLink({ id, error: true, status: (e as { status?: number })?.status ?? 0 }));
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- getUrl is a stable choice per page
   }, [id]);

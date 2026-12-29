@@ -1,7 +1,7 @@
 """Small helpers every finance read shares: the one «paid» rule for a supplier order, and the row/number helpers."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -42,3 +42,15 @@ def _iso(v: Any) -> str | None:
 
 def _next_month(d: date) -> date:
     return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+
+
+# Chilean public holidays that fall in the calendar's window (ley 2.977 and 19.973: 1 January, Viernes Santo, 25 December).
+# shortcut: only the ones that matter until the end of March 2027; add each year's list (the dashboard keeps one on another branch).
+FERIADOS = frozenset({date(2026, 12, 25), date(2027, 1, 1), date(2027, 3, 26)})
+
+
+def business_day(d: date) -> date:
+    """`d`, or the next Monday-to-Friday day that is not a holiday (a due date or an expected payment never sits on a weekend or a holiday)."""
+    while d.weekday() >= 5 or d in FERIADOS:
+        d += timedelta(days=1)
+    return d

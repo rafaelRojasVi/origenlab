@@ -9,14 +9,17 @@
 | `GET /v2/workspace/finance/iva` | «IVA del mes»: each month of the year, débito − crédito − remanente, what is due to the SII |
 | `GET /v2/workspace/finance/ventas` | «Ventas»: the ficha summary of each case won in the last 90 days |
 | `GET /v2/workspace/finance/venta/{id}` | «Ficha de la venta»: real profit, reserva de renta and the Sebastián / Tatiana split of one won case |
+| `GET /v2/workspace/finance/venta/{id}/reparto?monto=` | the exact split of a client payment of `monto` pesos (con IVA) for one sale, before it is saved |
 | `GET /v2/workspace/finance/reparto` | «Reparto del mes»: what the month's cobros leave to share between Sebastián and Tatiana (`?month=YYYY-MM`) |
 | `GET /v2/workspace/finance/importaciones` | «Importaciones»: purchase documents of the last 12 months grouped into envíos, with their allocations and estimated vs real landing cost |
 | `GET /v2/workspace/finance/hoy` | «Hoy»: what Sebastián and Tatiana do today, the 90-day cash line, the month's goal and the contador's review, in one read |
+| `GET /v2/workspace/finance/panel` | «Finanzas (nuevo)»: one live snapshot of the whole section (partners, sales, financing, movements, invoices, taxes, calendar, pending) |
 | `GET /v2/workspace/finance/ocs` | «OCs»: each won case with its live client OC and supplier-order documents |
 | `POST /v2/commands/allocate-purchase` | assign a purchase document to cases (replaces its live allocations) |
 | `POST /v2/commands/remove-purchase-allocation` | take one allocation away (reason required; the row stays) |
 | `POST /v2/commands/reclassify-purchase` | correct a purchase document's class (gasto, mercadería, flete); its expense is removed or restored |
 | `POST /v2/commands/record-tax-period` | record a month's F29 (PPM, total, the payment) |
+| `POST /v2/commands/remove-tax-period` | take a month's F29 noted by mistake out (the month returns to «falta anotar»; history stays) |
 | `POST /v2/commands/upsert-expense` | add or update an operating expense |
 | `POST /v2/commands/remove-expense` | remove an expense (reason required; the row stays) |
 | `POST /v2/commands/import-sii-purchases` | multipart: one SII «Registro de Compras» CSV (`file`); one expense per new document |
@@ -31,6 +34,7 @@
 | `GET /v2/workspace/finance/finance-documents/{id}/url` | a signed link to a finance document |
 | `POST /v2/commands/{upsert,confirm,remove,restore,allocate}-partner-transfer` | register / edit, confirm, remove, restore, split a transfer |
 | `POST /v2/commands/link-order-document`, `unlink-order-document` | a purchase document is (or is not) the invoice / customs document of a supplier order |
+| `POST /v2/commands/{record,remove}-bank-balance`, `{record,remove}-tgr-agreement`, `{record,remove}-tgr-instalment-payment`, `set-cession-client-due`, `{record,remove}-cession-client-payment`, `set-assumed-pay-on`, `set-import-estimate` | the finance facts of `20261228100000_slice9_finance_facts.sql`, each with its inverse (`finance/facts.py`) |
 | `POST /v2/commands/set-paid-by` | who paid a supplier order or an expense |
 | `POST /v2/commands/attach-finance-document`, `remove-finance-document` | a file on any finance row (multipart), and its removal |
 
@@ -124,22 +128,53 @@ from origenlab_api.v2.finance.commands import (
     IMPORT_SII_GIROS,
     IMPORT_SII_PURCHASES,
     RECORD_TAX_PERIOD,
+    REMOVE_TAX_PERIOD,
     REMOVE_EXPENSE,
     SET_MONTHLY_TARGET,
     SET_PARTNER_RULE,
     UPSERT_EXPENSE,
     UPSERT_SUPPLIER_ORDER,
     RecordTaxPeriodBody,
+    RemoveTaxPeriodBody,
     RemoveExpenseBody,
     SetMonthlyTargetBody,
     SetPartnerRuleBody,
     UpsertExpenseBody,
     UpsertSupplierOrderBody,
     validated_finance,
+    RECORD_BANK_BALANCE,
+    REMOVE_BANK_BALANCE,
+    RECORD_TGR_AGREEMENT,
+    RECORD_TGR_GIRO_TOTALS,
+    REMOVE_TGR_AGREEMENT,
+    RECORD_TGR_INSTALMENT_PAYMENT,
+    REMOVE_TGR_INSTALMENT_PAYMENT,
+    SET_CESSION_CLIENT_DUE,
+    RECORD_CESSION_CLIENT_PAYMENT,
+    REMOVE_CESSION_CLIENT_PAYMENT,
+    SET_ASSUMED_PAY_ON,
+    SET_IMPORT_ESTIMATE,
+    LINK_ADVANCE_TO_INVOICE,
+    UNLINK_ADVANCE_FROM_INVOICE,
+    RecordBankBalanceBody,
+    RemoveBankBalanceBody,
+    RecordTgrAgreementBody,
+    RecordTgrGiroTotalsBody,
+    RemoveTgrAgreementBody,
+    RecordTgrInstalmentPaymentBody,
+    RemoveTgrInstalmentPaymentBody,
+    SetCessionClientDueBody,
+    RecordCessionClientPaymentBody,
+    RemoveCessionClientPaymentBody,
+    SetAssumedPayOnBody,
+    SetImportEstimateBody,
+    LinkAdvanceToInvoiceBody,
+    UnlinkAdvanceFromInvoiceBody,
 )
 from origenlab_api.v2.finance.importaciones import read_importaciones
 from origenlab_api.v2.finance.iva import read_iva
 from origenlab_api.v2.finance.ocs import read_ocs
+from origenlab_api.v2.finance.panel import read_panel, read_reparto_de_cobro
 from origenlab_api.v2.finance.hoy import read_hoy
 from origenlab_api.v2.finance.export import read_export
 from origenlab_api.v2.finance.ventas_facturas import read_facturas_venta
@@ -270,6 +305,12 @@ def finance_hoy(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     return read_hoy(repo)
 
 
+@finance_read_router.get("/panel")
+def finance_panel(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """«Finanzas (nuevo)»: the whole section's snapshot in one read (`finance/panel.py`)."""
+    return read_panel(repo)
+
+
 @finance_read_router.get("/ventas")
 def finance_ventas(_: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«Ventas»: the ficha summary of each case won in the last 90 days (`finance/venta.py`)."""
@@ -358,6 +399,19 @@ def finance_export(_: Operator, repo: FinanceReadRepo, period: _PERIOD = None) -
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+@finance_read_router.get("/venta/{opportunity_id}/reparto")
+def finance_venta_reparto(opportunity_id: str, monto: Annotated[int, Query(gt=0, le=10_000_000_000)], _: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
+    """The exact split of a client payment of `monto` pesos (con IVA) for one sale of the panel, before it is saved (404 when the sale is not in the panel)."""
+    try:
+        case = as_uuid(opportunity_id, "opportunity_id")
+    except CommandRefused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=_detail(exc)) from exc
+    out = read_reparto_de_cobro(repo, str(case), monto)
+    if out is None:
+        raise HTTPException(status_code=404, detail="sale not in the panel")
+    return out
+
+
 @finance_read_router.get("/venta/{opportunity_id}")
 def finance_venta(opportunity_id: str, _: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
     """«Ficha de la venta» of one won case: real profit and the split (404 unknown case, 409 not won)."""
@@ -397,6 +451,12 @@ def record_tax_period(
     """Record a month's F29 (PPM, total, the day and amount paid)."""
     return _run(command_name=RECORD_TAX_PERIOD, body=body, repo=repo, operator=operator,
                 idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-tax-period")
+def remove_tax_period(body: RemoveTaxPeriodBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a month's F29 noted by mistake out (the month returns to «falta anotar»; the row and its history stay). The undo is `record-tax-period`."""
+    return _run(command_name=REMOVE_TAX_PERIOD, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
 
 
 @finance_command_router.post("/import-sii-giros")
@@ -712,10 +772,12 @@ async def attach_finance_document(request: Request, operator: Deciding,
 
 
 @finance_read_router.get("/finance-documents/{document_id}/url")
-def finance_document_url(document_id: UUID, request: Request, response: Response, _: Operator, repo: FinanceReadRepo) -> dict[str, Any]:
-    """A signed link (10 minutes) to one live finance document; a removed or unknown one is a 404."""
+def finance_document_url(document_id: UUID, request: Request, response: Response, _: Operator, repo: FinanceReadRepo,
+                         subject_kind: str, subject_id: UUID) -> dict[str, Any]:
+    """A signed link (10 minutes) to one live finance document; a removed or unknown one is a 404. The document must belong to the row named by
+    `subject_kind` + `subject_id` (both required: each document of a read carries its own pair), so an id from another row opens nothing."""
     storage = document_storage(request, "case_document_storage")
-    row = repo.finance_document(str(document_id))
+    row = repo.finance_document(str(document_id), (subject_kind, str(subject_id)))
     if row is None:
         raise HTTPException(404, detail={"code": "document_not_found", "message": "no such document"})
     try:
@@ -816,3 +878,87 @@ def convert_payment_to_payout(body: ConvertPaymentToPayoutBody, operator: Decidi
 def restore_row_payment(body: RestoreRowPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
     """Bring back a removed payment (all the rows of its group)."""
     return _run(command_name=RESTORE_ROW_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-bank-balance")
+def record_bank_balance(body: RecordBankBalanceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The balance of the company bank account as a person read it on a day (one live reading per account per day)."""
+    return _run(command_name=RECORD_BANK_BALANCE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-bank-balance")
+def remove_bank_balance(body: RemoveBankBalanceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take a reading out, with a reason; the row stays."""
+    return _run(command_name=REMOVE_BANK_BALANCE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tgr-agreement")
+def record_tgr_agreement(body: RecordTgrAgreementBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A Tesorería convenio de pago with its instalments."""
+    return _run(command_name=RECORD_TGR_AGREEMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tgr-giro-totals")
+def record_tgr_giro_totals(body: RecordTgrGiroTotalsBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """What Tesorería says each giro costs today with its surcharges, and the day it was read."""
+    return _run(command_name=RECORD_TGR_GIRO_TOTALS, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-tgr-agreement")
+def remove_tgr_agreement(body: RemoveTgrAgreementBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Take an agreement out, with a reason (409 while an instalment is marked paid)."""
+    return _run(command_name=REMOVE_TGR_AGREEMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-tgr-instalment-payment")
+def record_tgr_instalment_payment(body: RecordTgrInstalmentPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Mark an instalment of an agreement paid (day and amount)."""
+    return _run(command_name=RECORD_TGR_INSTALMENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-tgr-instalment-payment")
+def remove_tgr_instalment_payment(body: RemoveTgrInstalmentPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Unmark a paid instalment, with a reason."""
+    return _run(command_name=REMOVE_TGR_INSTALMENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-cession-client-due")
+def set_cession_client_due(body: SetCessionClientDueBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The day the client must pay the factoring company (null clears it)."""
+    return _run(command_name=SET_CESSION_CLIENT_DUE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/record-cession-client-payment")
+def record_cession_client_payment(body: RecordCessionClientPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«El cliente ya pagó a la financiera», with its day."""
+    return _run(command_name=RECORD_CESSION_CLIENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/remove-cession-client-payment")
+def remove_cession_client_payment(body: RemoveCessionClientPaymentBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """Undo «el cliente ya pagó a la financiera», with a reason."""
+    return _run(command_name=REMOVE_CESSION_CLIENT_PAYMENT, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-assumed-pay-on")
+def set_assumed_pay_on(body: SetAssumedPayOnBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A person's assumed day for paying a supplier order (null clears it)."""
+    return _run(command_name=SET_ASSUMED_PAY_ON, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/set-import-estimate")
+def set_import_estimate(body: SetImportEstimateBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """A person's estimate of the freight + customs of the shipment of a supplier order, neto (null clears it)."""
+    return _run(command_name=SET_IMPORT_ESTIMATE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/link-advance-to-invoice")
+def link_advance_to_invoice(body: LinkAdvanceToInvoiceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """«Ligar el anticipo a la factura»: the sale's advance becomes the factura's first payment (on the day the advance arrived) and stops being separate."""
+    return _run(command_name=LINK_ADVANCE_TO_INVOICE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)
+
+
+@finance_command_router.post("/unlink-advance-from-invoice")
+def unlink_advance_from_invoice(body: UnlinkAdvanceFromInvoiceBody, operator: Deciding, repo: FinanceCommandRepo, idempotency_key: IdempotencyKey = None) -> dict[str, Any]:
+    """The inverse of the link: the payment comes off the factura and is the sale's advance again."""
+    return _run(command_name=UNLINK_ADVANCE_FROM_INVOICE, body=body, repo=repo, operator=operator, idempotency_key=idempotency_key)

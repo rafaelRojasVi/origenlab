@@ -734,10 +734,11 @@ class FinanceReadRepository:
         self._statement_timeout_ms = statement_timeout_ms
         self._clock = clock
 
-    def finance_document(self, document_id: str) -> dict[str, Any] | None:
-        """One live finance document (its storage path and name), or None for an unknown or removed one."""
-        rows = self._batch([("select storage_path, original_filename, content_type from crm.finance_document where id::text = %(id)s and removed_at is null",
-                             {"id": document_id})])[0]
+    def finance_document(self, document_id: str, subject: tuple[str, str]) -> dict[str, Any] | None:
+        """One live finance document (its storage path and name), or None for an unknown or removed one. It must belong to the row `subject` =
+        (kind, id) names: a document id taken from another row opens nothing."""
+        rows = self._batch([("select storage_path, original_filename, content_type from crm.finance_document where id::text = %(id)s and removed_at is null"
+                             " and subject_kind = %(sk)s and subject_id::text = %(si)s", {"id": document_id, "sk": subject[0], "si": subject[1]})])[0]
         return rows[0] if rows else None
 
     def check_finance_subject(self, kind: str, subject_id: str) -> None:

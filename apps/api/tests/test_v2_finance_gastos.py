@@ -14,8 +14,8 @@ C1, C2 = "c1", "c2"
 PAID = date(2026, 11, 6)
 
 
-def _order(oid, supplier="Proveedor Uno", amount=119_000, currency="CLP", amount_clp=None, case=C1, paid_by=None, day=3, paid_on=None):
-    return {"id": oid, "version": 1, "supplier_name": supplier, "ordered_on": date(2026, 11, day), "paid_on": paid_on,
+def _order(oid, supplier="Proveedor Uno", amount=119_000, currency="CLP", amount_clp=None, case=C1, paid_by=None, day=3, paid_on=None, is_estimate=False):
+    return {"id": oid, "is_estimate": is_estimate, "version": 1, "supplier_name": supplier, "ordered_on": date(2026, 11, day), "paid_on": paid_on,
             "amount_original": amount, "currency": currency, "amount_clp": amount if amount_clp is None and currency == "CLP" else amount_clp,
             "paid_by": paid_by, "opportunity_id": case, "case_title": {C1: "Balanza", C2: "Estufa"}.get(case), "notes": None}
 
@@ -97,6 +97,13 @@ def test_an_sii_expense_is_one_row_with_its_document_and_a_manual_one_has_no_iva
     assert (by["e1"]["exento"], by["e1"]["total"], by["e1"]["refs"]["purchase_document_ids"], by["e1"]["source"]) == (875_000, 875_000, ["d4"], "sii")
     assert (by["e2"]["neto"], by["e2"]["iva"], by["e2"]["total"], by["e2"]["source"], by["e2"]["date"]) == (None, None, 45_000, "manual", "2026-11-01")
     assert all(r["kind"] == "empresa" for r in out["rows"])
+
+
+def test_an_expense_row_carries_its_category_withholding_and_sin_iva_so_an_edit_does_not_reset_them() -> None:
+    honorarios = {**_expense("e1", 100_000, category="honorarios"), "retencion_clp": 13_750, "sin_iva": True}
+    by = {r["refs"]["expense_id"]: r for r in _build(expenses=[honorarios, _expense("e2")])["rows"]}
+    assert (by["e1"]["categoria"], by["e1"]["retencion_clp"], by["e1"]["sin_iva"]) == ("honorarios", 13_750, True)
+    assert (by["e2"]["categoria"], by["e2"]["retencion_clp"], by["e2"]["sin_iva"]) == ("servidores", None, False)
 
 
 def test_giros_are_impuestos_and_the_period_filters_by_the_row_date() -> None:
@@ -268,7 +275,7 @@ def test_the_buckets_mean_what_they_say_and_credit_notes_and_empty_rows_are_not_
     din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
     din_paid = _doc("d8", "importacion", "Aduana", 5002, neto=100_000, iva=19_000)
     note = _doc("n1", "mercaderia", "Tres", 8, neto=10_000, iva=1_900, doc_type=61, case=C2)
-    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_100_000, day=4)
+    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_100_000, day=4, is_estimate=True)
     paid = _order("o1", paid_on=date(2026, 11, 6))
     waiting = _order("o2", supplier="Dos")
     proof = {**DOCFILE, "id": "f8", "subject_kind": "purchase_document", "subject_id": "d8", "kind": "comprobante"}
@@ -326,7 +333,7 @@ def test_a_factura_shared_by_several_cases_shows_sebastians_part_as_the_split_ne
 
 def test_every_row_says_which_group_of_the_por_caso_view_it_belongs_to() -> None:
     din = _doc("d9", "importacion", "Aduana", 5001)
-    usd = _order("o9", "OHAUS", amount=100, currency="USD", amount_clp=100_000, day=4)
+    usd = _order("o9", "OHAUS", amount=100, currency="USD", amount_clp=100_000, day=4, is_estimate=True)
     out = _build([usd, _order("o1"), _order("o3", supplier="Sin", case=None)], [din], expenses=[_expense("e1")], giros=[GIRO])
     g = {r["id"]: r["group"] for r in out["rows"]}
     assert g == {"supplier_order_id:o9": "estimado", "supplier_order_id:o1": "caso", "supplier_order_id:o3": "falta_el_caso", "purchase_document:d9": "aduana",
@@ -356,7 +363,7 @@ def test_every_command_refuses_a_boolean_or_a_string_for_an_amount_and_a_day_bef
 
 def test_the_headline_can_leave_out_what_is_not_an_outflow_and_the_payer_counts_use_the_money_out_rows() -> None:
     din = _doc("d9", "importacion", "Aduana", 5001, neto=1_000_000, iva=190_000)
-    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_100_000, day=4)
+    usd = _order("o9", "OHAUS", amount=3_054, currency="USD", amount_clp=3_100_000, day=4, is_estimate=True)
     note = _doc("n1", "mercaderia", "Tres", 8, neto=10_000, iva=1_900, doc_type=61, case=C2)
     out = _build([usd, _order("o1", paid_on=date(2026, 11, 6))], [din, note, _doc("d5", "mercaderia", "Tres", 7, case=C2)])
     t = out["totals"]
@@ -374,3 +381,20 @@ def test_a_row_paid_by_date_with_no_payment_rows_is_paid_in_full_and_never_offer
     assert (paid["pagado_clp"], paid["pagado_en_parte"], paid["pagado_por"]) == (paid["total"], False, "fecha_a_mano")
     assert by["supplier_order_id:o2"]["pagado_clp"] == 0 and by["supplier_order_id:o2"]["pagado_por"] is None
     assert [e["target_id"] for e in separar_candidatos(out["rows"])] == ["o2"]  # the paid one is not offered
+
+
+def test_a_real_unpaid_order_in_dollars_is_a_payment_to_make_and_only_a_flagged_row_is_an_estimate() -> None:
+    real = _order("o1", "Proveedor USD", amount=2_000, currency="USD", amount_clp=1_900_000)
+    flagged = _order("o2", "Costo estimado de la cotización 000-26", amount=2_035, currency="USD", amount_clp=1_950_000, is_estimate=True)
+    paid_flagged = _order("o3", "Costo estimado de la cotización 001-26", amount=500, currency="USD", amount_clp=480_000, is_estimate=True, paid_on=date(2026, 11, 6))
+    state = {r["id"]: r["estado"] for r in _build([real, flagged, paid_flagged])["rows"]}
+    assert state == {"supplier_order_id:o1": "por_pagar", "supplier_order_id:o2": "estimado", "supplier_order_id:o3": "pagado"}
+
+
+def test_a_row_made_of_an_order_and_its_invoice_lists_each_file_with_the_row_it_really_hangs_on() -> None:
+    on_order = {**DOCFILE, "id": "f1"}
+    on_invoice = {**DOCFILE, "id": "f2", "subject_kind": "purchase_document", "subject_id": "d1", "kind": "comprobante"}
+    out = _build([_order("o1")], [_doc("d1")], files=[on_order, on_invoice], links=[_lnk("o1", "d1", "factura")])
+    [row] = [r for r in out["rows"] if r["refs"]["supplier_order_id"] == "o1"]
+    assert row["source"] == "pedido+sii"
+    assert {(d["id"], d["subject_kind"], d["subject_id"]) for d in row["documents"]} == {("f1", "supplier_order", "o1"), ("f2", "purchase_document", "d1")}

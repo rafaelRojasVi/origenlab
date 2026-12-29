@@ -102,17 +102,27 @@ def test_a_sale_a_factor_has_settled_is_fully_collected_the_discount_is_a_cost_a
     assert (f["cost"]["kind"], f["factoring_clp"], f["estado_cobro"], f["ganancia_final"]) == ("sin_costo", 40_000, "completo", False)
 
 
-def test_a_received_advance_counts_as_cobrado_once_even_when_its_factura_is_paid_later() -> None:
+def test_a_received_advance_adds_to_what_the_factura_collects_later_never_the_larger_of_the_two() -> None:
     case = {"id": "c1", "title": "Balanza", "org_name": "Instituto Ficticio",
             "advance_received_on": date(2026, 12, 2), "advance_received_clp": 595_000}
     f = ficha(_inp(case=case, orders=[_order("P", 119_000)]))
     assert f["cobrado"] == 595_000 and f["por_cobrar"] == 1_190_000 - 595_000
     assert f["advance_received"] == {"on": "2026-12-02", "clp": 595_000}
-    # Its factura issued and paid: the same money, not counted twice.
-    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 12, 5), "paid_on": date(2026, 12, 6), "total_amount": 595_000,
-           "paid": 595_000, "balance": 0}
-    f = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[inv]))
-    assert f["cobrado"] == 595_000 and f["por_cobrar"] == 595_000
+    # The factura is then issued for the FULL amount and the client pays the rest: 595.000 + 595.000 (before the fix: max = 595.000, half the sale lost).
+    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 12, 5), "paid_on": date(2026, 12, 20), "total_amount": 1_190_000, "paid": 595_000, "balance": 595_000}
+    pay = {"invoice_id": "i1", "paid_on": date(2026, 12, 20), "amount": 595_000}
+    waiting = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[{**inv, "paid": 0, "balance": 1_190_000, "paid_on": None}]))
+    assert (waiting["cobrado"], waiting["por_cobrar"], waiting["estado_cobro"]) == (595_000, 595_000, "parcial")
+    f = ficha(_inp(case=case, orders=[_order("P", 119_000)], invoices=[inv], payments=[pay]))
+    assert (f["cobrado"], f["por_cobrar"], f["estado_cobro"]) == (1_190_000, 0, "completo")
+    # the same money typed twice (an advance AND an equal payment of its factura): both count until a person links or removes one, and the ficha says so
+    assert any(w.startswith("revisar: el anticipo y un cobro de la factura 77") for w in f["warnings"])
+    # Linked (`link-advance-to-invoice`): the advance IS the factura's first payment, with its own day, and no standalone advance is left: same total, no warning.
+    linked = {**case, "advance_received_on": None, "advance_received_clp": None}
+    first = {"invoice_id": "i1", "paid_on": date(2026, 12, 2), "amount": 595_000}
+    g = ficha(_inp(case=linked, orders=[_order("P", 119_000)], invoices=[{**inv, "paid": 1_190_000, "balance": 0}], payments=[first, pay]))
+    assert (g["cobrado"], g["por_cobrar"], g["estado_cobro"], g["advance_received"]) == (1_190_000, 0, "completo", None)
+    assert not any("anticipo" in w for w in g["warnings"])
 
 
 def test_timeline_is_dated_in_order_with_estimated_flags() -> None:
@@ -539,3 +549,49 @@ def test_the_quote_import_costs_stay_with_a_real_order_even_when_a_quote_line_ha
     f = ficha(_inp(sale_net=5_000_000, estimate=est, orders=[_order("Proveedor Uno", 2_000_000, "USD")]))
     assert f["cost"]["kind"] == "mixto" and f["cost"]["neto"] == 2_000_000 + 310_000
     assert not any("flete y la aduana" in w for w in f["warnings"])
+
+
+def _fac(i, issued, total, billed, **kw):
+    return {"invoice_id": i, "folio": int(i[1:]), "issued_on": issued, "paid_on": None, "total_amount": total, "billed": billed,
+            "paid": 0, "balance": billed, **kw}
+
+
+def test_a_refund_on_a_fully_invoiced_sale_lowers_the_sale_profit_and_ppm() -> None:
+    # Sale 1.000.000 neto (1.190.000 con IVA), one factura, a nota de crédito for 238.000 (billed 952.000): the sale falls 20 %.
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 1_190_000, 952_000)]))
+    assert f["sale"] == {"neto": 800_000, "iva": 152_000, "total": 952_000}
+    assert f["renta"]["reserva"] == 2_000 and f["cost"]["neto"] == 100_000
+    assert f["ganancia_real"] == 800_000 - 100_000 - 2_000 and f["sebastian"]["mitad"] + f["tatiana"]["mitad"] == f["ganancia_real"]
+    assert "La venta bajó $238.000 con IVA por nota(s) de crédito" in f["warnings"]
+    assert not any("revisar: las notas" in w for w in f["warnings"])
+
+
+def test_an_annulled_factura_re_issued_for_the_same_total_lowers_nothing() -> None:
+    old = _fac("i1", date(2026, 11, 2), 1_190_000, 0)
+    new = _fac("i2", date(2026, 11, 3), 1_190_000, 1_190_000)
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old, new]))
+    assert f["sale"]["total"] == 1_190_000
+    assert not any("nota(s) de crédito" in w for w in f["warnings"])
+    # annulled with no re-issue: it is a refund and the sale goes to 0, never below
+    g = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old]))
+    assert g["sale"] == {"neto": 0, "iva": 0, "total": 0}
+    # two annulled facturas of the same total do not excuse each other
+    h = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old, _fac("i3", date(2026, 11, 2), 1_190_000, 0)]))
+    assert h["sale"]["total"] == 0
+
+
+def test_a_credit_note_on_a_partially_invoiced_sale_lowers_the_whole_sale_by_the_credit() -> None:
+    # Invoiced 595.000 of 1.190.000, 119.000 credited: the sale is 1.071.000 (neto 900.000).
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 595_000, 476_000)]))
+    assert f["sale"] == {"neto": 900_000, "iva": 171_000, "total": 1_071_000}
+    assert f["por_cobrar"] == 1_071_000  # the factura's balance plus what is not invoiced yet: the credit comes off once
+
+
+def test_an_exempt_sale_drops_by_the_credit_with_no_iva() -> None:
+    f = ficha(_inp(tax_rate=Decimal("0"), orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 1_000_000, 750_000)]))
+    assert f["sale"] == {"neto": 750_000, "iva": 0, "total": 750_000}
+
+
+def test_a_sale_with_no_credit_note_is_unchanged() -> None:
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 1_190_000, 1_190_000)]))
+    assert f["sale"]["total"] == 1_190_000 and not any("nota(s) de crédito" in w for w in f["warnings"])
