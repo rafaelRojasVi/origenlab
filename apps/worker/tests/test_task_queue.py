@@ -254,3 +254,18 @@ def test_a_refreshed_tender_does_not_resend_its_head() -> None:
 
     assert "%(head)s" not in discovery._REFRESH_SUMMARY_SQL
     assert "insert" not in discovery._REFRESH_SUMMARY_SQL.lower()
+
+
+@pytest.mark.parametrize("task,field", [("tender_discovery", "discovery"), ("prospect_search_sweep", "prospect_search"),
+                                        ("bid_preparation_sweep", "bid_sweep")])
+def test_a_failed_outcome_fails_the_job_instead_of_succeeding(monkeypatch, task, field) -> None:
+    """A returned `outcome: failed` made the job succeed and be deleted. Now it raises (`retry=False`,
+    so the job stays `failed`: visible to the smoke check, never retried)."""
+    logged = []
+    ctx = task_queue.QueueContext(**{field: lambda: {"outcome": "failed", "error": "TimeoutExpired"}}, log=logged.append)
+    monkeypatch.setattr(task_queue, "CONTEXT", ctx)
+    built = task_queue.build_app(testing.InMemoryConnector(), queues=(task_queue.TENDER_QUEUE,))
+    with pytest.raises(RuntimeError, match=f"{task}_failed:TimeoutExpired"):
+        built.tasks[task](timestamp=0)
+    assert logged and logged[0]["outcome"] == "failed"
+    assert built.tasks[task].retry_strategy is None

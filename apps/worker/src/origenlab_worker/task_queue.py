@@ -211,6 +211,14 @@ WORKER_POLLING: dict[str, float] = {
 PROSPECT_DAILY_LOCK = "prospect-daily-enqueue"
 
 
+def _raise_if_failed(result: dict[str, Any], event: str) -> None:
+    """A result with `outcome: failed` must fail the job: a returned dict makes it `succeeded` and
+    `delete_jobs="successful"` erases it. `retry=False` on these tasks, so the job stays `failed`
+    (visible to the smoke check) and nothing is retried, re-sent or paid for twice."""
+    if result.get("outcome") == "failed":
+        raise RuntimeError(f"{event}_failed:{result.get('error')}")
+
+
 def _register_tender_tasks(app: procrastinate.App) -> None:
     @app.periodic(cron="* * * * *", periodic_id="bids")
     @app.task(name="bid_preparation_sweep", queue=TENDER_QUEUE, queueing_lock=BID_SWEEP_LOCK, retry=False,
@@ -219,7 +227,9 @@ def _register_tender_tasks(app: procrastinate.App) -> None:
         ctx = CONTEXT
         if ctx.bid_sweep is None:
             raise RuntimeError("queue_context_not_configured")
-        ctx.log({"event": "bid_preparation_sweep", **ctx.bid_sweep()})
+        result = ctx.bid_sweep()
+        ctx.log({"event": "bid_preparation_sweep", **result})
+        _raise_if_failed(result, "bid_preparation_sweep")
 
     @app.periodic(cron=DISCOVERY_CRON, periodic_id="discovery")
     @app.task(name="tender_discovery", queue=TENDER_QUEUE, queueing_lock=DISCOVERY_LOCK, retry=False,
@@ -228,7 +238,9 @@ def _register_tender_tasks(app: procrastinate.App) -> None:
         ctx = CONTEXT
         if ctx.discovery is None:
             raise RuntimeError("queue_context_not_configured")
-        ctx.log({"event": "tender_discovery", **ctx.discovery()})
+        result = ctx.discovery()
+        ctx.log({"event": "tender_discovery", **result})
+        _raise_if_failed(result, "tender_discovery")
 
     # ── Prospect search tasks ──────────────────────────────────────────────────────────────────
     # Daily at 09:00 UTC ≈ 06:00 CLT/CLST (America/Santiago is UTC-3 or UTC-4 depending on DST).
@@ -249,6 +261,8 @@ def _register_tender_tasks(app: procrastinate.App) -> None:
         from zoneinfo import ZoneInfo as _ZI
         with open_verified_connection(ctx.target, application_name="origenlab-worker-triage",
                                       privileges=(), policies=frozenset()) as conn:
+            from origenlab_worker.prospects.daily import fail_stale_runs
+            fail_stale_runs(conn)  # a run killed while `running` would block this insert forever
             with conn.cursor() as cur:
                 today = _dt.now(_ZI("America/Santiago")).date().isoformat()
                 cur.execute(
@@ -266,7 +280,9 @@ def _register_tender_tasks(app: procrastinate.App) -> None:
         ctx = CONTEXT
         if ctx.prospect_search is None:
             return  # feature off; leave queued runs pending
-        ctx.log({"event": "prospect_search_sweep", **ctx.prospect_search()})
+        result = ctx.prospect_search()
+        ctx.log({"event": "prospect_search_sweep", **result})
+        _raise_if_failed(result, "prospect_search_sweep")
 
 
 def defer_triage(app: procrastinate.App, source_record_ids: list[str]) -> int:

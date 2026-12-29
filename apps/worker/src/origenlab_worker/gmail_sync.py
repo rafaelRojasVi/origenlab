@@ -47,8 +47,13 @@ from origenlab_worker.storage import BUCKET, StorageError, StorageTooLarge, eml_
 
 MAILBOX_ADDRESS = "contacto@origenlab.cl"
 RESYNC_OVERLAP = timedelta(days=1)
-#: Gmail accepts incoming messages up to 50 MB; nothing genuine is refused, a pathological size is.
-MAX_RAW_BYTES = 50 * 1024 * 1024
+#: Capture needs ~13 bytes of RAM per byte of mail (measured: 12 MB → 206 MB peak) and the worker has
+#: 512 MB. Bigger mail is kept as a metadata-only `too_large` row, never downloaded or parsed.
+MAX_RAW_BYTES = 8 * 1024 * 1024
+#: A message whose own content made capture fail (`_own_fault`) this many runs, over at least
+#: `GIVE_UP_AFTER`, is kept as `parse_failed`/`unreadable` and the window moves on.
+GIVE_UP_RUNS = 5
+GIVE_UP_AFTER = timedelta(minutes=15)
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -63,6 +68,11 @@ class SyncDb(Protocol):
     def mark_revoked(self, mailbox_id: str) -> None: ...
     def advance_cursor(self, mailbox_id: str, history_id: str) -> None: ...
     def message_exists(self, mailbox_id: str, provider_message_id: str) -> bool: ...
+    def existing_messages(self, mailbox_id: str, provider_message_ids: list[str]) -> set[str]: ...
+    def note_failure(
+        self, mailbox_id: str, provider_message_id: str, at: datetime
+    ) -> tuple[int, datetime]: ...  # (failed runs so far incl. this one, first failure)
+    def clear_failure(self, mailbox_id: str, provider_message_id: str) -> None: ...
     def record(
         self, capture: Capture, *, mailbox_id: str, eml_path: str, eml_sha256: str, size_bytes: int
     ) -> RecordOutcome: ...
@@ -213,9 +223,15 @@ def run_gmail_sync(
         if not cursor:
             return RunReport(_label(mode, dry_run), EXIT_FAILED, counts, error="empty_history_id")
         names = _LabelNames(gmail)
+        known = db.existing_messages(mailbox.id, message_ids)  # one query for the window
         for message_id in message_ids:
-            _capture_one(message_id, db=db, gmail=gmail, store=store, mailbox=mailbox,
-                         names=names, dry_run=dry_run, counts=counts)
+            try:
+                _capture_one(message_id, db=db, gmail=gmail, store=store, mailbox=mailbox,
+                             names=names, dry_run=dry_run, counts=counts, known=known)
+            except Exception as exc:
+                if dry_run or not _own_fault(exc) or not _give_up(
+                        message_id, db=db, gmail=gmail, mailbox=mailbox, names=names, counts=counts, now=now):
+                    raise
         if dry_run:
             return RunReport(_label(mode, dry_run), EXIT_OK, counts)
         db.advance_cursor(mailbox.id, cursor)
@@ -309,10 +325,51 @@ def _count_unparsed(counts: RunCounts, reason: str) -> None:
         counts.parse_failed += 1
 
 
+def _own_fault(exc: Exception) -> bool:
+    """Is this failure about the message's own content, so that no retry can fix it? Only then may it
+    be counted towards giving the message up. Gmail, Storage, the network and the database being down
+    or refusing are never the message's fault: the run fails and the cursor stays, however long it
+    lasts, so an outage cannot make real mail `unreadable`. A value the database refuses is its fault."""
+    if isinstance(exc, (GmailError, StorageError, OSError)):
+        return False
+    return isinstance(exc, psycopg.DataError) or not isinstance(exc, psycopg.Error)
+
+
+def _give_up(message_id: str, *, db: SyncDb, gmail: GmailSource, mailbox: Mailbox,
+             names: _LabelNames, counts: RunCounts, now: Callable[[], datetime]) -> bool:
+    """Count this run's failure of `message_id`; after `GIVE_UP_RUNS` runs (over `GIVE_UP_AFTER`)
+    keep it as `parse_failed`/`unreadable` and return True so the window goes on. Otherwise False:
+    the caller re-raises, the run fails and the cursor stays (as before). Same-run neighbours are
+    never reached, so one bad message cannot make others count."""
+    at = now()
+    failed_runs, first = db.note_failure(mailbox.id, message_id, at)
+    if failed_runs < GIVE_UP_RUNS or at - first < GIVE_UP_AFTER:
+        return False
+    try:  # best effort: the failure may be this very call
+        meta = gmail.metadata(message_id)
+        headers, labels, thread, date_ms = meta.headers, meta.label_ids, meta.thread_id, meta.internal_date_ms
+    except Exception:  # noqa: BLE001
+        headers, labels, thread, date_ms = {}, (), None, 0
+    try:
+        label_names = names.get()
+    except Exception:  # noqa: BLE001
+        label_names = {}
+    row = unparsed_message(
+        gmail_message_id=message_id, gmail_thread_id=thread, label_ids=labels,
+        label_names=label_names, internal_date_ms=date_ms, headers=headers,
+        mailbox_address=mailbox.address, reason="unreadable",
+    )
+    if db.record_unparsed(row, mailbox_id=mailbox.id, eml_path=None, eml_sha256=None, size_bytes=None):
+        counts.parse_failed += 1
+    db.clear_failure(mailbox.id, message_id)
+    return True
+
+
 def _capture_one(message_id: str, *, db: SyncDb, gmail: GmailSource, store: EmlStore,
-                 mailbox: Mailbox, names: _LabelNames, dry_run: bool, counts: RunCounts) -> None:
+                 mailbox: Mailbox, names: _LabelNames, dry_run: bool, counts: RunCounts,
+                 known: set[str] | None = None) -> None:
     counts.seen += 1
-    if db.message_exists(mailbox.id, message_id):
+    if (message_id in known) if known is not None else db.message_exists(mailbox.id, message_id):
         counts.duplicates += 1
         return
     try:

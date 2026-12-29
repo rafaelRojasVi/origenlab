@@ -40,6 +40,7 @@ class FakeDb:
         self.revoked = False
         self.authorized: list[tuple[str, list[str]]] = []
         self.fail_on_record: str | None = None
+        self.failures: dict[str, tuple[int, datetime]] = {}
 
     def try_lock(self) -> str:
         """`locked_by_other` True is a live holder; "stuck" is a holder that never lets go."""
@@ -62,6 +63,17 @@ class FakeDb:
 
     def message_exists(self, mailbox_id, provider_message_id):
         return provider_message_id in self.messages
+
+    def existing_messages(self, mailbox_id, provider_message_ids):
+        return {m for m in provider_message_ids if m in self.messages}
+
+    def note_failure(self, mailbox_id, provider_message_id, at):
+        n, first = self.failures.get(provider_message_id, (0, at))
+        self.failures[provider_message_id] = (n + 1, first)
+        return n + 1, first
+
+    def clear_failure(self, mailbox_id, provider_message_id):
+        self.failures.pop(provider_message_id, None)
 
     def record(self, capture, *, mailbox_id, eml_path, eml_sha256, size_bytes):
         if self.fail_on_record == capture.provider_message_id:

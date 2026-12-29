@@ -561,10 +561,15 @@ def _serve_tenders(config: BidConfig, *, discovery: Callable[[], dict[str, Any]]
     asyncio.run(serve())
 
 
+TENDER_RETRY_WAIT_S = 30.0  # before serving the tender queue again after an unexpected error; doubles up to the cap
+TENDER_RETRY_WAIT_MAX_S = 300.0
+
+
 def run_tender_worker(env: Mapping[str, str], started: float) -> int:
-    """The tender child. A setting it refuses (no key, an unpriced model) or a failure while it runs
-    is logged — the failure by its class only — and the child idles: the supervisor stops every
-    child when one exits, and a tender failure must not take triage and capture down with it."""
+    """The tender child. It never exits by itself: the supervisor stops every child when one exits,
+    and a tender failure must not take triage and capture down with it. A setting it refuses (no key,
+    an unpriced model) is logged and the child idles. A failure while it runs is logged — by its class
+    only — and the queue is served again after a wait (idling there left tenders dead until the next deploy)."""
     line: dict[str, Any] = {"event": "tender_worker", "mode": "start", "exit": EXIT_OK, "error": None}
     try:
         if not bid_enabled(env):  # the supervisor starts this child only when tenders are on
@@ -577,17 +582,20 @@ def run_tender_worker(env: Mapping[str, str], started: float) -> int:
         return EXIT_OK
     line["models"] = {"read": config.models.read, "fill": config.models.fill, "match": config.models.match}
     _emit(dict(line), started)
-    try:
-        from origenlab_worker.flags import prospects_enabled
-        ps = prospect_search_in_subprocess(env) if prospects_enabled(env) else None
-        _serve_tenders(config, discovery=discovery_in_subprocess(env), prospect_search=ps)
-    except Exception as exc:  # noqa: BLE001 — the class, never the text
-        line.update(mode="failed", error=type(exc).__name__)
-        _emit(line, started)
-        _idle_until_terminated("tender_worker")
-        return EXIT_OK
-    line["mode"] = "stopped"  # pragma: no cover - SIGTERM ends the queue
-    return _emit(line, started)  # pragma: no cover
+    wait = TENDER_RETRY_WAIT_S
+    while True:
+        try:
+            from origenlab_worker.flags import prospects_enabled
+            ps = prospect_search_in_subprocess(env) if prospects_enabled(env) else None
+            _serve_tenders(config, discovery=discovery_in_subprocess(env), prospect_search=ps)
+            break  # SIGTERM ended the queue
+        except Exception as exc:  # noqa: BLE001 — the class, never the text
+            line.update(mode="failed", error=type(exc).__name__)
+            _emit(dict(line), started)
+            time.sleep(wait)
+            wait = min(wait * 2, TENDER_RETRY_WAIT_MAX_S)
+    line.update(mode="stopped", error=None)
+    return _emit(line, started)
 
 
 def _idle_until_terminated(event: str = "triage_worker") -> None:
@@ -688,7 +696,7 @@ def run_prospect_search_once(env: Mapping[str, str]) -> int:
     of counts. Run by the tender child in a short-lived subprocess so its memory is freed."""
     from origenlab_worker.database import open_verified_connection
     from origenlab_worker.flags import prospects_enabled
-    from origenlab_worker.prospects.daily import SEARCH_REQUIRED_PRIVILEGES, run_search
+    from origenlab_worker.prospects.daily import SEARCH_REQUIRED_PRIVILEGES, fail_stale_runs, run_search
     from origenlab_worker.prospects.fit import model_from_env
 
     if not prospects_enabled(env):
@@ -715,6 +723,7 @@ def run_prospect_search_once(env: Mapping[str, str]) -> int:
         with open_verified_connection(target, application_name="origenlab-worker-prospect",
                                       privileges=SEARCH_REQUIRED_PRIVILEGES,
                                       policies=frozenset()) as conn:
+            fail_stale_runs(conn)
             # Find the oldest queued run
             with conn.cursor() as cur:
                 cur.execute(

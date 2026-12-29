@@ -147,17 +147,20 @@ def test_without_drive_settings_the_tender_child_runs_with_drive_off(missing) ->
     assert config.drive is None and config.drive_target is None
 
 
-def test_a_tender_child_that_fails_at_runtime_idles_and_logs_only_the_class(monkeypatch, capsys) -> None:
-    """A dead tender child would end the service (the supervisor stops every child when one exits):
-    triage and capture must keep running, so the child logs the failure's class and idles."""
-    idled = []
-    monkeypatch.setattr(triage_cli, "_idle_until_terminated", lambda event="triage_worker": idled.append(event))
+def test_a_tender_child_that_fails_at_runtime_serves_again_and_logs_only_the_class(monkeypatch, capsys) -> None:
+    """A dead tender child would end the service (the supervisor stops every child when one exits), and
+    idling hid a dead tender queue until the next deploy: it logs the failure's class, waits longer
+    each time and serves the queue again. It never exits because of the failure."""
+    waits, tries = [], []
+    monkeypatch.setattr(triage_cli.time, "sleep", waits.append)
 
-    def boom(config, **_):
-        raise RuntimeError("texto-secreto-del-error")
+    def boom_five_times(config, **_):
+        tries.append(1)
+        if len(tries) <= 5:
+            raise RuntimeError("texto-secreto-del-error")
 
-    monkeypatch.setattr(triage_cli, "_serve_tenders", boom)
+    monkeypatch.setattr(triage_cli, "_serve_tenders", boom_five_times)
     assert triage_cli.run_tender_worker(_env(), 0.0) == 0
     out = capsys.readouterr().out
-    assert '"failed"' in out and "RuntimeError" in out and "texto-secreto-del-error" not in out
-    assert idled == ["tender_worker"]
+    assert out.count('"failed"') == 5 and "RuntimeError" in out and "texto-secreto-del-error" not in out
+    assert len(tries) == 6 and waits == [30.0, 60.0, 120.0, 240.0, 300.0]

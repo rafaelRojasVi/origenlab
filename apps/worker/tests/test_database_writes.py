@@ -6,7 +6,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -81,6 +81,19 @@ def test_recording_the_same_message_again_writes_nothing(db, dsn, mailbox_id) ->
                            "(select count(*) from comms.attachment a where a.message_id = m.id) "
                            "from comms.message m where m.provider_message_id = 'w2'") == [(len(c.participants), len(c.attachments))]
     assert owner_rows(dsn, "select count(*) from evidence.source_record where dedupe_key = 'gmail_message:w2'") == [(1,)]
+
+
+def test_the_window_check_and_the_failure_counter_use_the_mailbox_row_only(db, dsn, mailbox_id) -> None:
+    record(db, mailbox_id, capture("w9"))
+    assert db.existing_messages(mailbox_id, ["w9", "nope"]) == {"w9"}
+    assert db.existing_messages(mailbox_id, []) == set()
+    t0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert db.note_failure(mailbox_id, "bad", t0) == (1, t0)
+    assert db.note_failure(mailbox_id, "bad", t0 + timedelta(minutes=20)) == (2, t0)
+    assert db.note_failure(mailbox_id, "other", t0)[0] == 1
+    db.clear_failure(mailbox_id, "bad")
+    assert db.note_failure(mailbox_id, "bad", t0)[0] == 1
+    db.clear_failure(mailbox_id, "bad"); db.clear_failure(mailbox_id, "other")
 
 
 def test_a_campaign_copy_is_a_message_without_evidence(db, dsn, mailbox_id) -> None:

@@ -90,6 +90,14 @@ update evidence.prospect_search_run
 returning id
 """
 
+# A run killed while `running` (deploy, OOM) would otherwise hold the one-active-run index forever:
+# nothing queued or enqueued after it. The worker runs one search at a time, so an hour is generous.
+_FAIL_STALE_RUNS = """
+update evidence.prospect_search_run
+   set status = 'failed', finished_at = now(), error = 'interrupted', updated_at = now()
+ where status = 'running' and started_at < now() - interval '1 hour'
+"""
+
 _UPDATE_COUNTS = """
 update evidence.prospect_search_run
    set counts = %s::jsonb, updated_at = now()
@@ -101,6 +109,13 @@ update evidence.prospect_search_run
    set status = %s, finished_at = now(), counts = %s::jsonb, error = %s, updated_at = now()
  where id = %s
 """
+
+
+def fail_stale_runs(conn: Any) -> int:
+    """Close `running` rows older than an hour as `failed`/`interrupted`; returns how many."""
+    with conn.cursor() as cur:
+        cur.execute(_FAIL_STALE_RUNS)
+        return cur.rowcount
 
 
 def _unreviewed_count(cur: Any) -> int:
@@ -338,4 +353,4 @@ class _simple_tx:
             self._conn.rollback()
 
 
-__all__ = ["QUEUE_TARGET", "SEARCH_REQUIRED_PRIVILEGES", "run_search"]
+__all__ = ["QUEUE_TARGET", "SEARCH_REQUIRED_PRIVILEGES", "fail_stale_runs", "run_search"]
