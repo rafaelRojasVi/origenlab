@@ -10,6 +10,7 @@ import { F29Suma } from "./F29Suma";
 import { IvaChart } from "./IvaChart";
 import { Meses } from "./Meses";
 import { Proximo, QuienPaga } from "./Proximo";
+import { RevisionPlegable } from "./RevisionPlegable";
 import { Renta } from "./Renta";
 import { Tesoreria } from "./Tesoreria";
 
@@ -28,6 +29,7 @@ function ImpuestosBody({ S, registrarAbrir }: Panel) {
       <Meses S={S} registrarAbrir={registrarAbrir} />
       <Renta S={S} />
       <IvaChart S={S} />
+      <RevisionPlegable />
     </div>
   );
 }

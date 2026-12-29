@@ -21,8 +21,8 @@ She invoices as a persona natural, so IVA is never profit and the income tax is 
   the ganancia (`crm.partner_rule`, default 0.5); Tatiana the rest of the ganancia;
 * IVA a pagar de la venta = IVA de la venta − IVA de la compra (an estimate has no IVA de compra: 0).
 
-shortcuts: the sale amount is the quote's / the OC's, never the facturas': a nota de crédito leaves it as it is (the factura balance and what is owed do
-follow it) and is flagged for a person to correct the OC amount; a purchase
+shortcuts: the sale amount is the quote's / the OC's, never the facturas' — except what the notas de crédito take off (`credited_by_notes`; an OC amount
+edited by hand after the credit note is not told apart: the rule is always applied); a purchase
 document with no order is not netted against the quote; upgrade when a real case needs them.
 """
 
@@ -361,6 +361,23 @@ def _timeline(inp: dict[str, Any], cost: dict[str, Any]) -> list[dict[str, Any]]
     return [{"date": d.isoformat(), "kind": k, "label": t, "estimated": e, "amount": a} for d, k, t, e, a in steps]
 
 
+def credited_by_notes(invoices: list[dict[str, Any]]) -> int:
+    """What the notas de crédito take off the sale, con IVA: for each factura, total_amount − billed. A factura annulled in full (billed 0) while another factura of
+    the same sale has the same total_amount and was issued on or after it is a RE-ISSUE and lowers nothing; every other credit is a refund. The one rule every
+    reader of the sale amount follows (the ficha lowers the sale with it; Ventas, Resumen and the split all read the ficha)."""
+    total = 0
+    for i in invoices:
+        if i.get("billed") is None:
+            continue
+        credit = int(i["total_amount"]) - int(i["billed"])
+        if credit <= INVOICE_TOLERANCE:
+            continue
+        if int(i["billed"]) == 0 and any(o is not i and int(o["total_amount"]) == int(i["total_amount"]) and o["issued_on"] >= i["issued_on"] for o in invoices):
+            continue
+        total += credit
+    return total
+
+
 def ficha(inp: dict[str, Any]) -> dict[str, Any]:
     """One sale's ficha from plain inputs (see the module docstring); every amount is whole CLP."""
     warnings: list[str] = []
@@ -374,6 +391,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
                            "distributed": {"sebastian": case.get("distributed_sebastian"), "tatiana": case.get("distributed_tatiana")}
                            if case.get("distributed_on") else None}
     sale_net = inp["sale_net"]
+    credited = credited_by_notes(inp["invoices"])
     out["won_amount"] = {"quoted_net": inp.get("quoted_net"), "oc_net": inp.get("won_net_override"),
                          "case_version": case.get("case_version")}
     # The cost needs no sale: a historical-import quote (no currency, no net) with live allocations still has its real lines.
@@ -383,6 +401,10 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         sale = None
     else:
         rate = inp["tax_rate"] if inp["tax_rate"] is not None else Decimal("0.19")
+        if credited > INVOICE_TOLERANCE:  # neto and IVA fall in the same proportion as the total (an exempt sale: neto only); never below 0
+            old_total = sale_net + _r(sale_net * rate)
+            sale_net = _r(Decimal(sale_net) * max(old_total - credited, 0) / old_total)
+            warnings.append(f"La venta bajó ${_es(min(credited, old_total))} con IVA por nota(s) de crédito")
         iva = _r(sale_net * rate)
         sale = {"neto": sale_net, "iva": iva, "total": sale_net + iva}
     ppm = inp["ppm_rate"]
@@ -402,12 +424,6 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
     invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
-    # What the notas de crédito / débito of its facturas take off (or add): the invoice balance already counts them, the sale amount (the OC's or the
-    # quote's) does not move on its own. A credit note may be a refund or only a re-issue of the factura: a person says which, so it is flagged, not guessed.
-    credited = sum(int(i["total_amount"]) - int(i["billed"]) for i in inp["invoices"] if i.get("billed") is not None)
-    if credited > INVOICE_TOLERANCE:
-        warnings.append(f"revisar: las notas de crédito de sus facturas suman ${_es(credited)} con IVA; el monto de la venta sigue siendo el de la OC o la cotización: "
-                        "si el cliente ya no paga eso, corrige el monto de la OC")
     paid = sum(int(i["paid"]) for i in inp["invoices"])
     advance = int(case.get("advance_received_clp") or 0)
     collected = cobrado(paid, advance)

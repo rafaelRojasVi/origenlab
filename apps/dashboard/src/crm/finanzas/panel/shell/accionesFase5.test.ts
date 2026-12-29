@@ -99,7 +99,7 @@ describe("«Anotar el F29» de un mes", () => {
     const h = await ejecutar({ k: "f29_mes", periodo: "2026-10", args: { f29_total: 50_000, paid_on: "2026-11-20", paid_amount: 50_000 } }, ctx, conImpuestos());
     expect(llamadas[0][1]).toEqual({ period: "2026-10", f29_total: 50_000, paid_on: "2026-11-20", paid_amount: 50_000 });
     expect(h.deshacer).toBeNull();
-    expect(h.mensaje).toMatch(/«Deshacer» no está disponible/);
+    expect(h.mensaje).toMatch(/«Quitar este F29»/);
   });
 });
 

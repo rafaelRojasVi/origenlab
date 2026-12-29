@@ -446,7 +446,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
       const tocados = (Object.keys(a.args) as Array<keyof typeof a.args>).filter((k) => a.args[k] !== undefined);
       const vuelve = antes?.version && tocados.length && tocados.every((k) => previo[k] !== undefined);
       return {
-        mensaje: `F29 de ${a.periodo} guardado.${vuelve ? "" : " Esa parte no se puede quitar de nuevo: «Deshacer» no está disponible."}`,
+        mensaje: `F29 de ${a.periodo} guardado.${vuelve ? "" : " Para quitarlo, abre el mes en «Meses anteriores» y usa «Quitar este F29»."}`,
         deshacer: vuelve ? async () => { await c.send("/v2/commands/record-tax-period", { period: a.periodo, expected_version: num(r, "version"), ...Object.fromEntries(tocados.map((k) => [k, previo[k]])), note: DESHECHO }); } : null,
       };
     }
@@ -548,7 +548,7 @@ export async function ejecutar(a: Accion, c: Ctx, S: PanelSnapshot): Promise<Hec
         hechos.push({ p, version: num(r, "version") });
       }
       return {
-        mensaje: a.dia ? `Día supuesto de pago anotado: ${a.dia}. ${SOLO_DIA}` : "Se quitó el día supuesto de pago.",
+        mensaje: a.dia ? `Día supuesto de pago anotado: ${a.dia.split("-").reverse().join("-")}. ${SOLO_DIA}` : "Se quitó el día supuesto de pago.",
         deshacer: async () => { for (const h of hechos) await c.send("/v2/commands/set-assumed-pay-on", { order_id: h.p.id, expected_version: h.version, assumed_pay_on: h.p.fecha_supuesta, note: DESHECHO }); },
       };
     }

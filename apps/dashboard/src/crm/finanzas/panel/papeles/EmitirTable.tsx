@@ -1,5 +1,6 @@
 /** «Por emitir»: sales with something not invoiced yet. Invoices enter when the SII's sales file is uploaded; no button marks one by hand. */
 import { useMediaQuery } from "../../../motion";
+import { PorMes } from "../kit/PorMes";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { SiiUpload } from "../../nueva/SiiUpload";
 import { nombreDeCaso } from "../kit/cliente";
@@ -34,8 +35,8 @@ export function EmitirTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
         <p className="text-[13px] text-ink-muted">Ventas con algo sin facturar: <b className="text-ink">{lista.length}</b> · Falta facturar (con IVA): <b className="text-ink"><Monto clp={total} /></b></p>
         <SiiUpload side="venta" onDone={() => void refrescar()} />
       </div>
-      <FinTable label="Ventas por facturar, montos con IVA" cols={cols} rows={lista} rowKey={(x) => x.caso} maxHeight="none" onOpen={onOpen}
-        empty={<><b className="text-ink">No hay facturas por emitir.</b> Todo lo vendido ya tiene factura.</>} />
+      <PorMes filas={lista} fecha={() => null} unidad={["venta", "ventas"]}>{(rows) => <FinTable label="Ventas por facturar, montos con IVA" cols={cols} rows={rows} rowKey={(x) => x.caso} maxHeight="none" onOpen={onOpen}
+        empty={<><b className="text-ink">No hay facturas por emitir.</b> Todo lo vendido ya tiene factura.</>} />}</PorMes>
       <p className="text-xs text-ink-faint"><Termino id="con_iva">Montos con IVA</Termino>. {COMO_SE_EMITE}</p>
     </div>
   );

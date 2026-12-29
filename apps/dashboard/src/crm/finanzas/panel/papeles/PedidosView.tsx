@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Button, ConfirmDialog, Drawer, fmtDate, SearchInput } from "../../../ui";
 import { Badge } from "../kit/Etiqueta";
 import { ChipBar } from "../../nueva/ChipBar";
+import { PorMes } from "../kit/PorMes";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import type { PedidoInit } from "../../nueva/PedidoSheet";
 import { Archivos } from "../docs/Archivos";
@@ -36,6 +37,22 @@ function Pago({ p, hoy }: { p: PedidoFila; hoy: string }) {
   return (
     <span><Badge tone="warn">{p.pagado_clp > 0 ? "pagado en parte" : "sin pagar"}</Badge>
       <small className="block text-xs text-ink-muted">{p.fecha_supuesta ? `día supuesto (solo ubica el pago en el calendario): ${fechaCorta(p.fecha_supuesta, hoy)}` : "sin día supuesto: no está en el calendario"}{p.pagado_clp > 0 && p.debe_clp !== null ? ` · falta $${p.debe_clp.toLocaleString("es-CL")}` : ""}</small></span>
+  );
+}
+
+/** Phone: two lines per order; the sales it serves, files and payments are in the drawer a tap opens. */
+function FilasCompactas({ rows, hoy, onOpen }: { rows: PedidoFila[]; hoy: string; onOpen: (p: PedidoFila) => void }) {
+  return (
+    <ul aria-label="Pedidos a proveedor (lista corta)" className="divide-y divide-line">
+      {rows.map((p) => (
+        <li key={p.id}>
+          <button type="button" onClick={() => onOpen(p)} aria-label={`Abrir el pedido a ${p.proveedor}`} className="block min-h-11 w-full px-2 py-1.5 text-left hover:bg-canvas-sunken focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
+            <span className="flex items-baseline justify-between gap-2 text-[13px]"><span className="min-w-0 truncate font-semibold text-ink">{p.proveedor}</span><span className="shrink-0 tabular-nums">{montoOriginal(p)}</span></span>
+            <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-muted"><span>del {fechaCorta(p.pedido_el, hoy)}</span><span className="truncate">{p.pagado_el ? `pagado el ${fechaCorta(p.pagado_el, hoy)}` : p.estimado ? "costo estimado" : p.pagado_clp > 0 ? "pagado en parte" : "sin pagar"}</span></span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -107,8 +124,8 @@ export function PedidosView({ S, ir, guardar, guardando, registrarAbrir }: Pick<
           <p className="mt-1 text-[12px] text-ink-muted">El pedido real reemplaza al costo estimado de la cotización en la venta.</p>
         </section>
       ) : null}
-      <FinTable label="Pedidos a proveedor" cols={cols} rows={filas} rowKey={(p) => p.id} maxHeight="none" onOpen={(p) => setAbierto(p.id)}
-        empty={<><b className="text-ink">{S.pedidos.items.length ? "Ningún pedido con ese filtro." : "Todavía no hay pedidos a proveedor."}</b> Con «Agregar pedido» se anota uno.</>} />
+      <PorMes filas={filas} fecha={(p) => p.pedido_el} unidad={["pedido", "pedidos"]}>{(rows, celular) => celular ? <FilasCompactas rows={rows} hoy={hoy} onOpen={(p) => setAbierto(p.id)} /> : <FinTable label="Pedidos a proveedor" cols={cols} rows={rows} rowKey={(p) => p.id} maxHeight="none" onOpen={(p) => setAbierto(p.id)}
+        empty={<><b className="text-ink">{S.pedidos.items.length ? "Ningún pedido con ese filtro." : "Todavía no hay pedidos a proveedor."}</b> Con «Agregar pedido» se anota uno.</>} />}</PorMes>
       <Plegable titulo="Cómo leer esta tabla">
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-faint">
           <li>Un pedido en dólares o euros no lleva IVA. Sus pesos son ≈ estimados (<Termino id="aprox" />) con el último dólar guardado, hasta que se paga.</li>

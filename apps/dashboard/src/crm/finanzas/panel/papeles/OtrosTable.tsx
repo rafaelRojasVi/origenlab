@@ -1,6 +1,7 @@
 /** «Otros papeles»: the supplier orders of the sales and the papers hung on each (proforma, supplier invoice, customs / DIN, freight, payment receipts). */
 import { fmtDate } from "../../../ui";
 import { Badge } from "../kit/Etiqueta";
+import { PorMes } from "../kit/PorMes";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import { Archivos } from "../docs/Archivos";
 import { nombreDeCaso } from "../kit/cliente";
@@ -20,7 +21,7 @@ export function OtrosTable({ S, ir }: Pick<Panel, "S" | "ir">) {
   return (
     <div className="space-y-2">
       <p className="text-[13px] text-ink-muted">Pedidos a proveedor con sus papeles: <b className="text-ink">{lista.length}</b> · Con al menos un archivo: <b className="text-ink">{lista.filter((p) => p.documents.length).length}</b></p>
-      <FinTable label="Pedidos a proveedor y sus papeles" cols={cols} rows={lista} rowKey={(p) => p.id} maxHeight="none" empty={<><b className="text-ink">No hay pedidos a proveedor.</b></>} />
+      <PorMes filas={lista} fecha={(p) => p.fecha ?? null} unidad={["pedido", "pedidos"]}>{(rows) => <FinTable label="Pedidos a proveedor y sus papeles" cols={cols} rows={rows} rowKey={(p) => p.id} maxHeight="none" empty={<><b className="text-ink">No hay pedidos a proveedor.</b></>} />}</PorMes>
       <p className="text-xs text-ink-faint">Aquí están la proforma, la factura del proveedor, la <Termino id="din" />, el flete, la aduana y los comprobantes de pago de cada pedido. El monto es el del pedido, en su moneda y como lo anotó el caso. Las facturas de compra del SII (con IVA) están en «Facturas de compra».</p>
     </div>
   );

@@ -7,6 +7,7 @@ import { Badge } from "../kit/Etiqueta";
 import { docProblem } from "../../nueva/docsApi";
 import { AdjuntarOrden, type TipoOrden } from "../docs/AdjuntarOrden";
 import { DocViewer } from "../../nueva/DocViewer";
+import { PorMes } from "../kit/PorMes";
 import { FinTable, type Col } from "../../nueva/FinTable";
 import type { OrdenCompra } from "../snapshot/types";
 import type { Panel } from "../shell/store";
@@ -35,8 +36,8 @@ export function OcTable({ S, ir, guardar, guardando }: Pick<Panel, "S" | "ir" | 
   return (
     <div className="space-y-2">
       <p className="text-[13px] text-ink-muted">Órdenes de compra (<Termino id="oc" />) adjuntas: <b className="text-ink">{filas.length - faltan}</b> · Ventas sin la OC del cliente: <b className="text-ink">{faltan}</b></p>
-      <FinTable label="Órdenes de compra de clientes y pedidos a proveedores" cols={cols} rows={filas} rowKey={(r) => (r.oc ? r.oc.id : `falta-${r.falta.caso_id}`)} maxHeight="none" onOpen={(r) => (r.oc ? setAbierta(r.oc.id) : ir("ventas", r.falta.caso_id))}
-        empty={<><b className="text-ink">No hay órdenes de compra adjuntas.</b></>} />
+      <PorMes filas={filas} fecha={(r) => r.oc?.fecha ?? null} unidad={["orden", "órdenes"]}>{(rows) => <FinTable label="Órdenes de compra de clientes y pedidos a proveedores" cols={cols} rows={rows} rowKey={(r) => (r.oc ? r.oc.id : `falta-${r.falta.caso_id}`)} maxHeight="none" onOpen={(r) => (r.oc ? setAbierta(r.oc.id) : ir("ventas", r.falta.caso_id))}
+        empty={<><b className="text-ink">No hay órdenes de compra adjuntas.</b></>} />}</PorMes>
       {vista ? <DocViewer title={vista.cliente} docs={(S.facturas.ocs ?? []).filter((o) => o.caso === vista.caso).map(doc)} docId={vista.id} getUrl={(id) => fetchCaseDocumentUrl(vista.caso, id)} busy={guardando} onSelect={setAbierta} onClose={() => setAbierta(null)}
         onAttach={puede ? (f) => { const mal = docProblem(f); if (mal) toast(mal, "warn"); else void guardar({ k: "oc_adjuntar", casoId: vista.caso, archivo: f }); } : undefined} onRemove={puede ? (d) => setQuitando(d) : undefined} /> : null}
       {adjuntando ? <AdjuntarOrden casoId={adjuntando.caso} cliente={adjuntando.cliente} tipo={adjuntando.tipo} onClose={() => setAdjuntando(null)} /> : null}

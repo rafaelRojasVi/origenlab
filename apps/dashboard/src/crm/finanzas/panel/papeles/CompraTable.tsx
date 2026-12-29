@@ -11,6 +11,7 @@ import { AVISO_NO_INCLUIR } from "../shell/palabras";
 import { estadoF29 } from "../shell/f29";
 import { Archivos } from "../docs/Archivos";
 import { Monto } from "../kit/Monto";
+import { PorMes } from "../kit/PorMes";
 import type { Panel } from "../shell/store";
 import { compraKey, comprasOrdenadas, conIva, ivaDelMes, mesLabel, quienPago, TIPO_COMPRA, ventaOf } from "./papelesView";
 import { LinkVenta } from "./Piezas";
@@ -18,6 +19,22 @@ import { facturasCompra, type Compra } from "./tipos";
 
 /** Where «No incluir» is set: the SII's Registro de Compras. No command does it from here, so the screen says what to do there instead of offering a button. */
 export const SIN_NO_INCLUIR = "«No incluir» se marca en el Registro de Compras del SII (sii.cl), en la línea de esa factura, antes de presentar el F29 del mes.";
+
+/** Phone: one compact row per invoice (two lines); the fields, files and the sale are in the drawer a tap opens. */
+function FilasCompactas({ rows, onOpen }: { rows: Compra[]; onOpen: (c: Compra) => void }) {
+  return (
+    <ul aria-label="Facturas de compra (lista corta)" className="divide-y divide-line">
+      {rows.map((c) => (
+        <li key={compraKey(c)}>
+          <button type="button" onClick={() => onOpen(c)} aria-label={`Abrir ${c.proveedor}, factura ${c.folio}`} className="block min-h-11 w-full px-2 py-1.5 text-left hover:bg-canvas-sunken focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">
+            <span className="flex items-baseline justify-between gap-2 text-[13px]"><span className="min-w-0 truncate font-semibold text-ink">{c.proveedor}</span><span className="shrink-0 tabular-nums"><Monto clp={c.total_con_iva} base="con_iva" /></span></span>
+            <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-muted"><span>{fmtDate(c.fecha)} · N.º {c.folio}</span><span className="truncate">{c.no_incluir ? "No incluida" : quienPago(c.pagado_por) ?? (c.clasificacion === "personal" ? "personal" : "falta dato")}</span></span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir" | "refrescar"> & { onOpen: (c: Compra) => void }) {
   const lista = facturasCompra(S), periodo = S.impuestos.proximo_f29?.periodo ?? null, iva = ivaDelMes(S, periodo);
@@ -40,7 +57,9 @@ export function CompraTable({ S, ir, onOpen, refrescar }: Pick<Panel, "S" | "ir"
         </p>
         <SiiUpload side="compra" onDone={() => void refrescar()} />
       </div>
-      <FinTable label="Facturas de compra, montos en pesos" cols={cols} rows={comprasOrdenadas(S)} rowKey={compraKey} maxHeight="none" empty="Todavía no hay facturas de compra." onOpen={onOpen} />
+      <PorMes filas={comprasOrdenadas(S)} fecha={(c) => c.fecha} unidad={["factura", "facturas"]} resumen={(rs) => <b className="font-semibold text-ink"><Monto clp={rs.reduce((a, c) => a + c.total_con_iva, 0)} base="con_iva" /></b>}>
+        {(rows, celular) => (celular ? <FilasCompactas rows={rows} onOpen={onOpen} /> : <FinTable label="Facturas de compra, montos en pesos" cols={cols} rows={rows} rowKey={compraKey} maxHeight="none" empty="Todavía no hay facturas de compra." onOpen={onOpen} />)}
+      </PorMes>
       <Plegable titulo="Cómo leer esta tabla">
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-faint">
           <li>Neto e IVA recuperable de cada factura, según el SII.</li>

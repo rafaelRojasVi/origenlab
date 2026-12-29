@@ -3,6 +3,7 @@
  * paid the financing company; finished), a filter box, an order control, group totals, and a CSV download. A sale opens in a drawer with its
  * own address (`#/finanzas-nuevo/ventas/<caso_id>`); the pre-December financed invoices close the page.
  */
+import { MetaYCobro } from "../../nueva/MetaYCobro";
 import { useMemo, useState } from "react";
 import { crmHash } from "../../../crmRoute";
 import { rutaAlCerrarVenta } from "../kit/volver";
@@ -106,6 +107,7 @@ function VentasBody({ panel, id }: { panel: Panel; id: string | null }) {
       <Anteriores ms={filtrar(anteriores, q)} total={anteriores.length} nota={S.anteriores?.nota ?? null} tier={tier} hoy={hoy} onOpen={(m) => irA(m.v.caso_id)} />
       <FinanciamientosBlock />
       <div className="mt-4"><Fuente>Cada venta sale de lo anotado en el sistema y de las facturas leídas del SII. Flete y aduana: una estimación por envío, repartida por valor en dólares.</Fuente></div>
+      <MetaYCobro />
       {abierta ? <VentaDetail m={abierta} onClose={() => irA(null)} /> : null}
     </div>
   );

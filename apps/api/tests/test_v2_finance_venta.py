@@ -551,12 +551,43 @@ def test_the_quote_import_costs_stay_with_a_real_order_even_when_a_quote_line_ha
     assert not any("flete y la aduana" in w for w in f["warnings"])
 
 
-def test_a_credit_note_is_flagged_for_a_person_and_does_not_change_the_sale_amount() -> None:
-    # Sale 1.190.000 with IVA, one factura of the same total, a nota de crédito for 238.000 (billed = 952.000). The sale stays the OC's / quote's.
-    inv = {"invoice_id": "i1", "folio": 77, "issued_on": date(2026, 11, 25), "paid_on": None, "total_amount": 1_190_000, "billed": 952_000,
-           "paid": 0, "balance": 952_000}
-    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[inv]))
+def _fac(i, issued, total, billed, **kw):
+    return {"invoice_id": i, "folio": int(i[1:]), "issued_on": issued, "paid_on": None, "total_amount": total, "billed": billed,
+            "paid": 0, "balance": billed, **kw}
+
+
+def test_a_refund_on_a_fully_invoiced_sale_lowers_the_sale_profit_and_ppm() -> None:
+    # Sale 1.000.000 neto (1.190.000 con IVA), one factura, a nota de crédito for 238.000 (billed 952.000): the sale falls 20 %.
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 1_190_000, 952_000)]))
+    assert f["sale"] == {"neto": 800_000, "iva": 152_000, "total": 952_000}
+    assert f["renta"]["reserva"] == 2_000 and f["cost"]["neto"] == 100_000
+    assert f["ganancia_real"] == 800_000 - 100_000 - 2_000 and f["sebastian"]["mitad"] + f["tatiana"]["mitad"] == f["ganancia_real"]
+    assert "La venta bajó $238.000 con IVA por nota(s) de crédito" in f["warnings"]
+    assert not any("revisar: las notas" in w for w in f["warnings"])
+
+
+def test_an_annulled_factura_re_issued_for_the_same_total_lowers_nothing() -> None:
+    old = _fac("i1", date(2026, 11, 2), 1_190_000, 0)
+    new = _fac("i2", date(2026, 11, 3), 1_190_000, 1_190_000)
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old, new]))
     assert f["sale"]["total"] == 1_190_000
-    assert any("notas de crédito" in w and "238.000" in w for w in f["warnings"])
-    clean = ficha(_inp(orders=[_order("P", 119_000)], invoices=[{**inv, "billed": 1_190_000, "balance": 1_190_000}]))
-    assert not any("notas de crédito" in w for w in clean["warnings"])
+    assert not any("nota(s) de crédito" in w for w in f["warnings"])
+    # annulled with no re-issue: it is a refund and the sale goes to 0, never below
+    g = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old]))
+    assert g["sale"] == {"neto": 0, "iva": 0, "total": 0}
+
+
+def test_a_credit_note_on_a_partially_invoiced_sale_lowers_the_whole_sale_by_the_credit() -> None:
+    # Invoiced 595.000 of 1.190.000, 119.000 credited: the sale is 1.071.000 (neto 900.000).
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 595_000, 476_000)]))
+    assert f["sale"] == {"neto": 900_000, "iva": 171_000, "total": 1_071_000}
+
+
+def test_an_exempt_sale_drops_by_the_credit_with_no_iva() -> None:
+    f = ficha(_inp(tax_rate=Decimal("0"), orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 1_000_000, 750_000)]))
+    assert f["sale"] == {"neto": 750_000, "iva": 0, "total": 750_000}
+
+
+def test_a_sale_with_no_credit_note_is_unchanged() -> None:
+    f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 1_190_000, 1_190_000)]))
+    assert f["sale"]["total"] == 1_190_000 and not any("nota(s) de crédito" in w for w in f["warnings"])
