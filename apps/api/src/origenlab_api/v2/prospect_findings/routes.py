@@ -89,18 +89,19 @@ def list_prospect_findings(
     return repo.list(view, limit=limit, offset=offset)
 
 
+# Registered before `/{finding_id}`: that pattern matches this path too and the first match takes the request.
+@prospect_read_router.get("/search-status")
+def get_search_status(_: Operator, repo: ReadRepo) -> dict[str, Any]:
+    """Last run summary, running/queued flag, and unreviewed count — for the Prospectos header."""
+    return repo.search_status()
+
+
 @prospect_read_router.get("/{finding_id}")
 def get_prospect_finding(finding_id: str, _: Operator, repo: ReadRepo) -> dict[str, Any]:
     page = repo.one(_finding_id(finding_id))
     if page is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     return page
-
-
-@prospect_read_router.get("/search-status")
-def get_search_status(_: Operator, repo: ReadRepo) -> dict[str, Any]:
-    """Last run summary, running/queued flag, and unreviewed count — for the Prospectos header."""
-    return repo.search_status()
 
 
 @prospect_read_router.get("/{finding_id}/logo")

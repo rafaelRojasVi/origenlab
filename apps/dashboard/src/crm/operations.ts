@@ -270,9 +270,9 @@ export const RULE_GUIDE: Record<string, RuleGuide> = {
   },
   R19: {
     cuando: "El correo más reciente del cliente en un caso abierto (que no está «En pausa») dice, según la lectura de la IA del texto, que no sigue: compró a otro proveedor, se canceló o lo verán el próximo año. El remitente debe ser de la institución del caso o escribir desde su propio hilo.",
-    hace: "Marca el caso «Perdida». Si el remitente no es de la institución del caso, queda como propuesta. «Quitar» reabre el caso donde estaba.",
-    automatica: true,
-    ejemplo: "«La compra ya se efectuó a otro proveedor» en el hilo de la cotización 09876 → el caso pasa a «Perdida».",
+    hace: "Propone marcar el caso «Perdida» y espera «Aplicar»: un caso perdido lo cierra siempre una persona. «Quitar» reabre el caso donde estaba.",
+    automatica: false,
+    ejemplo: "«La compra ya se efectuó a otro proveedor» en el hilo de la cotización 09876 → propone pasar el caso a «Perdida».",
   },
   R21: {
     cuando: "Alguien escribe en un caso abierto, o le escribimos desde un correo del caso con 5 destinatarios o menos, y todavía no es persona del caso. No cuenta una dirección nuestra, de Labdelivery, de un proveedor ni un robot (no-reply, rebotes, facturación).",
