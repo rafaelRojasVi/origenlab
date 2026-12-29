@@ -40,6 +40,7 @@ export function PorPagar() {
         <h3 id="rs-pagar" className="text-[13px] font-bold text-ink">Hay que pagar ahora</h3>
         <span className="text-xs text-ink-muted">{n ? <>{plural(n, "pago a proveedor", "pagos a proveedores")} · <Monto clp={total} estimado base="con_iva" /></> : "Nada por pagar hoy a proveedores."}</span>
       </div>
+      {compras.length ? <p className="mt-1 text-[12px] text-ink-muted">Las facturas de compra de esta lista llegaron al SII y nadie anotó su pago. Si ya se pagaron, usa «Anotar el pago» y salen de aquí.</p> : null}
       {n ? (
         <ul className="mt-2 divide-y divide-line text-[13px]">
           {transferir.map((t) => {
@@ -57,7 +58,7 @@ export function PorPagar() {
           })}
           {compras.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
-              <span className="min-w-0 flex-1"><b className="font-semibold text-ink">{c.proveedor ?? "Proveedor"}</b><small className="ml-2 text-[11px] text-ink-muted">factura de compra{c.descripcion ? ` · ${c.descripcion}` : ""}</small></span>
+              <span className="min-w-0 flex-1"><b className="font-semibold text-ink">{c.proveedor ?? "Proveedor"}</b><small className="ml-2 text-[11px] text-ink-muted">factura de compra{c.fecha ? ` del ${c.fecha.split("-").reverse().join("-")}` : ""}{c.descripcion ? ` · ${c.descripcion}` : ""}{c.cliente_corto ? ` · venta de ${c.cliente_corto}` : ""} · sin pago anotado</small></span>
               <Button variant="quiet" onClick={() => p.registrarAbrir({ tipo: "pago_proveedor" })}>Anotar el pago</Button>
               <span className="shrink-0 tabular-nums text-ink"><Monto clp={c.falta_clp} base="con_iva" /></span>
             </li>
@@ -65,7 +66,7 @@ export function PorPagar() {
         </ul>
       ) : null}
       {z?.por_confirmar_fecha.length ? (
-        <p className="mt-2 text-[12px] text-ink-muted">Además, Sebastián tendrá que poner <b className="text-ink">≈ <Monto clp={z.por_confirmar_fecha_total} estimado /></b> de importación (flete, aduana, IVA) que aún <b className="text-ink">no tiene fecha</b>; va en el mensaje como «por confirmar fecha».</p>
+        <p className="mt-2 text-[12px] text-ink-muted">Además, Sebastián tendrá que poner <b className="text-ink"><Monto clp={z.por_confirmar_fecha_total} estimado /></b> de importación (flete, aduana, IVA) que aún <b className="text-ink">no tiene fecha</b>; va en el mensaje como «por confirmar fecha».</p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button variant="primary" disabled={!texto} onClick={copiar}>Copiar para Sebastián</Button>

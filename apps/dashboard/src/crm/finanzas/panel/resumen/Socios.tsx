@@ -240,8 +240,8 @@ export function Socios({ S }: { S: PanelSnapshot }) {
             </Aparte>
           </div>
         </PartnerCard>
-        <PorPagar />
       </div>
+      <div className="lg:col-span-2"><PorPagar /></div>
     </section>
   );
 }
