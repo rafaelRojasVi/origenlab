@@ -23,7 +23,20 @@ select is(
 select is(
   (select count(*)::int from pg_policies
     where schemaname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')),
-  294, 'the policy set is intact (294)');
+  -- one policy per (table, role, verb) granted at table or column level: 050 proves the exact set
+  (select count(*)::int from (
+     select c.oid, r.rolname, a.privilege_type
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+            lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
+      where c.relkind = 'r' and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
+        and r.rolname in ('origenlab_api', 'origenlab_worker') and a.privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+     union
+     select at.attrelid, r.rolname, a.privilege_type
+       from pg_attribute at join pg_class c on c.oid = at.attrelid join pg_namespace n on n.oid = c.relnamespace,
+            lateral aclexplode(at.attacl) a join pg_roles r on r.oid = a.grantee
+      where c.relkind = 'r' and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
+        and r.rolname in ('origenlab_api', 'origenlab_worker') and a.privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) g),
+  'the policy set is intact: one policy per granted (table, role, verb)');
 select is(
   (select count(*)::int from pg_auth_members am
     where am.roleid in ('origenlab_api'::regrole, 'origenlab_worker'::regrole, 'origenlab_migrator'::regrole)

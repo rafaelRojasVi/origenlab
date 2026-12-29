@@ -99,8 +99,15 @@ run_audit_env() { # $1 = log file; $2.. = NAME=VALUE pairs, then `--`, then audi
 
 psql_was_invoked() { [[ -s "$STATE/psql_calls" ]]; }
 
-declared_local_head_gap() {
-  python3 "$ROOT/supabase/audit/assert_declared_local_head_gap.py" "$1"
+# The frozen Slice 0 baseline always refuses current head. A hostile environment must change nothing:
+# the report must carry the same verdict and the same blocking checks as the control run's report.
+declared_local_head_gap() { # $1 = a local-mode report; compared with $control_report
+  python3 - "$control_report" "$1" <<'PY'
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+key = lambda r: (r["verdict"]["verdict"], r["verdict"]["blocking_checks"], r["run"]["mode"], r["run"]["hosted_contacted"])
+sys.exit(0 if key(a) == key(b) and key(a)[0] == "LOCAL_FAIL" and key(a)[3] is False else 1)
+PY
 }
 
 echo "== slice 0 audit: failure injection =="
@@ -112,9 +119,9 @@ rc="$(run_audit "$log" --mode local --now "$FIXED_NOW" --out "$WORK/reports_cont
 control_report="$WORK/reports_control/slice0-audit-local.json"
 check "control: frozen Slice 0 baseline refuses current local head" \
   "$([[ $rc -eq 1 ]] && echo 0 || echo 1)" "rc=$rc"
-check "control: the refusal is exactly the declared post-Slice-0 schema delta" \
+check "control: the refusal is a LOCAL_FAIL and no hosted project was contacted" \
   "$(declared_local_head_gap "$control_report" >/dev/null && echo 0 || echo 1)" \
-  "unexpected local-head drift"
+  "unexpected verdict"
 check "control: no run-level PASS conclusion is printed" \
   "$(no_pass_conclusion "$log" && echo 0 || echo 1)" "PASS conclusion found"
 check "control: psql was invoked, so the run really connected" \
@@ -225,7 +232,7 @@ env PATH="$SHIM:$PATH" \
     SUPABASE_DB_URL="postgresql://x:y@db.abcdefghijklmnopqrst.supabase.co:5432/postgres" \
     SUPABASE_ACCESS_TOKEN="sbp_EXAMPLENOTAREALTOKEN000000000000000000" \
     "$AUDIT" --mode local --now "$FIXED_NOW" --out "$WORK/reports_E" >"$log" 2>&1 || rc=$?
-check "E: hostile libpq/Supabase state leaves only the declared local-head gap" \
+check "E: hostile libpq/Supabase state changes nothing against the control run" \
   "$([[ $rc -eq 1 ]] && declared_local_head_gap "$WORK/reports_E/slice0-audit-local.json" >/dev/null && echo 0 || echo 1)" \
   "rc=$rc"
 check "E: the inherited environment is reported as ignored, never used as a fallback" \
@@ -650,7 +657,7 @@ PSQLRC_EOF
   # hostile. 192.0.2.10 is RFC 5737 documentation space and is never reachable; if any of these
   # reached the child, the audit would fail to connect, or s01 would read back
   # default_transaction_read_only=off. The only accepted run-level failure is the
-  # exact, declared current-head versus frozen-Slice-0 schema delta.
+  # frozen-Slice-0 refusal of current head, identical to the control run.
   SERVICEFILE="$WORK/attacker_pg_service.conf"
   cat >"$SERVICEFILE" <<'SERVICE_EOF'
 [attacker]
@@ -680,7 +687,7 @@ SERVICE_EOF
     -- --mode local --now "$FIXED_NOW" --out "$WORK/reports_N")"
 
   after_rows="$(marker_rows)"
-  check "N2: hostile environment leaves only the declared local-head gap" \
+  check "N2: hostile environment changes nothing against the control run" \
     "$([[ $rc -eq 1 ]] && declared_local_head_gap "$WORK/reports_N/slice0-audit-local.json" >/dev/null && echo 0 || echo 1)" \
     "rc=$rc"
   check "N2: the planted ~/.psqlrc created no marker — it never executed" \

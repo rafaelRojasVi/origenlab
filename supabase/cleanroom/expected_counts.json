@@ -36,13 +36,17 @@
     "reproducible, and both are things an operator must see rather than have rounded away."
   ],
   "probes": {
-    "migrations.count": {
-      "expect": 110,
-      "why": "every file in supabase/migrations/, applied and recorded in the ledger. This baseline was left at 21 when the 22nd migration landed and at 25 when the 26th did, so the first rebuild after each would have failed here rather than silently: that is the check working. Since 2026-09-30 cleanroom_verify_tests.sh also proves this number equals the files on disk without a database, so the staleness is caught in CI and not at the next rebuild. origenlab_dev carries 20 recorded with the 21st's DDL already present, which is exactly the drift a clean room exists to avoid."
+    "tables.with_rows": {
+      "expect": "catalog.cost_parameter,comms.mailbox,crm.contact_point,crm.domain_event,crm.organization,evidence.assertion,evidence.source_record,outbound.campaign,outbound.campaign_block,outbound.campaign_recipient,outbound.contact_control,outbound.send_attempt,outbound.send_control,platform.operator",
+      "why": "the only tables that hold rows in a fresh build: the historical load, the one seeded operator and mailbox, the send-control row, the legacy campaign block and the five costing parameters. Every other table must be empty: a row in one is a decision nobody took. A new table is empty by default and needs no line here. The migration chain is proven by the data-bearing contract, which compares the ledger with supabase/migrations/."
     },
-    "migrations.head": {
-      "expect": "20261228100000",
-      "why": "finance_facts (2026-12-28): crm.bank_balance, crm.tgr_agreement, crm.tgr_agreement_instalment; client_due_on / client_paid_* on crm.invoice_cession; crm.supplier_order.assumed_pay_on and import_estimate_*; two aggregate kinds and nine event types on crm.domain_event."
+    "migrations.missing_from_ledger": {
+      "expect": "<none>",
+      "why": "every file in supabase/migrations/ was applied by the build and has its ledger row. Compared with the files on disk, so no migration needs a number typed here."
+    },
+    "migrations.not_in_supabase_migrations": {
+      "expect": "<none>",
+      "why": "a fresh build applies only the files on disk, so no ledger row may name another version."
     },
     "source_record.total": {
       "expect": 35,
@@ -88,10 +92,6 @@
       "expect": 1812,
       "why": "promote_evidence_into_crm.py, from uniquely-folded organization_name assertions. All kind='unknown', all machine_proposed."
     },
-    "crm.person": {
-      "expect": 0,
-      "why": "no person is ever created from this evidence: it carries no human name, and deriving one from an address local part is an inference, not evidence."
-    },
     "crm.contact_point": {
       "expect": 9460,
       "why": "695 shared_mailbox + 8,765 unattributed, from contacted_address assertions."
@@ -108,38 +108,6 @@
       "expect": 0,
       "why": "no human command has been executed against this database. The 16 residue events in origenlab_dev are exactly the rows this probe catches."
     },
-    "crm.affiliation": {
-      "expect": 0,
-      "why": "an affiliation is a relationship no message header records."
-    },
-    "crm.organization_domain": {
-      "expect": 0,
-      "why": "no domain has been evidenced as belonging to an institution."
-    },
-    "crm.opportunity": {
-      "expect": 0,
-      "why": "slice 3."
-    },
-    "crm.opportunity_organization": {
-      "expect": 0,
-      "why": "the commercial-case tables ship empty and stay empty until a command writes one. A requesting institution can only be created by an operator, so a non-zero count here in a fresh build means a decision nobody took."
-    },
-    "crm.opportunity_interest": {
-      "expect": 0,
-      "why": "no interest is inferred by the build; the historical load carries none."
-    },
-    "crm.opportunity_evidence": {
-      "expect": 0,
-      "why": "every evidence link names the operator who made it, and the build makes none."
-    },
-    "crm.quote": {
-      "expect": 0,
-      "why": "slice 3."
-    },
-    "crm.task": {
-      "expect": 0,
-      "why": "slice 3."
-    },
     "platform.operator": {
       "expect": 1,
       "why": "one seeded local admin, so the API command boundary can resolve an identity at all. Its auth_user_id belongs to no auth system — Supabase Auth is slice 1."
@@ -148,17 +116,9 @@
       "expect": 0,
       "why": "email_norm like 'pytest-%'. The seven fixture operators found in origenlab_dev on 2026-09-22."
     },
-    "platform.command_receipt": {
-      "expect": 0,
-      "why": "no command has been executed. The nine receipts in origenlab_dev are fixture residue, and a clean room starts with none."
-    },
     "comms.mailbox": {
       "expect": 1,
       "why": "the sending mailbox the historical campaigns belong to."
-    },
-    "comms.message": {
-      "expect": 0,
-      "why": "no message body has been imported; slice 4."
     },
     "outbound.campaign": {
       "expect": 3,
@@ -192,217 +152,9 @@
       "expect": 1,
       "why": "migration 20260928100000 seeds one active legacy_campaign block for V1 campaign septiembre18-2026-wave2 (reference incident_hold_september_2026, placed by the migrator, never lifted). A fresh build carries exactly that one; zero means the migration did not run, two means something else placed a block."
     },
-    "platform.auth_principal": {
-      "expect": 0,
-      "why": "slice 1 sign-in tables ship empty: a principal is provisioned by profile_roster.py per environment, never by a build."
-    },
-    "platform.operator_profile": {
-      "expect": 0,
-      "why": "no profile and no PIN exists in a fresh build; a row here is a credential nobody provisioned."
-    },
-    "platform.auth_session": {
-      "expect": 0,
-      "why": "no session has been opened against a database nothing has signed in to."
-    },
-    "platform.auth_event": {
-      "expect": 0,
-      "why": "no sign-in audit row; the table is append-only and a fresh build has nothing to append."
-    },
-    "catalog.product": {
-      "expect": 0,
-      "why": "slice 3."
-    },
-    "catalog.supplier_product": {
-      "expect": 0,
-      "why": "slice 3."
-    },
-    "procurement.notice": {
-      "expect": 0,
-      "why": "not loaded."
-    },
-    "outbound.campaign_content": {
-      "expect": 0,
-      "why": "slice 6: the archive table ships empty; content is loaded by a separate import step outside the build."
-    },
-    "outbound.campaign_content_message": {
-      "expect": 0,
-      "why": "slice 6: no message-level archive rows exist in a fresh build."
-    },
-    "crm.note": {
-      "expect": 0,
-      "why": "slice 6: no operator notes exist in a fresh build; notes are operator decisions."
-    },
-    "crm.organization_product_line": {
-      "expect": 0,
-      "why": "slice 6: no product-line links exist in a fresh build; they are operator decisions."
-    },
-    "catalog.product_image": {
-      "expect": 0,
-      "why": "slice 7: no product photo exists in a fresh build; images are uploaded or proposed and then confirmed by an operator."
-    },
-    "catalog.supplier_terms": {
-      "expect": 0,
-      "why": "slice 7: no supplier terms exist in a fresh build; they are operator decisions."
-    },
-    "catalog.fx_rate": {
-      "expect": 0,
-      "why": "slice 7: no exchange rate exists in a fresh build; rates are fetched from Banco Central or entered by an operator."
-    },
     "catalog.cost_parameter": {
       "expect": 5,
       "why": "slice 7: migration 20261005140628 seeds only the five public/regulatory costing parameters (iva_rate, duty_rate_general, duty_rate_fta, courier_threshold_usd_fob, insurance_pct_of_fob; valid_from 2026-01-01, no operator). The repository is public, so the other eighteen keys are set per environment by an operator. Fewer means the seed did not run; more means something set a parameter during the build."
-    },
-    "evidence.document_line": {
-      "expect": 0,
-      "why": "slice 7: no quote-document line exists in a fresh build; lines are loaded by a separate extraction step outside the build."
-    },
-    "evidence.triage_review": {
-      "expect": 0,
-      "why": "slice 4: no triage verdict exists in a fresh build; verdicts are operator decisions in Revisión."
-    },
-    "crm.opportunity_document": {
-      "expect": 0,
-      "why": "slice 7: no case document exists in a fresh build; a purchase order is attached by an operator."
-    },
-    "catalog.product_document": {
-      "expect": 0,
-      "why": "Catálogo v2: no Drive document is recorded in a fresh build; the documents importer loads them from a private manifest."
-    },
-    "evidence.subject_memory": {
-      "expect": 0,
-      "why": "slice 7: the case memory is a machine projection written by the triage worker during live operation; a fresh build ships with no memories."
-    },
-    "catalog.product_model_alias": {
-      "expect": 0,
-      "why": "Catálogo v2: no model alias exists in a fresh build; the alias importer loads them from a private manifest."
-    },
-    "crm.bidder_profile": {
-      "expect": 0,
-      "why": "Licitaciones: no bidder profile exists in a fresh build; an operator saves it in Preferencias."
-    },
-    "crm.bidder_document": {
-      "expect": 0,
-      "why": "Licitaciones: no bidder document exists in a fresh build; an operator uploads them."
-    },
-    "evidence.bid_preparation": {
-      "expect": 0,
-      "why": "Licitaciones: no bid preparation exists in a fresh build; an operator requests one on a tender case."
-    },
-    "platform.model_usage": {
-      "expect": 0,
-      "why": "Licitaciones: no model call is recorded in a fresh build; the worker records each call it makes."
-    },
-    "crm.notice_review": {
-      "expect": 0,
-      "why": "Licitaciones: no notice verdict exists in a fresh build; an operator records one in «En Mercado Público»."
-    },
-    "crm.prospect_review": {
-      "expect": 0,
-      "why": "Prospectos: no prospect verdict exists in a fresh build; an operator records one in «Prospectos»."
-    },
-    "crm.prospect_edit": {
-      "expect": 0,
-      "why": "Prospectos: no correction exists in a fresh build; an operator records one with «Editar»."
-    },
-    "evidence.prospect_search_run": {
-      "expect": 0,
-      "why": "Prospectos fase 2: no search run exists in a fresh build; the worker inserts one each daily run or on «Buscar ahora»."
-    },
-    "crm.todo": {
-      "expect": 0,
-      "why": "«Pendientes» de Hoy: no to-do line exists in a fresh build; an operator adds one on Hoy."
-    },
-    "crm.invoice": {
-      "expect": 0,
-      "why": "«Pagos»: no SII document exists in a fresh build; an operator uploads the Registro de Ventas CSV."
-    },
-    "crm.invoice_payment": {
-      "expect": 0,
-      "why": "«Pagos»: no payment exists in a fresh build; an operator records one against a factura."
-    },
-    "crm.consent": {
-      "expect": 0,
-      "why": "web quote form consent: no consent row exists in a fresh build; the mail rules record one when a web form arrives with its consent checkbox."
-    },
-    "crm.person_name": {
-      "expect": 0,
-      "why": "people first: no learned name exists in a fresh build; the API adds one when a message or an operator proposes it."
-    },
-    "crm.expense": {
-      "expect": 0,
-      "why": "Finanzas: no expense row exists in a fresh build; an operator adds one from the Gastos page."
-    },
-    "crm.supplier_order": {
-      "expect": 0,
-      "why": "Finanzas: no supplier order exists in a fresh build; an operator adds one from Por pagar."
-    },
-    "crm.monthly_target": {
-      "expect": 0,
-      "why": "Finanzas: no monthly target row exists in a fresh build; the API defaults to $6 M; an admin sets one from Ajustes."
-    },
-    "crm.partner_rule": {
-      "expect": 0,
-      "why": "Finanzas: no seed row; when the table is empty the API defaults to the fifty_fifty (actual_50_50) rule. An admin sets the first row from Ajustes."
-    },
-    "crm.purchase_document": {
-      "expect": 0,
-      "why": "IVA del mes: no purchase document exists in a fresh build; an operator uploads the SII Registro de Compras CSV on Gastos."
-    },
-    "crm.purchase_allocation": {
-      "expect": 0,
-      "why": "Importaciones: no allocation exists in a fresh build; an operator assigns an import's purchase documents to sales from Contabilidad."
-    },
-    "crm.tax_giro": {
-      "expect": 0,
-      "why": "Giros del SII: no giro exists in a fresh build; the local SII robot posts the vigentes through import-sii-giros."
-    },
-    "crm.partner_transfer": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no partner transfer exists in a fresh build; the partners register their entregas and payments from Mi plata."
-    },
-    "crm.partner_transfer_allocation": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no allocation exists in a fresh build; an operator splits an entrega from Mi plata."
-    },
-    "crm.invoice_cession": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no cession exists in a fresh build; an operator records a factoring cession from Facturas de venta."
-    },
-    "crm.invoice_cession_payout": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no cession payout exists in a fresh build."
-    },
-    "crm.bank_balance": {
-      "expect": 0,
-      "why": "Finanzas nueva: no bank balance exists in a fresh build; an operator types the balance read from the statement."
-    },
-    "crm.tgr_agreement": {
-      "expect": 0,
-      "why": "Finanzas nueva: no Tesorería agreement exists in a fresh build; an operator records it from Impuestos."
-    },
-    "crm.tgr_agreement_instalment": {
-      "expect": 0,
-      "why": "Finanzas nueva: no instalment exists in a fresh build; they are recorded with their agreement."
-    },
-    "crm.supplier_payee": {
-      "expect": 0,
-      "why": "Hay que pagar ahora: no bank data exists in a fresh build; an operator types a supplier's data from Mi plata."
-    },
-    "crm.row_payment": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no row payment exists in a fresh build; an operator records the payments of a row from Gastos."
-    },
-    "crm.supplier_order_document": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no order-to-document link exists in a fresh build; an operator settles «es la misma compra» from Gastos."
-    },
-    "crm.finance_document": {
-      "expect": 0,
-      "why": "Finanzas desde cero: no finance document exists in a fresh build; an operator attaches one to a finance row."
-    },
-    "crm.tax_period": {
-      "expect": 0,
-      "why": "IVA del mes: no tax period row exists in a fresh build; an operator records a month's F29 from Contabilidad."
     }
   }
 }

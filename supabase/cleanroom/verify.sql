@@ -18,8 +18,25 @@
 
 begin read only;
 
-select 'migrations.count', count(*)::text from supabase_migrations.schema_migrations
-union all select 'migrations.head', coalesce(max(version), '<none>') from supabase_migrations.schema_migrations
+select 'tables.with_rows', coalesce(string_agg(t, ',' order by t collate "C"), '<none>') from (
+  select n.nspname || '.' || c.relname as t
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where c.relkind = 'r'
+     and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
+     and (xpath('/row/c/text()', query_to_xml(
+           format('select count(*) as c from (select 1 from %I.%I limit 1) s', n.nspname, c.relname),
+           false, true, '')))[1]::text::int > 0) w
+
+-- The ledger is exactly the chain on disk (the caller passes the files in supabase/migrations/ as
+-- the psql variable `chain_on_disk`): the same two probes data_bearing.sql emits, no typed total.
+union all select 'migrations.missing_from_ledger',
+       coalesce((select string_agg(v, ',' order by v) from (
+                   select unnest(string_to_array(:'chain_on_disk', ',')) as v
+                   except select version from supabase_migrations.schema_migrations) m), '<none>')
+union all select 'migrations.not_in_supabase_migrations',
+       coalesce((select string_agg(v, ',' order by v) from (
+                   select version as v from supabase_migrations.schema_migrations
+                   except select unnest(string_to_array(:'chain_on_disk', ','))) m), '<none>')
 
 -- Evidence intake. The total is asserted together with each of its parts, never on its own:
 -- 24 records could be 24 Gmail messages and no manifest, or 7 fixtures and 17 real ones, and
@@ -49,29 +66,18 @@ union all select 'assertion.from_gmail.organization_name', count(*)::text
   where s.kind = 'gmail_message' and a.kind = 'organization_name'
 
 union all select 'crm.organization', count(*)::text from crm.organization
-union all select 'crm.person', count(*)::text from crm.person
 union all select 'crm.contact_point', count(*)::text from crm.contact_point
 union all select 'crm.contact_point.attached', count(*)::text
   from crm.contact_point where person_id is not null or organization_id is not null
 union all select 'crm.domain_event', count(*)::text from crm.domain_event
 union all select 'crm.domain_event.with_command_receipt', count(*)::text
   from crm.domain_event where command_receipt_id is not null
-union all select 'crm.affiliation', count(*)::text from crm.affiliation
-union all select 'crm.organization_domain', count(*)::text from crm.organization_domain
-union all select 'crm.opportunity', count(*)::text from crm.opportunity
-union all select 'crm.opportunity_organization', count(*)::text from crm.opportunity_organization
-union all select 'crm.opportunity_interest', count(*)::text from crm.opportunity_interest
-union all select 'crm.opportunity_evidence', count(*)::text from crm.opportunity_evidence
-union all select 'crm.quote', count(*)::text from crm.quote
-union all select 'crm.task', count(*)::text from crm.task
 
 union all select 'platform.operator', count(*)::text from platform.operator
 union all select 'platform.operator.pytest_residue', count(*)::text
   from platform.operator where email_norm like 'pytest-%'
-union all select 'platform.command_receipt', count(*)::text from platform.command_receipt
 
 union all select 'comms.mailbox', count(*)::text from comms.mailbox
-union all select 'comms.message', count(*)::text from comms.message
 
 union all select 'outbound.campaign', count(*)::text from outbound.campaign
 union all select 'outbound.campaign_recipient', count(*)::text from outbound.campaign_recipient
@@ -85,62 +91,7 @@ union all select 'outbound.send_control.transactional_enabled', count(*)::text
 union all select 'outbound.campaign_block.active', count(*)::text
   from outbound.campaign_block where lifted_at is null
 
-union all select 'platform.auth_principal', count(*)::text from platform.auth_principal
-union all select 'platform.operator_profile', count(*)::text from platform.operator_profile
-union all select 'platform.auth_session', count(*)::text from platform.auth_session
-union all select 'platform.auth_event', count(*)::text from platform.auth_event
-
-union all select 'catalog.product', count(*)::text from catalog.product
-union all select 'catalog.supplier_product', count(*)::text from catalog.supplier_product
-union all select 'procurement.notice', count(*)::text from procurement.notice
-
-union all select 'outbound.campaign_content', count(*)::text from outbound.campaign_content
-union all select 'outbound.campaign_content_message', count(*)::text from outbound.campaign_content_message
-union all select 'crm.note', count(*)::text from crm.note
-union all select 'crm.organization_product_line', count(*)::text from crm.organization_product_line
-
-union all select 'catalog.product_image', count(*)::text from catalog.product_image
-union all select 'catalog.supplier_terms', count(*)::text from catalog.supplier_terms
-union all select 'catalog.fx_rate', count(*)::text from catalog.fx_rate
 union all select 'catalog.cost_parameter', count(*)::text from catalog.cost_parameter
-union all select 'evidence.document_line', count(*)::text from evidence.document_line
-union all select 'evidence.triage_review', count(*)::text from evidence.triage_review
-union all select 'crm.opportunity_document', count(*)::text from crm.opportunity_document
-union all select 'catalog.product_document', count(*)::text from catalog.product_document
-union all select 'evidence.subject_memory', count(*)::text from evidence.subject_memory
-union all select 'catalog.product_model_alias', count(*)::text from catalog.product_model_alias
-union all select 'crm.bidder_profile', count(*)::text from crm.bidder_profile
-union all select 'crm.bidder_document', count(*)::text from crm.bidder_document
-union all select 'evidence.bid_preparation', count(*)::text from evidence.bid_preparation
-union all select 'platform.model_usage', count(*)::text from platform.model_usage
-union all select 'crm.notice_review', count(*)::text from crm.notice_review
-union all select 'crm.prospect_review', count(*)::text from crm.prospect_review
-union all select 'crm.prospect_edit', count(*)::text from crm.prospect_edit
-union all select 'evidence.prospect_search_run', count(*)::text from evidence.prospect_search_run
-union all select 'crm.todo', count(*)::text from crm.todo
-union all select 'crm.person_name', count(*)::text from crm.person_name
-union all select 'crm.invoice', count(*)::text from crm.invoice
-union all select 'crm.invoice_payment', count(*)::text from crm.invoice_payment
-union all select 'crm.consent', count(*)::text from crm.consent
-union all select 'crm.expense', count(*)::text from crm.expense
-union all select 'crm.supplier_order', count(*)::text from crm.supplier_order
-union all select 'crm.monthly_target', count(*)::text from crm.monthly_target
-union all select 'crm.partner_rule', count(*)::text from crm.partner_rule
-union all select 'crm.purchase_document', count(*)::text from crm.purchase_document
-union all select 'crm.tax_period', count(*)::text from crm.tax_period
-union all select 'crm.purchase_allocation', count(*)::text from crm.purchase_allocation
-union all select 'crm.tax_giro', count(*)::text from crm.tax_giro
-union all select 'crm.partner_transfer', count(*)::text from crm.partner_transfer
-union all select 'crm.partner_transfer_allocation', count(*)::text from crm.partner_transfer_allocation
-union all select 'crm.finance_document', count(*)::text from crm.finance_document
-union all select 'crm.supplier_order_document', count(*)::text from crm.supplier_order_document
-union all select 'crm.row_payment', count(*)::text from crm.row_payment
-union all select 'crm.invoice_cession', count(*)::text from crm.invoice_cession
-union all select 'crm.invoice_cession_payout', count(*)::text from crm.invoice_cession_payout
-union all select 'crm.supplier_payee', count(*)::text from crm.supplier_payee
-union all select 'crm.bank_balance', count(*)::text from crm.bank_balance
-union all select 'crm.tgr_agreement', count(*)::text from crm.tgr_agreement
-union all select 'crm.tgr_agreement_instalment', count(*)::text from crm.tgr_agreement_instalment
 ;
 
 commit;

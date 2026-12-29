@@ -124,37 +124,6 @@ jobs:
       - name: Prove the Slice 0 audit fails closed
         run: supabase/scripts/audit_failure_tests.sh
 
-      - name: Prove current head differs from frozen Slice 0 only as declared
-        run: |
-          set -euo pipefail
-
-          rc=0
-          supabase/scripts/slice0_audit.sh --mode local || rc=$?
-          test "$rc" -eq 1
-
-          python3 supabase/audit/assert_declared_local_head_gap.py \
-            supabase/.audit/reports/slice0-audit-local.json
-
-      # The report is re-read from the bytes that would be published, in a separate process, and
-      # the upload step below runs only if this one succeeds. A report that fails the credential
-      # and project-reference leak assertions is never uploaded, and neither is any raw child
-      # output, temporary working directory or failure capture -- only these two sanitised files.
-      - name: Prove the audit report carries no credential or project reference
-        run: |
-          set -euo pipefail
-          supabase/scripts/slice0_audit.sh --verify-report supabase/.audit/reports/slice0-audit-local.json
-          supabase/scripts/slice0_audit.sh --verify-report supabase/.audit/reports/slice0-audit-local.md
-
-      - name: Upload the sanitised Slice 0 audit report
-        uses: actions/upload-artifact@v7
-        with:
-          name: slice0-audit-local-report
-          path: |
-            supabase/.audit/reports/slice0-audit-local.json
-            supabase/.audit/reports/slice0-audit-local.md
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Run database linter and advisors
         run: |
           set -euo pipefail

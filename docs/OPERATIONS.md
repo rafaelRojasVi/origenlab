@@ -441,6 +441,8 @@ supabase db reset --local                 # replay roles.sql + migrations from s
 supabase test db --local                  # pgTAP: inventory, roles, predefined-role boundary, grant
                                           # boundary, matrix, RLS, constraints, SECURITY DEFINER
                                           # semantics, no leftovers, foreign-key index coverage
+make test-pgtap                           # the same files with plain psql on a disposable cluster (`make db-up`'s),
+                                          # before pushing; never the 54322 stack or the 54332 dev database
 supabase/scripts/verify_direct_logins.sh  # MIGRATION.md §5.2 checks 6-9 with real LOGIN connections;
                                           # throw-away passwords, cleared fail-closed on exit
 supabase/scripts/replay_evidence.sh       # two resets; every CLI exit status enforced, every dump and
@@ -693,16 +695,16 @@ supabase/scripts/cleanroom_db.sh status
 
 | Contract | Files | Asserts | True when |
 |---|---|---|---|
-| **data-bearing** (`verify`) | `supabase/cleanroom/data_bearing.sql` → `expected_data_bearing.json` | the ledger equals the files in `supabase/migrations/` (a missing or phantom version is **named**); the 7 schemas, 41 tables, 148 policies, 4 roles and their attributes; the PUBLIC/anon/authenticated/service_role boundary; the closed SECURITY DEFINER list and its shape; the sign-in privilege boundary (`pin_hash` unreadable, no runtime write on `platform.operator` or the throttle columns, sessions revocable and nothing else, audit append-only); send flags off; no pytest residue. **Counts no business row** | always — a fresh build, and one carrying 44 opportunities, both pass; 41 probes |
+| **data-bearing** (`verify`) | `supabase/cleanroom/data_bearing.sql` → `expected_data_bearing.json` | the ledger equals the files in `supabase/migrations/` (a missing or phantom version is **named**); the 7 schemas, every table with RLS on, the platform policies by name, 4 roles and their attributes; the PUBLIC/anon/authenticated/service_role boundary; the closed SECURITY DEFINER list and its shape; the sign-in privilege boundary (`pin_hash` unreadable, no runtime write on `platform.operator` or the throttle columns, sessions revocable and nothing else, audit append-only); send flags off; no pytest residue. **Counts no business row** | always — a fresh build, and one carrying 44 opportunities, both pass; 41 probes |
 | **fresh-rebuild** (`verify --fresh-rebuild`) | `supabase/cleanroom/verify.sql` → `expected_counts.json` | exact row counts of the historical load and of what the chain seeds (one campaign block, empty sign-in tables), one operator, zero commands | immediately after `build`, and only then; 46 probes |
 
 Both comparisons are **exact in both directions**: a probe declared and not measured fails, and
 a probe measured and not declared fails, so the SQL and its expectation cannot drift apart in
 silence. Neither file may be re-declared to today's business counts: a count that moves with a
 human decision is not a contract, and `cleanroom_verify_tests.sh` S2 refuses a business count
-in the data-bearing file. What the fresh file *must* follow is the chain — S1 fails CI the
-moment a migration lands without `migrations.count` / `migrations.head` moving with it, which
-is the check that was missing when the fixture sat at 25 of 40 migrations.
+in the data-bearing file. The chain is not typed in the fresh file: both contracts
+compare the ledger with `supabase/migrations/` on every run, and the fresh file's
+`tables.with_rows` is the short list of tables allowed to hold rows (a new table is empty and needs no line).
 
 **Point the API at it.**
 

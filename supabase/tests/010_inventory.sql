@@ -1,9 +1,9 @@
--- Slice 0/2 — inventory proofs: seven schemas, exactly the reviewed 87 tables, ownership, RLS
+-- Slice 0/2 — inventory proofs: seven schemas, exactly the reviewed tables, ownership, RLS
 -- posture, no SECURITY DEFINER function, pinned search_path, `public` empty, forbidden columns
 -- absent, send flags false. docs/DOMAIN.md §7; docs/ARCHITECTURE.md §3, §6.1, §6.2.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(29);
+select plan(28);
 
 -- Seven private schemas, owned by origenlab_owner.
 select has_schema('crm');
@@ -19,7 +19,7 @@ select is(
       and nspowner = 'origenlab_owner'::regrole),
   7, 'all seven application schemas are owned by origenlab_owner');
 
--- Exactly the reviewed 76 application tables (DOMAIN.md §7–§8).
+-- Exactly the reviewed application tables (the one hand-kept list of table names; every other count is derived) (DOMAIN.md §7–§8).
 select set_eq(
   $$ select n.nspname || '.' || c.relname
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -57,16 +57,7 @@ select set_eq(
     'crm.supplier_order_document', 'crm.row_payment', 'crm.invoice_cession', 'crm.invoice_cession_payout', 'crm.supplier_payee',
     'crm.bank_balance', 'crm.tgr_agreement', 'crm.tgr_agreement_instalment'
   ],
-  'exactly the reviewed 87 application tables exist');
-
-select results_eq(
-  $$ select n.nspname::text collate "default", count(*)::int
-       from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where c.relkind = 'r'
-        and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
-      group by 1 order by 1 $$,
-  $$ values ('catalog', 8), ('comms', 4), ('crm', 51), ('evidence', 7), ('outbound', 9), ('platform', 7), ('procurement', 1) $$,
-  'counts by schema: crm 51, comms 4, outbound 9, evidence 7, catalog 8, procurement 1, platform 7');
+  'exactly the reviewed application tables exist');
 
 -- No views, materialized views, partitions or foreign tables in Slice 0.
 select is(
@@ -161,13 +152,13 @@ select hasnt_column('crm', 'external_identifier', 'entity_id', 'external_identif
 select hasnt_column('crm', 'address', 'parent_type', 'address is bound by a typed FK, not a parent_type/parent_id pair');
 select col_not_null('crm', 'address', 'organization_id', 'address.organization_id is NOT NULL');
 
--- RLS enabled on all 87 tables and never forced (the owner crosses it by ownership).
+-- RLS enabled on every table and never forced (the owner crosses it by ownership).
 select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
       and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
-      and c.relrowsecurity),
-  87, 'RLS is enabled on all 87 tables');
+      and not c.relrowsecurity),
+  0, 'RLS is enabled on every table');
 select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
@@ -186,8 +177,8 @@ select is(
   (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where c.relkind = 'r'
       and n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')
-      and obj_description(c.oid, 'pg_class') like 'DOMAIN.md §% #%'),
-  87, 'every table is commented with its DOMAIN.md inventory number (§7 or §8)');
+      and coalesce(obj_description(c.oid, 'pg_class') not like 'DOMAIN.md §% #%', true)),
+  0, 'every table is commented with its DOMAIN.md inventory number (§7 or §8)');
 
 select * from finish();
 rollback;

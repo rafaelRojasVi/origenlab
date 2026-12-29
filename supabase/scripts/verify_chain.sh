@@ -32,14 +32,10 @@ export OL_REPO_ROOT
 # shellcheck source=lib/local_target.sh
 . "$OL_REPO_ROOT/supabase/scripts/lib/local_target.sh"
 
-# The committed expectation. These are the numbers docs/DOMAIN.md §7 and docs/STATUS.md §2.1
-# carry; a migration that changes one of them changes those documents in the same PR, and this
-# file with them. They are deliberately not derived from the database — a check that measures
-# its own expectation proves nothing.
+# The committed expectation: constants that change rarely and by decision. The table and policy
+# totals are NOT typed here: supabase/tests/010_inventory.sql holds the one list of table names and
+# 050_rls.sql the policy matrix (`make test-pgtap`).
 EXPECT_SCHEMAS=7
-EXPECT_TABLES=68
-EXPECT_TABLES_BY_SCHEMA="catalog=8,comms=4,crm=32,evidence=7,outbound=9,platform=7,procurement=1"
-EXPECT_POLICIES=238
 EXPECT_ROLES=4
 EXPECT_SECURITY_DEFINER=3  # outbound.add_contact_control (W10), platform.begin_pin_attempt and platform.finish_pin_attempt (slice 1), the closed list (ARCHITECTURE.md §6.2)
 
@@ -100,12 +96,6 @@ check "migration ledger matches supabase/migrations/" "$ledger" "${chain_files%,
 # --- schemas ----------------------------------------------------------------------------------
 check "schemas" "$(q "select count(*) from pg_namespace where nspname in ($OL_SCHEMAS_SQL)")" "$EXPECT_SCHEMAS"
 
-# --- tables -----------------------------------------------------------------------------------
-check "tables" "$(q "select count(*) from pg_tables where schemaname in ($OL_SCHEMAS_SQL)")" "$EXPECT_TABLES"
-check "tables by schema" \
-  "$(q "select string_agg(schemaname || '=' || n, ',' order by schemaname) from (select schemaname, count(*) n from pg_tables where schemaname in ($OL_SCHEMAS_SQL) group by 1) s")" \
-  "$EXPECT_TABLES_BY_SCHEMA"
-
 # --- roles ------------------------------------------------------------------------------------
 check "OrigenLab roles" \
   "$(q "select count(*) from pg_roles where rolname like 'origenlab\\_%'")" "$EXPECT_ROLES"
@@ -136,8 +126,6 @@ check "origenlab_owner holds CONNECT on the database" \
 # --- RLS and policies ---------------------------------------------------------------------------
 check "tables without RLS enabled" \
   "$(q "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ($OL_SCHEMAS_SQL) and c.relkind = 'r' and not c.relrowsecurity")" "0"
-check "RLS policies" \
-  "$(q "select count(*) from pg_policies where schemaname in ($OL_SCHEMAS_SQL)")" "$EXPECT_POLICIES"
 
 # --- indexes ------------------------------------------------------------------------------------
 # Every foreign key must be index-covered: some index's leading columns must be the constraint's

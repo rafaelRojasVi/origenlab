@@ -9,7 +9,7 @@
 --
 --   * the ledger names exactly the files in supabase/migrations/ (the caller passes the list
 --     on disk as the psql variable `chain_on_disk`; nothing here measures its own expectation);
---   * the seven schemas, the 41 tables, the 148 policies, the four roles and their attributes;
+--   * the seven schemas, RLS on every table, the platform policies, the four roles and their attributes;
 --   * the grant boundary — PUBLIC/anon/authenticated/service_role hold nothing; the closed
 --     SECURITY DEFINER list and its shape (owner, search_path, EXECUTE for origenlab_api alone);
 --   * the sign-in privilege boundary — the runtime role can never read `pin_hash`, never write
@@ -72,15 +72,9 @@ union all select 'migrations.ledger_has_duplicates',
 union all select 'schemas.present',
        (select string_agg(n.nspname, ',' order by n.nspname)
         from pg_namespace n join ol_schemas s on s.nspname = n.nspname)
-union all select 'tables.count', (select count(*) from ol_tables)::text
-union all select 'tables.by_schema',
-       (select string_agg(nspname || '=' || n, ',' order by nspname)
-        from (select nspname, count(*) n from ol_tables group by 1) t)
 union all select 'tables.without_rls', (select count(*) from ol_tables where not relrowsecurity)::text
 union all select 'tables.not_owned_by_origenlab_owner',
        (select count(*) from ol_tables where pg_get_userbyid(relowner) <> 'origenlab_owner')::text
-union all select 'policies.count',
-       (select count(*) from pg_policies p join ol_schemas s on s.nspname = p.schemaname)::text
 union all select 'policies.platform',
        (select string_agg(tablename || ':' || policyname || ':' || cmd, ',' order by tablename, policyname)
         from pg_policies where schemaname = 'platform')
