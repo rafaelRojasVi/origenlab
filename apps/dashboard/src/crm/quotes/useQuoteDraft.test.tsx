@@ -302,11 +302,32 @@ describe("useQuoteDraft — autosave", () => {
     // The lost body goes first (same key, same version); only then the new one, with its own key.
     expect(saves).toHaveLength(3);
     expect(saves[2].args[3]).toBe(saves[0].args[3]);
+    expect(saves[2].args[2].items[0].quantity).toBe("2"); // the key travels with the body it was made for
     await act(async () => saves[2].d.resolve(saved(4)));
     await settle();
     expect(saves).toHaveLength(4);
     expect(saves[3].args[3]).not.toBe(saves[0].args[3]);
     expect(saves[3].args[1]).toBe(4);
+    expect(saves[3].args[2].items[0].quantity).toBe("3");
+  });
+
+  it("a lost save that the API then refuses is dropped; the newer edit goes next", async () => {
+    const { saves, typeQty } = setup();
+    typeQty("2");
+    await advance(SAVE_DELAY_MS);
+    await act(async () => saves[0].d.reject(new TypeError("network down")));
+    await settle();
+    typeQty("3");
+    await advance(SAVE_DELAY_MS);
+    expect(saves[1].args[3]).toBe(saves[0].args[3]); // the lost body, sent again
+    await act(async () => saves[1].d.reject(new QuoteRefusal(422, "invalid_draft", "refused")));
+    await settle();
+
+    typeQty("4");
+    await advance(SAVE_DELAY_MS);
+    expect(saves).toHaveLength(3);
+    expect(saves[2].args[2].items[0].quantity).toBe("4");
+    expect(saves[2].args[3]).not.toBe(saves[0].args[3]);
   });
 
   it("after a lost answer the next edit does not meet its own save as a stale version", async () => {

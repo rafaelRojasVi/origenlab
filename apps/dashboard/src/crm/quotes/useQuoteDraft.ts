@@ -170,7 +170,8 @@ export function useQuoteDraft(workspace: QuoteWorkspace, options: { api?: Partia
         } catch (e) {
           if (gen !== genRef.current) return;
           const error = asError(e);
-          if (!refusedByApi(error)) lostRef.current = send;
+          // No answer: the same body goes again. A refusal is an answer: nothing was saved, so nothing is replayed.
+          lostRef.current = refusedByApi(error) ? null : send;
           lastErrorRef.current = error;
           dispatch({ type: "saveFailed", error });
           if (freezesEditor(error)) {
