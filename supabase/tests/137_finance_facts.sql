@@ -156,8 +156,10 @@ select ok((select pg_get_constraintdef(oid) from pg_constraint where conname = '
 reset role;
 
 -- row_payment: the entrega a payment with Sebastián's money recorded
+set local role origenlab_owner;
 insert into crm.partner_transfer (id, partner, direction, transferred_on, amount_clp, paid_to, registered_by_operator_id)
   values ('99000000-0000-4000-8000-0000000000e8', 'partner_b', 'in', date '2026-12-10', 119000, 'proveedor', '99000000-0000-4000-8000-0000000000e0');
+reset role;
 select has_column('crm', 'row_payment', 'partner_transfer_id', 'a payment remembers the entrega it recorded');
 select has_column('crm', 'row_payment', 'partner_entrega_clp', 'and how many pesos of it');
 select ok(exists (select 1 from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
