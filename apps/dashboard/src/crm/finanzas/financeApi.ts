@@ -9,7 +9,7 @@
 
 import { OperatorApiError, fetchJsonGet, notifyIfSessionRefused, operatorApiUrl } from "../../api/operatorClient";
 import { refusalOfError } from "../../api/refusalEnvelope";
-import { newCaseCommandKey } from "../caseCommands";
+import { intentKey, newCaseCommandKey, settleIntent } from "../caseCommands";
 import type { FinDocument } from "./nueva/plataApi";
 
 export const FINANCE_NOTE = "Desde «Finanzas».";
@@ -561,8 +561,27 @@ export interface ExpenseReceipt {
   [key: string]: unknown;
 }
 
-export async function upsertExpense(args: UpsertExpenseArgs, idempotencyKey = newCaseCommandKey()): Promise<ExpenseReceipt> {
-  return (await post("/v2/commands/upsert-expense", args as unknown as Record<string, unknown>, idempotencyKey)) as ExpenseReceipt;
+/**
+ * One command whose key follows its content: the same path and body is the same save, so a second «Guardar»
+ * after a lost answer replays instead of recording twice; a changed body (or a new save after the first
+ * worked or was refused) gets a new key.
+ */
+export async function postOnce(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const intent = `${path}\n${JSON.stringify(body)}`;
+  try {
+    const done = await post(path, body, intentKey(intent));
+    settleIntent([intent]);
+    return done;
+  } catch (err) {
+    settleIntent([intent], err);
+    throw err;
+  }
+}
+
+export async function upsertExpense(args: UpsertExpenseArgs, idempotencyKey?: string): Promise<ExpenseReceipt> {
+  const path = "/v2/commands/upsert-expense";
+  const body = args as unknown as Record<string, unknown>;
+  return (await (idempotencyKey ? post(path, body, idempotencyKey) : postOnce(path, body))) as ExpenseReceipt;
 }
 
 export interface ImportPurchasesResult {
@@ -608,8 +627,10 @@ export interface SupplierOrderReceipt {
   [key: string]: unknown;
 }
 
-export async function upsertSupplierOrder(args: UpsertSupplierOrderArgs, idempotencyKey = newCaseCommandKey()): Promise<SupplierOrderReceipt> {
-  return (await post("/v2/commands/upsert-supplier-order", args as unknown as Record<string, unknown>, idempotencyKey)) as SupplierOrderReceipt;
+export async function upsertSupplierOrder(args: UpsertSupplierOrderArgs, idempotencyKey?: string): Promise<SupplierOrderReceipt> {
+  const path = "/v2/commands/upsert-supplier-order";
+  const body = args as unknown as Record<string, unknown>;
+  return (await (idempotencyKey ? post(path, body, idempotencyKey) : postOnce(path, body))) as SupplierOrderReceipt;
 }
 
 export interface SetMonthlyTargetArgs {

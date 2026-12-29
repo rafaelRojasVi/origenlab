@@ -13,7 +13,7 @@ import { plainError } from "../../nueva/plainError";
 import { moneyText } from "../kit/Monto";
 import { loadPanelSnapshot } from "../snapshot/loader";
 import type { PanelSnapshot, PanelTab, RegistrarPreset } from "../snapshot/types";
-import { AccionError, ctxReal, ejecutar, type Accion, type Ctx } from "./acciones";
+import { AccionError, ctxReal, ejecutar, settleSent, type Accion, type Ctx } from "./acciones";
 import { CABEZA_SEBASTIAN, CABEZA_TATIANA } from "./palabras";
 
 export type PanelCarga = ResourceState<PanelSnapshot>;
@@ -136,6 +136,7 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
     if (opciones.optimista) dispatch({ type: "S", S: opciones.optimista(antes) });
     try {
       const hecho = await ejecutar(accion, ctx, antes);
+      settleSent();
       let texto = hecho.mensaje;
       try { texto = `${hecho.mensaje} ${cambioDeCifras(antes, await leer())}`; } catch { toast("Se guardó, pero no se pudo leer el panel de nuevo: recarga la página.", "warn"); }
       toast(texto, "good", hecho.deshacer ? { action: { label: "Deshacer", onClick: () => void deshacer(hecho.deshacer!) } } : {});
@@ -143,8 +144,9 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
       return true;
     } catch (err) {
       dispatch({ type: "S", S: antes });
+      settleSent(err);
       // A refusal says nothing was saved. Anything else (a lost connection, a timeout, a step that failed halfway) does not: say so, and read the truth.
-      toast(sabido(err) ? textoDe(err) : "No llegó la respuesta (revisa la conexión). No sabemos si se guardó: revisa lo que quedó.", "bad");
+      toast(sabido(err) ? textoDe(err) : "No llegó la respuesta (revisa la conexión). No sabemos si se guardó: revisa lo que quedó.", "bad", { sticky: !sabido(err) });
       await leer().catch(() => toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"));
       return false;
     } finally {
@@ -160,7 +162,7 @@ export function PanelProvider({ active = true, initial = null, ctx = ctxReal, ch
         const despues = await leer();
         toast(`Deshecho. ${cambioDeCifras(antes, despues)}`, "good");
       } catch (err) {
-        toast(sabido(err) ? textoDe(err) : "No llegó la respuesta (revisa la conexión). No sabemos si se deshizo: revisa lo que quedó.", "bad");
+        toast(sabido(err) ? textoDe(err) : "No llegó la respuesta (revisa la conexión). No sabemos si se deshizo: revisa lo que quedó.", "bad", { sticky: !sabido(err) });
         await leer().catch(() => toast("No se pudo leer el panel de nuevo: recarga la página.", "warn"));
       } finally {
         r.guardando = false;

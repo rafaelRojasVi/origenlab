@@ -21,6 +21,7 @@ import {
   type QuoteDraft,
   type QuoteWorkspace,
 } from "./quoteApi";
+import { refusedByApi } from "../caseCommands";
 import { registerTabEditor } from "./tabEditors";
 
 /**
@@ -116,6 +117,8 @@ export function useQuoteDraft(workspace: QuoteWorkspace, options: { api?: Partia
   const savedSeqRef = useRef(0);
   const stoppedRef = useRef(false);
   const keyRef = useRef<{ seq: number; key: string } | null>(null);
+  // A save whose answer was lost may have been applied: it is resent first (same key, same version) before any newer body.
+  const lostRef = useRef<{ seq: number; key: string; version: number; body: ReturnType<typeof sendableDraft> } | null>(null);
   const approveKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const queuedRef = useRef(false);
@@ -152,17 +155,22 @@ export function useQuoteDraft(workspace: QuoteWorkspace, options: { api?: Partia
         const seq = editSeqRef.current;
         const key = keyRef.current?.seq === seq ? keyRef.current.key : newQuoteCommandKey();
         keyRef.current = { seq, key };
+        const lost = lostRef.current && lostRef.current.seq !== seq ? lostRef.current : null;
+        const send = lost ?? { seq, key, version: versionRef.current, body: sendableDraft(draftRef.current) };
         dispatch({ type: "saveStarted", keys: lineUids(draftRef.current) });
         try {
-          const res = await apiRef.current.saveQuoteDraft(revisionId, versionRef.current, sendableDraft(draftRef.current), key);
+          const res = await apiRef.current.saveQuoteDraft(revisionId, send.version, send.body, send.key);
           if (gen !== genRef.current) return;
           versionRef.current = res.version;
+          lostRef.current = null;
+          if (lost) continue; // the old body is settled; the newer one goes next, with the version that came back
           savedSeqRef.current = seq;
           lastErrorRef.current = null;
           dispatch({ type: "saveDone", version: res.version, computed: res.computed, at: Date.now() });
         } catch (e) {
           if (gen !== genRef.current) return;
           const error = asError(e);
+          if (!refusedByApi(error)) lostRef.current = send;
           lastErrorRef.current = error;
           dispatch({ type: "saveFailed", error });
           if (freezesEditor(error)) {
@@ -262,6 +270,7 @@ export function useQuoteDraft(workspace: QuoteWorkspace, options: { api?: Partia
     editSeqRef.current = savedSeqRef.current = 0;
     stoppedRef.current = false;
     keyRef.current = null;
+    lostRef.current = null;
     inFlightRef.current = null;
     queuedRef.current = false;
     lastErrorRef.current = null;

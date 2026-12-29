@@ -4,7 +4,7 @@
  */
 import { fetchJsonGet, operatorApiUrl } from "../../../api/operatorClient";
 import { newCaseCommandKey } from "../../caseCommands";
-import { post } from "../financeApi";
+import { post, postOnce } from "../financeApi";
 
 export type Partner = "sebastian" | "tatiana" | "empresa";
 export type TransferKind = "entrega" | "te_volvio" | "retiro" | "aporte";
@@ -66,7 +66,8 @@ export interface TransferReceipt { transfer_id: string; version: number; replaye
 
 const run = async <T>(path: string, body: Record<string, unknown>, key: string): Promise<T> => (await post(path, body, key)) as T;
 
-export const upsertTransfer = (a: UpsertTransferArgs, key = newCaseCommandKey()) => run<TransferReceipt>("/v2/commands/upsert-partner-transfer", { ...a }, key);
+export const upsertTransfer = (a: UpsertTransferArgs, key?: string) =>
+  (key ? run<TransferReceipt>("/v2/commands/upsert-partner-transfer", { ...a }, key) : postOnce("/v2/commands/upsert-partner-transfer", { ...a }) as unknown as Promise<TransferReceipt>);
 export interface UpsertSupplierPayeeArgs { supplier_key: string; details: string; expected_version?: number; note: string }
 /** Save where to pay a supplier (or «nosotros»), or edit it at the version read. */
 export const upsertSupplierPayee = (a: UpsertSupplierPayeeArgs, key = newCaseCommandKey()) =>

@@ -299,8 +299,31 @@ describe("useQuoteDraft — autosave", () => {
 
     typeQty("3");
     await advance(SAVE_DELAY_MS);
+    // The lost body goes first (same key, same version); only then the new one, with its own key.
     expect(saves).toHaveLength(3);
-    expect(saves[2].args[3]).not.toBe(saves[0].args[3]);
+    expect(saves[2].args[3]).toBe(saves[0].args[3]);
+    await act(async () => saves[2].d.resolve(saved(4)));
+    await settle();
+    expect(saves).toHaveLength(4);
+    expect(saves[3].args[3]).not.toBe(saves[0].args[3]);
+    expect(saves[3].args[1]).toBe(4);
+  });
+
+  it("after a lost answer the next edit does not meet its own save as a stale version", async () => {
+    const { hook, saves, typeQty } = setup();
+    typeQty("2");
+    await advance(SAVE_DELAY_MS);
+    await act(async () => saves[0].d.reject(new TypeError("network down")));
+    await settle();
+    typeQty("3");
+    await advance(SAVE_DELAY_MS);
+    expect(saves[1].args[1]).toBe(saves[0].args[1]);
+    await act(async () => saves[1].d.resolve(saved(4)));
+    await settle();
+    await act(async () => saves[2].d.resolve(saved(5)));
+    await settle();
+    expect(hook.result.current.state.saveState).not.toBe("conflict");
+    expect(hook.result.current.pending).toBe(false);
   });
 });
 
