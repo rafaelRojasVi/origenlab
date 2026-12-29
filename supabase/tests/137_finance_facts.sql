@@ -142,6 +142,7 @@ select is(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, cat
 select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.expense (month, category, amount_clp, source, retencion_clp) values (date '2026-12-01', 'honorarios', 100000, 'manual', 100001) $$), 5), '23514', 'a withholding above the amount is refused');
 
 -- domain events
+set local role origenlab_owner;  -- the validity function is the owner's: the test session may not execute it
 select ok(crm.domain_event_is_valid('bank_balance', 'bank_balance.recorded', 1::smallint, '{}'::jsonb)
       and crm.domain_event_is_valid('tgr_agreement', 'tgr_agreement.instalment_paid', 1::smallint, '{}'::jsonb)
       and not crm.domain_event_is_valid('tgr_agreement', 'bank_balance.recorded', 1::smallint, '{}'::jsonb),
@@ -152,6 +153,7 @@ select ok(crm.domain_event_is_valid('tax_giro', 'tax_giro.tgr_total_read', 1::sm
 select ok((select pg_get_constraintdef(oid) from pg_constraint where conname = 'domain_event_type_check' and conrelid = 'crm.domain_event'::regclass)
       like all (array['%invoice_cession.client_paid_undone%', '%tgr_agreement.instalment_unpaid%', '%bank_balance.removed%', '%supplier_payee.saved%']),
   'the new event types are listed and the older ones kept');
+reset role;
 
 -- row_payment: the entrega a payment with Sebastián's money recorded
 insert into crm.partner_transfer (id, partner, direction, transferred_on, amount_clp, paid_to, registered_by_operator_id)
@@ -171,9 +173,11 @@ select is(left(pg_temp.run_as('origenlab_api', $$ insert into crm.row_payment (p
   values (gen_random_uuid(), 'expense', gen_random_uuid(), date '2026-12-10', 1, 'partner_b', '99000000-0000-4000-8000-0000000000e0', gen_random_uuid(), 1) $$), 5), '23503', 'the transfer must exist');
 
 -- a month''s F29 noted by mistake is removed with its own event
+set local role origenlab_owner;
 select ok(crm.domain_event_is_valid('tax_period', 'tax_period.removed', 1::smallint, '{}'::jsonb)
       and not crm.domain_event_is_valid('expense', 'tax_period.removed', 1::smallint, '{}'::jsonb),
   'domain_event accepts «tax_period.removed», only on a tax period');
+reset role;
 
 select * from finish();
 rollback;
