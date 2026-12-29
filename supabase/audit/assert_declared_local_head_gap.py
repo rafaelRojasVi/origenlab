@@ -482,7 +482,7 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     # 20261216100000_slice9_supplier_payee.sql — two, both plain unconditional indexes: who saved and who last edited.
     "crm.supplier_payee.supplier_payee_created_by_operator_id_fkey",
     "crm.supplier_payee.supplier_payee_updated_by_operator_id_fkey",
-    # 20261228100000_slice9_finance_facts.sql — eight, all plain unconditional indexes: the two operators of a bank balance and of an
+    # 20261228100000_slice9_finance_facts.sql — ten, all plain unconditional indexes: the two operators of a bank balance and of an
     # agreement; the agreement, its creator and who recorded the payment of an instalment; who recorded the client's payment of a cession.
     "crm.bank_balance.bank_balance_recorded_by_operator_id_fkey",
     "crm.bank_balance.bank_balance_removed_by_operator_id_fkey",
@@ -492,6 +492,9 @@ POST_COMMERCIAL_CASE_FOREIGN_KEYS = {
     "crm.tgr_agreement_instalment.tgr_agreement_instalment_created_by_operator_id_fkey",
     "crm.tgr_agreement_instalment.tgr_agreement_instalment_paid_recorded_by_operator_id_fkey",
     "crm.invoice_cession.invoice_cession_client_paid_recorded_by_operator_id_fkey",
+    # the same migration: who typed a shipment estimate, and the entrega a payment recorded (each with its plain index)
+    "crm.supplier_order.supplier_order_import_estimate_by_operator_id_fkey",
+    "crm.row_payment.row_payment_partner_transfer_id_fkey",
 }
 
 EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
@@ -504,7 +507,7 @@ EXPECTED_FOREIGN_KEY_COUNT = COMMERCIAL_CASE_FOREIGN_KEY_COUNT + len(
 # ten slice-7 catalog and document-line keys and the later slice-7 keys (case documents, product
 # documents, merge, memory, quote authoring, model aliases, tender bid preparation) by plain ones.
 COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 86
-POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 117
+POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY = 119
 EXPECTED_COVERED_UNCONDITIONALLY = (
     COMMERCIAL_CASE_COVERED_UNCONDITIONALLY
     + POST_COMMERCIAL_CASE_COVERED_UNCONDITIONALLY

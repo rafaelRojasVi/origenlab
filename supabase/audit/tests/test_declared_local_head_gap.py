@@ -137,8 +137,8 @@ def current_head_report():
             "RLS policies: 2 entr(y|ies) in the baseline are absent here: " + REMOVED,
             "RLS policies: 169 entr(y|ies) are present here and not in the baseline: " + policies]),
         _check("a10", "FAIL",
-               {"foreign_key_count": 255, "covered_count": 255, "covered_unconditionally": 203},
-               ["foreign keys: observed 255, expected 102"]),
+               {"foreign_key_count": 257, "covered_count": 257, "covered_unconditionally": 205},
+               ["foreign keys: observed 257, expected 102"]),
     ]
     return {
         "run": {"mode": "local", "simulated": False, "hosted_contacted": False},
@@ -444,9 +444,9 @@ class DeclaredGapTest(unittest.TestCase):
         self.assert_refused(report, "a09.policy_count: observed 240, expected 294")
 
     def test_the_historical_origin_foreign_key_is_declared(self):
-        self.assertEqual(137, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))
-        self.assertEqual(255, gap.EXPECTED_FOREIGN_KEY_COUNT)
-        self.assertEqual(203, gap.EXPECTED_COVERED_UNCONDITIONALLY)
+        self.assertEqual(139, len(gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS))
+        self.assertEqual(257, gap.EXPECTED_FOREIGN_KEY_COUNT)
+        self.assertEqual(205, gap.EXPECTED_COVERED_UNCONDITIONALLY)
         self.assertIn("platform.auth_session.(account_operator_id, sign_in_kind)"
                       " -> platform.operator.(id, sign_in_kind)", gap.POST_COMMERCIAL_CASE_FOREIGN_KEYS)
 
@@ -496,7 +496,7 @@ class DeclaredGapTest(unittest.TestCase):
         a10 = check_of(report, "a10")
         a10["summary"].update(foreign_key_count=202, covered_count=202)
         a10["findings"] = ["foreign keys: observed 202, expected 102"]
-        self.assert_refused(report, "a10.foreign_key_count: observed 202, expected 255")
+        self.assert_refused(report, "a10.foreign_key_count: observed 202, expected 257")
 
     def test_another_required_check_failing_is_refused(self):
         report = current_head_report()
