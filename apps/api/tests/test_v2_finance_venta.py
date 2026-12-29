@@ -575,12 +575,16 @@ def test_an_annulled_factura_re_issued_for_the_same_total_lowers_nothing() -> No
     # annulled with no re-issue: it is a refund and the sale goes to 0, never below
     g = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old]))
     assert g["sale"] == {"neto": 0, "iva": 0, "total": 0}
+    # two annulled facturas of the same total do not excuse each other
+    h = ficha(_inp(orders=[_order("P", 119_000)], invoices=[old, _fac("i3", date(2026, 11, 2), 1_190_000, 0)]))
+    assert h["sale"]["total"] == 0
 
 
 def test_a_credit_note_on_a_partially_invoiced_sale_lowers_the_whole_sale_by_the_credit() -> None:
     # Invoiced 595.000 of 1.190.000, 119.000 credited: the sale is 1.071.000 (neto 900.000).
     f = ficha(_inp(orders=[_order("P", 119_000)], invoices=[_fac("i1", date(2026, 11, 25), 595_000, 476_000)]))
     assert f["sale"] == {"neto": 900_000, "iva": 171_000, "total": 1_071_000}
+    assert f["por_cobrar"] == 1_071_000  # the factura's balance plus what is not invoiced yet: the credit comes off once
 
 
 def test_an_exempt_sale_drops_by_the_credit_with_no_iva() -> None:

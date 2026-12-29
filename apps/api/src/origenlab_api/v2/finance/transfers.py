@@ -478,6 +478,8 @@ class TransferCommands:
         cur.execute("select purchase_document_id::text, coalesce(sum(amount_clp), 0)::bigint from crm.partner_transfer_allocation "
                     "where transfer_id = %s and removed_at is null group by purchase_document_id", (t["id"],))
         have = {k: int(v) for k, v in cur.fetchall()}
+        if int(t["amount_clp"]) != sum(want.values()):
+            raise CommandRefused(409, "payment_entrega_changed", "la entrega de este pago cambió de monto: corrígela o quítala a mano antes de quitar el pago")
         if have and have != want:
             raise CommandRefused(409, "payment_entrega_changed", "la entrega de este pago ya se repartió de otra forma: déjala como estaba (o vacía su reparto) antes de quitar el pago")
         if have:

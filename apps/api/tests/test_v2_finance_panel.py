@@ -315,7 +315,7 @@ def test_an_assumed_pay_day_places_an_order_and_its_shipment_on_the_calendar() -
     assert (e["tipo"], e["paga"], e["fecha_supuesta"], e["pedido"]) == ("envio_proveedor", "sebastian", True, {"id": "o9", "version": 3})
     [late] = p["calendario"]["atrasados"]
     assert late["fecha_supuesta"] is False and late["pedido"]["id"] == "o8"
-    assert p["calendario"]["aporte_sebastian"]["total_con_fecha"] == 317_000
+    assert p["calendario"]["aporte_sebastian"]["total_con_fecha"] == 407_000  # the overdue order is still his to pay
 
     a_id, b_id, supplier = "55555555-eeee-4eee-8eee-000000000005", "66666666-ffff-4fff-8fff-000000000006", "Maker Ficticio — pedido 2-26"
     a = ficha(a_id, "Cliente A Ficticio", 3_000_000, [line("pedido", supplier, 3_000_000, paid_on=date(2026, 12, 3), currency="USD"),

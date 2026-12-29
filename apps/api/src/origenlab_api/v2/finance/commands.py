@@ -1122,6 +1122,6 @@ def validated_finance(command_name: str, body: Any) -> dict[str, Any]:
         if (body.restore_at is None) != (body.restore_by_operator_id is None) or (body.restore_at is not None and (body.import_estimate_clp is None or body.restore_at.tzinfo is None)):
             raise CommandRefused(422, "restore_incomplete", "restoring an estimate needs its value, the day it was typed (with time zone) and who typed it, together")
         fields.update({"order_id": str(as_uuid(body.order_id, "order_id")), "expected_version": body.expected_version, "import_estimate_clp": body.import_estimate_clp,
-                       "restore_at": body.restore_at, "restore_by": str(as_uuid(body.restore_by_operator_id, "restore_by_operator_id")) if body.restore_by_operator_id else None})
+                       "restore_at": body.restore_at, "restore_by": str(as_uuid(body.restore_by_operator_id, "restore_by_operator_id")) if body.restore_by_operator_id is not None else None})
 
     return fields

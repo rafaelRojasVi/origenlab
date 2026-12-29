@@ -73,7 +73,7 @@ _EXPENSES_SQL = _COST_SQL.replace("select e.category,", "select e.id::text as id
     f" and e.month >= date_trunc('month', {_TODO_START}) order by coalesce(e.paid_on, e.spent_on, e.month), e.id")
 _CASE_META_SQL = ("select o.id::text as case_id, o.payment_terms, q.quote_number from crm.opportunity o "
                   "left join crm.quote q on q.id = o.won_quote_id where o.stage = 'won'")
-_RULE_SQL = "select arriendo_pct_empresa from crm.partner_rule order by valid_from desc limit 1"
+_RULE_SQL = "select arriendo_pct_empresa from crm.partner_rule where valid_from <= (now() at time zone 'America/Santiago')::date order by valid_from desc limit 1"
 # The facts a person typed (`facts.py`) and the purchase orders / supplier orders of the cases (their files open through the case-document route).
 _BANK_SQL = ("select b.id::text as id, b.read_on, b.account, b.amount_clp, b.note, op.display_name as read_by from crm.bank_balance b "
              "join platform.operator op on op.id = b.recorded_by_operator_id where b.removed_at is null order by b.read_on desc, b.created_at desc limit 1")
@@ -156,7 +156,7 @@ def shipments(fichas: list[dict[str, Any]], orders: list[dict[str, Any]], facts:
         for c in sorted(members):
             parts[c] = _share(estimate, members[c], before, whole) if estimate is not None else None
             before += members[c]
-        goods = sum(int(x["neto"]) + int(x.get("iva") or 0) for c in members for x in by_case[c]["cost"]["lines"] if x.get("kind") == "pedido")
+        goods = sum(int(x["neto"]) + int(x.get("iva") or 0) for c in members for x in by_case[c]["cost"]["lines"] if x.get("kind") == "pedido" and _ship_key(x.get("supplier") or "") == key)
         out[key] = {"key": key, "supplier": next(str(o["supplier_name"]) for o in orders if _ship_key(o["supplier_name"]) == key),
                     "currency": currency[key], "weights": members, "dollars": whole, "estimate": estimate, "estimate_typed": ({"por": facts[typed[1]].get("import_estimate_by"), "el": str(typed[0])[:10]} if typed else None), "parts": parts, "goods_clp": goods,
                     "assumed_pay_on": max((facts[i]["assumed_pay_on"] for i in ids if facts[i]["assumed_pay_on"]), default=None),
@@ -487,7 +487,7 @@ def reparto(ventas: list[dict[str, Any]], expenses: list[dict[str, Any]], rent_p
         collectable = v["venta"]["total_con_iva"] - v["descuento_factoring"]
         half, cum, before = v["mitad_cada_uno"]["tatiana"], 0, {"t": 0, "i": 0, "p": 0}
         for p in (p for p in v["pagos"] if p["fecha"] >= since):
-            cum += p["monto_con_iva"]
+            cum = min(cum + p["monto_con_iva"], max(collectable, 0))  # collected past the sale earns nothing more (same cap as the ficha)
             r = rows.setdefault((p["fecha"][:7], v["caso_id"]), {"caso_id": v["caso_id"], "cliente": v["cliente"], "cobrado": 0, "iva": 0, "ppm": 0, "tatiana": 0, "sebastian": 0,
                                                                   "capital": 0, "estimado": bool(v["por_socio"]["tatiana"]["estimado"]), "sin_ficha": half is None})
             r["cobrado"] += p["monto_con_iva"]
@@ -1176,7 +1176,7 @@ def calendario(moves: list[dict[str, Any]], ships: dict[str, dict[str, Any]], gi
         e["id"] = f"sf{n:02d}"
     for n, e in enumerate(lejos, 1):
         e["id"] = f"lj{n:02d}"
-    seba = [e for e in [*eventos, *lejos, *sin_fecha] if e.get("paga") == "sebastian"]
+    seba = [e for e in [*atrasados, *eventos, *lejos, *sin_fecha] if e.get("paga") == "sebastian"]
     aporte_items = [{"evento": e["id"], "fecha": e["fecha"], "monto": e["monto"] or 0, "texto": e["texto"], "estimado": e["estimado"]} for e in seba if e["monto"]]
     # company cash only: it starts from `caja` (the bank reading when there is one)
     day: dict[str, int] = {}
@@ -1244,7 +1244,9 @@ def parts_of_payment(v: dict[str, Any], monto: int | None) -> dict[str, int] | N
     k = Decimal(monto) / Decimal(collectable)
     tatiana, sebastian, impuestos = _r(Decimal(half_t) * k), _r(Decimal(half_s) * k), _r(Decimal(v["venta"]["iva"] + v["costo"]["ppm_neto"]) * k)
     capital = monto - tatiana - sebastian - impuestos
-    return None if capital < -1 else {"tatiana": tatiana, "sebastian": sebastian, "capital": max(capital, 0), "impuestos": impuestos}
+    if capital == -1:  # one peso of rounding: it comes off the taxes, so the parts still add up to the payment
+        impuestos, capital = impuestos - 1, 0
+    return None if capital < 0 else {"tatiana": tatiana, "sebastian": sebastian, "capital": capital, "impuestos": impuestos}
 
 
 def parts_of_the_collection(v: dict[str, Any], monto: int | None) -> dict[str, Any]:

@@ -372,7 +372,7 @@ def credited_by_notes(invoices: list[dict[str, Any]]) -> int:
         credit = int(i["total_amount"]) - int(i["billed"])
         if credit <= INVOICE_TOLERANCE:
             continue
-        if int(i["billed"]) == 0 and any(o is not i and int(o["total_amount"]) == int(i["total_amount"]) and o["issued_on"] >= i["issued_on"] for o in invoices):
+        if int(i["billed"]) == 0 and any(o is not i and (o.get("billed") is None or int(o["billed"]) > 0) and int(o["total_amount"]) == int(i["total_amount"]) and o["issued_on"] >= i["issued_on"] for o in invoices):
             continue
         total += credit
     return total
@@ -423,7 +423,7 @@ def ficha(inp: dict[str, Any]) -> dict[str, Any]:
         split = {"sebastian": {"capital": cost["total"] - factoring, "capital_puesto": puesto, "mitad": half_seba,
                                "total": cost["total"] + half_seba},
                  "tatiana": {"mitad": ganancia - half_seba}}
-    invoiced = sum(int(i["total_amount"]) for i in inp["invoices"])
+    invoiced = sum(int(i["billed"] if i.get("billed") is not None else i["total_amount"]) for i in inp["invoices"])  # after notas de crédito: an annulled factura invoices nothing
     paid = sum(int(i["paid"]) for i in inp["invoices"])
     advance = int(case.get("advance_received_clp") or 0)
     collected = cobrado(paid, advance)
