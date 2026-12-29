@@ -6,6 +6,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from origenlab_api.v2.connection_pool import read_only_transaction
+
 _ITEM = """
 select t.id::text as todo_id, t.version, t.body, t.is_urgent, t.position::text as position,
        t.due_on, t.status, t.completed_at, t.created_at, op.display_name as created_by,
@@ -46,13 +48,8 @@ class TodoReadRepository:
     @contextmanager
     def _read(self) -> Iterator[Any]:
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     @staticmethod
     def _rows(cur: Any, sql: str, params: Any = None) -> list[dict[str, Any]]:

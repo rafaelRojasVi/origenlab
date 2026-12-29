@@ -37,6 +37,8 @@ from origenlab_api.v2.identity import OperatorIdentity
 #: A command reads a handful of rows and writes a handful. One that has not finished in this
 #: long is stuck on a lock, and failing is better than holding one.
 DEFAULT_COMMAND_TIMEOUT_MS = 15_000
+# A command that waits this long on a row or advisory lock gives up (`errors.py` answers 409 «busy»).
+LOCK_TIMEOUT_MS = 5_000
 
 
 def json_payload(value: Any) -> str:
@@ -79,7 +81,8 @@ class CommandTransaction:
             conn.autocommit = True  # BEGIN by hand, together with the timeout: one round trip instead of two
             try:
                 with conn.cursor() as cur:
-                    cur.execute(f"begin; set local statement_timeout = {int(self._statement_timeout_ms)}")
+                    cur.execute(f"begin; set local statement_timeout = {int(self._statement_timeout_ms)}; "
+                                f"set local lock_timeout = {LOCK_TIMEOUT_MS}")
                     try:
                         yield cur
                     except BaseException:

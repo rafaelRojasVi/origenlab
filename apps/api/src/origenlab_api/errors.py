@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -193,6 +194,29 @@ def register_exception_handlers(app: FastAPI) -> None:
             code="backend_unavailable",
             message=str(exc) or "Postgres read model unavailable.",
             details={"backend": "postgres"},
+            request_id=get_request_id(request),
+        )
+
+    # Registered by class, so every other database error still reaches the catch-all below.
+    @app.exception_handler(psycopg.errors.LockNotAvailable)  # the command's `lock_timeout` (55P03)
+    @app.exception_handler(psycopg.errors.DeadlockDetected)  # 40P01
+    async def database_busy_handler(request: Request, exc: psycopg.Error) -> JSONResponse:
+        # Nothing was written: the transaction rolled back. The dashboard reloads and retries on any 409.
+        return json_error_response(
+            409,
+            code="database_busy",
+            message="Another change is in progress on this record; nothing was written. Try again.",
+            details={"sqlstate": exc.sqlstate},
+            request_id=get_request_id(request),
+        )
+
+    @app.exception_handler(psycopg.errors.QueryCanceled)  # `statement_timeout` (57014)
+    async def database_timeout_handler(request: Request, exc: psycopg.Error) -> JSONResponse:
+        return json_error_response(
+            503,
+            code="backend_unavailable",
+            message="The database took too long to answer; nothing was written. Try again.",
+            details={"sqlstate": exc.sqlstate},
             request_id=get_request_id(request),
         )
 

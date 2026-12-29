@@ -14,6 +14,7 @@ from typing import Any
 
 from origenlab_api.v2.case_kind import sale_cases
 from origenlab_api.v2.cockpit_schemas import TIMELINE_PAYLOAD_KEYS, TIMELINE_SKIPPED_EVENT_TYPES
+from origenlab_api.v2.connection_pool import read_only_transaction
 
 #: Maximum number of search hits returned; truncated flag set when reached.
 MAX_SEARCH_HITS = 50
@@ -58,15 +59,8 @@ class CockpitRepository:
     @contextmanager
     def _read(self):  # type: ignore[override]
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                # Pipeline both setup statements: 1 RTT instead of 2.
-                with conn.pipeline():
-                    cur.execute("set transaction read only")
-                    cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     # ------------------------------------------------------------------ KPIs
 

@@ -454,6 +454,8 @@ class _RecordingCursor:
 
 
 class _RecordingConnection:
+    closed = False  # `read_only_transaction` checks it before handing the connection back
+
     def __init__(self, log: list[tuple[str, Any]]) -> None:
         self._log = log
 

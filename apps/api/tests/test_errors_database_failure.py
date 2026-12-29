@@ -28,6 +28,29 @@ def test_a_database_error_in_a_read_is_a_clean_internal_error() -> None:
         assert set(r.json()["error"]) >= {"code", "message"} and r.json()["error"]["code"] == "internal_error"
 
 
+def test_a_lock_wait_is_a_409_and_a_statement_timeout_a_503() -> None:
+    app = create_app()
+
+    @app.get("/_locked")
+    def locked() -> None:
+        raise psycopg.errors.LockNotAvailable("canceling statement due to lock timeout")
+
+    @app.get("/_deadlock")
+    def deadlock() -> None:
+        raise psycopg.errors.DeadlockDetected("deadlock detected: Process 41 waits for ShareLock on /home/x")
+
+    @app.get("/_slow")
+    def slow() -> None:
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    for path, status, code in (("/_locked", 409, "database_busy"), ("/_deadlock", 409, "database_busy"),
+                               ("/_slow", 503, "backend_unavailable")):
+        r = client.get(path)
+        assert (r.status_code, r.json()["error"]["code"]) == (status, code), path
+        assert not any(w in r.text.lower() for w in ("traceback", "psycopg", "/home/", "canceling", "process 41"))
+
+
 def test_a_mirror_read_that_fails_inside_the_connection_never_shows_the_driver_text(monkeypatch) -> None:
     from contextlib import contextmanager
 

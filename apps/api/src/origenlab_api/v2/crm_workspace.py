@@ -49,6 +49,7 @@ from origenlab_api.v2.campaign_state import (  # noqa: F401 - re-exported from h
 from origenlab_api.v2.case_kind import SALE_CASES, TENDER_CASES, sale_cases
 from origenlab_api.v2.case_won import quote_outcome
 from origenlab_api.v2.commands import normalize_email
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.drive_ledgers import (  # noqa: F401 - DriveLink, load_drive_ledgers: this module's API
     DRIVE_FILE_URL,
     DRIVE_FOLDER_URL,
@@ -1803,15 +1804,8 @@ class CrmWorkspaceRepository:
     @contextmanager
     def _read(self):  # type: ignore[no-untyped-def]
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                # Pipeline both setup statements so they consume 1 RTT instead of 2.
-                with conn.pipeline():
-                    cur.execute("set transaction read only")
-                    cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     @staticmethod
     def _rows(cur: Any) -> list[dict[str, Any]]:
@@ -1876,7 +1870,7 @@ class CrmWorkspaceRepository:
             # Setup: 2 statements in 1 RTT.
             setup = conn.cursor()
             with conn.pipeline():
-                setup.execute("set transaction read only")
+                setup.execute("set transaction isolation level repeatable read read only")
                 setup.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
 
             # 19 data queries in 1 RTT via psycopg pipeline mode.

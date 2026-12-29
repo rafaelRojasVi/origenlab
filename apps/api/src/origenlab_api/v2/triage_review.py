@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from origenlab_api.v2.case_commands import CASE_STAGES
 from origenlab_api.v2.command_core import CommandTransaction
 from origenlab_api.v2.commands import CommandRefused, as_uuid
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.identity import OperatorIdentity
 from origenlab_api.v2.mail_rules import FREE_MAIL_DOMAINS
 
@@ -282,13 +283,8 @@ class TriageReviewRepository(CommandTransaction):
     @contextmanager
     def _read(self) -> Iterator[Any]:
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     def forwarded_requests(self) -> dict[str, Any]:
         """Requests Tatiana forwarded to contacto@, still waiting for «Crear solicitud» or «Descartar»."""

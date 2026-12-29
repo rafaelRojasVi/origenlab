@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.model_spend import spend_summary
 from origenlab_api.v2.tenders.bidder import current_bidder_profile
 from origenlab_api.v2.tenders.codes import portal_url
@@ -195,13 +196,8 @@ class TenderReadRepository:
     @contextmanager
     def _read(self) -> Iterator[Any]:
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     def _latest_preparations(self, cur: Any, ids: list[str]) -> dict[str, dict[str, dict[str, Any]]]:
         """The newest `evidence.bid_preparation` row per case and phase."""

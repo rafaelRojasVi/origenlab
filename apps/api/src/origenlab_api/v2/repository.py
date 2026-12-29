@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from origenlab_api.v2.case_kind import SALE_CASES, TENDER_CASES, sale_cases
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.identity import OperatorIdentity, OperatorLookup
 
 #: Every listing is bounded. An unbounded operator list is a way to turn one careless request
@@ -54,27 +55,17 @@ class V2Repository(OperatorLookup):
 
     @contextmanager
     def _read(self) -> Iterator[Any]:
-        """One read-only transaction, proven read-only by the server.
+        """One read-only transaction on ONE snapshot (repeatable read), proven read-only by the server.
 
-        `set transaction read only` comes first and `set local statement_timeout` second, so
-        both are unambiguously inside the transaction the driver has already opened. The
-        order matters: `set local` outside a transaction is silently a no-op, and a timeout
-        that quietly did not apply is worse than no timeout at all.
+        `read_only_transaction` opens it and sets the timeout in one round trip.
 
         A write attempted in here fails with SQLSTATE 25006, which
         `test_a_write_is_refused_by_the_server` proves against a real database rather than
         assuming.
         """
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                # Pipeline both setup statements: 1 RTT instead of 2.
-                with conn.pipeline():
-                    cur.execute("set transaction read only")
-                    cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     def _page(self, cur: Any, sql: str, count_sql: str, params: tuple[Any, ...],
               limit: int, offset: int) -> Page:
