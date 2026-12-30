@@ -21,8 +21,8 @@ mkdir -p "$OUT"
 SCHEMAS="crm,comms,outbound,evidence,catalog,procurement,platform"
 
 # The application invariants this evidence must reproduce (docs/DOMAIN.md §7, ARCHITECTURE.md §6.1).
-EXPECT_TABLES=87
-EXPECT_POLICIES=294
+# Table and policy totals are read from the catalogue after each reset (pgTAP 010/050 pin the exact
+# names and policies), so a migration that adds a table does not edit this file.
 EXPECT_SCHEMAS=7
 EXPECT_ROLES=4
 
@@ -97,6 +97,9 @@ for run in 1 2; do
     show_log "$dump_log" 20
     die "run $run: the schema dump is empty"
   }
+  EXPECT_TABLES="$(ol_psql -q -A -t -c "select count(*) from pg_tables where schemaname in ('crm','comms','outbound','evidence','catalog','procurement','platform')")"
+  EXPECT_POLICIES="$(ol_psql -q -A -t -c "select count(*) from pg_policies where schemaname in ('crm','comms','outbound','evidence','catalog','procurement','platform')")"
+  [[ "$EXPECT_TABLES" =~ ^[0-9]+$ && "$EXPECT_POLICIES" =~ ^[0-9]+$ && "$EXPECT_TABLES" -gt 0 ]] || die "run $run: could not read the table and policy counts from the catalogue"
   n_tables="$(count_matches '^CREATE TABLE ' "$OUT/schema_run$run.sql")"
   n_policies="$(count_matches '^CREATE POLICY ' "$OUT/schema_run$run.sql")"
   n_schemas="$(count_matches '^CREATE SCHEMA ' "$OUT/schema_run$run.sql")"

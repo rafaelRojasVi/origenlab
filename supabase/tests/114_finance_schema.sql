@@ -170,7 +170,7 @@ select is(left(pg_temp.run_as('origenlab_api', $$ delete from crm.partner_rule
   where id = 1 $$), 5), '42501',
   'the API holds no DELETE on crm.partner_rule');
 select is(left(pg_temp.run_as('origenlab_owner', $$ delete from crm.partner_rule
-  where id = 1 $$), 5), 'P0001',
+  where id = (select max(id) from crm.partner_rule) $$), 5), 'P0001',
   'even the owner cannot delete a partner rule (trigger)');
 
 -- ── partner_rule: constraints ────────────────────────────────────────────────────────────────

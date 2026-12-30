@@ -942,7 +942,7 @@ external CRM benchmark, the three of §7.1, the one of §7.2, the four of
 reviewed foundation
 ([`ARCHITECTURE.md`](ARCHITECTURE.md) §13), not a permanent budget: a table
 is added only when a relational invariant proves it necessary, removed when
-nothing needs it, and every change is recorded here. Current verified count: 61 per `supabase/scripts/verify_chain.sh` `EXPECT_TABLES`. Numbers are stable
+nothing needs it, and every change is recorded here. The current count is derived: the one list of table names is `supabase/tests/010_inventory.sql`. Numbers are stable
 identifiers, so the two D0.3 additions are appended as 31 and 32, and the
 Slice 0 / M10c reply table as 33, the commercial case as 34–36, the
 campaign safety block as 37, the shared sign-in tables as 38–41 and the

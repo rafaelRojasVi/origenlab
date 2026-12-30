@@ -32,7 +32,10 @@ ol_chain_versions_on_disk() {
 ol_verify_fresh_rebuild() {
   local psql_fn="${1-}"
   [[ -n "$psql_fn" ]] || { echo "FAIL: ol_verify_fresh_rebuild needs a psql function" >&2; return 1; }
-  "$psql_fn" -q -f "$OL_CLEANROOM_DIR/verify.sql" \
+  local chain
+  chain="$(ol_chain_versions_on_disk)"
+  [[ -n "$chain" ]] || { echo "FAIL: no migration found under supabase/migrations/" >&2; return 1; }
+  "$psql_fn" -q -v chain_on_disk="$chain" -f "$OL_CLEANROOM_DIR/verify.sql" \
     | python3 "$OL_CLEANROOM_DIR/compare.py" "$OL_CLEANROOM_DIR/expected_counts.json"
 }
 

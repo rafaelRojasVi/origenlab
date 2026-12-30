@@ -8,7 +8,7 @@
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
 .PHONY: setup smoke lint check check-all db-up db-down test-api test-worker test-email-pipeline \
-        test-dashboard test-proxy test-web test-supabase test-repo
+        test-dashboard test-proxy test-web test-supabase test-pgtap test-repo
 
 setup:
 	cd apps/api && uv sync --group dev --frozen
@@ -70,6 +70,10 @@ test-supabase:
 	supabase/scripts/hosted_bootstrap_failure_tests.sh
 	supabase/scripts/start_local_db_retry_tests.sh
 	supabase/scripts/cleanroom_verify_tests.sh --static
+
+# pgTAP (supabase/tests) with plain psql on a disposable cluster: .test-db.env's, or one it starts and removes.
+test-pgtap:
+	supabase/scripts/pgtap_local.sh
 
 test-repo:
 	python3 -m unittest discover -s scripts/tests -t .

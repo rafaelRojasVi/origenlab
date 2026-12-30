@@ -216,7 +216,9 @@ insert into expected values
     ('crm', 'consent', 'origenlab_api', 'SI', null, 'SI'),
     ('crm', 'consent', 'origenlab_worker', '', null, '');
 
-select is((select count(*)::int from expected), 136, 'the matrix covers all 68 tables for both runtime roles');
+select is((select count(*)::int from (select 1 from expected group by schema_name, table_name
+            having count(*) <> 2 or count(distinct role_name) <> 2) bad), 0,
+  'the matrix lists every table it covers once for each runtime role');
 
 -- Table-level grants match the matrix exactly.
 select results_eq(

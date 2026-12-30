@@ -10,7 +10,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 grant usage on schema extensions to origenlab_owner;
 set role origenlab_owner;
-select plan(26);
+select plan(25);
 
 insert into platform.operator (id, auth_user_id, email_norm, display_name, role, status) values
   ('40000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-0000000000f1', 'hq.admin@example.test', 'HQ Admin', 'admin', 'active');
@@ -75,10 +75,7 @@ select throws_ok($$ update crm.quote_revision set status = 'sent' where id = '40
 
 -- ── the guard function itself: a declared post-Slice-0 delta ────────────────────────────────
 --
--- The frozen Slice 0 audit baseline counts three functions; this migration is the one that makes
--- current head carry ten. The audit's declared-gap check (supabase/audit/
--- assert_declared_local_head_gap.py) accepts that count only because these proofs pin what the
--- tenth function is: invoker, pg_catalog-only search path, no EXECUTE for any Data-API-facing
+-- This migration adds the guard function; these proofs pin what it is: invoker, pg_catalog-only search path, no EXECUTE for any Data-API-facing
 -- role, and bound to exactly one row trigger.
 
 select is(
@@ -118,11 +115,6 @@ select results_eq(
       where t.tgfoid = 'crm.quote_revision_historical_guard()'::regprocedure and not t.tgisinternal $$,
   $$ values ('crm.quote_revision', 'quote_revision_historical_guard', 'O', true, true, false, true, true, false) $$,
   'the guard fires from exactly one enabled BEFORE UPDATE OR DELETE row trigger on crm.quote_revision');
-select is(
-  (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname in ('crm', 'comms', 'outbound', 'evidence', 'catalog', 'procurement', 'platform')),
-  42, 'the application schemas hold forty-two functions: three Slice 0 helpers plus thirty-nine declared later, including the retained private W10 unsubscribe helper introduced by the hard-bounce contact-control wrapper, the case-document guard, the quote-line draft guard, the issued-revision freeze, the model-alias guard, the case-kind guard, the bidder-document guard and the partner-transfer allocation guard and the partner-transfer guard');
-
 -- ── vocabulary ──────────────────────────────────────────────────────────────────────────────
 
 select lives_ok($$ insert into crm.domain_event (aggregate_kind, aggregate_id, seq, event_type, payload_version, payload, actor_kind, actor_operator_id)

@@ -8,7 +8,6 @@
 # This file makes both mistakes impossible to repeat quietly:
 #
 #   --static  (no database; runs in CI before the stack starts, and locally in seconds)
-#     S1  the fresh fixture's chain probes equal supabase/migrations/ on disk;
 #     S2  the two expectation files are disjoint in what they assert — no data-bearing probe
 #         counts a business row, and every probe in each is emitted by its own SQL;
 #     S3  compare.py fails the data-bearing contract on a bent invariant, a missing probe and
@@ -96,19 +95,6 @@ emit_fresh() { python3 supabase/cleanroom/emit_expected_for_tests.py "$@"; }
 emit_db()    { python3 supabase/cleanroom/emit_expected_for_tests.py --expected supabase/cleanroom/expected_data_bearing.json "$@"; }
 check_db()   { emit_db "$@" | python3 supabase/cleanroom/compare.py supabase/cleanroom/expected_data_bearing.json; }
 
-static_fixture_chain_matches_disk() {
-  local want_count want_head got_count got_head
-  want_count="$(ol_chain_versions_on_disk | tr ',' '\n' | grep -c .)"
-  want_head="$(ol_chain_versions_on_disk | tr ',' '\n' | tail -n 1)"
-  got_count="$(emit_fresh | sed -n 's/^migrations\.count|//p')"
-  got_head="$(emit_fresh | sed -n 's/^migrations\.head|//p')"
-  if [[ "$got_count" == "$want_count" && "$got_head" == "$want_head" ]]; then
-    ok "S1: expected_counts.json declares the chain on disk ($want_count migrations, head $want_head)"
-  else
-    bad "S1: expected_counts.json declares $got_count migrations / head $got_head, but supabase/migrations/ holds $want_count / $want_head — re-declare the fresh baseline in the same PR as the migration"
-  fi
-}
-
 static_contracts_are_well_formed() {
   local out rc=0
   out="$(python3 - <<'PY' 2>&1
@@ -136,13 +122,11 @@ for name, probes, sql in (("expected_counts.json", fresh, "verify.sql"),
             problems.append(f"{name}: {key} has no 'why'")
 
 # The data-bearing contract counts no business row: every probe it expects is a boolean, a
-# structural inventory number, a name list, or a zero-violation count. An integer expectation
-# other than 0 is allowed only for the inventory constants the chain decides.
-inventory = {"tables.count", "policies.count"}
+# name list, or a zero-violation count. A non-zero integer expectation is a business count.
 for key, spec in data.items():
     want = spec["expect"]
-    if isinstance(want, int) and want != 0 and key not in inventory:
-        problems.append(f"expected_data_bearing.json: {key} expects {want}; a non-zero count outside the inventory constants is a business count and belongs in expected_counts.json")
+    if isinstance(want, int) and want != 0:
+        problems.append(f"expected_data_bearing.json: {key} expects {want}; a non-zero count is a business count and belongs in expected_counts.json")
     if key.startswith(("crm.", "evidence.", "comms.", "catalog.", "procurement.", "source_record.", "assertion.")):
         problems.append(f"expected_data_bearing.json: {key} counts a business table")
 
@@ -156,11 +140,10 @@ PY
 
 run_static() {
   echo "== S: no database =="
-  static_fixture_chain_matches_disk
   static_contracts_are_well_formed
 
   expect_success "S3a: the data-bearing contract passes against itself" \
-    "(data-bearing) PASSED — 41 probes, all exact" \
+    "(data-bearing) PASSED" \
     check_db
   expect_refusal "S3b: a missing migration is named" \
     "migrations.missing_from_ledger: expected <none>, measured 20260929100000" \
@@ -314,7 +297,7 @@ run_chain() {
   note "seed scratch: $seed"
 
   expect_success "C1: the data-bearing contract passes with no business data" \
-    "(data-bearing) PASSED — 41 probes, all exact" \
+    "(data-bearing) PASSED" \
     verify_db_on "$seed"
   expect_refusal "C2: the fresh-rebuild contract still fails without the historical load" \
     "crm.organization: expected 1812, measured 0" \
@@ -405,7 +388,7 @@ run_restored() {
   fi
 
   expect_success "R1: the data-bearing contract passes on the restored copy" \
-    "(data-bearing) PASSED — 41 probes, all exact" \
+    "(data-bearing) PASSED" \
     verify_db_on "$copy"
   expect_refusal "R2: the fresh-rebuild contract fails on the restored copy, naming a decision-driven count" \
     "crm.opportunity: expected 0, measured" \

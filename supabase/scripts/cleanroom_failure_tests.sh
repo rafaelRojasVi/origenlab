@@ -221,7 +221,7 @@ emit() { python3 supabase/cleanroom/emit_expected_for_tests.py "$@"; }
 check() { emit "$@" | python3 supabase/cleanroom/compare.py; }
 
 expect_success "P: the declared fresh-rebuild baseline passes against itself" \
-  "(fresh-rebuild) PASSED — 46 probes, all exact" \
+  "(fresh-rebuild) PASSED" \
   check
 
 expect_refusal "Q: a probe declared but never measured fails" \
@@ -251,9 +251,11 @@ expect_refusal "V: seven fixture operators are caught" \
   "platform.operator.pytest_residue: expected 0, measured 7" \
   check platform.operator.pytest_residue=7
 
-expect_refusal "W: nine command receipts are caught" \
-  "platform.command_receipt: expected 0, measured 9" \
-  check platform.command_receipt=9
+# A table that must be empty holding rows shows up in tables.with_rows (no per-table probe any more).
+WITH_ROWS="$(emit | sed -n 's/^tables.with_rows|//p')"
+expect_refusal "W: command receipts in a fresh build are caught" \
+  "measured $WITH_ROWS,platform.command_receipt" \
+  check "tables.with_rows=$WITH_ROWS,platform.command_receipt"
 
 expect_refusal "X: sixteen command-driven domain events are caught" \
   "crm.domain_event.with_command_receipt: expected 0, measured 16" \

@@ -1,10 +1,10 @@
 -- Slice 0 — row level security (docs/ARCHITECTURE.md §6.1 points 1, 2, 5). RLS is enabled and
--- not forced on all 36 tables; the policy set is exactly one named role gate per granted
+-- not forced on any table; the policy set is exactly one named role gate per granted
 -- (table, role, verb); and RLS is demonstrably live: with its policy removed, a table becomes
 -- unreachable for the runtime role — deny-by-default — without any error.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(14);
 
 grant origenlab_api    to session_user with set true, inherit false;
 grant origenlab_worker to session_user with set true, inherit false;
@@ -372,8 +372,6 @@ insert into expected_policies values
     ('crm', 'tgr_agreement_instalment', 'origenlab_api', 'SELECT'),
     ('crm', 'tgr_agreement_instalment', 'origenlab_api', 'INSERT'),
     ('crm', 'tgr_agreement_instalment', 'origenlab_api', 'UPDATE');
-
-select is((select count(*)::int from expected_policies), 294, 'the matrix implies 294 policies');
 
 -- Posture.
 select is(
