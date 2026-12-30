@@ -149,16 +149,46 @@ export function noteWrite(): void {
   writeListeners.forEach((fn) => fn());
 }
 
-/** Watches `fetch` once, so every writer (they are many) invalidates the page memory without being edited. */
+/** The price preview is a POST that writes nothing: it must not wipe the pages' memory. */
+const NOT_A_WRITE = /\/v2\/quotes\/preview(\?|$)/;
+/** Requests that may legitimately run long: uploads (FormData body), PDF / xlsx / export generation. */
+const SLOW_REQUEST = /pdf|xlsx|export|generate/i;
+
+/**
+ * How long one request may wait. A read gives up at 30 s, a JSON write at 60 s, an upload or a
+ * document generation at 180 s. A write that times out is an UNKNOWN outcome (the server may have
+ * saved it): it rejects with a `TimeoutError`, not an `OperatorApiError`, so the callers treat it as
+ * a lost answer and retry with the same Idempotency-Key.
+ */
+export function requestTimeoutMs(method: string, url: string, body: unknown): number {
+  if (body instanceof FormData || SLOW_REQUEST.test(url)) return 180_000;
+  return method === "GET" || method === "HEAD" ? 30_000 : 60_000;
+}
+
+/** A signal that aborts when either does. `AbortSignal.any` is missing before Safari 17.4, Chrome 116 and Firefox 124. */
+export function either(a: AbortSignal, b: AbortSignal): AbortSignal {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([a, b]);
+  const both = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) both.abort(s.reason);
+    else s.addEventListener("abort", () => both.abort(s.reason), { once: true });
+  }
+  return both.signal;
+}
+
+/** Watches `fetch` once, so every writer (they are many) times out and invalidates the page memory without being edited. */
 export function installWriteWatch(): void {
   const w = window as Window & { __writeWatch?: true };
   if (w.__writeWatch) return;
   w.__writeWatch = true;
   const real = window.fetch.bind(window);
   window.fetch = async (input, init) => {
-    const res = await real(input, init);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    if (res.ok && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") noteWrite();
+    const url = input instanceof Request ? input.url : String(input);
+    const timeout = AbortSignal.timeout(requestTimeoutMs(method, url, init?.body));
+    const signal = init?.signal ? either(init.signal, timeout) : timeout;
+    const res = await real(input, { ...init, signal });
+    if (res.ok && method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && !NOT_A_WRITE.test(url)) noteWrite();
     return res;
   };
 }

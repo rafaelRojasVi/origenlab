@@ -2,7 +2,7 @@ import "@testing-library/jest-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OperatorApiError, fetchJsonGet, installWriteWatch, noteWrite } from "../api/operatorClient";
+import { OperatorApiError, either, fetchJsonGet, installWriteWatch, noteWrite, requestTimeoutMs, writesSoFar } from "../api/operatorClient";
 import type { AuthSessionState } from "../api/authClient";
 import { AuthSessionContext } from "../context/AuthSessionContext";
 import { KeepStaleReads } from "./staleReads";
@@ -109,6 +109,44 @@ describe("stale-while-revalidate", () => {
     const second = render(inSession(<Probe load={load} />));
     expect(screen.getByTestId("probe")).toHaveTextContent("loading");
     second.unmount();
+  });
+});
+
+describe("fetch watch: timeout and read-only preview", () => {
+  it("a price preview does not count as a write; every request gets a timeout signal", async () => {
+    const seen: (AbortSignal | undefined | null)[] = [];
+    vi.stubGlobal("fetch", vi.fn((_u: unknown, init?: RequestInit) => { seen.push(init?.signal); return Promise.resolve({ ok: true }); }));
+    (window as { __writeWatch?: true }).__writeWatch = undefined;
+    installWriteWatch();
+    const before = writesSoFar();
+    await window.fetch("/v2/quotes/preview", { method: "POST" });
+    expect(writesSoFar()).toBe(before);
+    await window.fetch("/v2/commands/y", { method: "POST" });
+    expect(writesSoFar()).toBe(before + 1);
+    expect(seen.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
+
+  it("a browser without AbortSignal.any still joins the caller's signal with the timeout", () => {
+    const any = AbortSignal.any;
+    (AbortSignal as { any?: unknown }).any = undefined;
+    try {
+      const caller = new AbortController();
+      const limit = new AbortController();
+      const both = either(caller.signal, limit.signal);
+      expect(both.aborted).toBe(false);
+      limit.abort(new DOMException("slow", "TimeoutError"));
+      expect((both.reason as DOMException).name).toBe("TimeoutError");
+      expect(either(AbortSignal.abort(), new AbortController().signal).aborted).toBe(true);
+    } finally {
+      AbortSignal.any = any;
+    }
+  });
+
+  it("limits: reads 30 s, JSON writes 60 s, uploads and PDF/xlsx 180 s", () => {
+    expect(requestTimeoutMs("GET", "/v2/x", undefined)).toBe(30_000);
+    expect(requestTimeoutMs("POST", "/v2/commands/y", "{}")).toBe(60_000);
+    expect(requestTimeoutMs("POST", "/v2/commands/up", new FormData())).toBe(180_000);
+    expect(requestTimeoutMs("GET", "/v2/quotes/1/pdf", undefined)).toBe(180_000);
   });
 });
 

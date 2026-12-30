@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixtureSnapshot } from "../snapshot/fixture";
 import type { PanelSnapshot } from "../snapshot/types";
 import type { BulkRow } from "../../nueva/bulkApply";
-import { AccionError, ctxReal, ejecutar, type Accion, type Ctx } from "./acciones";
+import { AccionError, ctxReal, ejecutar, settleSent, type Accion, type Ctx } from "./acciones";
 
 type Llamada = [string, Record<string, unknown>];
 
@@ -331,18 +331,24 @@ describe("ejecutar: each action calls its existing command and says how to take 
 
 describe("ctxReal.send: one request, its own idempotency key", () => {
   afterEach(() => vi.unstubAllGlobals());
-  it("posts the body with an Idempotency-Key that is new for every call", async () => {
+  it("posts the body with an Idempotency-Key that follows the body: same body, same key; a changed body, a new key", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
+    // First try loses its answer (no settle): the second «Guardar» with the same body must replay.
     await ctxReal.send("/v2/commands/upsert-expense", { amount_clp: 1 });
     await ctxReal.send("/v2/commands/upsert-expense", { amount_clp: 1 });
+    settleSent(); // it worked: the same body is now a new save
+    await ctxReal.send("/v2/commands/upsert-expense", { amount_clp: 1 });
+    await ctxReal.send("/v2/commands/upsert-expense", { amount_clp: 2 });
     const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
     expect(calls[0][0]).toContain("/v2/commands/upsert-expense");
     expect(calls[0][1].method).toBe("POST");
     const keys = calls.map((c) => (c[1].headers as Record<string, string>)["Idempotency-Key"]);
     expect(keys[0]).toBeTruthy();
-    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[3]).not.toBe(keys[2]);
     expect(JSON.parse(String(calls[0][1].body))).toMatchObject({ amount_clp: 1 });
   });
 });

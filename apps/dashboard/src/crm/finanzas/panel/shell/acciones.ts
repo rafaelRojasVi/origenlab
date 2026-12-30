@@ -4,7 +4,7 @@
  * sends what the person typed and the API answers; the store then reloads the snapshot, which is the truth.
  * The ids and versions a command needs are in the snapshot itself (`ejecutar` takes it): no save reads anything first.
  */
-import { newCaseCommandKey } from "../../../caseCommands";
+import { intentKey, refusedByApi, settleIntent } from "../../../caseCommands";
 import { post, type RecordTaxPeriodArgs, type UpsertSupplierOrderArgs } from "../../financeApi";
 import { attachPurchaseOrder, removeCaseDocument, type OcChoice } from "../../../caseDocuments";
 import { applyBulk, undoBulk, type BulkRow } from "../../nueva/bulkApply";
@@ -145,7 +145,7 @@ export class AccionError extends Error {}
 
 type Json = Record<string, unknown>;
 export interface Ctx {
-  /** One command, with its own idempotency key. */
+  /** One command; its idempotency key follows its path and body (`sendKey`), so a retry of the same save replays. */
   send: (path: string, body: Json) => Promise<Json>;
   attach: (sujeto: DocSubject, id: string, archivo: File, tipo?: DocKind) => Promise<string>;
   /** The case documents (the client's OC): they live on the case, not in the finance files. */
@@ -164,8 +164,20 @@ const num = (r: Json, k: string): number => Number(r[k]);
 const DESDE = "Desde Finanzas (nuevo).";
 const DESHECHO = "Deshecho desde Finanzas (nuevo).";
 
+const sent = new Set<string>();
+/** After a save finished: forget the keys of its commands when it worked or was refused; keep them after a lost answer, so the next «Guardar» of the same thing replays. */
+export function settleSent(err?: unknown): void {
+  if (err !== undefined && !refusedByApi(err)) return;
+  settleIntent([...sent]);
+  sent.clear();
+}
+
 export const ctxReal: Ctx = {
-  send: (path, body) => post(path, body, newCaseCommandKey()),
+  send: (path, body) => {
+    const intent = `${path}\n${JSON.stringify(body)}`;
+    sent.add(intent);
+    return post(path, body, intentKey(intent));
+  },
   attach: async (sujeto, id, archivo, tipo = "comprobante") => (await attachDocument(sujeto, id, archivo, tipo)).id,
   attachOc: async (casoId, archivo, extra) => (await attachPurchaseOrder("kind" in archivo ? archivo : { kind: "file", file: archivo },
     { opportunity_id: casoId, ...(extra ? { kind: extra.kind, document_number: extra.numero } : {}), note: extra?.nota.trim() ? extra.nota.trim() : `${extra?.kind === "supplier_order" ? "Pedido a proveedor adjunto" : "OC adjuntada"}. ${DESDE}` })).document.document_id,
