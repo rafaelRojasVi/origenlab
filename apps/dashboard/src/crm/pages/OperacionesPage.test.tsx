@@ -108,7 +108,7 @@ describe("Operaciones", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reglas" }));
     expect(screen.getAllByTestId(/^rule-R\d+$/)).toHaveLength(22);
     expect(screen.getByTestId("rule-R1")).toHaveTextContent("Automática");
-    expect(screen.getByTestId("rule-R19")).toHaveTextContent("Automática");
+    expect(screen.getByTestId("rule-R19")).toHaveTextContent("Con «Aplicar»");
     expect(screen.getByTestId("rule-R23")).toHaveTextContent("Automática");
     expect(screen.getByTestId("rule-R5")).toHaveTextContent("Automática");
     expect(screen.getByTestId("rule-R6")).toHaveTextContent("Con «Aplicar»");

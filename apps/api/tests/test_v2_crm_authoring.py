@@ -155,6 +155,20 @@ def _ikey():
 
 # ─────────────────────────────────────────────────────────────────── no delete from ──
 
+def test_today_is_the_day_in_chile_not_on_the_utc_server(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from origenlab_api.v2 import crm_authoring
+
+    class LateEvening(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 30, 1, 30, tzinfo=UTC).astimezone(tz)  # 22:30 of the 29th in Santiago
+
+    monkeypatch.setattr(crm_authoring, "datetime", LateEvening)
+    assert crm_authoring._today() == "2026-12-29"
+
+
 def test_authoring_module_has_no_delete_from() -> None:
     """The authoring module must never physically remove any row from the database."""
     source = (SRC / "v2" / "crm_authoring.py").read_text()

@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import psycopg
 
@@ -41,6 +42,11 @@ _PHONE_STRIP = re.compile(r"[\s()\-]")
 _E164_SHAPE = re.compile(r"^\+[1-9][0-9]{6,14}$")
 _DOMAIN_SHAPE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 _DOMAIN_NORM_SHAPE = re.compile(r"^[a-z0-9.-]+$")
+
+
+def _today() -> str:
+    """Today in Chile. The server runs in UTC, where from 20:00 or 21:00 Santiago time it is already tomorrow."""
+    return str(datetime.now(ZoneInfo("America/Santiago")).date())
 
 
 def normalize_phone(raw: str) -> str:
@@ -1047,7 +1053,7 @@ def _handle_link_person_organization(
     organization_id = fields["organization_id"]
     role_title = fields.get("role_title")
     unit_label = fields.get("unit_label")
-    valid_from = fields.get("valid_from") or str(date.today())
+    valid_from = fields.get("valid_from") or _today()
     note_text = fields["note"]
 
     _live_person(cur, person_id, expected_version)
@@ -1096,7 +1102,7 @@ def _handle_unlink_person_organization(
     person_id = fields["person_id"]
     expected_version = fields["expected_version"]
     affiliation_id = fields["affiliation_id"]
-    valid_to = fields.get("valid_to") or str(date.today())
+    valid_to = fields.get("valid_to") or _today()
     note_text = fields["note"]
 
     _live_person(cur, person_id, expected_version)
@@ -1957,7 +1963,7 @@ def _handle_add_organization_classification(
     org_id = fields["organization_id"]
     expected_version = fields["expected_version"]
     role = fields["role"]
-    valid_from = fields.get("valid_from") or str(date.today())
+    valid_from = fields.get("valid_from") or _today()
     note_text = fields["note"]
 
     _live_organization_active(cur, org_id, expected_version)
@@ -2016,7 +2022,7 @@ def _handle_remove_organization_classification(
     org_id = fields["organization_id"]
     expected_version = fields["expected_version"]
     relationship_id = fields["relationship_id"]
-    valid_to = fields.get("valid_to") or str(date.today())
+    valid_to = fields.get("valid_to") or _today()
     note_text = fields["note"]
 
     _live_organization_active(cur, org_id, expected_version)

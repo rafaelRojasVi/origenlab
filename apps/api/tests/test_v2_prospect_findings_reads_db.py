@@ -160,6 +160,13 @@ def _ids(body):
     return [i["id"] for i in body["items"]]
 
 
+def test_search_status_is_not_taken_by_the_finding_route(client, operators):
+    # `/{finding_id}` matches «search-status» too: registered first, it answered 404 and the header never loaded.
+    r = client.get("/v2/prospect-findings/search-status", headers=_headers(operators))
+    assert r.status_code == 200, r.text
+    assert "unreviewed" in r.json() or "running" in r.json(), r.json()
+
+
 def test_classify_matches_email_case_and_mailto(client, db, operators):
     known_contact(db, "ana.conocida@example.test")
     rid = finding(db, email="ana.conocida@example.test")

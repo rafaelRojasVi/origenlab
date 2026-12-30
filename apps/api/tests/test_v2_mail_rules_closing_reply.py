@@ -166,12 +166,13 @@ def test_r19_a_later_bounce_does_not_hide_the_clients_no() -> None:
     assert a.mode == "auto"
 
 
-def test_the_timer_runs_r18_and_r19() -> None:
-    # Owner 2026-10-29: both act by themselves and show in «Hecho automáticamente» with «Quitar» —
-    # R19 too, although R5/R6 (terminal) still wait for an admin.
+def test_the_timer_runs_r18_and_never_closes_a_case_as_lost() -> None:
+    # R18 acts by itself (owner 2026-10-29). R19 did too until the owner took it back (2026-12-02): a case is
+    # marked «Perdida» by a person, so neither rule that does it (R6, R19) is on the timer.
     from origenlab_api.v2.mail_rules_auto import AUTOMATIC_RULES
 
-    assert {"R18", "R19"} <= AUTOMATIC_RULES
+    assert "R18" in AUTOMATIC_RULES
+    assert not {"R6", "R19"} & AUTOMATIC_RULES
 
 
 def test_r19_sees_a_newer_email_on_the_thread_not_linked_yet() -> None:

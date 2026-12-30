@@ -585,6 +585,7 @@ def test_only_the_runtime_login_may_run_either_function(db, ids) -> None:
 
 
 def test_no_pin_pepper_verifier_or_proof_is_logged_returned_or_stored(monkeypatch, db, ids, caplog) -> None:
+    started = int(time.time()) - 5  # the cluster's clock may differ by a moment
     caplog.set_level(logging.DEBUG)
     api = Api(monkeypatch, db)
     hasher = api.app.state.v2_profile_login.hasher
@@ -621,8 +622,9 @@ def test_no_pin_pepper_verifier_or_proof_is_logged_returned_or_stored(monkeypatc
     }
     cluster = os.environ.get("OL_TEST_CLUSTER")
     if cluster:
+        # Only what this test wrote: the whole log grows with every run and once took the test past its 60 s limit.
         haystacks["database server log"] = subprocess.run(
-            ["docker", "logs", cluster], capture_output=True, text=True, check=False).stdout
+            ["docker", "logs", "--since", str(started), cluster], capture_output=True, text=True, check=False).stdout
     for where, text in haystacks.items():
         for needle in needles:
             assert needle not in text, f"a secret reached the {where}"

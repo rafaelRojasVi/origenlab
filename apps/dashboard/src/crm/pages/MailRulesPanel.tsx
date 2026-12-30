@@ -197,8 +197,8 @@ function AutoSwitch({ state, onChanged }: { state: AutoMailRulesState; onChanged
       <p className="text-xs text-ink-muted">
         Activo, el sistema vincula solo cada correo nuevo del mismo hilo de Gmail (R1) o con el número de una cotización
         (R2) de exactamente un caso abierto, y cada cotización enviada a un correo gratuito al único caso abierto de la
-        institución que nombra el PDF (R9), a nombre de quien lo activó. Abrir casos, ganar o perder siguen esperando
-        «Aplicar». Todo se puede deshacer abajo.
+        institución que nombra el PDF (R9), a nombre de quien lo activó. Las demás reglas automáticas
+        están en «Reglas». Marcar un caso como perdido espera siempre «Aplicar». Todo se puede deshacer abajo.
       </p>
       {state.blocked ? <p className="text-xs text-warn">{state.blocked}</p> : null}
       {!state.timer_running ? (
