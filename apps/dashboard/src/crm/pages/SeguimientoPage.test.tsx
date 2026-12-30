@@ -394,7 +394,8 @@ describe("SeguimientoPage", () => {
     await screen.findByTestId(`seg-row-${B}`);
     await waitFor(() => expect(row(B)).toHaveAttribute("aria-current", "true"));
     expect(row(A)).not.toHaveAttribute("aria-current");
-    expect(row(B)).toHaveAttribute("data-flash", "true");
+    // The row lights up in an effect, one render after it is selected.
+    await waitFor(() => expect(row(B)).toHaveAttribute("data-flash", "true"));
     expect(scrolled).toHaveBeenCalled();
     expect(await screen.findByRole("dialog")).toHaveTextContent("Laboratorio Ejemplo");
   });
