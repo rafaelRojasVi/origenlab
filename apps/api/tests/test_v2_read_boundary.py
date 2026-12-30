@@ -233,7 +233,7 @@ _needs_db = pytest.mark.skipif(not _TEST_DSN, reason="ORIGENLAB_V2_TEST_DSN is n
 def test_a_write_is_refused_by_the_server() -> None:
     """The read-only guarantee is the server's, not a convention this code follows.
 
-    Asserting it here means a future refactor that loses `set transaction read only` fails
+    Asserting it here means a future refactor that loses the read-only transaction fails
     loudly instead of quietly turning the read boundary into a second writer.
     """
     import psycopg
@@ -263,6 +263,38 @@ def test_the_statement_timeout_is_applied_inside_the_transaction() -> None:
     with repo._read() as cur:
         cur.execute("show statement_timeout")
         assert cur.fetchone()[0] == "4321ms"
+
+
+@_needs_db
+def test_a_read_sees_one_snapshot() -> None:
+    # Repeatable read: every statement of one read sees the same moment, so a card cannot mix two.
+    import psycopg
+
+    from origenlab_api.v2.repository import V2Repository
+
+    with V2Repository(psycopg.connect, _TEST_DSN)._read() as cur:
+        cur.execute("show transaction_isolation")
+        assert cur.fetchone()[0] == "repeatable read"
+
+
+@_needs_db
+def test_a_command_gives_up_on_a_lock_another_transaction_holds(monkeypatch) -> None:
+    import psycopg
+
+    from origenlab_api.v2 import command_core
+
+    repo = command_core.CommandTransaction(psycopg.connect, _TEST_DSN)
+    with repo._write() as cur:
+        cur.execute("show lock_timeout")
+        assert cur.fetchone()[0] == "5s"
+        cur.execute("show idle_in_transaction_session_timeout")
+        assert cur.fetchone()[0] == "1min"
+
+    monkeypatch.setattr(command_core, "LOCK_TIMEOUT_MS", 200)
+    with psycopg.connect(_TEST_DSN) as holder:
+        holder.execute("select pg_advisory_xact_lock(7305523)")
+        with pytest.raises(psycopg.errors.LockNotAvailable), repo._write() as cur:
+            cur.execute("select pg_advisory_xact_lock(7305523)")
 
 
 # ------------------------------------------------------- cards and evidence, in process

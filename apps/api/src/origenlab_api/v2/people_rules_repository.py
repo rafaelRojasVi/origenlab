@@ -46,6 +46,7 @@ from typing import Any
 from origenlab_api.v2.case_command_repository import V2CaseCommandRepository
 from origenlab_api.v2.command_core import DEFAULT_COMMAND_TIMEOUT_MS
 from origenlab_api.v2.commands import CommandRefused, as_uuid
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.crm_authoring import (
     V2CrmAuthoringRepository,
     _handle_archive_person,
@@ -215,13 +216,8 @@ class PeopleRulesRepository(V2CaseCommandRepository):
     @contextmanager
     def _read(self) -> Iterator[Any]:
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms) * 4}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms * 4) as cur:
+                yield cur
 
     # ------------------------------------------------------------------ snapshot and plan
 

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote as urlquote
 
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.quote_crm_import_plan import plan_sha256
 
 REVIEW_VERSION = "qimport-review/2026-09-25.1"
@@ -134,13 +135,8 @@ class QuoteImportReviewRepository:
     @contextmanager
     def _read(self):
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute("set transaction read only")
-                cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     def snapshot(self, plan: LoadedPlan) -> dict[str, Any]:
         intent = plan.intent

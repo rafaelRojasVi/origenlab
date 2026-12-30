@@ -15,6 +15,7 @@ from typing import Any
 
 from origenlab_api.v2.catalog import aliases
 from origenlab_api.v2.catalog.keys import model_key
+from origenlab_api.v2.connection_pool import read_only_transaction
 
 _PRODUCT_COLUMNS_SKIPPED = {"search_tsv"}
 
@@ -170,13 +171,8 @@ class V2CatalogReads:
     @contextmanager
     def _read(self):  # type: ignore[no-untyped-def]
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                # One round trip for both (no parameters, so one simple-protocol message).
-                cur.execute(f"set transaction read only; set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     @staticmethod
     def _rows(cur: Any) -> list[dict[str, Any]]:

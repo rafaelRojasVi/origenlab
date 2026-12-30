@@ -77,6 +77,7 @@ from origenlab_api.v2.case_commands import SUPPLIER_RELATIONSHIP_ROLES
 from origenlab_api.v2.case_won import quote_outcome
 from origenlab_api.v2.catalog.reads import V2CatalogReads, _like_escape, _plain
 from origenlab_api.v2.commands import CommandRefused
+from origenlab_api.v2.connection_pool import read_only_transaction
 from origenlab_api.v2.quotes.draft import PreviewQuoteBody, QuoteDraft, draft_tax_rate
 from origenlab_api.v2.quotes.economics import frozen_economics, frozen_line_economics, month_range, report
 from origenlab_api.v2.quotes.inputs import (
@@ -918,12 +919,8 @@ class V2QuoteReads:
     @contextmanager
     def _read(self):  # type: ignore[no-untyped-def]
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                cur.execute(f"set transaction read only; set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     @staticmethod
     def _rows(cur: Any) -> list[dict[str, Any]]:

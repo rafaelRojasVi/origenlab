@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from origenlab_api.v2.connection_pool import read_only_batch, read_only_transaction
 from origenlab_api.v2.prospect_findings.classify import classify_many
 from origenlab_api.v2.prospect_findings.commands import apply_edits, gmail_draft_url
 
@@ -157,28 +158,14 @@ class ProspectFindingReadRepository:
     @contextmanager
     def _read(self) -> Iterator[Any]:
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as cur:
-                # Both setup statements in one round trip (the API sits ~180 ms from the database).
-                with conn.pipeline():
-                    cur.execute("set transaction read only")
-                    cur.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                try:
-                    yield cur
-                finally:
-                    conn.rollback()
+            with read_only_transaction(conn, self._statement_timeout_ms) as cur:
+                yield cur
 
     def _read_one(self, sql: str, params: Any) -> tuple[Any, ...] | None:
         """One row in one round trip: the setup statements and the query travel together."""
         with self._connect(self._dsn, autocommit=False) as conn:
-            with conn.cursor() as setup, conn.cursor() as cur:
-                try:
-                    with conn.pipeline():
-                        setup.execute("set transaction read only")
-                        setup.execute(f"set local statement_timeout = {int(self._statement_timeout_ms)}")
-                        cur.execute(sql, params)
-                    return cur.fetchone()
-                finally:
-                    conn.rollback()
+            [(_, rows)] = read_only_batch(conn, self._statement_timeout_ms, [(sql, params)])
+        return rows[0] if rows else None
 
     @staticmethod
     def _rows(cur: Any, sql: str, params: Any = None) -> list[dict[str, Any]]:
