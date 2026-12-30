@@ -47,9 +47,11 @@ from origenlab_worker.storage import BUCKET, StorageError, StorageTooLarge, eml_
 
 MAILBOX_ADDRESS = "contacto@origenlab.cl"
 RESYNC_OVERLAP = timedelta(days=1)
-#: Capture needs ~13 bytes of RAM per byte of mail (measured: 12 MB → 206 MB peak) and the worker has
-#: 512 MB. Bigger mail is kept as a metadata-only `too_large` row, never downloaded or parsed.
-MAX_RAW_BYTES = 8 * 1024 * 1024
+#: Capture needs 9–13 bytes of RAM per byte of mail (measured: 24 MiB → 238–371 MB peak) and the worker
+#: has 512 MB. Bigger mail is kept as a metadata-only `too_large` row, never downloaded or parsed.
+#: Not lower than 20 MiB: quotes sent with brochures are 8–13 MiB and the largest mail captured in
+#: production so far is 17 MiB, so a lower cap stops the system from reading mail it reads today.
+MAX_RAW_BYTES = 20 * 1024 * 1024
 #: A message whose own content made capture fail (`_own_fault`) this many runs, over at least
 #: `GIVE_UP_AFTER`, is kept as `parse_failed`/`unreadable` and the window moves on.
 GIVE_UP_RUNS = 5
