@@ -30,6 +30,7 @@ from origenlab_worker.database import local_test_target, open_verified_connectio
 from origenlab_worker.prospects.daily import (
     QUEUE_TARGET,
     SEARCH_REQUIRED_PRIVILEGES,
+    fail_stale_runs,
     run_search,
 )
 from origenlab_worker.prospects.fit import (
@@ -427,3 +428,14 @@ def test_three_failed_fit_calls_in_a_row_end_the_run(dsn, tmp_path, monkeypatch)
     assert len(calls) == 3 and counts["error"] == "fit_failed"
     assert owner_rows(dsn, "select status, error from evidence.prospect_search_run where id = %s::uuid",
                       (run_id,)) == [("failed", "fit_failed")]
+
+
+def test_a_run_killed_while_running_is_failed_after_an_hour_and_stops_blocking(dsn):
+    """`running` + the one-active-run index meant no later run could even be queued."""
+    owner_rows(dsn, "insert into evidence.prospect_search_run (trigger, status, started_at) "
+                    "values ('daily', 'running', now() - interval '2 hours'), ('daily', 'failed', now()) ")
+    with _conn(dsn) as conn:
+        assert fail_stale_runs(conn) == 1
+        assert fail_stale_runs(conn) == 0
+    assert owner_rows(dsn, "select status, error from evidence.prospect_search_run "
+                           "where started_at < now() - interval '1 hour'") == [("failed", "interrupted")]

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
+import psycopg
 import pytest
 
 from fakes import LAST_SYNC, FakeDb, FakeGmail, FakeMessage, FakeStore
@@ -383,6 +384,57 @@ def test_a_message_exactly_at_the_cap_is_not_too_large() -> None:
     db = FakeDb()
     report = run(db, gmail_with(m1=at_cap))
     assert (report.counts.too_large, report.counts.stored) == (0, 1)
+
+
+def test_an_outage_never_makes_a_message_unreadable_however_long_it_lasts() -> None:
+    """Gmail (or Storage, or the database) failing is not the message's fault: the cursor holds for
+    as many runs and as long as it takes, and nothing is counted against the message."""
+    gmail = gmail_with(m1=FakeMessage(INBOUND))
+    gmail.unavailable_raw = "m1"
+    db = FakeDb()
+    t0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for minute in range(40):
+        report = run(db, gmail, now=lambda minute=minute: t0 + timedelta(minutes=minute))
+        assert (report.exit_code, db.cursor, db.failures) == (EXIT_FAILED, [], {})
+    gmail.unavailable_raw = None
+    report = run(db, gmail, now=lambda: t0 + timedelta(minutes=41))
+    assert (report.exit_code, report.counts.stored, report.counts.parse_failed) == (EXIT_OK, 1, 0)
+
+
+def test_whose_fault_a_failure_is() -> None:
+    from origenlab_worker.gmail_sync import _own_fault
+    from origenlab_worker.storage import StorageError
+
+    outage = (GmailUnavailable("http_503"), StorageError("storage_too_large_below_cap"), TimeoutError(), MemoryError(),
+              psycopg.OperationalError("connection lost"), psycopg.errors.InsufficientPrivilege("denied"))
+    assert [_own_fault(e) for e in outage] == [False] * 6
+    assert _own_fault(ValueError("a bug this message triggers")) and _own_fault(psycopg.DataError("bad value"))
+
+
+def test_a_message_that_fails_five_runs_over_fifteen_minutes_is_given_up_and_the_window_goes_on(monkeypatch) -> None:
+    from origenlab_worker import gmail_sync
+
+    real_build = gmail_sync.build_capture
+
+    def build(raw, **kw):  # a bug only this message triggers: no retry can fix it
+        if kw["gmail_message_id"] == "bad":
+            raise ValueError("unexpected")
+        return real_build(raw, **kw)
+
+    monkeypatch.setattr(gmail_sync, "build_capture", build)
+    gmail = gmail_with(bad=FakeMessage(INBOUND), m2=FakeMessage(OUTBOUND, labels=("SENT",)))
+    db = FakeDb()
+    t0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    clock = {"t": t0}
+    for _ in range(4):  # four failed runs: the cursor holds, nothing is given up
+        report = run(db, gmail, now=lambda: clock["t"])
+        assert (report.exit_code, db.cursor) == (EXIT_FAILED, [])
+    report = run(db, gmail, now=lambda: clock["t"])  # fifth run but no time has passed: still held
+    assert (report.exit_code, db.cursor) == (EXIT_FAILED, [])
+    clock["t"] = t0 + timedelta(minutes=16)
+    report = run(db, gmail, now=lambda: clock["t"])
+    assert (report.exit_code, report.counts.parse_failed, report.counts.stored) == (EXIT_OK, 1, 1)
+    assert db.messages["bad"][1].reason == "unreadable" and db.cursor == ["200"] and not db.failures
 
 
 # --- backfill: old mail by a Gmail search, never the cursor -----------------------------------------

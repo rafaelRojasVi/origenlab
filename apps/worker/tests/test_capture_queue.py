@@ -183,6 +183,15 @@ def test_actual_child_exit_and_report_are_reconciled(monkeypatch, capsys, report
     assert capsys.readouterr().out == ""
 
 
+def test_a_child_killed_by_the_system_is_logged_as_killed_not_as_refused(monkeypatch):
+    create = asyncio.create_subprocess_exec
+    async def fake(*args, **kwargs):
+        return await create(sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)", **kwargs)
+    monkeypatch.setattr(capture.asyncio, "create_subprocess_exec", fake)
+    with pytest.raises(capture.CaptureTransient, match="killed_by_signal_9"):
+        asyncio.run(capture.run_stage("gmail-sync", os.environ))
+
+
 def test_timeout_kills_and_reaps_the_real_command(monkeypatch):
     create = asyncio.create_subprocess_exec
     children=[]

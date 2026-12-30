@@ -551,6 +551,50 @@ class WorkerDb:
             )
             return cur.fetchone() is not None
 
+    def existing_messages(self, mailbox_id: str, provider_message_ids: list[str]) -> set[str]:
+        """Which of a whole window's ids are already stored: one round trip, not one per message."""
+        if not provider_message_ids:
+            return set()
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "select provider_message_id from comms.message "
+                "where mailbox_id = %s and provider_message_id = any(%s)",
+                (mailbox_id, provider_message_ids),
+            )
+            return {row[0] for row in cur.fetchall()}
+
+    # The per-message failure counter lives in `comms.mailbox.label_watermarks` (jsonb, unused, the
+    # worker may already update it): {"capture_failures": {<gmail id>: {"n": runs, "first": iso}}}.
+    # No schema change; shortcut: entries of messages that later succeed are not pruned (tiny).
+    def note_failure(self, mailbox_id: str, provider_message_id: str, at: datetime) -> tuple[int, datetime]:
+        from psycopg.types.json import Jsonb
+
+        with self._tx() as cur:
+            cur.execute(
+                "select label_watermarks->'capture_failures'->%s from comms.mailbox where id = %s for update",
+                (provider_message_id, mailbox_id),
+            )
+            (prev,) = cur.fetchone()
+            prev = prev or {}
+            first = datetime.fromisoformat(prev["first"]) if "first" in prev else at
+            failed_runs = int(prev.get("n", 0)) + 1
+            cur.execute(
+                "update comms.mailbox set label_watermarks = jsonb_set(label_watermarks, '{capture_failures}', "
+                "coalesce(label_watermarks->'capture_failures', '{}'::jsonb) || jsonb_build_object(%s::text, %s)) "
+                "where id = %s",
+                (provider_message_id, Jsonb({"n": failed_runs, "first": first.isoformat()}), mailbox_id),
+            )
+        return failed_runs, first
+
+    def clear_failure(self, mailbox_id: str, provider_message_id: str) -> None:
+        with self._tx() as cur:
+            cur.execute(
+                "update comms.mailbox set label_watermarks = jsonb_set(label_watermarks, '{capture_failures}', "
+                "(label_watermarks->'capture_failures') - %s) "
+                "where id = %s and label_watermarks->'capture_failures' is not null",
+                (provider_message_id, mailbox_id),
+            )
+
     def record(
         self, capture: Capture, *, mailbox_id: str, eml_path: str, eml_sha256: str, size_bytes: int
     ) -> RecordOutcome:

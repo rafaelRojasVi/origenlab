@@ -1925,11 +1925,12 @@ every bucket; a project upload limit of at least 60 MB; whether Supavisor sessio
 locks on disconnect; the first hosted `--init --dry-run` (the definer probe).
 
 **Sizing.** `render.yaml` says `plan: standard` and that stays. A normal run peaks around 36 MB, but
-memory grows with the message: a message near `MAX_RAW_BYTES` (50 MiB) peaks at about **451 MB** RSS, and
-one around 24 MiB at about 238 MB. On Starter (512 MB) a message that large risks an out-of-memory kill,
-which stalls **every** later run on that message (the cursor cannot pass it). Downsizing is safe only if
-`MAX_RAW_BYTES` (`apps/worker/src/origenlab_worker/gmail_sync.py`) is lowered to match what the smaller
-plan can hold. The build is heavy: `apps/worker` installs email-pipeline's OCR stack (onnxruntime,
+memory grows with the message: a 50 MiB message peaks at about **451 MB** RSS, and one around 24 MiB at
+about 238 MB. On Starter (512 MB) a message that large risks an out-of-memory kill, which stalls
+**every** later run on that message (the cursor cannot pass it). So `MAX_RAW_BYTES`
+(`apps/worker/src/origenlab_worker/gmail_sync.py`) is 20 MiB since 2026-12-30 (it was 50 MiB): above the
+largest mail captured so far (17 MiB; quotes sent with brochures are 8–13 MiB) and below what Starter
+cannot hold. Lower it only after checking the sizes of real mail. The build is heavy: `apps/worker` installs email-pipeline's OCR stack (onnxruntime,
 opencv, rapidocr, pymupdf; about 650 MB venv) at build time but never imports it at run time. Slice 8
 moves that seam.
 

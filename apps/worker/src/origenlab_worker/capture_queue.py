@@ -161,6 +161,8 @@ async def run_stage(command: str, env: Mapping[str, str]) -> dict[str, Any]:
         if asyncio.current_task().cancelling():
             raise
         raise CaptureTransient("capture_stage_timeout") from None
+    if process.returncode < 0:  # killed by a signal (-9: the system's out-of-memory kill), not refused
+        raise CaptureTransient(f"capture_stage_killed_by_signal_{-process.returncode}")
     if process.returncode == 1:
         raise CaptureTransient("capture_stage_failed")
     if process.returncode != 0:
